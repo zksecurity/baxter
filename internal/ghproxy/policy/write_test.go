@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"testing"
 )
@@ -51,6 +52,12 @@ func TestScopedMutationRouting(t *testing.T) {
 		{updatePR, "acme/widgets:pr.view:7", githubpolicy.PermPullRequestsWrite},
 		{updatePR, "acme/widgets:issue.view:7", ""},
 		{updatePR, "acme/widgets:pr.list:", ""},
+		{updatePR, "acme/widgets:pr.list:8.PR_8,7.PR_7", githubpolicy.PermPullRequestsWrite},
+		{addComment, "acme/widgets:pr.list:8.PR_8,7.PR_7", githubpolicy.PermPullRequestsWrite},
+		{addComment, "acme/widgets:pr.list:8.PR_8", ""},
+		{addComment, "acme/widgets:pr.list:07.PR_7", ""},
+		{addComment, "acme/widgets:pr.list:7", ""},
+		{addComment, "acme/widgets:issue.list:7.PR_7", ""},
 		{"mutation PullRequestUpdate($input:UpdatePullRequestInput!){updatePullRequest(input:$input){pullRequest{body}}}", "acme/widgets:pr.view:7", ""},
 		{addComment, "acme/widgets:repo.view:7", ""},
 		{addComment, "acme/widgets:pr.view:-1", ""},
@@ -59,7 +66,7 @@ func TestScopedMutationRouting(t *testing.T) {
 		{"mutation IssueCreate($input:CreateIssueInput!){createIssue(input:$input){issue{id url body}}}", "acme/widgets:repo.view:", ""},
 		{"mutation IssueCreate($input:AddCommentInput!){addComment(input:$input){clientMutationId}}", "acme/widgets:issue.view:7", ""},
 	} {
-		p, err := PlanMutation(Request{Query: tc.query, Variables: map[string]any{"input": map[string]any{}}}, tc.hint)
+		p, err := PlanMutation(Request{Query: tc.query, Variables: map[string]any{"input": map[string]any{"subjectId": "PR_7", "pullRequestId": "PR_7"}}}, tc.hint)
 		if tc.perm == "" {
 			if err == nil {
 				t.Errorf("accepted %s %q", tc.query, tc.hint)
@@ -68,6 +75,27 @@ func TestScopedMutationRouting(t *testing.T) {
 		}
 		if err != nil || p.Grant.Permission != tc.perm || p.Grant.Target.String() != "acme/widgets" {
 			t.Errorf("%s: %v %v", tc.hint, p, err)
+			continue
 		}
+		if (tc.query == addComment || tc.query == updatePR) && p.Number != "7" {
+			t.Errorf("%s: number %q", tc.hint, p.Number)
+		}
+	}
+}
+
+func TestListedPullRequests(t *testing.T) {
+	const list = `{"data":{"repository":{"pullRequests":{"nodes":[%s]}}}}`
+	for _, tc := range []struct{ nodes, want string }{
+		{`{"id":"PR_8","number":8},{"id":"MDExOlB1bGw3+/==","number":7}`, "8.PR_8,7.MDExOlB1bGw3+/=="},
+		{`{"number":8},{"id":"PR_7"},{"id":"PR_0","number":0}`, ""},
+		{`{"id":"PR_8,7.PR_7","number":8},{"id":"PR:8","number":8},{"id":"PR\r\n","number":8}`, ""},
+		{"", ""},
+	} {
+		if got := ListedPullRequests(fmt.Appendf(nil, list, tc.nodes)); got != tc.want {
+			t.Errorf("%s: hint %q, want %q", tc.nodes, got, tc.want)
+		}
+	}
+	if got := ListedPullRequests([]byte("[]")); got != "" {
+		t.Errorf("hint %q from an invalid response", got)
 	}
 }

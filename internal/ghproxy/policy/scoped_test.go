@@ -299,6 +299,27 @@ func TestScopedReadWithoutTeamFields(t *testing.T) {
 	}
 }
 
+// gh selects name on User and Team, which conflict unless one is renamed. It
+// does so for one pull request, for a branch lookup and for pr list.
+func TestScopedReviewersInEveryPullRequestRead(t *testing.T) {
+	const reviewers = `reviewRequests(first:100){nodes{requestedReviewer{__typename,...on User{login,name},...on Team{organization{login} name,slug}}}}`
+	const repo = `"gwProxyRepositoryID":123,"gwProxyRepositoryName":"acme/widgets"`
+	const pr = `{"gwProxyItemRepository":{` + repo + `},"reviewRequests":{"nodes":[{"requestedReviewer":{"gwProxyType":"Team","__typename":"Team","gwProxyTeamName":"Core","slug":"core"}}]}}`
+	for _, tc := range []struct{ name, selection, fragment, response string }{
+		{"number", "pullRequest(number:42){" + reviewers + "}", "", `"pullRequest":` + pr},
+		{"branch", `pullRequests(headRefName:"topic",first:30){nodes{` + reviewers + "}} defaultBranchRef{name}", "", `"pullRequests":{"nodes":[` + pr + `]}`},
+		{"list", "pullRequests(first:30){totalCount nodes{...pr}}", " fragment pr on PullRequest{" + reviewers + "}", `"pullRequests":{"nodes":[` + pr + `]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){`+tc.selection+"}}"+tc.fragment)
+			body, err := plan.Project([]byte(`{"data":{"repository":{`+repo+","+tc.response+"}}}"), 123, nil)
+			if err != nil || !strings.Contains(string(body), `{"__typename":"Team","name":"Core","slug":"core"}`) || strings.Contains(string(body), reservedPrefix) {
+				t.Fatalf("got %s, %v", body, err)
+			}
+		})
+	}
+}
+
 func scopedQuery(t *testing.T, query string) *ScopedRead {
 	t.Helper()
 	plan, err := PlanGraphQL(Request{Query: query, Variables: map[string]any{"unused": json.Number("1")}})

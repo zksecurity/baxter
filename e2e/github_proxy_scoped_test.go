@@ -66,7 +66,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	var graphCalls, writes atomic.Int32
 	var createdIssue, createdPR, issueComment, prComment atomic.Bool
 	var attempt atomic.Int32
-	var mismatch, noTeamScope atomic.Bool
+	var mismatch, noTeamScope, branchPR atomic.Bool
 	var editedPR atomic.Pointer[map[string]string]
 	var trace ghTrace
 	readStarted, readStopped := make(chan struct{}), make(chan struct{})
@@ -348,7 +348,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		for _, key := range []string{"hasWikiEnabled", "mergeCommitAllowed", "squashMergeAllowed", "rebaseMergeAllowed"} {
 			repo[key] = true
 		}
-		if request.Variables["headRefName"] == "topic" {
+		if request.Variables["headRefName"] == "topic" && !branchPR.Load() {
 			repo["pullRequests"] = map[string]any{"nodes": []any{}}
 		}
 		repo["fullDatabaseId"] = id
@@ -571,6 +571,23 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		}.exercise(t)
 	})
 	scopedWrites(t, run, &trace, &writes)
+	branchPR.Store(true)
+	if got := run("pr", "view", "topic", "-R", slug); got.code != 0 || !strings.Contains(got.out, "review-team") {
+		t.Errorf("PR view by branch: %+v", got)
+	}
+	for _, args := range [][]string{{"pr", "edit", "topic", "-t", "By branch"}, {"pr", "comment", "topic", "-b", "Text"}} {
+		before := writes.Load()
+		if got := run(append(args, "-R", slug)...); got.code != 0 || !strings.Contains(got.out, "/pull/42") || writes.Load() != before+1 {
+			t.Errorf("%v: %+v", args, got)
+		}
+	}
+	mismatch.Store(true)
+	scopedRefusals(t, run, &trace, &writes, []string{"pr comment topic -b Text"}, "target could not be verified")
+	mismatch.Store(false)
+	branchPR.Store(false)
+	if (*editedPR.Load())["title"] != "By branch" {
+		t.Error("the edit by branch did not reach GitHub")
+	}
 	noTeamScope.Store(true)
 	if got := run("pr", "view", "42", "-R", slug); got.code != 0 || strings.Contains(got.out, "review-team") {
 		t.Errorf("PR view without read:org: %+v", got)

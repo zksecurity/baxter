@@ -153,12 +153,8 @@ func PlanGraphQL(request Request) (*GraphQL, error) {
 			}
 		}
 	}
-	plan := &GraphQL{}
-	if len(repo.SelectionSet) == 1 {
-		if pr, ok := repo.SelectionSet[0].(*ast.Field); ok && pr.Name == "pullRequest" && pr.Alias == "pullRequest" {
-			plan.restoreTeamName = normalizeReviewers(pr.SelectionSet)
-		}
-	}
+	plan := &GraphQL{restoreTeamName: normalizeReviewers(doc, repo.SelectionSet, "pullRequest") ||
+		normalizeReviewers(doc, repo.SelectionSet, "pullRequests", "nodes")}
 	repo.Arguments = append(repo.Arguments, &ast.Argument{Name: "followRenames", Value: &ast.Value{Kind: ast.BooleanValue, Raw: "false"}})
 	if errs := validator.ValidateWithRules(schema, doc, nil); len(errs) != 0 {
 		return nil, ErrInvalid

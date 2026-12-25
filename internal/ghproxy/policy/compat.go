@@ -57,8 +57,17 @@ func normalizeIssue(f *ast.Field) bool {
 // gh's native reviewer fragment requests name on User and Team. Only the
 // latter is non-null, which conflicts under GraphQL response merge rules.
 // Rename precisely the native Team field and restore the name in the reply.
-func normalizeReviewers(set ast.SelectionSet) bool {
-	for _, name := range []string{"reviewRequests", "nodes", "requestedReviewer"} {
+// The path leads from the repository to the pull requests. pr list selects
+// their fields through a fragment.
+func normalizeReviewers(doc *ast.QueryDocument, set ast.SelectionSet, path ...string) bool {
+	for _, name := range append(path, "reviewRequests", "nodes", "requestedReviewer") {
+		if len(set) == 1 {
+			if spread, ok := set[0].(*ast.FragmentSpread); ok && len(spread.Directives) == 0 {
+				if fragment := doc.Fragments.ForName(spread.Name); fragment != nil {
+					set = fragment.SelectionSet
+				}
+			}
+		}
 		var matched *ast.Field
 		for _, sel := range set {
 			f, ok := sel.(*ast.Field)
@@ -171,8 +180,13 @@ func (p *GraphQL) RestoreResponse(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	payload := object(response["data"])
-	pr := object(object(payload["repository"])["pullRequest"])
-	nodes, _ := object(pr["reviewRequests"])["nodes"].([]any)
+	repo := object(payload["repository"])
+	prs, _ := object(repo["pullRequests"])["nodes"].([]any)
+	var nodes []any
+	for _, pr := range append(prs, repo["pullRequest"]) {
+		requests, _ := object(object(pr)["reviewRequests"])["nodes"].([]any)
+		nodes = append(nodes, requests...)
+	}
 	for _, node := range nodes {
 		reviewer := object(object(node)["requestedReviewer"])
 		name, ok := reviewer[teamNameAlias]
