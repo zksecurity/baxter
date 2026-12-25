@@ -1,3 +1,1 @@
-task_repo("acme/widgets").
-allow :- op("read"), repo(R), task_repo(R).
-allow :- op("git.delete_branch"), repo(R), task_repo(R), ref("old-relay").
+allow() :- request("git.delete_branch", "acme/widgets", "old-relay").

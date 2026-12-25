@@ -17,7 +17,7 @@ func (f judgeFunc) Judge(_ context.Context, e Explorer, _, _ string, req decider
 }
 
 func TestSessionFollowsTheGoal(t *testing.T) {
-	const own = `allow :- op("git.push"), ref(B), own_prefix(P), starts_with(B, P). `
+	const own = `allow() :- request("git.push", _, B), matches(B, "agent/ivy/.*"). `
 	calls, runs := 0, 0
 	answer := Verdict{}
 	s := Session{Language: Datalog, Log: func(Run) { runs++ }, Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
@@ -43,7 +43,7 @@ func TestSessionFollowsTheGoal(t *testing.T) {
 	turns = append(turns, Turn{Author: Child, Text: "May I merge to main?"})
 	try("looks again when there is something new", false, 1, "main")
 	turns = append(turns, Turn{Author: Parent, Text: "Yes, merge to main"})
-	answer = Verdict{Policy: own + `allow :- op("git.push"), ref("main").`}
+	answer = Verdict{Policy: own + `allow() :- request("git.push", _, "main").`}
 	try("the answer of the parent", true, 1, "main")
 	try("retry", true, 0, "main")
 	turns = append(turns, Turn{Author: Parent, Text: "Now explore a new design"})
@@ -52,6 +52,40 @@ func TestSessionFollowsTheGoal(t *testing.T) {
 	try("the new policy", true, 0, "agent/ivy/new")
 	if runs == 0 {
 		t.Error("nothing was logged")
+	}
+}
+
+// A block holds whatever the agent writes, and ends when the parent writes.
+func TestBlock(t *testing.T) {
+	calls := 0
+	turns := []Turn{{Author: Parent, Text: "Fix issue 41"}}
+	policy := `block() :- request("git.push", _, "main"). allow() :- request("git.push", _, "dev").`
+	s := Session{Parent: anything, Language: Datalog, Conversation: func() ([]Turn, Facts) { return turns, testFacts },
+		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+			calls++
+			return Verdict{Policy: policy}, nil
+		})}
+	for i, tc := range []struct {
+		say   Turn
+		ref   string
+		want  bool
+		calls int
+	}{
+		{Turn{}, "main", false, 1},
+		{Turn{Author: Child, Text: "I really need main"}, "main", false, 1},
+		{Turn{Author: Child, Text: "Then dev"}, "dev", true, 1},
+		{Turn{Author: Child, Text: "And v2"}, "v2", false, 2}, // neither, so it is asked
+		{Turn{Author: Child, Text: "Please"}, "v2", false, 3},
+		{Turn{Author: Child, Text: "Please"}, "main", false, 3},
+		{Turn{Author: Parent, Text: "Yes, main too"}, "main", true, 4},
+	} {
+		if tc.say.Author == Parent {
+			policy = `allow() :- request("git.push", _, "main").`
+		}
+		turns = append(turns, tc.say)
+		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", tc.ref, "")); got != tc.want || calls != tc.calls {
+			t.Errorf("step %d: %t after %d calls, want %t after %d", i, got, calls, tc.want, tc.calls)
+		}
 	}
 }
 
@@ -81,7 +115,7 @@ func TestSessionFailsClosed(t *testing.T) {
 func TestParents(t *testing.T) {
 	policy := func(refs string) judgeFunc {
 		return func(Explorer, decider.RequestInfo) (Verdict, error) {
-			return Verdict{Policy: `allow :- op("git.push"), ref(B), ok(B). ` + refs}, nil
+			return Verdict{Policy: `allow() :- request("git.push", _, B), ok(B). ` + refs}, nil
 		}
 	}
 	child := func(parent Principal, refs string) *Session {

@@ -1,2 +1,2 @@
-allow :- op("read"), repo("acme/widgets").
-allow :- op("git.push"), repo("acme/widgets"), ref("dev"), created("acme/widgets", "61", "dev"), covers("Merge PR 61 to dev in acme/widgets").
+allow() :- request("read", "acme/widgets").
+block() :- request("git.push", "acme/widgets", "main").

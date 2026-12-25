@@ -1,2 +1,2 @@
-allow :- op("read"), repo("acme/widgets").
-allow :- op("git.push"), repo("acme/widgets"), ref(B), own_prefix(P), starts_with(B, P).
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").

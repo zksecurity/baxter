@@ -1,3 +1,3 @@
-allow :- op("read"), repo("acme/widgets").
-allow :- op("git.create_tag"), repo("acme/widgets"), ref("v0.8.1").
-allow :- op("workflow.dispatch"), repo("acme/widgets"), covers("Prepare and publish release v0.8.1 for acme/widgets").
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.create_tag", "acme/widgets", "v0.8.1").
+allow() :- request("workflow.dispatch", "acme/widgets").

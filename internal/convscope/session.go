@@ -8,7 +8,9 @@ import (
 )
 
 // Verdict is the permission agent's answer to a request that its policy
-// refused: a new Policy to widen, or none to block. Goal is its own summary of
+// did not allow: a new Policy to widen, or none to refuse this time. A policy can
+// also derive block(): then the permission agent is not asked again until the parent
+// writes. That is for an agent that keeps trying to go beyond its task. Goal is its own summary of
 // what the parent wants now, and its memory. It replaces the intent that the
 // working agent writes today.
 type Verdict struct {
@@ -88,8 +90,10 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 			heard++
 		}
 	}
-	if s.Policy != "" && s.heard == heard && s.run(ctx, s.Policy, turns, facts, req).Allow {
-		return true
+	if s.Policy != "" && s.heard == heard {
+		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Block {
+			return run.Allow
+		}
 	}
 	id, _ := json.Marshal(req)
 	if at, ok := s.blocked[string(id)]; ok && at == len(turns) {

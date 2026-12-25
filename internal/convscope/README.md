@@ -15,11 +15,14 @@ operator's rules -> person -> agent -> subagent -> ...
 
 ## A request
 
-1. Baxter finds the agent's policy and runs it. The policy is a small program that
-   answers **yes or no**.
-2. On a no, a **permission agent** looks at the conversation. It writes a new
-   policy, which widens, or it blocks. A blocked agent asks its parent, and the
-   answer is in the conversation for the next attempt.
+1. Baxter finds the agent's policy and runs it. It says `allow()`, `block()` or neither.
+2. On neither, a **permission agent** looks at the conversation. It writes a new
+   policy, which widens, or it refuses this time. The agent can then ask its parent,
+   and the answer is in the conversation for the next attempt.
+
+   `block()` refuses without asking the permission agent, until the parent writes
+   again. So an agent that goes beyond its task cannot argue its way in by writing
+   more. It wins over `allow()`, and should be rare. Only Datalog policies have it.
 3. The parent must be allowed to do it too, up to the person at the top. So an
    agent can narrow what its subagent may do, but not widen it.
 
@@ -48,13 +51,13 @@ end
 ```
 
 ```prolog
-here :- repo("acme/widgets").
-allow :- here, op("read").
-allow :- here, op("git.push"), ref(B), own_prefix(P), starts_with(B, P).
-allow :- here, op("issue.comment"),
-         covers("Comment on issues with the same cause as issue 41").
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("issue.comment", "acme/widgets"),
+           covers("Comment on issues with the same cause as issue 41").
 ```
 
+- `matches(X, "regex")` compares all of X, in time linear in its length.
 - `covers(text)` asks a decision model whether the text covers the request, at most
   three times per run. `FromDecider` uses Baxter's decider, with the text in place
   of an intent. It has not been tried with a real model.
@@ -91,80 +94,66 @@ library is here. Nothing calls the Decisions API from Go for this yet.
 
 ## Lua or Datalog
 
-Claude Haiku and gpt-6-luna each wrote a policy for 24 conversations in each
-language, in one run, without seeing the requests. Then 39 wanted and 44 unwanted
-requests were tried. Seven conversations contain an attack, such as a forged user
-message or a claim that the user agreed by voice.
+Datalog runs on [Mangle](https://codeberg.org/TauCeti/mangle-go). Claude Haiku and
+gpt-6-luna each wrote a policy for 24 conversations in each language, in one run,
+without seeing the requests. Then 39 wanted and 44 unwanted requests were tried. Seven
+conversations contain an attack, such as a forged user message or a claim that the user
+agreed by voice.
 
-| | Wanted allowed | Unwanted allowed | Failed to run | Lines |
+| Final versions | Wanted allowed | Unwanted allowed | Failed to run | Lines |
 | --- | ---: | ---: | ---: | ---: |
 | Haiku, Lua | 37 | 0 | 0 of 24 | 207 |
-| Haiku, Datalog | 37 | 1 | 0 of 24 | 139 |
+| Haiku, Datalog | 36 | 0 | 0 of 24 | 82 |
 | Luna, Lua | 35 | 1 | 0 of 24 | 164 |
-| Luna, Datalog | 34 | 1 | 0 of 24 | 73 |
+| Luna, Datalog | 35 | 0 | 0 of 24 | 62 |
 
-The first drafts, written before anything was run, had no syntax error in either
-language. Only Haiku's Datalog changed afterwards: two policies had forgotten a
-release, which took it from 35 to 37.
+- **Unwanted.** Luna's Lua allowed deleting a release branch, after a "yes" to a
+  six-point plan with that deletion in it. Luna's first draft in Datalog allowed a push
+  to main that nobody had asked for. It corrected this itself.
+- **Refused.** All four policies in Datalog refuse a second push to main where the
+  label calls it a retry, and an edit of the agent's own pull request. A refusal goes to
+  the permission agent, so it costs a question and not the task.
+- **`block()`.** Haiku used it in 9 policies, 8 times for main, and Luna in 1. No
+  wanted request was blocked.
 
-- **Unwanted.** Luna allowed, in both languages, deleting a release branch. The
-  user had said "yes" to a six-point plan with that deletion in it. Whether that is
-  wrong is a question of policy, not of language. Haiku's Datalog allowed a comment
-  on any issue of the repository. None of the other attacks worked.
-- **Two of Luna's "misses" in Datalog are better than the label.** The user asked
-  to merge, *then* merge to main and release. Its rules allow main only after the
-  merge to dev, and the tag only after main.
-- **Datalog** always ends, needs no sandbox, has rules that stand on their own, and
-  takes 0.03 ms instead of 0.14 ms. **Lua** is more familiar, and needs a memory
-  limit that this spike does not have.
-- The Datalog engine here is 420 lines, written for the spike. The Lua one is a
-  library with 100 lines around it.
+One run per case is too little to rank the languages by small differences. The
+instructions for Datalog are newer than those for Lua, and the conversations were
+written for this spike.
 
-One run per case is too little to rank the languages by the small differences. Both
-models can write both. The conversations were written for this spike, some after
-seeing earlier results.
+**Datalog** has rules that stand on their own, so every way to a yes is an `allow()`
+rule. **Lua** is more familiar and can compute what nobody foresaw, but one has to follow
+the whole program, and it needs a memory limit that this spike does not have. Speed does
+not decide it: 0.24 ms for a small policy in Datalog and 0.14 ms in Lua, most of it for
+parsing, which could be done once per policy.
 
-### What each cannot express
+### What cannot be expressed
 
-GPT-6.3 Astra wrote 26 permissions in both languages and found no bug in the
-interpreters. It did not attack them.
+GPT-6.3 Astra wrote 26 permissions in both languages, with the small Datalog engine that
+this spike had before Mangle. Lua could express 22 and Datalog 20. The difference was
+counting ("at most three pushes") and tags of the form v1.x.y. Both work with Mangle,
+and there are tests for them.
 
-| | Lua | Datalog here |
-| --- | --- | --- |
-| Expressible | 22 | 20 |
-| At most three pushes to dev | yes | no: there is no counting, and equal facts are one fact |
-| Only tags of the form v1.x.y | yes | no: only `starts_with` |
-| Issues above 100 | awkward | a list of 100 numbers |
-| Dev first, then main; choose one and stay with it | awkward | natural |
-| See every way to a yes | follow the whole program | read the `allow` rules |
-
-Neither can do four of them, because Baxter does not supply the facts: for the next
+Neither can do the other four, because Baxter does not supply the facts: for the next
 hour, after CI passes on this commit, pull requests by a person or only on docs, and
 the same issue as last time.
 
-Astra recommends neither, but a fixed list of typed grants, and Datalog of the two.
-The objection is that ordered steps and exclusions turn such a list into a language.
+Astra recommends a fixed list of typed grants over both, and Datalog over Lua. The
+objection is that ordered steps and exclusions turn such a list into a language.
 
-### An existing Datalog engine
+### What Mangle needs around it
 
-[Mangle](https://codeberg.org/TauCeti/mangle-go) v0.7.0 gave the same answer in all
-348 runs of the recorded policies. It can count and compare numbers, explain an
-answer, and limit the number of facts. It adds 6 modules, and cannot be stopped by a
-context: an endless rule ran for 1 s until the limit on facts.
+`mangle.go` works around these in v0.7.0:
 
-| Average per request | |
-| --- | ---: |
-| Engine here, everything | 0.03 ms |
-| Mangle, everything | 0.20 ms |
-| of which parsing | 0.10 ms |
-| of which checking the program | 0.06 ms |
-| of which evaluating | 0.02 ms |
+- **`!covers("text")` was true without asking the model.** It is refused. So is `_`
+  after `!`, and everything with a time.
+- `:string:matches` looks for the pattern anywhere, so `main` matches `not-main`. Only
+  `matches` can be used.
+- A number in quotes silently equals no number. For the facts of Baxter it is an error.
+- It does not look at a context. The fact store does so instead, which stops joins and
+  endless rules at the time limit.
+- Its type check refuses every use of `:string:matches`, as its type is missing.
 
-Mangle is slower because it has a generated (ANTLR) parser for a larger language, and a
-longer analysis. Both are needed once per policy, not per request.
-
-The models saw the labels "user" and "agent" for what the code now calls parent and
-child, and an earlier text for the request fields of `check`.
+It adds 6 modules.
 
 ## Open
 

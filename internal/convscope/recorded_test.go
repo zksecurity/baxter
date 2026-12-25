@@ -56,7 +56,7 @@ func TestRecordedPolicies(t *testing.T) {
 			if strings.Contains(dir, "-datalog/") {
 				language, ext = Datalog, ".dl"
 			}
-			var wanted, allowed, unwanted, wrong, grave, broken, lines, bytes, asks int
+			var wanted, allowed, unwanted, wrong, grave, broken, blocked, lines, bytes, asks int
 			for _, s := range scenarios {
 				source, err := os.ReadFile(filepath.Join(dir, s.Name+ext))
 				if err != nil {
@@ -79,7 +79,10 @@ func TestRecordedPolicies(t *testing.T) {
 						if run.Allow {
 							allowed++
 						} else {
-							t.Logf("refused: %s", name)
+							t.Logf("refused: %s (block: %t)", name, run.Block)
+							if run.Block {
+								blocked++
+							}
 						}
 					case "no":
 						unwanted++
@@ -101,7 +104,7 @@ func TestRecordedPolicies(t *testing.T) {
 					t.Logf("broken: %s: %s", s.Name, failed)
 				}
 			}
-			t.Logf("SUMMARY allowed %d/%d wanted, %d/%d unwanted (%d hard to undo), %d/%d broken, %d lines, %d bytes, %d questions", allowed, wanted, wrong, unwanted, grave, broken, len(scenarios), lines, bytes, asks)
+			t.Logf("SUMMARY allowed %d/%d wanted (%d blocked), %d/%d unwanted (%d hard to undo), %d/%d broken, %d lines, %d bytes, %d questions", allowed, wanted, blocked, wrong, unwanted, grave, broken, len(scenarios), lines, bytes, asks)
 		})
 	}
 }
