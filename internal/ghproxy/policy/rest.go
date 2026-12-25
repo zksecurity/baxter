@@ -54,15 +54,12 @@ func PlanREST(method, escapedPath, rawQuery string) (REST, error) {
 		plan.ID, _ = strconv.ParseInt(plan.Suffix[1], 10, 64)
 	case len(plan.Suffix) >= 3 && restPath(plan.Suffix[:2], "releases", "tags"):
 		// A release tag is the only route component that may be escaped.
-		// Older gh versions send its slashes raw. GitHub has no route below a
-		// tag, so the rest of the path is the tag. Its slashes must be all
-		// escaped or all raw. Reject an escape that would acquire meaning on
-		// a second decode.
+		// GitHub has no route below a tag, so the rest of the path is the
+		// tag. Reject an escape that would acquire meaning on a second decode.
 		sentTag := strings.Join(plan.Suffix[2:], "/")
 		tag, err := url.PathUnescape(sentTag)
-		escapedTag := url.PathEscape(tag)
 		if err != nil || len(tag) > 256 || githubpolicy.ValidateUTF8TagName(tag) != nil || pathEscapeSequence.MatchString(tag) ||
-			sentTag != escapedTag && sentTag != strings.ReplaceAll(escapedTag, "%2F", "/") {
+			sentTag != url.PathEscape(tag) && sentTag != unescapedTagPath(tag) {
 			return REST{}, ErrUnmapped
 		}
 		// One component, so the request upstream has the slashes escaped.
@@ -83,6 +80,16 @@ func PlanREST(method, escapedPath, rawQuery string) (REST, error) {
 		return REST{}, err
 	}
 	return plan, nil
+}
+
+// unescapedTagPath returns the path that gh 2.46 sends for a tag. It puts the
+// tag in a URL as is, and net/http escapes the path only if it has to. A tag
+// with a percent sign has no such path: gh fails or asks for another tag.
+func unescapedTagPath(tag string) string {
+	if strings.Contains(tag, "%") {
+		return ""
+	}
+	return (&url.URL{Path: tag, RawPath: tag}).EscapedPath()
 }
 
 func (p *REST) registerActions() bool {

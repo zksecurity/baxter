@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -154,10 +155,15 @@ func TestRESTReleaseTagPath(t *testing.T) {
 		// Raw slashes, as gh 2.46 sends them. The tag may look like a route.
 		{"/releases/tags/sdk/v1.2.3", "sdk/v1.2.3"},
 		{"/releases/tags/a/b/c", "a/b/c"},
-		{"/releases/tags/sdk/pr%C3%A9%25", "sdk/pré%"},
+		{"/releases/tags/sdk/pr%C3%A9", "sdk/pré"},
 		{"/releases/tags/latest/x", "latest/x"},
 		{"/releases/tags/tags/v1", "tags/v1"},
 		{"/releases/tags/v1/assets", "v1/assets"},
+		// One character that needs an escape makes net/http escape others too.
+		{"/releases/tags/sdk/v1,2;(3)", "sdk/v1,2;(3)"},
+		{"/releases/tags/sdk%2Fv1%2C2%3B%283%29", "sdk/v1,2;(3)"},
+		{"/releases/tags/sdk/%C3%A9,2;%283%29", "sdk/é,2;(3)"},
+		{"/releases/tags/sdk%2F%C3%A9%2C2%3B%283%29", "sdk/é,2;(3)"},
 	} {
 		plan, err := PlanREST(http.MethodGet, root+tt.escaped, "")
 		if err != nil || plan.Operation != ReleaseView || plan.Grant.Permission != githubpolicy.PermContentsRead ||
@@ -192,6 +198,20 @@ func TestRESTReleaseTagPath(t *testing.T) {
 		root + "/releases/tags/sdk/v1%FF",
 		root + "/releases/tags/sdk/v1%",
 		root + "/releases/tags/sdk/" + strings.Repeat("a", 253),
+		// Neither form: only some of the characters are escaped.
+		root + "/releases/tags/v1%2C2,3",
+		root + "/releases/tags/v1%2C2(3)",
+		root + "/releases/tags/v1,2%283%29",
+		root + "/releases/tags/sdk/v1%2C2",
+		root + "/releases/tags/sdk%2Fv1,2",
+		root + "/releases/tags/v1%2c2",
+		root + "/releases/tags/%C3%A9(1)",
+		root + "/releases/tags/é",
+		// gh 2.46 sends these for a tag typed with an escape in it.
+		root + "/releases/tags/v%31",
+		root + "/releases/tags/sdk/v1%252",
+		root + "/releases/tags/sdk/pr%C3%A9%25",
+		root + "/releases/tags/v1%252,3",
 		root + "/releases/tags%2Fsdk/v1.2.3",
 		root + "/releases/Tags/sdk/v1.2.3",
 		root + "/releases/latest/x",
@@ -204,6 +224,61 @@ func TestRESTReleaseTagPath(t *testing.T) {
 	} {
 		if _, err := PlanREST(http.MethodGet, path, ""); err == nil {
 			t.Errorf("registered ambiguous REST path %q", path)
+		}
+	}
+}
+
+// The paths are what gh 2.46 and gh 2.107 send for "v1" + char + "2".
+func TestRESTReleaseTagPunctuation(t *testing.T) {
+	const root = "/repos/Acme/Widgets/releases/tags/"
+	paths := map[byte][2]string{
+		'!': {"v1!2", "v1%212"}, '"': {"v1%222", "v1%222"}, '$': {"v1$2", "v1$2"},
+		'&': {"v1&2", "v1&2"}, '\'': {"v1'2", "v1%272"}, '(': {"v1(2", "v1%282"},
+		')': {"v1)2", "v1%292"}, '+': {"v1+2", "v1+2"}, ',': {"v1,2", "v1%2C2"},
+		'-': {"v1-2", "v1-2"}, '.': {"v1.2", "v1.2"}, '/': {"v1/2", "v1%2F2"},
+		';': {"v1;2", "v1%3B2"}, '<': {"v1%3C2", "v1%3C2"}, '=': {"v1=2", "v1=2"},
+		'>': {"v1%3E2", "v1%3E2"}, '@': {"v1@2", "v1@2"}, ']': {"v1]2", "v1%5D2"},
+		'_': {"v1_2", "v1_2"}, '`': {"v1%602", "v1%602"}, '{': {"v1%7B2", "v1%7B2"},
+		'|': {"v1%7C2", "v1%7C2"}, '}': {"v1%7D2", "v1%7D2"},
+		// gh 2.46 cuts the tag at # and refuses this one with a percent sign.
+		'#': {"", "v1%232"}, '%': {"", "v1%252"},
+	}
+	for c := byte(' '); c <= '~'; c++ {
+		if c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' {
+			continue
+		}
+		tag := "v1" + string(rune(c)) + "2"
+		sent, valid := paths[c]
+		if !valid {
+			// Git allows none of these in a tag.
+			if !strings.ContainsRune(" *:?[\\^~", rune(c)) {
+				t.Errorf("no expectation for %q", tag)
+			}
+			sent = [2]string{tag, url.PathEscape(tag)}
+		}
+		for _, path := range sent {
+			if path == "" {
+				continue
+			}
+			plan, err := PlanREST(http.MethodGet, root+path, "")
+			if valid && (err != nil || !slices.Equal(plan.Suffix, []string{"releases", "tags", tag})) {
+				t.Errorf("%s registered as %q: %v", path, plan.Suffix, err)
+			}
+			if !valid && err == nil {
+				t.Errorf("%s registered as %q", path, plan.Suffix)
+			}
+		}
+	}
+	// A character that has to be escaped is not accepted raw.
+	for _, c := range "\"#%<>`{|}" {
+		if plan, err := PlanREST(http.MethodGet, root+"v1"+string(c)+"2", ""); err == nil {
+			t.Errorf("raw %q registered as %q", c, plan.Suffix)
+		}
+	}
+	// A tag with ? arrives as a query.
+	for _, query := range []string{"2", "ref=main", "page=2"} {
+		if _, err := PlanREST(http.MethodGet, root+"v1", query); err == nil {
+			t.Errorf("registered release tag with query %q", query)
 		}
 	}
 }

@@ -55,15 +55,21 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	const slashTag = "sdk/v1.2.3"
 	const escapedSlashTag = "sdk%2Fv1.2.3"
 	const tagsRoute = "/releases/tags/"
-	slashRelease := map[string]any{
-		"id": 18, "tag_name": slashTag, "name": "SDK release", "body": "SDK release notes",
-		"created_at": "2026-01-02T03:04:05Z", "published_at": "2026-01-02T03:04:06Z",
-		"url": repoAPI + "/releases/18", "html_url": "https://github.com/acme/widgets/releases/tag/" + slashTag, "assets": []any{},
+	const punctuatedTag = "sdk/v1,2;3!(4)"
+	const escapedPunctuatedTag = "sdk%2Fv1%2C2%3B3%21%284%29"
+	taggedRelease := func(tag string) map[string]any {
+		// Baxter replaces the page URL with this one, so use the same form here.
+		page := url.URL{Scheme: "https", Host: wire.GitHost, Path: "/acme/widgets/releases/tag/" + tag}
+		return map[string]any{
+			"id": 18, "tag_name": tag, "name": "SDK release", "body": "SDK release notes",
+			"created_at": "2026-01-02T03:04:05Z", "published_at": "2026-01-02T03:04:06Z",
+			"url": repoAPI + "/releases/18", "html_url": page.String(), "assets": []any{},
+		}
 	}
 	id, relatedID := githubrepo.ID(slug), githubrepo.ID(parent)
 	sourceID := githubrepo.ID(source)
 	pinned := fmt.Sprintf("/repositories/%d", id)
-	var calls, slashReleaseCalls atomic.Int32
+	var calls, taggedReleaseCalls atomic.Int32
 	var wrongMetadata, wrongRoot, wrongFork, transferredIssue, pauseRead atomic.Bool
 	var graphCalls, writes atomic.Int32
 	var createdIssue, createdPR, issueComment, prComment atomic.Bool
@@ -114,14 +120,18 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 				})
 			case pinned + "/releases/tags/draft":
 				w.WriteHeader(http.StatusNotFound)
-			case pinned + tagsRoute + slashTag:
-				if got := r.URL.EscapedPath(); got != pinned+tagsRoute+escapedSlashTag {
+			case pinned + tagsRoute + slashTag, pinned + tagsRoute + punctuatedTag:
+				tag, escaped := slashTag, escapedSlashTag
+				if strings.HasSuffix(r.URL.Path, punctuatedTag) {
+					tag, escaped = punctuatedTag, escapedPunctuatedTag
+				}
+				if got := r.URL.EscapedPath(); got != pinned+tagsRoute+escaped {
 					t.Errorf("pinned release path = %q", got)
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
-				slashReleaseCalls.Add(1)
-				_ = json.NewEncoder(w).Encode(slashRelease)
+				taggedReleaseCalls.Add(1)
+				_ = json.NewEncoder(w).Encode(taggedRelease(tag))
 			case pinned + "/actions/runs", pinned + "/actions/runs/43", pinned + "/actions/runs/88", pinned + "/actions/workflows/45/runs":
 				run := map[string]any{
 					"id": 43, "name": "build", "display_title": "Fixture run", "workflow_id": 45, "run_number": 2, "run_attempt": 1,
@@ -469,7 +479,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	}
 	scopedFields(t, run)
 	issueGrant = scopedLinkedIssues(t, run, fixture, issueGrant, parent)
-	for _, args := range [][]string{{"release", "view"}, {"release", "view", slashTag}} {
+	for _, args := range [][]string{{"release", "view"}, {"release", "view", slashTag}, {"release", "view", punctuatedTag}} {
 		if got := run(append(args, "-R", slug)...); got.code == 0 || !strings.Contains(got.err, "bx add github:contents:read=acme/widgets") {
 			t.Fatalf("%v without Contents read: %+v", args, got)
 		}
@@ -531,25 +541,27 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	if got := run("release", "view", "-R", slug); got.code != 0 || !strings.Contains(got.out, "Fixture release") {
 		t.Fatalf("default scoped release view: %+v", got)
 	}
-	nativeTag := escapedSlashTag
-	if gh246 {
-		nativeTag = slashTag
-	}
 	for _, tt := range []struct {
-		name  string
-		flags []string
+		name, tag, escaped string
+		flags              []string
 	}{
-		{name: "text"},
-		{name: "JSON", flags: []string{"--json", "tagName,name"}},
+		{name: "slash tag text", tag: slashTag, escaped: escapedSlashTag},
+		{name: "slash tag JSON", tag: slashTag, escaped: escapedSlashTag, flags: []string{"--json", "tagName,name"}},
+		{name: "punctuated tag text", tag: punctuatedTag, escaped: escapedPunctuatedTag},
+		{name: "punctuated tag JSON", tag: punctuatedTag, escaped: escapedPunctuatedTag, flags: []string{"--json", "tagName,name"}},
 	} {
-		t.Run("published slash tag "+tt.name, func(t *testing.T) {
-			args := append([]string{"release", "view", slashTag, "-R", slug}, tt.flags...)
+		t.Run("published "+tt.name, func(t *testing.T) {
+			nativeTag := tt.escaped
+			if gh246 {
+				nativeTag = tt.tag
+			}
+			args := append([]string{"release", "view", tt.tag, "-R", slug}, tt.flags...)
 			native := invokeReadGH(t, gh, args, runCommand, func(_ context.Context, host string, r *http.Request) (*http.Response, error) {
 				response := httptest.NewRecorder()
 				response.Header().Set("Content-Type", "application/json")
 				switch {
 				case host == wire.APIHost && r.Method == http.MethodGet && r.URL.EscapedPath() == "/repos/"+slug+tagsRoute+nativeTag:
-					_ = json.NewEncoder(response).Encode(slashRelease)
+					_ = json.NewEncoder(response).Encode(taggedRelease(tt.tag))
 				case host == wire.APIHost && r.Method == http.MethodPost && r.URL.Path == "/graphql":
 					_, _ = response.WriteString(`{"data":{"repository":{"release":{"databaseId":18,"isDraft":false}}}}`)
 				default:
@@ -557,16 +569,23 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 				}
 				return response.Result(), nil
 			})
-			if native.code != 0 || !strings.Contains(native.out, slashTag) {
-				t.Fatalf("native slash-tag reference: %+v", native)
+			if native.code != 0 || !strings.Contains(native.out, tt.tag) {
+				t.Fatalf("native tag reference: %+v", native)
 			}
-			before := slashReleaseCalls.Load()
+			before := taggedReleaseCalls.Load()
 			got := run(args...)
 			requireCommandResult(t, got, native)
-			if slashReleaseCalls.Load() != before+1 {
+			if taggedReleaseCalls.Load() != before+1 {
 				t.Fatal("expected one request with the escaped tag at the numeric repository URL")
 			}
 		})
+	}
+	// These must not show the existing release v1: gh 2.46 sends the first as
+	// typed, which decodes to v1, and the others as v1 with a query.
+	for _, tag := range []string{"v%31", "v1?", "v1?2"} {
+		if got := run("release", "view", tag, "-R", slug); got.code == 0 || strings.Contains(got.out, "Fixture release") {
+			t.Errorf("release view %q resolved to another tag: %+v", tag, got)
+		}
 	}
 	fixture.grant(t, githubpolicy.PermActionsRead, slug)
 	if got := run("run", "list", "-R", slug, "--limit", "2"); got.code != 0 || !strings.Contains(got.out, "Second fixture run") ||
@@ -717,9 +736,12 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		}
 	}
 	// Both spellings must reach GitHub as the escaped one, whichever this gh sends.
-	for _, tag := range []string{escapedSlashTag, slashTag} {
-		before := slashReleaseCalls.Load()
-		resp, err := client.Get(repoAPI + tagsRoute + tag)
+	for _, tt := range []struct{ sent, tag string }{
+		{escapedSlashTag, slashTag}, {slashTag, slashTag},
+		{escapedPunctuatedTag, punctuatedTag}, {punctuatedTag, punctuatedTag},
+	} {
+		before := taggedReleaseCalls.Load()
+		resp, err := client.Get(repoAPI + tagsRoute + tt.sent)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -728,8 +750,8 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		}
 		err = json.NewDecoder(resp.Body).Decode(&release)
 		_ = resp.Body.Close()
-		if err != nil || resp.StatusCode != http.StatusOK || release.Tag != slashTag || slashReleaseCalls.Load() != before+1 {
-			t.Errorf("release tag path %q returned HTTP %d and tag %q: %v", tag, resp.StatusCode, release.Tag, err)
+		if err != nil || resp.StatusCode != http.StatusOK || release.Tag != tt.tag || taggedReleaseCalls.Load() != before+1 {
+			t.Errorf("release tag path %q returned HTTP %d and tag %q: %v", tt.sent, resp.StatusCode, release.Tag, err)
 		}
 	}
 	for _, suffix := range []string{
@@ -743,6 +765,10 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		tagsRoute + "../latest",
 		tagsRoute + "sdk/v1%2F2",
 		tagsRoute + "sdk%2Fv1/2",
+		tagsRoute + "sdk/v1%2C2",
+		tagsRoute + "sdk%2Fv1,2",
+		tagsRoute + "v%31",
+		tagsRoute + "v1?",
 		"/releases/latest/x",
 		"/releases%2Flatest",
 		"/actions/runs/43%2Fjobs",

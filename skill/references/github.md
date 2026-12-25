@@ -43,6 +43,10 @@ the pull request's own repository. Project and status check fields are empty.
 `issue view --json closedByPullRequestsReferences` is refused. The refusal names
 an unsupported field.
 
+`gh` 2.46 changes a release tag that contains `#` or a percent escape such as
+`%41` before Baxter sees it, so `release view 'v1#2'` can show release `v1`. Use a
+newer `gh`, or `gh api` with the tag escaped (`repos/OWNER/REPO/releases/tags/v1%232`).
+
 `pr edit` with `--base`, labels, reviewers, assignees, projects or a milestone
 is refused. Use a same-repository head and an allowed base for PR creation. Extra options
 can require unsupported requests. Check GitHub before retrying an unconfirmed
