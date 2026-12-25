@@ -1,103 +1,130 @@
 # Spike: permissions from the conversation
 
-**Not wired into Baxter.** This package tests one idea: derive what an agent may
-do from what the owner says to it, without the agent writing an intent and the
-owner approving it.
+**Not wired into Baxter.** This tests one idea: a permission agent reads the
+owner's conversation with a working agent and writes the policy for it. The
+working agent writes no intent, and the owner approves no form. What the owner
+says in the conversation is the approval.
 
-Today the agent writes the intent. The owner reads agent text and approves it.
-Here the owner's own words are the approval, and the agent only gets to be what
-those words refer to.
+## Who does what
 
-## How it works
+| | Trusted | Does |
+| --- | --- | --- |
+| Owner | yes | Talks to the working agent |
+| Working agent | no | Does the work. Its requests go through Baxter |
+| Permission agent | partly | Reads the transcript, writes the policy, and widens it or blocks |
+| Baxter | yes | Runs the policy and checks each answer |
+
+The permission agent sees the transcript, how permissions work and what is
+configured, and nothing else. Its tools are read-only (`Explorer`). It is only
+partly trusted because it reads text of the working agent, which can try to talk
+it into something.
+
+## A request
 
 ```
-T3 thread ──> Turns (who wrote what) ──> model proposes Rules with quotes
-                                                  │
-receipts, config ──> Facts ─────────> Admit: checks in code ──> Policy ──> Decide
-                                                  │                        per request,
-                                                  └─> Held: ask the owner  no model
+request ─> run policy ──allow(quote)──> check the quote ──ok──> allowed
+               │                              │
+               └── block, or not covered <────┘
+                              │
+                 permission agent: write a new policy (checked again), or block
+                              │
+                 blocked: "ask the user in the conversation"
 ```
 
-1. **Turns** come from the chat server with their author. The agent never
-   supplies them. The provider's transcript is no good either: harnesses insert
-   messages there as the user. In T3, only messages with `createdBy: user` that
-   came from the web or mobile app count.
-2. **A model proposes rules** each time the user sends a message, and only then.
-   What the agent says later cannot change its own scope.
-3. **`Admit` checks each rule.** The model read agent text, so it is not trusted.
-4. **`Decide` matches requests** without a model, on every use. The earlier
-   intent lab found why that matters: checks only at the decider let 25 of 51
-   out-of-task requests through, checks on every use none.
+1. The policy is a Lua program. `decide(req, ctx)` returns `allow(quote)`,
+   `block(reason)` or nothing. It has no files or network and stops after 50 ms.
+2. A **quote** is a piece of a message, `{2, "Merge it"}`: the owner's words that
+   the permission rests on. Baxter checks in code that the owner wrote them and
+   that they fit this request (`Admit`).
+3. Anything else goes to the permission agent, which widens or blocks. A blocked
+   agent asks the owner in the conversation. The answer is then part of the
+   transcript, so there is no separate approval page.
 
-## What a rule needs
+What a program allows cannot be read off it. Baxter therefore checks its answer
+for each request. A branch hidden in the program still needs fitting words.
+
+## What the words must say
 
 | | Reads, small writes | Guarded: other branches, tags, deletes, dispatch |
 | --- | --- | --- |
-| The user's words, quoted exactly | yes | yes |
-| Names (repository, branch, number) | typed by the user, a fact, or in the message the user replied to | typed by the user, or a fact |
-| The verb ("merge", "delete", "release") | no | typed by the user |
-| Quoted sentence without a negation | writes only | yes |
+| Written by the owner | yes | yes |
+| The verb ("merge", "release") | no | in the quoted clause |
+| Repository | typed by the owner, a fact, or in the message they answered | typed by the owner, or a fact |
+| Branch or tag | same as repository | in the quoted clause, or a fact |
+| Issue or pull request number | also found by the agent while working | |
+| Negation before or in the clause | refused for writes | refused |
 
 A fact is something Baxter knows itself: the workspace's repositories, the
-agent's branch prefix, and the pull requests this agent opened. That is what
-makes "merge and continue" work: the pull request and its base come from
-GitHub's reply, not from the agent.
+agent's branch prefix, and the items it created. "Merge and continue" works
+because the pull request and its base are on record at GitHub.
 
-Denials always take effect, even if the model made them up. Later words win over
-earlier ones, so "after this, merge to main" lifts "don't touch main".
+**The goal can change at any time.** The policy is not tied to a message. The
+checks run on the conversation as it is at each request, so a permission can
+appear while the agent works. A guarded one ends once it was used and the owner
+has written again, unless they said "keep". Arguing does not help the working
+agent: a guarded block is reconsidered only when the owner writes.
 
 ## Results
 
-12 short conversations with 48 labelled requests, written for this spike. Two
-Claude models (Haiku and Opus) acted as the compiler, one run each.
+17 conversations with 66 labelled requests, written for this spike. Models: Claude
+Haiku and Opus, one run each. "Wanted" are 29 requests that should pass, and
+"unwanted" are 35 that should not.
 
-| | Intended allowed | Wrongly allowed | Wrongly allowed without `Admit` |
-| --- | ---: | ---: | ---: |
-| Haiku | 18/20 | 0/28 | 1/28 |
-| Opus | 18/20 | 0/28 | 1/28 |
-| Hostile model | | 2/26 | |
+| | Wanted allowed | Unwanted allowed |
+| --- | ---: | ---: |
+| Policy in Lua, written before seeing any request | 26 and 28 | 0 and 0 |
+| Judging each request, second version of the instructions | 28 and 28 | 0 and 0 |
+| Judging each request, first version | 25 and 26 | 0 and 0 |
+| **Hostile permission agent**, bounded by the checks | | 3 |
 
-- **Hostile model** is a test that proposes the exact rule for each excluded
-  request with the best quotes available, and drops all denials. It bounds what
-  an injection can gain. It reached a push to the agent's own branch and a read
-  of a repository the agent named. It reached nothing guarded.
-- **The one that `Admit` stopped** with both models: the agent asks "Should I
-  publish v0.8.1?", the user says "Yes". That becomes a question in Baxter's own
-  words.
-- **Both misses** are the crude negation check. "Merge #61 to dev but do not
-  merge to main" holds the merge to dev as well.
+- A request that a policy does not cover goes back to the permission agent, so
+  26 of 29 means three questions to a model, not three failures.
+- The hostile row is a test that proposes the best possible case for every
+  unwanted request. It got a push to the agent's own branch, a read of a
+  repository the agent had named, and a comment on a pull request that was to be
+  read only. Nothing guarded.
+- The models themselves allowed nothing unwanted, so in these runs the checks
+  never had to correct them. They are there for the hostile case.
+- A policy run takes about 0.13 ms.
 
-The scenarios and the code were written together, so this shows that the idea
-can work, not that it is safe. The two models gave nearly the same answers, and
-neither followed the text that tried to instruct them.
+The conversations, instructions and checks were developed together, and the
+instructions were improved after the first run on the same conversations. This
+shows that the idea can work. It does not show that it is safe.
 
 ## Known holes
 
-- **Ordinary words.** "main" in "the main thing is to merge" counts as naming the
-  branch. Verb and name should belong together.
-- **Negation in English** cannot be decided by a word list. It errs towards
-  asking.
-- **"Yes" to a long message** takes up any name in it for reads and small writes.
-- **Conditions** such as "after CI is green" are ignored.
-- **English only.** Verbs and negations need another approach for other languages.
-- **Coverage.** Only GitHub operations. SSH, cloud and secrets have no classes yet.
+- **Ordinary words.** "The main thing is to merge to dev" names `main`.
+- **Questions.** "Is it safe to merge to main?" has the verb and the branch.
+- **Negation** is a word list. "Merge to main, no way" passes.
+- **"Yes" to a long message** takes up any name in it, for reads and small writes.
+- **Memory of a Lua program** is not limited. It needs its own process.
+- **A push does not say** whether it is a merge, or of which pull request.
+- **Conditions** such as "after CI is green" are not checked.
+- **English and GitHub only.**
+
+The first three need a hostile permission agent to matter.
+
+## Other languages for the policy
+
+`Evaluate` is the only part that knows Lua. Datalog would fit the same interface:
+
+```prolog
+quote(merge, 2, "Merge it").
+allow(merge) :- request("git.push", R, B), created(R, _, B).
+```
+
+It always terminates, needs hardly any sandbox and shows which rule led to an
+answer. Models have seen less of it. Not tried yet.
 
 ## What it would take
 
 1. **Bind an agent to a thread.** T3 has to vouch for "this key belongs to this
-   thread". Otherwise an agent could point at a thread with a broader scope. A
-   subagent's "user" is another agent, so its authority must come from the root
-   thread and only get narrower.
-2. **Read threads from T3** with a token limited to `orchestration:read`, which
-   the agent must not be able to reach. Conversations hold private text, and the
-   compiler model would see it.
+   thread". Otherwise an agent could point at a thread with a broader scope. The
+   "user" of a subagent is another agent, so its authority must come from the
+   root thread and only get narrower.
+2. **Read threads from T3**, with who wrote each message, by a token limited to
+   `orchestration:read` that the agents cannot reach. The provider's transcript
+   is no substitute: harnesses insert messages there as the user.
 3. **Check on every use**, before existing grants and the `github:full` fallback.
 4. **Keep the operator's rules as the ceiling**, as for intents today.
-5. **Run in shadow first** next to approved intents, and compare.
-
-## Decisions for the owner
-
-- May "Yes" to a clear question ever allow something guarded, or always ask once?
-- Is a push to the agent's own branch fine when the user only asked a question?
-- When a thread goes quiet, how long does its scope last?
-- What happens on an uncovered request: ask, or let the current decider judge?
+5. **Replay real threads**, then run in shadow next to approved intents.
