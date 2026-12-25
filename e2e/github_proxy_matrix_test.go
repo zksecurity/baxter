@@ -130,6 +130,8 @@ func scopedCommandMatrix(t *testing.T, run func(...string) commandResult, trace 
 		{"issue view 7 --json number --jq .number", "IssueByNumber", "7"},
 		{"issue view 7 --json body", "IssueByNumber", "Issue body"},
 		{"issue view 7 --json labels,assignees", "IssueByNumber", "labels"},
+		{"issue view 7 --json title,comments", "IssueByNumber", `"comments":[]`},
+		{"issue view 7 --comments", "IssueByNumber", ""},
 		{"issue list", "IssueList", "Fixture issue"},
 		{"issue list --state all", "IssueList", "Second fixture issue"},
 		{"issue list --limit 1", "IssueList", "Fixture issue"},

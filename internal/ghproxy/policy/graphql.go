@@ -102,6 +102,7 @@ type GraphQL struct {
 	Request         Request
 	restoreTeamName bool
 	ItemNumber      string
+	pageOf          string // node ID of the item in a rewritten page query
 }
 
 const maxGraphPageSize = 100

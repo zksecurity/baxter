@@ -125,8 +125,9 @@ func (s *GatewaySession) githubRelay(scopedReads bool) ghproxy.Relay {
 		return http.ErrUseLastResponse
 	}
 	origin := s.Endpoint.Origin.Canonical
-	// gh sends only an opaque ID on the mutation following a repository query.
-	// Keep the most recent lookup per invocation. Baxter rechecks the ID.
+	// gh sends only an opaque ID on a mutation or page query following a
+	// repository query. Keep the most recent lookup per invocation. Baxter
+	// rechecks the ID.
 	var graphTarget atomic.Pointer[string]
 	return func(ctx context.Context, host string, inner *http.Request) (*http.Response, error) {
 		var body io.Reader

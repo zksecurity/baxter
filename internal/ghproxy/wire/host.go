@@ -16,7 +16,8 @@ const (
 	HostHeader   = "X-Gateway-Github-Host"
 	MethodHeader = "X-Gateway-Github-Method"
 	TargetHeader = "X-Gateway-Github-Target"
-	// GraphTargetHeader is an untrusted routing hint for node-only mutations.
+	// GraphTargetHeader is an untrusted routing hint for requests that
+	// name an item only by its node ID.
 	GraphTargetHeader       = "X-Gateway-Github-Graph-Target"
 	ModeHeader              = "X-Gateway-Github-Mode"
 	ErrorHeader             = "X-Gateway-Error"
