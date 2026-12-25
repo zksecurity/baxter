@@ -24,12 +24,13 @@ a PR write. A PR write grant covers the repository, including other PRs.
 | --- | --- |
 | `repo view`, README, `release view` | `github:contents:read` |
 | `issue list`, `issue view` | `github:issues:read` |
-| `issue create`, `issue comment` | `github:issues:write` |
+| `issue comment` | `github:issues:write` |
+| `issue create` | `github:issues:write` and `github:contents:read` |
 | `pr list`, `pr view` | `github:pull-requests:read` |
 | `pr create` (including drafts), `pr comment`, `pr edit` (title and body only) | `github:pull-requests:write` |
 | `workflow list`, `workflow view`, `run list`, `run view`, jobs and annotations | `github:actions:read` |
 | `run rerun`, `run rerun --failed` | `github:actions:write` |
-| `workflow run` | `github:actions:write` plus an exact operator rule for workflow ID, ref and inputs |
+| `workflow run` | `github:actions:write` plus an exact operator rule for workflow ID, ref and inputs. Without `--ref`, also `github:contents:read` |
 
 Under an approved intent, run the command directly. A dispatch requires its
 own decision for the exact workflow, ref and inputs. A rerun decision cannot
@@ -40,6 +41,9 @@ automatic access for the exact target, such as
 `pr view` and `pr list` accept every `--json` field. `closingIssuesReferences`
 shows only issues in repositories where you hold `github:issues:read`, including
 the pull request's own repository. Project and status check fields are empty.
+Without `github:contents:read` on the other repository, these are empty too: the
+head repository of a fork's pull request, the branch and commit of a fork's run,
+and the parent of a fork. `release view` shows no download or upload URLs.
 `issue view --json closedByPullRequestsReferences` shows only pull requests in
 repositories where you hold `github:pull-requests:read`, including the issue's
 own repository. The refusal of an unsupported field names it.
@@ -71,14 +75,20 @@ those do not fill your `--limit`, the command fails instead of returning a part
 of the list. Use a lower `--limit` or a filter such as `--created`.
 
 `pr edit` with `--base`, labels, reviewers, assignees, projects or a milestone
-is refused. Use a same-repository head and an allowed base for PR creation. Extra options
-can require unsupported requests.
+is refused. Use a same-repository head and an allowed base for PR creation.
+
+Extra options can fail after `gh` has already written something, because newer
+versions send them as separate requests. `pr edit --add-reviewer` with `--title`
+or `--body` changes those first. `pr create` with `--reviewer` or `--assignee`,
+and `issue create` with `--type`, `--parent` or `--blocked-by`, first create the
+item. Look for it on GitHub before retrying, or you create a second one.
 
 When GitHub rejects a write, Baxter says so and nothing changed. After a timeout,
 a server error or an unreadable reply, the write may have happened. Baxter then
 says that it could not be confirmed: check GitHub before retrying. A scoped
 request can be up to 512 KiB, enough for a body of 65,536 characters, GitHub's
-limit. A larger one is refused with HTTP 413.
+limit. A larger one is refused with HTTP 413. A response can be up to 4 MiB. For
+a long list, ask for fewer items or fields.
 
 An existing `github:full` grant bypasses repository and operation
 checks across the configured account, including dispatch restrictions.
