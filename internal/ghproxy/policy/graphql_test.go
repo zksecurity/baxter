@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -79,6 +80,8 @@ func TestGraphQLNamesRefusedField(t *testing.T) {
 		{`issue(number:7){closedByPullRequestsReferences(first:100){nodes{timelineItems(first:1){totalCount}}}}`, "PullRequest.timelineItems"},
 		{`issue(number:7){closedByPullRequestsReferences(first:100){nodes{repository{description}}}}`, "Repository.description"},
 		{`pullRequest(number:42){repository{defaultBranchRef{name}}}`, "Repository.defaultBranchRef"},
+		{`pullRequest(number:42){headRepositoryOwner{...on User{databaseId}}}`, "User.databaseId"},
+		{`pullRequest(number:42){headRepositoryOwner{repositories(first:1){totalCount}}}`, "RepositoryOwner.repositories"},
 		{`issue(number:7){closedByPullRequestsReferences(first:100){nodes{mergeCommit{messageBody}}}}`, "Commit.messageBody"},
 	} {
 		_, err := PlanGraphQL(Request{Query: `{repository(owner:"Acme",name:"Widgets"){` + tc.selection + `}}`})
@@ -100,6 +103,37 @@ func TestGraphQLRejectsOtherRootsAndInvalidVariables(t *testing.T) {
 	} {
 		if plan, err := PlanGraphQL(request); err == nil {
 			t.Errorf("unexpectedly registered %s as %+v", request.Query, plan.Read)
+		}
+	}
+}
+
+func TestGraphQLRepositoryNetwork(t *testing.T) {
+	// The documents of gh 2.46 and gh 2.107.
+	query := func(id string, remotes int) string {
+		var repos strings.Builder
+		for i := range remotes {
+			fmt.Fprintf(&repos, "repo_%03d: repository(owner: \"Acme\", name: \"widgets%d\") {\n...repo\nparent {\n...repo\n}\n}\n", i, i)
+		}
+		return "fragment repo on Repository {\nid\n" + id + "name\nowner { login }\nviewerPermission\ndefaultBranchRef {\nname\n}\nisPrivate\n}\nquery RepositoryNetwork {\nviewer { login }\n" + repos.String() + "}"
+	}
+	for _, id := range []string{"", "databaseId\n"} {
+		for _, remotes := range []int{1, 3} {
+			if _, err := PlanGraphQL(Request{Query: query(id, remotes)}); !errors.Is(err, ErrRepositoryNetwork) || errors.Is(err, ErrUnmapped) {
+				t.Errorf("%d remotes: got %v", remotes, err)
+			}
+		}
+	}
+	native := query("", 2)
+	for _, other := range []string{
+		query("", 0),
+		strings.Replace(native, "viewer { login }", "viewer { login email }", 1),
+		strings.Replace(native, "viewer { login }", "", 1),
+		strings.Replace(native, "isPrivate", "isPrivate url", 1),
+		strings.Replace(native, "\n}\n}", "\n}\n}\nnode(id: \"R1\") { id }", 1),
+		strings.Replace(native, "\n}\n}\nrepo_001", "\n}\nurl\n}\nrepo_001", 1),
+	} {
+		if _, err := PlanGraphQL(Request{Query: other}); !errors.Is(err, ErrUnmapped) {
+			t.Errorf("%s: got %v", other, err)
 		}
 	}
 }

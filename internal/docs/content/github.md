@@ -50,6 +50,17 @@ fields of an issue accept only the page size `gh` uses, `first: 50` for
 `blockedBy` and `blocking` and `first: 100` for the others. Other arguments
 could reveal linked items you cannot read, so they are refused.
 
+The pull request grant also shows the login, ID and name of the head
+repository's owner, so `OWNER:BRANCH` selects a pull request from a fork.
+`headRepository` stays empty unless you hold `github:contents:read` on the fork.
+
+In a terminal, `gh` first asks GitHub about the repositories of the git remotes,
+which scoped grants do not support. Pass `-R OWNER/REPO` or set
+`GH_REPO=OWNER/REPO`. For `pr create`, also pass `--head BRANCH`.
+
+`issue view` and `issue comment` do not accept a pull request number, because an
+issues grant does not cover pull requests. Use the `pr` commands.
+
 `gh` 2.46 changes a release tag that contains `#` or a percent escape such as
 `%41` before Baxter sees it, so `release view 'v1#2'` can show release `v1`. Use a
 newer `gh`, or `gh api` with the tag escaped (`repos/OWNER/REPO/releases/tags/v1%232`).

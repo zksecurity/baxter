@@ -24,6 +24,8 @@ var (
 	ErrInvalid        = errors.New("invalid GitHub request")
 	ErrUnmapped       = errors.New("unmapped GitHub operation")
 	ErrDispatchDenied = errors.New("workflow dispatch outside the configured rules")
+	// ErrRepositoryNetwork refuses the query gh sends to choose a repository.
+	ErrRepositoryNetwork = errors.New("gh cannot choose a repository from the git remotes with scoped grants")
 )
 
 // UnmappedFieldError names the unregistered field that made a query unmapped.
@@ -152,6 +154,9 @@ func PlanGraphQL(request Request) (*GraphQL, error) {
 	}
 	if request.OperationName != "" && request.OperationName != op.Name {
 		return nil, ErrInvalid
+	}
+	if isRepositoryNetwork(doc) {
+		return nil, ErrRepositoryNetwork
 	}
 	if op.Operation != ast.Query || len(op.SelectionSet) != 1 || len(op.Directives) != 0 {
 		return nil, ErrUnmapped

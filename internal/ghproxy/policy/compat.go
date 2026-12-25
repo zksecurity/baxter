@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vektah/gqlparser/v2/ast"
@@ -28,6 +29,40 @@ func usesReservedAlias(set ast.SelectionSet) bool {
 		}
 	}
 	return false
+}
+
+// The query gh sends in a terminal to choose a repository, for one git remote.
+// gh 2.46 does not select databaseId.
+var networkShapes = func() []string {
+	const query = "query { viewer { login } repository { ...repo parent { ...repo } } } fragment repo on Repository { id "
+	const fields = "name owner { login } viewerPermission defaultBranchRef { name } isPrivate }"
+	return []string{fixedShape(query + fields), fixedShape(query + "databaseId " + fields)}
+}()
+
+// isRepositoryNetwork reports whether a document is gh's RepositoryNetwork
+// query. It has one repository per remote, so each is compared on its own,
+// without its alias and arguments.
+func isRepositoryNetwork(doc *ast.QueryDocument) bool {
+	op := *doc.Operations[0]
+	roots := op.SelectionSet
+	if len(roots) < 2 {
+		return false
+	}
+	op.Name = ""
+	for _, sel := range roots[1:] {
+		f, ok := sel.(*ast.Field)
+		if !ok {
+			return false
+		}
+		repo := *f
+		repo.Alias, repo.Arguments = repo.Name, nil
+		op.SelectionSet = ast.SelectionSet{roots[0], &repo}
+		single := &ast.QueryDocument{Operations: ast.OperationList{&op}, Fragments: doc.Fragments}
+		if !slices.Contains(networkShapes, normalized(single)) {
+			return false
+		}
+	}
+	return true
 }
 
 // gh's IssueByNumber selects both IssueState! and PullRequestState! under

@@ -128,7 +128,7 @@ func (p responseProjector) projectObject(shape responseObject, obj map[string]an
 			}
 			key = "name"
 		}
-		visible, err := p.projectField(field, value, obj, repo)
+		visible, err := p.projectField(field, value, repo)
 		if err != nil {
 			return nil, err
 		}
@@ -137,17 +137,13 @@ func (p responseProjector) projectObject(shape responseObject, obj map[string]an
 	return out, nil
 }
 
-func (p responseProjector) projectField(field *responseField, value any, obj map[string]any, repo admittedRepository) (any, error) {
+func (p responseProjector) projectField(field *responseField, value any, repo admittedRepository) (any, error) {
 	if value == nil {
 		return nil, nil
 	}
 	switch scope := relatedFields[fieldKey{field.parent, field.name}]; scope {
 	case ForkParent, HeadRepository:
-		evidence := value
-		if field.name == "headRepositoryOwner" {
-			evidence = obj[headRepoField]
-		}
-		binding, allowed, err := p.related(evidence, githubpolicy.PermContentsRead, repo)
+		binding, allowed, err := p.related(value, githubpolicy.PermContentsRead, repo)
 		if err != nil || !allowed {
 			return nil, err
 		}

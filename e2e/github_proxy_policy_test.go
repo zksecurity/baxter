@@ -43,7 +43,7 @@ func TestNativeGitHubReadPolicyParity(t *testing.T) {
 		{"pr view", []string{"pr", "view", "42", "-R", "Acme/widgets"}, githubpolicy.PermPullRequestsRead, policy.PullRequestView, 2, "Fixture project", false, true},
 		{"pr view fields", []string{"pr", "view", "42", "-R", "Acme/widgets", "--json", "number,title,author,reviewRequests"}, githubpolicy.PermPullRequestsRead, policy.PullRequestView, 1, `"name":"Review Team"`, false, false},
 		{"pr view tty", []string{"pr", "view", "42", "-R", "Acme/widgets"}, githubpolicy.PermPullRequestsRead, policy.PullRequestView, 2, "Fixture pull request", true, true},
-		{"pr list", []string{"pr", "list", "-R", "Acme/widgets"}, githubpolicy.PermPullRequestsRead, policy.PullRequestList, 2, "Second fixture pull request", false, true},
+		{"pr list", []string{"pr", "list", "-R", "Acme/widgets"}, githubpolicy.PermPullRequestsRead, policy.PullRequestList, 2, "Second fixture pull request", false, false},
 		{"pr list reviewers", []string{"pr", "list", "-R", "Acme/widgets", "--json", "number,reviewRequests"}, githubpolicy.PermPullRequestsRead, policy.PullRequestList, 2, `"name":"Review Team"`, false, false},
 		{"repo view", []string{"repo", "view", "Acme/widgets"}, githubpolicy.PermContentsRead, policy.RepositoryView, 2, "Fixture readme", false, false},
 		{"repo view jq", []string{"repo", "view", "Acme/widgets", "--json", "nameWithOwner,isFork,parent", "--jq", ".parent.name"}, githubpolicy.PermContentsRead, policy.RepositoryView, 1, "upstream", false, true},

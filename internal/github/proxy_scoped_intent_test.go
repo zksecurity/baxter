@@ -405,6 +405,18 @@ func TestScopedProxyAutoIntentAuthorization(t *testing.T) {
 	if bad := runScoped("{"); bad.Code != http.StatusBadRequest || deciderCalls.Load() != 4 {
 		t.Fatal("invalid GraphQL triggered a full access decision")
 	}
+	// gh sends this to choose a repository. Passing -R avoids it, so it must not
+	// lead to full access, with or without an intent.
+	const network = `{"query":"fragment repo on Repository{id databaseId name owner{login} viewerPermission defaultBranchRef{name} isPrivate} query RepositoryNetwork{viewer{login} repo_000:repository(owner:\"acme\",name:\"widgets\"){...repo parent{...repo}}}"}`
+	approved := identity
+	for _, identity = range []credservice.Identity{approved, enrollGitHub(t, mgr)} {
+		got := runScoped(network)
+		if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "Pass -R OWNER/REPO") || deciderCalls.Load() != 4 ||
+			got.Header().Get(wire.ErrorHeader) != errcode.GithubProxyOperation.String() || got.Header().Get(wire.TokenGrantMissingHeader) != "" {
+			t.Fatalf("repository network query: HTTP %d %s, decisions %d", got.Code, got.Body, deciderCalls.Load())
+		}
+	}
+	identity = approved
 	// /user has no scoped permission. Only the operator's auto-token rule
 	// makes it eligible for a full-access decision under this intent.
 	for _, scoped := range []bool{true, false} {

@@ -84,7 +84,6 @@ var relatedFields = map[fieldKey]RelatedScope{
 	{"PullRequest", "projectItems"}:             Projects,
 	{"PullRequest", "projectCards"}:             Projects,
 	{"PullRequest", "headRepository"}:           HeadRepository,
-	{"PullRequest", "headRepositoryOwner"}:      HeadRepository,
 	{"Commit", "statusCheckRollup"}:             StatusChecks,
 }
 
@@ -119,6 +118,10 @@ func (p *GraphQL) walk(schema *ast.Schema, set ast.SelectionSet, parents []strin
 			case typ == "Repository" && via == (fieldKey{"PullRequest", "repository"}):
 				// A pull request names its repository, but does not describe it.
 				fields = "id name nameWithOwner owner"
+			case typ == "User" && via == (fieldKey{"PullRequest", "headRepositoryOwner"}):
+				// The owner is part of the pull request, unlike the head
+				// repository, which needs its own contents grant.
+				fields = "id login name"
 			case typ == "Repository" && via != (fieldKey{}):
 				fields = "id databaseId name nameWithOwner owner sshUrl hasIssuesEnabled description hasWikiEnabled viewerPermission defaultBranchRef"
 			case typ == "Commit" && via.parent != "PullRequestCommit":

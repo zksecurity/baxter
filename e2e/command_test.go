@@ -29,6 +29,13 @@ func runCommand(t *testing.T, dir string, env []string, name string, args ...str
 
 func runCommandTTY(t *testing.T, dir string, env []string, name string, args ...string) commandResult {
 	t.Helper()
+	return runCommandTerminal(t, false, dir, env, name, args...)
+}
+
+// runCommandTerminal runs a command with its output on a terminal, and its
+// input as well if it may prompt.
+func runCommandTerminal(t *testing.T, prompt bool, dir string, env []string, name string, args ...string) commandResult {
+	t.Helper()
 	master, slave, err := openE2EPTY(24, 80)
 	if err != nil {
 		t.Fatal(err)
@@ -38,6 +45,9 @@ func runCommandTTY(t *testing.T, dir string, env []string, name string, args ...
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(t.Context(), name, args...)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, slave, &stderr
+	if prompt {
+		cmd.Stdin = slave
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 1}
 	if err := cmd.Run(); err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() < 0) {
 		t.Fatalf("run tool on PTY: %v", err)

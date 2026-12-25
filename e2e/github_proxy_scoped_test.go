@@ -74,7 +74,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	var graphCalls, writes atomic.Int32
 	var createdIssue, createdPR, issueComment, prComment atomic.Bool
 	var attempt atomic.Int32
-	var mismatch, noTeamScope, branchPR, longItems atomic.Bool
+	var mismatch, noTeamScope, branchPR, forkPR, longItems atomic.Bool
 	var editedPR atomic.Pointer[map[string]string]
 	var trace ghTrace
 	readStarted, readStopped := make(chan struct{}), make(chan struct{})
@@ -355,6 +355,17 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 					repo["pullRequest"].(map[string]any)[key] = value
 				}
 			}
+		}
+		if forkPR.Load() {
+			pr := repo["pullRequest"].(map[string]any)
+			pr["headRefName"], pr["isCrossRepository"] = "patch-1", true
+			pr["headRepository"] = map[string]any{"id": "R_fork", "name": "widgets-fork", "nameWithOwner": "octo/widgets-fork", "fullDatabaseId": githubrepo.ID("octo/widgets-fork")}
+		}
+		// Issues and pull requests share their numbers. 404 is neither.
+		if n := request.Variables["number"]; strings.Contains(request.Query, "issue(number:") && (n == float64(42) || n == float64(404)) ||
+			request.Variables["pr_number"] == float64(7) || request.Variables["pr_number"] == float64(404) {
+			fmt.Fprint(w, `{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository","item"],"message":"Could not resolve"}]}`)
+			return
 		}
 		if longItems.Load() {
 			cursor, _ := request.Variables["endCursor"].(string)
@@ -639,6 +650,13 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	if (*editedPR.Load())["title"] != "By branch" {
 		t.Error("the edit by branch did not reach GitHub")
 	}
+	forkPR.Store(true)
+	scopedForkSelectors(t, run, work, env, gw)
+	forkPR.Store(false)
+	if (*editedPR.Load())["title"] != "Fixture" {
+		t.Error("the edit by fork branch did not reach GitHub")
+	}
+	scopedNotFound(t, run, &transferredIssue)
 	noTeamScope.Store(true)
 	if got := run("pr", "view", "42", "-R", slug); got.code != 0 || strings.Contains(got.out, "review-team") {
 		t.Errorf("PR view without read:org: %+v", got)
