@@ -103,7 +103,7 @@ type RequestInfo struct {
 }
 
 // GitHubTarget qualifies a write with the validated branches of a new PR,
-// the issue or PR receiving a comment, or the Actions run being rerun.
+// the issue or PR receiving a comment or edit, or the Actions run being rerun.
 type GitHubTarget struct {
 	Head   string `json:"head,omitempty"`
 	Base   string `json:"base,omitempty"`

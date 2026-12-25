@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,7 +19,7 @@ func validWrite(p *policy.Write) bool {
 	in := p.Input
 	for k, v := range in {
 		switch k {
-		case "body", "title", "repositoryId", "subjectId", "headRefName", "baseRefName":
+		case "body", "title", "repositoryId", "subjectId", "pullRequestId", "headRefName", "baseRefName":
 			if _, ok := v.(string); !ok {
 				return false
 			}
@@ -39,10 +40,24 @@ func validWrite(p *policy.Write) bool {
 	case policy.PullRequestCreate:
 		head, _ := in["headRefName"].(string)
 		base, _ := in["baseRefName"].(string)
-		return validTitle(title) && repo != "" && in["subjectId"] == nil && ValidateBranch(head) == nil && ValidateBranch(base) == nil
+		return validTitle(title) && repo != "" && in["subjectId"] == nil && in["pullRequestId"] == nil && ValidateBranch(head) == nil && ValidateBranch(base) == nil
 	case policy.IssueComment, policy.PullRequestComment:
 		subject, _ := in["subjectId"].(string)
 		return len(in) == 2 && subject != "" && strings.TrimSpace(text) != ""
+	case policy.PullRequestEdit:
+		// Title and body only. An empty body clears the description.
+		pr, _ := in["pullRequestId"].(string)
+		fields := 1
+		if in["title"] != nil {
+			if !validTitle(title) {
+				return false
+			}
+			fields++
+		}
+		if in["body"] != nil {
+			fields++
+		}
+		return pr != "" && fields > 1 && len(in) == fields
 	case policy.WorkflowDispatch, policy.RunRerun:
 		return true
 	}
@@ -50,8 +65,8 @@ func validWrite(p *policy.Write) bool {
 }
 
 // GraphTargetHeader is a routing hint, never evidence. Verify the node against
-// the numeric repository before sending a mutation. Comments use the pinned
-// issue route so a transferred issue cannot carry the write to another repo.
+// the numeric repository before sending a mutation. Comments and edits use the
+// pinned item route so a transferred issue cannot carry the write to another repo.
 func (s *Service) serveScopedWrite(ctx context.Context, w http.ResponseWriter, base, token string, auth *credservice.AuthorizationResult, p *policy.Write, audit *scopedAudit) int {
 	root := repositoryPath(auth.RepoID)
 	slug := p.Grant.Target.String()
@@ -63,7 +78,7 @@ func (s *Service) serveScopedWrite(ctx context.Context, w http.ResponseWriter, b
 		return proxyRefusal(w, http.StatusForbidden, errcode.RepositoryIdentityChanged, "GitHub write target could not be verified.")
 	}
 	path := append(root, p.Suffix...)
-	status := http.StatusCreated
+	method, status := http.MethodPost, http.StatusCreated
 	var payload any
 	switch p.Operation {
 	case policy.WorkflowDispatch:
@@ -95,15 +110,25 @@ func (s *Service) serveScopedWrite(ctx context.Context, w http.ResponseWriter, b
 		path = []string{"graphql"}
 		payload = policy.Request{Query: p.Query, Variables: map[string]any{"input": p.Input}}
 		status = http.StatusOK
-	case policy.IssueComment, policy.PullRequestComment:
+	case policy.IssueComment, policy.PullRequestComment, policy.PullRequestEdit:
+		subject := p.Input["subjectId"]
+		if p.Operation == policy.PullRequestEdit {
+			subject = p.Input["pullRequestId"]
+		}
 		path = append(root, "issues", p.Number)
 		meta, _, err := s.scopedUpstream(ctx, base, token, http.MethodGet, path, nil, nil)
 		var item struct {
 			ghIssue
 			Node string `json:"node_id"`
 		}
-		if err != nil || strictjson.Unmarshal(meta, &item) != nil || strconv.Itoa(item.Number) != p.Number || item.Node != p.Input["subjectId"] || item.isPullRequest() != (p.Operation == policy.PullRequestComment) {
+		if err != nil || strictjson.Unmarshal(meta, &item) != nil || strconv.Itoa(item.Number) != p.Number || item.Node != subject || item.isPullRequest() != (p.Operation != policy.IssueComment) {
 			return mismatch()
+		}
+		if p.Operation == policy.PullRequestEdit {
+			edit := maps.Clone(p.Input)
+			delete(edit, "pullRequestId")
+			method, path, payload, status = http.MethodPatch, append(root, "pulls", p.Number), edit, http.StatusOK
+			break
 		}
 		path = append(path, "comments")
 		payload = map[string]any{"body": p.Input["body"]}
@@ -121,7 +146,7 @@ func (s *Service) serveScopedWrite(ctx context.Context, w http.ResponseWriter, b
 	if err := credservice.AdmitAgentOperation(ctx, auth); err != nil {
 		return proxyGrantRefusal(w, err)
 	}
-	data, _, err := s.scopedExchange(ctx, base, token, http.MethodPost, path, nil, body, status)
+	data, _, err := s.scopedExchange(ctx, base, token, method, path, nil, body, status)
 	if err != nil || isAuthEnded(auth) {
 		return fail()
 	}
@@ -133,6 +158,15 @@ func (s *Service) serveScopedWrite(ctx context.Context, w http.ResponseWriter, b
 		}
 		data, err = strictjson.Marshal(map[string]any{"data": map[string]any{"addComment": map[string]any{"commentEdge": map[string]any{"node": map[string]string{"url": c.HTMLURL}}}}})
 		status = http.StatusOK
+	case policy.PullRequestEdit:
+		var pr struct {
+			Number int    `json:"number"`
+			Node   string `json:"node_id"`
+		}
+		if strictjson.Unmarshal(data, &pr) != nil || strconv.Itoa(pr.Number) != p.Number || pr.Node != p.Input["pullRequestId"] {
+			return fail()
+		}
+		data = []byte(`{"data":{"updatePullRequest":{"__typename":"UpdatePullRequestPayload"}}}`)
 	case policy.IssueCreate, policy.PullRequestCreate:
 		key, item := "createIssue", "issue"
 		if p.Operation == policy.PullRequestCreate {

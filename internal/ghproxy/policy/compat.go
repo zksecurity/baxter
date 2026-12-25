@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"github.com/vektah/gqlparser/v2/ast"
+	"github.com/vektah/gqlparser/v2/formatter"
+	"github.com/vektah/gqlparser/v2/parser"
+	"github.com/vektah/gqlparser/v2/validator"
 )
 
 const teamNameAlias = "gwProxyTeamName"
@@ -102,6 +105,57 @@ func normalizeReviewers(set ast.SelectionSet) bool {
 	}
 	teamName.Alias = teamNameAlias
 	return true
+}
+
+// WithoutTeamFields returns the read with only the type name of each requested
+// team, or nil if it selects no team fields. GitHub serves the fields only to
+// tokens with read:org, and otherwise refuses the whole query even when no
+// team is requested. The type name needs no scope.
+func (s *ScopedRead) WithoutTeamFields() *ScopedRead {
+	schema, err := loadSchema()
+	if err != nil {
+		return nil
+	}
+	doc, err := parser.ParseQuery(&ast.Source{Input: s.Request.Query})
+	if err != nil {
+		return nil
+	}
+	var dropped bool
+	var strip func(ast.SelectionSet, bool) ast.SelectionSet
+	strip = func(set ast.SelectionSet, team bool) ast.SelectionSet {
+		var kept ast.SelectionSet
+		for _, sel := range set {
+			switch f := sel.(type) {
+			case *ast.Field:
+				if team {
+					dropped = true
+					continue
+				}
+				f.SelectionSet = strip(f.SelectionSet, false)
+			case *ast.InlineFragment:
+				f.SelectionSet = strip(f.SelectionSet, f.TypeCondition == "Team" || team && f.TypeCondition == "")
+			}
+			kept = append(kept, sel)
+		}
+		if team {
+			kept = append(kept, &ast.Field{Alias: typeField, Name: "__typename"})
+		}
+		return kept
+	}
+	for _, op := range doc.Operations {
+		op.SelectionSet = strip(op.SelectionSet, false)
+	}
+	for _, fragment := range doc.Fragments {
+		fragment.SelectionSet = strip(fragment.SelectionSet, fragment.TypeCondition == "Team")
+	}
+	if !dropped || len(validator.ValidateWithRules(schema, doc, nil)) != 0 {
+		return nil
+	}
+	var query bytes.Buffer
+	formatter.NewFormatter(&query).FormatQueryDocument(doc)
+	reduced := *s
+	reduced.Request.Query = query.String()
+	return &reduced
 }
 
 // RestoreResponse restores native response keys after the compatibility

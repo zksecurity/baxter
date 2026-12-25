@@ -30,6 +30,7 @@ import (
 	"github.com/zksecurity/baxter/internal/gwclient"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
+	"github.com/zksecurity/baxter/internal/testfixture/githubscopes"
 )
 
 func TestNativeGitHubScopedCommands(t *testing.T) {
@@ -65,7 +66,8 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	var graphCalls, writes atomic.Int32
 	var createdIssue, createdPR, issueComment, prComment atomic.Bool
 	var attempt atomic.Int32
-	var mismatch atomic.Bool
+	var mismatch, noTeamScope atomic.Bool
+	var editedPR atomic.Pointer[map[string]string]
 	var trace ghTrace
 	readStarted, readStopped := make(chan struct{}), make(chan struct{})
 	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -215,6 +217,16 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 			}
 			return
 		}
+		if r.Method == http.MethodPatch && r.URL.Path == pinned+"/pulls/42" {
+			writes.Add(1)
+			in := map[string]string{}
+			if json.NewDecoder(r.Body).Decode(&in) != nil {
+				t.Error("wrong PR edit")
+			}
+			editedPR.Store(&in)
+			fmt.Fprint(w, `{"number":42,"node_id":"PR42"}`)
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.Path != "/graphql" {
 			writes.Add(1)
 			b, _ := io.ReadAll(r.Body)
@@ -297,6 +309,12 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		if noTeamScope.Load() {
+			if refusal, refused := githubscopes.Refusal(request.Query, "repo", "read:project"); refused {
+				_ = json.NewEncoder(w).Encode(refusal)
+				return
+			}
+		}
 		data := readPolicyFixture(request.Variables["endCursor"] == "page2")
 		repo := data["repository"].(map[string]any)
 		if request.Variables["endCursor"] != "page2" {
@@ -311,6 +329,11 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 			}
 			applyWrites("issue", createdIssue.Load(), issueComment.Load())
 			applyWrites("pullRequest", createdPR.Load(), prComment.Load())
+			if edit := editedPR.Load(); edit != nil {
+				for key, value := range *edit {
+					repo["pullRequest"].(map[string]any)[key] = value
+				}
+			}
 		}
 		data["node"] = repo
 		repo["id"], repo["databaseId"], repo["viewerPermission"] = repositoryNode, 123, "ADMIN"
@@ -548,14 +571,25 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		}.exercise(t)
 	})
 	scopedWrites(t, run, &trace, &writes)
+	noTeamScope.Store(true)
+	if got := run("pr", "view", "42", "-R", slug); got.code != 0 || strings.Contains(got.out, "review-team") {
+		t.Errorf("PR view without read:org: %+v", got)
+	}
+	if got := run("pr", "view", "42", "-R", slug, "--json", "reviewRequests", "--jq", ".reviewRequests[].__typename"); got.code != 0 || got.out != "User\nTeam\n" {
+		t.Errorf("review requests without read:org: %+v", got)
+	}
+	if got := run("pr", "edit", "42", "-R", slug, "-t", "No team scope"); got.code != 0 || (*editedPR.Load())["title"] != "No team scope" {
+		t.Errorf("PR edit without read:org: %+v", got)
+	}
+	noTeamScope.Store(false)
 	scopedRefusals(t, run, &trace, &writes, []string{
 		"issue close 7", "issue reopen 9", "pr review 42 --approve", "pr review 42 --comment -b Text", "pr review 42 --request-changes -b Text",
-		"pr close 42", "pr reopen 44", "pr diff 42", "pr checks 42", "pr create --base dev --head topic -t Hello -b Text",
+		"pr edit 42 --base dev", "pr edit 42 -t Hello --base dev", "pr edit 42 --add-label bug", "pr edit 42 --add-reviewer octo", "pr close 42", "pr reopen 44", "pr diff 42", "pr checks 42", "pr create --base dev --head topic -t Hello -b Text",
 		"workflow run checks.yml --ref main -f suite=smoke", "workflow run checks.yml --ref dev -f suite=other", "workflow run 45 --ref dev -f suite=smoke -f extra=true",
 		"run rerun 43 --debug", "run cancel 43", "run delete 43", "workflow disable checks.yml", "workflow enable checks.yml",
 	}, "not supported with scoped grants")
 	mismatch.Store(true)
-	scopedRefusals(t, run, &trace, &writes, []string{"issue comment 7 -b Text", "pr comment 42 -b Text", "issue create -t Hello -b Text", "pr create --base main --head topic -t Hello -b Text"}, "target could not be verified")
+	scopedRefusals(t, run, &trace, &writes, []string{"issue comment 7 -b Text", "pr comment 42 -b Text", "pr edit 42 -t Hello", "issue create -t Hello -b Text", "pr create --base main --head topic -t Hello -b Text"}, "target could not be verified")
 	mismatch.Store(false)
 	fixture.revoke(t, iw)
 	fixture.revoke(t, aw)

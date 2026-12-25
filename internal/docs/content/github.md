@@ -27,7 +27,7 @@ a PR write. A PR write grant covers the repository, including other PRs.
 | `issue list`, `issue view` | `github:issues:read` |
 | `issue create`, `issue comment` | `github:issues:write` |
 | `pr list`, `pr view` | `github:pull-requests:read` |
-| `pr create` (including drafts), `pr comment` | `github:pull-requests:write` |
+| `pr create` (including drafts), `pr comment`, `pr edit` (title and body only) | `github:pull-requests:write` |
 | `workflow list`, `workflow view`, `run list`, `run view`, jobs and annotations | `github:actions:read` |
 | `run rerun`, `run rerun --failed` | `github:actions:write` |
 | `workflow run` | `github:actions:write` plus an exact operator rule for workflow ID, ref and inputs |
@@ -38,6 +38,8 @@ authorize it. For `bx git push`, Baxter checks each destination ref and requests
 automatic access for the exact target, such as
 `github:contents:write=OWNER/REPO@agent/alice/fix`.
 
+`pr edit` with `--base`, labels, reviewers, assignees, projects or a milestone
+is refused. Name the pull request by number for `pr comment` and `pr edit`.
 Use a same-repository head and an allowed base for PR creation. Extra options
 can require unsupported requests. Check GitHub before retrying an unconfirmed
 write. For an operation without a scoped permission, Baxter can request

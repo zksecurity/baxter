@@ -113,6 +113,16 @@ func (s scopedGitHubScenario) exercise(t *testing.T) {
 		until("one comment on "+item.kind, func() bool {
 			return gh(item.view, item.kind, "view", num, "--json", "comments", "--jq", ".comments[].body") == s.body
 		})
+		if item.kind != "pr" {
+			continue
+		}
+		title, body := s.title+" edited", s.body+" edited"
+		if !strings.EqualFold(gh(policy.PullRequestEdit, "pr", "edit", num, "-t", title, "-b", body), link) {
+			t.Fatal("pr edit did not return the pull request URL")
+		}
+		until("edited pr", func() bool {
+			return gh(item.view, "pr", "view", num, "--json", "title,body", "--jq", ".title, .body") == title+"\n"+body
+		})
 	}
 
 	workflow := strconv.FormatInt(s.workflowID, 10)

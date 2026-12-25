@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -252,6 +253,49 @@ func TestScopedGraphQLBindsOnlyGatewayRepositoryNode(t *testing.T) {
 	}
 	if _, err := scoped.ForRepository(" "); !errors.Is(err, ErrUpstreamResponse) {
 		t.Fatalf("invalid provider ID accepted: %v", err)
+	}
+}
+
+func TestScopedReadWithoutTeamFields(t *testing.T) {
+	const reviewers = `{repository(owner:"acme",name:"widgets"){pullRequest(number:42){title reviewRequests(first:5){nodes{requestedReviewer{%s}}}}}}%s`
+	for _, tc := range []struct {
+		name, selection, fragments string
+		reduced                    bool
+	}{
+		{"native", "__typename ...on User{login name} ...on Team{organization{login} name slug}", "", true},
+		{"only teams", "...on Team{slug}", "", true},
+		{"nested condition", "...on Team{...{slug}}", "", true},
+		{"named fragments", "...Reviewer", " fragment Reviewer on RequestedReviewer{...on User{login} ...Crew} fragment Crew on Team{slug}", true},
+		{"no teams", "...on User{login}", "", false},
+		{"team type only", "...on Team{__typename}", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			full := scopedQuery(t, fmt.Sprintf(reviewers, tc.selection, tc.fragments))
+			before := full.Request.Query
+			reduced := full.WithoutTeamFields()
+			if (reduced != nil) != tc.reduced {
+				t.Fatalf("reduced = %v, want %t", reduced, tc.reduced)
+			}
+			if full.Request.Query != before {
+				t.Fatal("reducing the read changed the original")
+			}
+			if reduced == nil {
+				return
+			}
+			for _, field := range []string{"slug", "organization", teamNameAlias} {
+				if strings.Contains(reduced.Request.Query, field) {
+					t.Errorf("reduced query still selects %s: %s", field, reduced.Request.Query)
+				}
+			}
+			for _, field := range []string{"title", repoIDField, itemRepoField} {
+				if !strings.Contains(reduced.Request.Query, field) {
+					t.Errorf("reduced query lost %s: %s", field, reduced.Request.Query)
+				}
+			}
+			if strings.Contains(before, "login") && strings.Contains(before, "on User") && !strings.Contains(reduced.Request.Query, "login") {
+				t.Errorf("reduced query lost the user reviewers: %s", reduced.Request.Query)
+			}
+		})
 	}
 }
 

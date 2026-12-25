@@ -204,6 +204,15 @@ func newScopedIntentProxy(t *testing.T, slug string) (*Service, *credservice.Man
 		if r.URL.Path == fmt.Sprintf("/repositories/%d/actions/runs/43/rerun", id) && r.Method == http.MethodPost {
 			return jsonResponse(r, http.StatusCreated, map[string]any{}), nil
 		}
+		for _, number := range []string{"17", "18"} {
+			item := json.RawMessage(`{"number":` + number + `,"node_id":"PR_` + number + `","pull_request":{},"html_url":"https://github.com/acme/widgets/pull/` + number + `"}`)
+			switch r.Method + " " + strings.TrimPrefix(r.URL.Path, fmt.Sprintf("/repositories/%d", id)) {
+			case "GET /issues/" + number, "PATCH /pulls/" + number:
+				return jsonResponse(r, http.StatusOK, item), nil
+			case "POST /issues/" + number + "/comments":
+				return jsonResponse(r, http.StatusCreated, item), nil
+			}
+		}
 		if strings.HasSuffix(r.URL.Path, "/dispatches") {
 			return jsonResponse(r, http.StatusNoContent, nil), nil
 		}
@@ -292,6 +301,21 @@ func TestScopedProxyAutoWrites(t *testing.T) {
 		got := createPR(step.head, step.base)
 		if got != step.status || deciderCalls.Load()-before != step.calls {
 			t.Fatalf("PR %s to %s: HTTP %d, decisions %d", step.head, step.base, got, deciderCalls.Load()-before)
+		}
+	}
+	// Approving an edit of one pull request covers neither another one nor
+	// a comment on the same one.
+	before = deciderCalls.Load()
+	for i, step := range []struct{ query, field, number string }{
+		{nativePREdit, "pullRequestId", "17"},
+		{nativePREdit, "pullRequestId", "18"},
+		{`mutation($input:AddCommentInput!){addComment(input:$input){commentEdge{node{url}}}}`, "subjectId", "17"},
+	} {
+		input := map[string]any{step.field: "PR_" + step.number, "body": "Text"}
+		reply := httptest.NewRecorder()
+		svc.serveProxy(reply, scopedGraphRequest(t, step.query, input, slug+":pr.view:"+step.number), identity)
+		if reply.Code != http.StatusOK || deciderCalls.Load()-before != int32(i+1) {
+			t.Fatalf("PR write %d: HTTP %d, decisions %d: %s", i, reply.Code, deciderCalls.Load()-before, reply.Body)
 		}
 	}
 	var missing *credservice.MissingGrantError
