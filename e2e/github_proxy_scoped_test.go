@@ -35,6 +35,7 @@ import (
 
 func TestNativeGitHubScopedCommands(t *testing.T) {
 	gh := nativeGHBinary(t)
+	gh246 := isGH246(t)
 	root := t.TempDir()
 	gw := buildRunGW(t, root)
 	native, home, work := filepath.Join(root, "native"), filepath.Join(root, "home"), filepath.Join(root, "work")
@@ -241,10 +242,19 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 				w.WriteHeader(201)
 			case pinned + "/actions/workflows/45/dispatches":
 				var in map[string]any
-				if json.Unmarshal(b, &in) != nil || !reflect.DeepEqual(in, map[string]any{"ref": "dev", "inputs": map[string]any{"suite": "smoke"}, "return_run_details": true}) {
+				want := map[string]any{"ref": "dev", "inputs": map[string]any{"suite": "smoke"}}
+				if !gh246 {
+					want["return_run_details"] = true
+				}
+				if json.Unmarshal(b, &in) != nil || !reflect.DeepEqual(in, want) {
 					t.Error("wrong workflow inputs")
 				}
 				attempt.Store(1)
+				if gh246 {
+					// GitHub's answer when the run details are not requested.
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
 				fmt.Fprint(w, `{"workflow_run_id":88,"run_url":"https://api.github.com/repos/Acme/widgets/actions/runs/88","html_url":"https://github.com/Acme/widgets/actions/runs/88"}`)
 			case pinned + "/issues/7/comments", pinned + "/issues/42/comments":
 				if string(b) != `{"body":"Text"}` {
@@ -449,8 +459,10 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	if got := run("pr", "list", "-R", slug); got.code != 0 || !strings.Contains(got.out, "Second fixture pull request") {
 		t.Fatalf("scoped PR pagination: %+v", got)
 	}
-	if got := run("release", "view", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx add github:contents:read=acme/widgets") {
-		t.Fatalf("release view without Contents read: %+v", got)
+	for _, args := range [][]string{{"release", "view"}, {"release", "view", slashTag}} {
+		if got := run(append(args, "-R", slug)...); got.code == 0 || !strings.Contains(got.err, "bx add github:contents:read=acme/widgets") {
+			t.Fatalf("%v without Contents read: %+v", args, got)
+		}
 	}
 	if got := run("run", "list", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx add github:actions:read=acme/widgets") {
 		t.Fatalf("run list without Actions read: %+v", got)
@@ -509,6 +521,10 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	if got := run("release", "view", "-R", slug); got.code != 0 || !strings.Contains(got.out, "Fixture release") {
 		t.Fatalf("default scoped release view: %+v", got)
 	}
+	nativeTag := escapedSlashTag
+	if gh246 {
+		nativeTag = slashTag
+	}
 	for _, tt := range []struct {
 		name  string
 		flags []string
@@ -522,7 +538,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 				response := httptest.NewRecorder()
 				response.Header().Set("Content-Type", "application/json")
 				switch {
-				case host == wire.APIHost && r.Method == http.MethodGet && r.URL.EscapedPath() == "/repos/"+slug+tagsRoute+escapedSlashTag:
+				case host == wire.APIHost && r.Method == http.MethodGet && r.URL.EscapedPath() == "/repos/"+slug+tagsRoute+nativeTag:
 					_ = json.NewEncoder(response).Encode(slashRelease)
 				case host == wire.APIHost && r.Method == http.MethodPost && r.URL.Path == "/graphql":
 					_, _ = response.WriteString(`{"data":{"repository":{"release":{"databaseId":18,"isDraft":false}}}}`)
@@ -686,11 +702,34 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 			t.Errorf("final page %s returned HTTP %d, Link %q and data %s: %v", tt.path, resp.StatusCode, resp.Header.Get("Link"), data[tt.key], err)
 		}
 	}
+	// Both spellings must reach GitHub as the escaped one, whichever this gh sends.
+	for _, tag := range []string{escapedSlashTag, slashTag} {
+		before := slashReleaseCalls.Load()
+		resp, err := client.Get(repoAPI + tagsRoute + tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var release struct {
+			Tag string `json:"tag_name"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&release)
+		_ = resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || release.Tag != slashTag || slashReleaseCalls.Load() != before+1 {
+			t.Errorf("release tag path %q returned HTTP %d and tag %q: %v", tag, resp.StatusCode, release.Tag, err)
+		}
+	}
 	for _, suffix := range []string{
 		tagsRoute + "sdk%2F..%2Fv1.2.3",
 		tagsRoute + "sdk%252Fv1.2.3",
 		tagsRoute + "sdk%2fv1.2.3",
-		tagsRoute + "sdk/v1.2.3",
+		tagsRoute + "sdk//v1.2.3",
+		tagsRoute + "sdk/v1.2.3/",
+		tagsRoute + "sdk/./v1.2.3",
+		tagsRoute + "sdk/../v1.2.3",
+		tagsRoute + "../latest",
+		tagsRoute + "sdk/v1%2F2",
+		tagsRoute + "sdk%2Fv1/2",
+		"/releases/latest/x",
 		"/releases%2Flatest",
 		"/actions/runs/43%2Fjobs",
 	} {
