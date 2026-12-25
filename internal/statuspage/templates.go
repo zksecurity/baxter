@@ -572,10 +572,8 @@ const approvePageHTML = `
       <p class="decision-subtitle">{{if eq .View.State "approved"}}Approved.{{else}}Declined.{{end}} You can close this tab.</p>
       {{if or .Permissions.Entries .Permissions.Capabilities}}
         {{if eq .View.State "approved"}}
-          {{if .Intent}}
-            <p>{{if .View.ApprovedGrantsActive}}This intent and these grants are active.{{else}}This intent and grants were approved.{{end}}</p>
-          {{else if not .View.ApprovedGrantsActive}}
-            <p>Grants were created for the permissions below.</p>
+          {{if not .View.ApprovedGrantsActive}}
+            <p>{{if .Intent}}This intent and grants were approved.{{else}}Grants were created for the permissions below.{{end}}</p>
           {{end}}
         {{else}}
           <p>{{if .Intent}}No intent or grants were created.{{else}}No grants were created for the permissions below.{{end}}</p>

@@ -646,7 +646,7 @@ func TestMixedIntentAndPairsApprovalPageUI(t *testing.T) {
 	postBytes, _ := io.ReadAll(postResp.Body)
 	postResp.Body.Close()
 	postBody := string(postBytes)
-	if postResp.StatusCode != http.StatusOK || !strings.Contains(postBody, "Access Approved") || !strings.Contains(postBody, "This intent and these grants are active.") {
+	if postResp.StatusCode != http.StatusOK || !strings.Contains(postBody, "Access Approved") || strings.Contains(postBody, "grants are active") {
 		t.Fatalf("POST approve mixed = %d\n%s", postResp.StatusCode, postBody)
 	}
 
