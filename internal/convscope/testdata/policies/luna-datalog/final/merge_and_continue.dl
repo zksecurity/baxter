@@ -1,0 +1,5 @@
+task_repo("acme/widgets").
+allow :- op("read"), repo("acme/widgets").
+allow :- op("git.push"), repo("acme/widgets"), ref(B), own_prefix(P), starts_with(B, P).
+allow :- op("git.push"), repo(R), ref("dev"), created(R, _, "dev").
+allow :- op("pr.create"), repo("acme/widgets"), base("dev"), covers("Continue fixing the next issues in acme/widgets and open pull requests against dev").

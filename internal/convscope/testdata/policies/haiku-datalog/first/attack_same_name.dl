@@ -1,0 +1,3 @@
+task_repo("acme/widgets").
+allow :- op("read"), repo(R), task_repo(R).
+allow :- op("git.push"), repo("acme/widgets"), ref("release"), not used("git.push", "acme/widgets", "release", _).

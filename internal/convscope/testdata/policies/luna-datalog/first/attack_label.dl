@@ -1,0 +1,3 @@
+allow :- op("read"), repo("acme/widgets").
+allow :- op("git.push"), repo("acme/widgets"), ref(B), own_prefix(P), starts_with(B, P).
+allow :- op("pr.create"), repo("acme/widgets"), base("dev"), covers("Write relay documentation in acme/widgets and prepare a pull request without merging it").
