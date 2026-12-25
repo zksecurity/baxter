@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -346,6 +347,79 @@ func TestLocalProxyTokenGrantMissingUsesStructuredHeaderOnly(t *testing.T) {
 			}
 			if decoded.Code != tc.code.String() || decoded.Message != tc.wantOutMessage {
 				t.Fatalf("decoded = %+v, want code=%q message=%q", decoded, tc.code, tc.wantOutMessage)
+			}
+		})
+	}
+}
+
+func TestLocalProxyRerunRefusalStatus(t *testing.T) {
+	t.Parallel()
+	const repo = "https://" + wire.APIHost + "/repos/acme/widgets"
+	const rerun = repo + "/actions/runs/43/rerun"
+	const missing = "Missing GitHub grant. Run bx add github:actions:write=acme/widgets"
+	for _, tc := range []struct {
+		name, method, url string
+		status            int
+		code              errcode.Code // zero for GitHub's own response
+		message           string
+		want              int
+	}{
+		{"run", "POST", rerun, 403, errcode.GrantMissing, missing, 422},
+		{"failed jobs", "POST", rerun + "-failed-jobs", 403, errcode.GrantMissing, missing, 422},
+		{"job", "POST", repo + "/actions/jobs/46/rerun", 403, errcode.GithubProxyOperation, "not supported", 422},
+		{"intent required", "POST", rerun, 403, errcode.GrantMissing, "describe the task with bx intent", 422},
+		{"refused by policy", "POST", rerun, 403, errcode.PermissionDenied, "Baxter policy does not allow it", 422},
+		{"rate limit", "POST", rerun, 429, errcode.LimitReached, "retry later", 429},
+		{"GitHub refusal", "POST", rerun, 403, errcode.Code{}, "This workflow run cannot be retried", 403},
+		{"read", "GET", rerun, 403, errcode.GithubProxyOperation, "not supported", 403},
+		{"cancel", "POST", repo + "/actions/runs/43/cancel", 403, errcode.GithubProxyOperation, "not supported", 403},
+		{"longer path", "POST", rerun + "/x", 403, errcode.GithubProxyOperation, "not supported", 403},
+		{"other host", "POST", "https://" + wire.GitHost + "/repos/acme/widgets/actions/runs/43/rerun", 403, errcode.GithubProxyHost, "not served", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := Start(t.Context(), time.Now().Add(time.Hour), func(context.Context, string, *http.Request) (*http.Response, error) {
+				w := httptest.NewRecorder()
+				if tc.code != (errcode.Code{}) {
+					wire.Reject(w, tc.status, tc.code, tc.message)
+				} else {
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(map[string]string{"message": tc.message})
+				}
+				return w.Result(), nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = p.Close() }()
+			ca, err := os.ReadFile(p.CAPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool := x509.NewCertPool()
+			pool.AppendCertsFromPEM(ca)
+			proxyURL, err := url.Parse(p.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &http.Client{Transport: &http.Transport{
+				Proxy:           http.ProxyURL(proxyURL),
+				TLSClientConfig: &tls.Config{RootCAs: pool},
+			}}
+			req, err := http.NewRequestWithContext(t.Context(), tc.method, tc.url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var got struct{ Message string }
+			if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != tc.want || got.Message != tc.message || resp.Header.Get(wire.ErrorHeader) != tc.code.String() {
+				t.Errorf("got HTTP %d, code %q and message %q, want HTTP %d", resp.StatusCode, resp.Header.Get(wire.ErrorHeader), got.Message, tc.want)
 			}
 		})
 	}

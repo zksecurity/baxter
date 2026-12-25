@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -195,7 +196,7 @@ func (p *Invocation) serve(w http.ResponseWriter, req *http.Request, host string
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(wire.ErrorHeader, rawCode)
-		w.WriteHeader(resp.StatusCode)
+		w.WriteHeader(refusalStatus(resp.StatusCode, host, req))
 		_ = json.NewEncoder(w).Encode(map[string]string{"message": e.Error.Message, "code": rawCode})
 		return
 	}
@@ -210,6 +211,25 @@ func (p *Invocation) serve(w http.ResponseWriter, req *http.Request, host string
 	if _, err := io.Copy(wire.FlushWriter{Context: req.Context(), ResponseWriter: w, ResponseController: controller}, resp.Body); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// refusalStatus replaces the 403 of a refused rerun. gh reads that status as
+// a run or job that cannot be rerun and drops the message: 2.46 for both,
+// 2.107 still for jobs. It prints the message with this status.
+func refusalStatus(status int, host string, req *http.Request) int {
+	if status != http.StatusForbidden || host != wire.APIHost || req.Method != http.MethodPost {
+		return status
+	}
+	for _, pattern := range []string{
+		"/repos/*/*/actions/runs/*/rerun",
+		"/repos/*/*/actions/runs/*/rerun-failed-jobs",
+		"/repos/*/*/actions/jobs/*/rerun",
+	} {
+		if ok, _ := path.Match(pattern, req.URL.Path); ok {
+			return http.StatusUnprocessableEntity
+		}
+	}
+	return status
 }
 
 // net/http owns the decrypted HTTP/1.1 connection and its keepalive loop.
