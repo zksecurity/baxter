@@ -164,7 +164,7 @@ func TestScopedProjectionAuthorizesNestedLinks(t *testing.T) {
 		return `"closingIssuesReferences":` + nodes(item(repo, `"title":"leaf"`))
 	}
 	head := func(repo string) string {
-		return `"title":"pull","headRepository":` + repo + `,"gwProxyHeadRepository":` + repo + `,"headRepositoryOwner":{"login":"head-owner","gwProxyType":"User"}`
+		return `"title":"pull","headRepository":` + repo + `,"headRepositoryOwner":{"login":"head-owner","gwProxyType":"User"}`
 	}
 	const (
 		issueQuery = `issue(number:7){closedByPullRequestsReferences(first:100){nodes{title closingIssuesReferences(first:100){nodes{title}}}}}`
@@ -189,13 +189,13 @@ func TestScopedProjectionAuthorizesNestedLinks(t *testing.T) {
 		{"other issue does not cover its pull requests", pullQuery, pullVia(otherRepo, otherRepo), []string{issues + "=other/repo"}, []string{`"middle"`}, []string{"leaf"}},
 		{"pull request of other issue", pullQuery, pullVia(otherRepo, otherRepo), []string{issues + "=other/repo", pulls + "=other/repo"}, []string{`"middle"`, `"leaf"`}, nil},
 		{"head of the same repository", headQuery, issueVia(item(otherRepo, head(otherRepo))), []string{pulls + "=other/repo"}, []string{`"headRepository":{"name":"repo"}`, `"login":"head-owner"`, `"projectItems":null`}, nil},
-		{"head without contents", headQuery, issueVia(item(otherRepo, head(sameRepo))), []string{pulls + "=other/repo", pulls + "=acme/widgets"}, []string{`"pull"`, `"headRepository":null,"headRepositoryOwner":null`}, []string{"widgets", "head-owner"}},
+		{"head without contents", headQuery, issueVia(item(otherRepo, head(sameRepo))), []string{pulls + "=other/repo", pulls + "=acme/widgets"}, []string{`"pull"`, `"headRepository":null,"headRepositoryOwner":{"login":"head-owner"}`}, []string{"widgets"}},
 		{"head with contents", headQuery, issueVia(item(otherRepo, head(sameRepo))), []string{pulls + "=other/repo", contents + "=acme/widgets"}, []string{`"headRepository":{"name":"widgets"}`, `"login":"head-owner"`}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){`+tc.query+`}}`)
 			if tc.query == headQuery {
-				for _, want := range []string{headRepoField + ": headRepository", "projectItems(first: 1) @skip(if: true)", "statusCheckRollup @skip(if: true)"} {
+				for _, want := range []string{"projectItems(first: 1) @skip(if: true)", "statusCheckRollup @skip(if: true)"} {
 					if !strings.Contains(plan.Request.Query, want) {
 						t.Errorf("missing %q in %s", want, plan.Request.Query)
 					}
@@ -235,17 +235,35 @@ func TestScopedProjectionAuthorizesForkAndHeadRepository(t *testing.T) {
 		}
 	}
 	pr := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){pullRequest(number:42){number headRepositoryOwner{login} headRepository{name}}}}`)
-	if !strings.Contains(pr.Request.Query, headRepoField+": headRepository") {
-		t.Fatal("head owner lacks repository evidence")
-	}
-	const heads = `{"data":{"repository":{"gwProxyRepositoryID":123,"gwProxyRepositoryName":"acme/widgets","pullRequest":{"number":42,"gwProxyItemRepository":{"gwProxyRepositoryID":123,"gwProxyRepositoryName":"acme/widgets"},"gwProxyHeadRepository":{"gwProxyRepositoryID":456,"gwProxyRepositoryName":"acme/fork"},"headRepositoryOwner":{"login":"acme","gwProxyType":"User"},"headRepository":{"name":"fork","gwProxyRepositoryID":456,"gwProxyRepositoryName":"acme/fork"}}}}}`
+	const heads = `{"data":{"repository":{"gwProxyRepositoryID":123,"gwProxyRepositoryName":"acme/widgets","pullRequest":{"number":42,"gwProxyItemRepository":{"gwProxyRepositoryID":123,"gwProxyRepositoryName":"acme/widgets"},"headRepositoryOwner":{"login":"acme","gwProxyType":"User"},"headRepository":{"name":"fork","gwProxyRepositoryID":456,"gwProxyRepositoryName":"acme/fork"}}}}}`
 	body, err := pr.Project([]byte(heads), 123, nil)
-	if err != nil || !strings.Contains(string(body), `"headRepository":null,"headRepositoryOwner":null`) {
-		t.Fatalf("ungranted head disclosed: %s, %v", body, err)
+	if err != nil || !strings.Contains(string(body), `"headRepository":null,"headRepositoryOwner":{"login":"acme"}`) || strings.Contains(string(body), "fork") {
+		t.Fatalf("wrong projection of an ungranted head: %s, %v", body, err)
 	}
 	body, err = pr.Project([]byte(heads), 123, allow)
 	if err != nil || !strings.Contains(string(body), `"headRepository":{"name":"fork"},"headRepositoryOwner":{"login":"acme"}`) {
 		t.Fatalf("granted head was not projected: %s, %v", body, err)
+	}
+}
+
+// gh matches OWNER:BRANCH against the login. As in the typed API, the owner is
+// part of the pull request. The head repository is not.
+func TestScopedProjectionHeadOwner(t *testing.T) {
+	const query = `{repository(owner:"acme",name:"widgets"){pullRequests(headRefName:"patch-1",first:30){nodes{headRepository{id name nameWithOwner} headRepositoryOwner{id login ...on User{name}}}}}}`
+	const user = `{"id":"U1","login":"octo","name":"Octo","gwProxyType":"User"}`
+	const fork = `{"id":"R_fork","name":"secret-name","nameWithOwner":"octo/secret-name","gwProxyRepositoryID":789,"gwProxyRepositoryName":"octo/secret-name"}`
+	plan := scopedQuery(t, query)
+	for _, tc := range []struct{ name, repository, owner, want string }{
+		{"user", fork, user, `{"id":"U1","login":"octo","name":"Octo"}`},
+		{"organization", fork, `{"id":"O1","login":"octo-org","gwProxyType":"Organization"}`, `{"id":"O1","login":"octo-org"}`},
+		{"fork hidden from the credential", "null", user, `{"id":"U1","login":"octo","name":"Octo"}`},
+		{"deleted fork", "null", "null", "null"},
+	} {
+		raw := `{"data":{"repository":{"gwProxyRepositoryID":123,"gwProxyRepositoryName":"acme/widgets","pullRequests":{"nodes":[{"gwProxyItemRepository":` + sameRepo + `,"headRepository":` + tc.repository + `,"headRepositoryOwner":` + tc.owner + `}]}}}}`
+		body, err := plan.Project([]byte(raw), 123, allowPairs())
+		if want := `{"data":{"repository":{"pullRequests":{"nodes":[{"headRepository":null,"headRepositoryOwner":` + tc.want + `}]}}}}`; err != nil || string(body) != want {
+			t.Errorf("%s: got %s, %v, want %s", tc.name, body, err, want)
+		}
 	}
 }
 

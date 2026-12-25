@@ -18,7 +18,6 @@ const (
 	reservedPrefix = "gwProxy"
 	repoIDField    = reservedPrefix + "RepositoryID"
 	repoNameField  = reservedPrefix + "RepositoryName"
-	headRepoField  = reservedPrefix + "HeadRepository"
 	itemRepoField  = reservedPrefix + "ItemRepository"
 	typeField      = reservedPrefix + "Type"
 	rootNodeVar    = reservedPrefix + "RepositoryNode"
@@ -181,7 +180,7 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 					&ast.Argument{Name: "if", Value: &ast.Value{Kind: ast.BooleanValue, Raw: "true"}},
 				}}}
 				continue
-			case scope == ForkParent || (scope == HeadRepository && s.Name == "headRepository") || (linkedPermissions[scope] != "" && s.Name == "repository"):
+			case scope == ForkParent || scope == HeadRepository || (linkedPermissions[scope] != "" && s.Name == "repository"):
 				s.SelectionSet = append(s.SelectionSet, repositoryEvidence()...)
 			}
 			switch f.typ.Name() {
@@ -214,9 +213,6 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 						}
 					}
 				}
-				if s.Definition.Type.Name() == "PullRequest" && needsHeadEvidence(f.nested) {
-					s.SelectionSet = append(s.SelectionSet, evidenceEdge(headRepoField, "headRepository"))
-				}
 			}
 		case *ast.InlineFragment:
 			if len(s.Directives) != 0 {
@@ -244,15 +240,6 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 		}
 	}
 	return nil
-}
-
-func needsHeadEvidence(set responseObject) bool {
-	for _, f := range set {
-		if f.parent == "PullRequest" && f.name == "headRepositoryOwner" {
-			return true
-		}
-	}
-	return false
 }
 
 func repositoryEvidence() ast.SelectionSet {

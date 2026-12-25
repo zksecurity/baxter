@@ -77,7 +77,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			return full(auth)
 		}
 		var missing *credservice.MissingGrantError
-		if authErr != nil && (!errors.As(authErr, &missing) || missing.AdviceFor(0).RequiresIntent) {
+		if authErr != nil && (!errors.As(authErr, &missing) || missing.AdviceFor(0).RequiresIntent && !errors.Is(err, policy.ErrRepositoryNetwork)) {
 			return proxyGrantRefusal(w, authErr)
 		}
 		return scopedPlanRefusal(w, err)
@@ -299,7 +299,12 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		case errors.Is(err, policy.ErrRepositoryChanged):
 			return proxyRefusal(w, http.StatusBadGateway, errcode.RepositoryIdentityChanged, policy.ErrRepositoryChanged.Error())
 		case errors.Is(err, policy.ErrNotFound):
-			return proxyRefusal(w, http.StatusNotFound, errcode.NotFound, policy.ErrNotFound.Error())
+			message := policy.ErrNotFound.Error()
+			if read.Operation == policy.IssueView {
+				// Always added, so it does not tell whether the number exists.
+				message += ". If this is a pull request, use bx gh pr"
+			}
+			return proxyRefusal(w, http.StatusNotFound, errcode.NotFound, message)
 		case errors.Is(err, policy.ErrInsufficientScope):
 			problem := insufficientScopesProblem(err)
 			return proxyRefusal(w, problem.Status, problem.Code, problem.Message)
@@ -376,6 +381,8 @@ func scopedPlanRefusal(w http.ResponseWriter, err error) int {
 			message = linked.Error()
 		}
 		return proxyRefusal(w, http.StatusBadRequest, errcode.InvalidRequest, message)
+	case errors.Is(err, policy.ErrRepositoryNetwork):
+		return proxyRefusal(w, http.StatusForbidden, errcode.GithubProxyOperation, policy.ErrRepositoryNetwork.Error()+". Pass -R OWNER/REPO or set GH_REPO=OWNER/REPO. For pr create, also pass --head BRANCH.")
 	case errors.Is(err, policy.ErrUnmapped), errors.Is(err, policy.ErrDispatchDenied):
 		message := "This GitHub operation is not supported with scoped grants."
 		var unmapped *policy.UnmappedFieldError
