@@ -28,6 +28,21 @@ var (
 	ErrRepositoryNetwork = errors.New("gh cannot choose a repository from the git remotes with scoped grants")
 )
 
+// ReasonError adds a reason to one of the errors above. Reason is Baxter's own
+// fixed text or configured names, never text from the client or GitHub.
+type ReasonError struct {
+	Err    error
+	Reason string
+}
+
+func (e *ReasonError) Error() string { return e.Err.Error() + ": " + e.Reason }
+
+func (e *ReasonError) Unwrap() error { return e.Err }
+
+// invalid refuses a malformed or denied form of a supported operation. Unlike
+// ErrUnmapped, it never leads to a decision about account-wide access.
+func invalid(reason string) error { return &ReasonError{ErrInvalid, reason} }
+
 // UnmappedFieldError names the unregistered field that made a query unmapped.
 // Both names come from the schema, never from the client.
 type UnmappedFieldError struct{ Type, Field string }
@@ -134,6 +149,8 @@ type GraphQL struct {
 
 const maxGraphPageSize = 100
 
+var errReservedName = invalid("names that start with " + reservedPrefix + " are reserved")
+
 func PlanGraphQL(request Request) (*GraphQL, error) {
 	schema, err := loadSchema()
 	if err != nil {
@@ -149,7 +166,7 @@ func PlanGraphQL(request Request) (*GraphQL, error) {
 	op := doc.Operations[0]
 	for _, variable := range op.VariableDefinitions {
 		if strings.HasPrefix(variable.Variable, reservedPrefix) {
-			return nil, ErrUnmapped
+			return nil, errReservedName
 		}
 	}
 	if request.OperationName != "" && request.OperationName != op.Name {
@@ -169,11 +186,11 @@ func PlanGraphQL(request Request) (*GraphQL, error) {
 		return nil, ErrUnmapped
 	}
 	if usesReservedAlias(repo.SelectionSet) {
-		return nil, ErrUnmapped
+		return nil, errReservedName
 	}
 	for _, fragment := range doc.Fragments {
 		if usesReservedAlias(fragment.SelectionSet) {
-			return nil, ErrUnmapped
+			return nil, errReservedName
 		}
 	}
 	for _, sel := range repo.SelectionSet {
@@ -269,6 +286,10 @@ func (p *GraphQL) register(schema *ast.Schema, fields ast.SelectionSet, vars map
 			}
 		case "issues", "pullRequests":
 			args := f.ArgumentMap(vars)
+			if _, paged := args["first"]; !paged && onlyTotalCount(f.SelectionSet) {
+				// gh repo view counts them without a page size.
+				return &UnmappedFieldError{Type: "Repository", Field: f.Definition.Name}
+			}
 			if !positiveGraphInt(args["first"], maxGraphPageSize) {
 				return ErrInvalid
 			}
@@ -319,6 +340,14 @@ func (p *GraphQL) register(schema *ast.Schema, fields ast.SelectionSet, vars map
 		p.Grant.Permission = githubpolicy.PermContentsRead
 	}
 	return p.walk(schema, fields, []string{"Repository"}, vars, fieldKey{})
+}
+
+func onlyTotalCount(set ast.SelectionSet) bool {
+	if len(set) != 1 {
+		return false
+	}
+	f, ok := set[0].(*ast.Field)
+	return ok && f.Name == "totalCount"
 }
 
 func positiveGraphInt(value any, max int64) bool {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	jsonv2 "encoding/json/v2"
 	"maps"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,9 +42,38 @@ type Dispatch struct {
 	ReturnDetails bool              `json:"return_run_details,omitzero"`
 }
 
+// The scoped operations with a REST route for POST, except dispatches.
+var actionRoutes = []string{"/repos/*/*/actions/runs/*/rerun", "/repos/*/*/actions/runs/*/rerun-failed-jobs"}
+
+var dispatchRoute = regexp.MustCompile(`(?i)/actions/workflows/.+/dispatches$`)
+
+// IsDispatch reports whether a decoded path names a workflow dispatch in any
+// form GitHub might accept, such as by workflow file name or repository ID.
+// The operator's rules decide those, so a refusal must not lead to a decision
+// about account-wide access.
+func IsDispatch(route string) bool { return dispatchRoute.MatchString(path.Clean(route)) }
+
+// IsScopedPost reports whether a decoded path is the route of a supported
+// operation, whether or not the rest of the request is valid.
+func IsScopedPost(route string) bool {
+	route = path.Clean(route)
+	if route == "/graphql" {
+		return true
+	}
+	for _, pattern := range actionRoutes {
+		if ok, _ := path.Match(pattern, route); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func PlanAction(path string, body []byte, repos map[string]githubpolicy.RepoPolicy) (*Write, error) {
 	parts := strings.Split(path, "/")
 	if len(parts) != 8 || parts[0] != "" || parts[1] != "repos" {
+		if IsScopedPost(path) {
+			return nil, errPath
+		}
 		return nil, ErrUnmapped
 	}
 	target, err := githubpolicy.ParseRepoTarget(parts[2] + "/" + parts[3])
@@ -55,6 +85,10 @@ func PlanAction(path string, body []byte, repos map[string]githubpolicy.RepoPoli
 	switch {
 	case restPath(p.Suffix, "actions", "runs", ":id", "rerun"), restPath(p.Suffix, "actions", "runs", ":id", "rerun-failed-jobs"):
 		if len(body) != 0 {
+			var options map[string]any
+			if strictjson.Unmarshal(body, &options) != nil {
+				return nil, invalid("the rerun options are not a JSON object")
+			}
 			return nil, ErrUnmapped
 		}
 		p.Operation = RunRerun
@@ -69,6 +103,8 @@ func PlanAction(path string, body []byte, repos map[string]githubpolicy.RepoPoli
 			return p, nil
 		}
 		return nil, ErrDispatchDenied
+	case IsScopedPost(path):
+		return nil, errPath // such as an invalid run ID
 	}
 	return nil, ErrUnmapped
 }
@@ -184,6 +220,8 @@ func listedNumber(items string, id any) string {
 	return ""
 }
 
+var errNoTarget = invalid("Baxter found no matching item or repository in what this command read before")
+
 // parseHint splits a routing hint into its repository, the preceding read and
 // the items of that read.
 func parseHint(hint string) (target grantval.Target, view Operation, items string, err error) {
@@ -206,27 +244,31 @@ func hintedItem(view Operation, items string, id any) (Operation, string, error)
 	}
 	n, err := strconv.ParseInt(items, 10, 32)
 	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != items {
-		return "", "", ErrInvalid
+		return "", "", errNoTarget
 	}
 	return view, items, nil
 }
 
 func PlanMutation(q Request, hint string) (*Write, error) {
-	target, view, items, err := parseHint(hint)
-	if err != nil || len(q.Variables) != 1 {
-		return nil, ErrUnmapped
-	}
 	shape, err := requestShape(q, ast.Mutation)
 	if err != nil {
 		return nil, err
 	}
-	input, ok := q.Variables["input"].(map[string]any)
+	document, ok := mutationShapes[shape]
 	if !ok {
-		return nil, ErrInvalid
+		return nil, ErrUnmapped
 	}
-	p := &Write{Input: input}
+	// The mutation is a supported one. From here on a refusal is ErrInvalid.
+	target, view, items, err := parseHint(hint)
+	if err != nil {
+		return nil, errNoTarget
+	}
+	input, ok := q.Variables["input"].(map[string]any)
+	if !ok || len(q.Variables) != 1 {
+		return nil, invalid("the mutation takes one variable, input")
+	}
+	p := &Write{Input: input, Query: document}
 	p.Grant.Target = target
-	p.Query = mutationShapes[shape]
 	switch p.Query {
 	case createIssue:
 		p.Operation, p.Grant.Permission = IssueCreate, githubpolicy.PermIssuesWrite
@@ -250,10 +292,8 @@ func PlanMutation(q Request, hint string) (*Write, error) {
 		case p.Query == addComment && view == PullRequestView:
 			p.Operation, p.Grant.Permission = PullRequestComment, githubpolicy.PermPullRequestsWrite
 		default:
-			return nil, ErrUnmapped
+			return nil, errNoTarget
 		}
-	default:
-		return nil, ErrUnmapped
 	}
 	return p, nil
 }

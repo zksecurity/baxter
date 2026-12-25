@@ -196,6 +196,9 @@ func (p *Invocation) serve(w http.ResponseWriter, req *http.Request, host string
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(wire.ErrorHeader, rawCode)
+		if wait := resp.Header.Get("Retry-After"); wait != "" {
+			w.Header().Set("Retry-After", wait)
+		}
 		w.WriteHeader(refusalStatus(resp.StatusCode, host, req))
 		_ = json.NewEncoder(w).Encode(map[string]string{"message": e.Error.Message, "code": rawCode})
 		return

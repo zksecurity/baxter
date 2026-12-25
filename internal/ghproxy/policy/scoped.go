@@ -26,6 +26,7 @@ const (
 var (
 	ErrRepositoryChanged = errors.New("GitHub did not return the authorized repository")
 	ErrInsufficientScope = errors.New("GitHub credential lacks an OAuth scope for a scoped read")
+	ErrRateLimited       = errors.New("GitHub limited the rate of a scoped read")
 	ErrUpstreamResponse  = errors.New("invalid GitHub response for a scoped read")
 )
 

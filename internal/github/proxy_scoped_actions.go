@@ -111,7 +111,7 @@ func (s *Service) scopedSourceRuns(ctx context.Context, base, token string, plan
 	runs, more := []scopedRun{}, true
 	for page := 1; more && page <= policy.MaxRESTPage && len(runs) <= end; page++ {
 		query.Set("page", strconv.Itoa(page))
-		body, next, err := s.scopedUpstream(ctx, base, token, http.MethodGet, append(repositoryPath(id), plan.Suffix...), query, nil)
+		body, header, err := s.scopedUpstream(ctx, base, token, http.MethodGet, append(repositoryPath(id), plan.Suffix...), query, nil)
 		if err != nil {
 			return nil, false, err
 		}
@@ -119,7 +119,7 @@ func (s *Service) scopedSourceRuns(ctx context.Context, base, token string, plan
 		if err != nil {
 			return nil, false, err
 		}
-		runs, more = append(runs, list.WorkflowRuns...), next
+		runs, more = append(runs, list.WorkflowRuns...), hasNextPage(header)
 	}
 	more = more || len(runs) > end
 	end = min(end, len(runs))

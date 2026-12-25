@@ -1,10 +1,13 @@
 package policy
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -27,6 +30,8 @@ var ErrListTooLong = fmt.Errorf("%w: list too long", ErrInvalid)
 
 var fullCommitSHA = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
 
+var errPath = invalid("the path is not in the expected form")
+
 var pathEscapeSequence = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 
 // REST binds a response projection to a validated repository-relative route.
@@ -42,6 +47,19 @@ type REST struct {
 }
 
 func PlanREST(method, escapedPath, rawQuery string) (REST, error) {
+	plan, err := planREST(method, escapedPath, rawQuery)
+	if errors.Is(err, ErrUnmapped) {
+		// An unusual spelling of a supported route is not another operation.
+		if decoded, pathErr := url.PathUnescape(escapedPath); pathErr == nil && path.Clean(decoded) != escapedPath {
+			if _, err := planREST(method, path.Clean(decoded), rawQuery); !errors.Is(err, ErrUnmapped) {
+				return REST{}, errPath
+			}
+		}
+	}
+	return plan, err
+}
+
+func planREST(method, escapedPath, rawQuery string) (REST, error) {
 	rest, ok := strings.CutPrefix(escapedPath, "/repos/")
 	if method != http.MethodGet || !ok {
 		return REST{}, ErrUnmapped
@@ -71,7 +89,7 @@ func PlanREST(method, escapedPath, rawQuery string) (REST, error) {
 		tag, err := url.PathUnescape(sentTag)
 		if err != nil || len(tag) > 256 || githubpolicy.ValidateUTF8TagName(tag) != nil || pathEscapeSequence.MatchString(tag) ||
 			sentTag != url.PathEscape(tag) && sentTag != unescapedTagPath(tag) {
-			return REST{}, ErrUnmapped
+			return REST{}, invalid("the release tag is not valid or not escaped as expected")
 		}
 		// One component, so the request upstream has the slashes escaped.
 		plan.Suffix = []string{"releases", "tags", tag}
@@ -79,6 +97,9 @@ func PlanREST(method, escapedPath, rawQuery string) (REST, error) {
 	default:
 		permission = githubpolicy.PermActionsRead
 		if !plan.registerActions() {
+			if badRouteID(plan.Suffix) {
+				return REST{}, invalid("the path has an invalid ID or file name")
+			}
 			return REST{}, ErrUnmapped
 		}
 	}
@@ -155,6 +176,33 @@ func (p *REST) registerActions() bool {
 	return true
 }
 
+// badRouteID reports whether a path is a supported route apart from its ID.
+func badRouteID(path []string) bool {
+	for _, route := range [][]string{
+		{"releases", ":id"},
+		{"check-runs", ":id", "annotations"},
+		{"actions", "jobs", ":id"},
+		{"actions", "runs", ":id"},
+		{"actions", "runs", ":id", "jobs"},
+		{"actions", "runs", ":id", "artifacts"},
+		{"actions", "workflows", ":id"},
+		{"actions", "workflows", ":id", "runs"},
+	} {
+		at := slices.Index(route, ":id")
+		if len(path) != len(route) {
+			continue
+		}
+		if _, ok := workflowFilename(path[at]); ok && route[1] == "workflows" {
+			continue // GitHub also takes a workflow file name
+		}
+		route[at] = path[at]
+		if slices.Equal(path, route) {
+			return true
+		}
+	}
+	return false
+}
+
 func restPath(path []string, pattern ...string) bool {
 	if len(path) != len(pattern) {
 		return false
@@ -183,6 +231,9 @@ func (p *REST) setQuery(raw string) error {
 	if err != nil {
 		return ErrInvalid
 	}
+	// A malformed value counts before an unsupported parameter: only the
+	// latter can need broader access.
+	unsupported := false
 	for key, entries := range values {
 		if len(entries) != 1 || entries[0] == "" {
 			return ErrInvalid
@@ -190,32 +241,35 @@ func (p *REST) setQuery(raw string) error {
 		switch key {
 		case "ref":
 			if p.Operation != RepositoryREADME {
-				return ErrUnmapped
-			}
-			if githubpolicy.ValidateUTF8BranchName(entries[0]) != nil {
+				unsupported = true
+			} else if githubpolicy.ValidateUTF8BranchName(entries[0]) != nil {
 				return ErrInvalid
 			}
 		case "per_page", "page":
-			if !p.paged() {
-				return ErrUnmapped
-			}
+			unsupported = unsupported || !p.paged()
 		case "exclude_pull_requests":
-			if (p.Operation != RunList && p.Operation != RunView) || entries[0] != "true" {
-				return ErrUnmapped
+			if entries[0] != "true" && entries[0] != "false" {
+				return ErrInvalid
 			}
+			unsupported = unsupported || (p.Operation != RunList && p.Operation != RunView) || entries[0] != "true"
 		case "branch", "head_sha":
 			if p.Operation != RunList {
-				return ErrUnmapped
-			}
-			if key == "branch" && githubpolicy.ValidateUTF8BranchName(entries[0]) != nil || key == "head_sha" && !fullCommitSHA.MatchString(entries[0]) {
-				return ErrInvalid
+				unsupported = true
+			} else if key == "branch" && githubpolicy.ValidateUTF8BranchName(entries[0]) != nil {
+				return invalid("the branch filter is not a valid branch name")
+			} else if key == "head_sha" && !fullCommitSHA.MatchString(entries[0]) {
+				return invalid("the commit filter is not a full commit SHA of 40 characters")
 			}
 		case "event", "status", "actor", "created":
 			if p.Operation != RunList {
-				return ErrUnmapped
+				unsupported = true
+			} else if key == "actor" && githubpolicy.IsViewerRelative(entries[0]) {
+				return invalid("the user filter must be a login name, not @me")
+			} else if githubpolicy.ValidateCIRunsFilters(api.CIRunsInput{Event: entries[0]}) != nil {
+				return invalid("the " + key + " filter is not valid")
 			}
 		default:
-			return ErrUnmapped
+			unsupported = true
 		}
 	}
 	page, perPage := 1, 30
@@ -233,11 +287,8 @@ func (p *REST) setQuery(raw string) error {
 	if page > MaxRESTPage {
 		return ErrListTooLong
 	}
-	if p.Operation == RunList && githubpolicy.ValidateCIRunsFilters(api.CIRunsInput{
-		Repo: p.Grant.Target.String(), Limit: perPage, Event: values.Get("event"),
-		Status: values.Get("status"), Actor: values.Get("actor"), Created: values.Get("created"),
-	}) != nil {
-		return ErrInvalid
+	if unsupported {
+		return ErrUnmapped
 	}
 	if p.Operation == RunList || p.Operation == RunView {
 		values.Set("exclude_pull_requests", "true")

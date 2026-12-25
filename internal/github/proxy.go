@@ -267,7 +267,14 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity cr
 	}
 	redactor := wire.NewRedactor(strings.TrimSpace(cfg.Token.Reveal()))
 	path = logtext.EscapeHashed(redactor.String(target.EscapedPath()), 512)
-	auth, err := s.proxyAuthorization(r.Context(), identity, method, host, path)
+	authCtx := r.Context()
+	if host == wire.APIHost {
+		// The client chooses the mode. Without the scoped rules, which refuse
+		// denied dispatches and malformed requests, an API request may use an
+		// existing full grant but must not lead to a decision about a new one.
+		authCtx = credservice.WithoutAutoDecide(authCtx)
+	}
+	auth, err := s.proxyAuthorization(authCtx, identity, method, host, path)
 	if err != nil {
 		if proxyCancellationOutcome(r.Context(), err) == "interrupted" {
 			outcome = "interrupted"

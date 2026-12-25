@@ -78,6 +78,8 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	var attempt atomic.Int32
 	var mismatch, noTeamScope, branchPR, forkPR, longItems atomic.Bool
 	var editedPR atomic.Pointer[map[string]string]
+	var rejectWrites atomic.Bool
+	var longComment atomic.Pointer[string]
 	var trace ghTrace
 	readStarted, readStopped := make(chan struct{}), make(chan struct{})
 	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -273,6 +275,11 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		}
 		if r.Method == http.MethodPatch && r.URL.Path == pinned+"/pulls/42" {
 			writes.Add(1)
+			if rejectWrites.Load() {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				fmt.Fprint(w, `{"message":"upstream detail"}`)
+				return
+			}
 			in := map[string]string{}
 			if json.NewDecoder(r.Body).Decode(&in) != nil {
 				t.Error("wrong PR edit")
@@ -284,6 +291,15 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		if r.Method == http.MethodPost && r.URL.Path != "/graphql" {
 			writes.Add(1)
 			b, _ := io.ReadAll(r.Body)
+			if rejectWrites.Load() {
+				status := http.StatusUnprocessableEntity
+				if strings.HasSuffix(r.URL.Path, "/rerun") {
+					status = http.StatusForbidden
+				}
+				w.WriteHeader(status)
+				fmt.Fprint(w, `{"message":"upstream detail"}`)
+				return
+			}
 			switch r.URL.Path {
 			case pinned + "/actions/runs/43/rerun", pinned + "/actions/runs/43/rerun-failed-jobs", pinned + "/actions/runs/88/rerun":
 				if len(b) != 0 {
@@ -310,7 +326,12 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 				}
 				fmt.Fprint(w, `{"workflow_run_id":88,"run_url":"https://api.github.com/repos/Acme/widgets/actions/runs/88","html_url":"https://github.com/Acme/widgets/actions/runs/88"}`)
 			case pinned + "/issues/7/comments", pinned + "/issues/42/comments":
-				if string(b) != `{"body":"Text"}` {
+				if want := longComment.Load(); want != nil {
+					var in map[string]string
+					if json.Unmarshal(b, &in) != nil || in["body"] != *want {
+						t.Error("wrong long comment")
+					}
+				} else if string(b) != `{"body":"Text"}` {
 					t.Error("wrong comment")
 				}
 				w.WriteHeader(201)
@@ -342,6 +363,10 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 			writes.Add(1)
 			if in["repositoryId"] != repositoryNode || in["title"] != "Hello" || in["body"] != "Text" {
 				t.Error("wrong creation input")
+			}
+			if rejectWrites.Load() {
+				fmt.Fprint(w, `{"data":{"createPullRequest":null},"errors":[{"type":"UNPROCESSABLE","path":["createPullRequest"],"message":"upstream detail"}]}`)
+				return
 			}
 			if strings.Contains(request.Query, "createPullRequest") {
 				if in["baseRefName"] != "main" || in["headRefName"] != "topic" {
@@ -743,6 +768,11 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		"workflow run checks.yml --ref main -f suite=smoke", "workflow run checks.yml --ref dev -f suite=other", "workflow run 45 --ref dev -f suite=smoke -f extra=true",
 		"run rerun 43 --debug", "run rerun --job 46", "run cancel 43", "run delete 43", "workflow disable checks.yml", "workflow enable checks.yml",
 	}, "not supported with scoped grants")
+	scopedReasons(t, run)
+	rejectWrites.Store(true)
+	scopedRejections(t, run, &writes)
+	rejectWrites.Store(false)
+	scopedLongBodies(t, run, &writes, work, &longComment)
 	mismatch.Store(true)
 	scopedRefusals(t, run, &trace, &writes, []string{"issue comment 7 -b Text", "pr comment 42 -b Text", "pr edit 42 -t Hello", "issue create -t Hello -b Text", "pr create --base main --head topic -t Hello -b Text"}, "target could not be verified")
 	mismatch.Store(false)
@@ -855,6 +885,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		}
 	}
 	for _, suffix := range []string{
+		"/releases/latest/x",
 		tagsRoute + "sdk%2F..%2Fv1.2.3",
 		tagsRoute + "sdk%252Fv1.2.3",
 		tagsRoute + "sdk%2fv1.2.3",
@@ -869,7 +900,6 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		tagsRoute + "sdk%2Fv1,2",
 		tagsRoute + "v%31",
 		tagsRoute + "v1?",
-		"/releases/latest/x",
 		"/releases%2Flatest",
 		"/actions/runs/43%2Fjobs",
 	} {
@@ -879,7 +909,11 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden || calls.Load() != before {
+		want := http.StatusBadRequest
+		if suffix == "/releases/latest/x" {
+			want = http.StatusForbidden // another route, not a bad spelling
+		}
+		if resp.StatusCode != want || calls.Load() != before {
 			t.Errorf("ambiguous request path %q returned HTTP %d and made %d provider calls", suffix, resp.StatusCode, calls.Load()-before)
 		}
 	}

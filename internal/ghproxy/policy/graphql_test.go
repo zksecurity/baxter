@@ -40,7 +40,7 @@ func TestGraphQLReadRegistration(t *testing.T) {
 		{"other repository join", `pullRequest(number:42){headRepository{issues(first:1){nodes{title}}}}`, "", "", nil, ErrUnmapped},
 		{"invalid field", `pullRequest(number:42){outOfSchema}`, "", "", nil, ErrInvalid},
 		{"non-native union shape", `issue:issueOrPullRequest(number:7){__typename ...on PullRequest{number}}`, "", "", nil, ErrUnmapped},
-		{"reserved alias", `pullRequest(number:42){gwProxyTeamName:title}`, "", "", nil, ErrUnmapped},
+		{"reserved alias", `pullRequest(number:42){gwProxyTeamName:title}`, "", "", nil, ErrInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan, err := PlanGraphQL(Request{Query: `query Native { repository(owner:"Acme", name:"Widgets"){` + tc.selection + `} }`})
@@ -334,15 +334,19 @@ func TestRESTWorkflowFilename(t *testing.T) {
 		}
 	}
 	for _, sent := range []string{
-		"a%2Fb.yml", "..%2Fb.yml", "a/b.yml", "a%5Cb.yml", // more than one component
+		"a%2Fb.yml", "..%2Fb.yml", "a%5Cb.yml", // more than one component
 		"a%252Fb.yml", "a%2520b.yml", // changes on a second decode
 		"a%0Ab.yml", "a%00.yml", "a%7Fb.yml", "%C2%85.yml", "%FF.yml", // control characters and invalid UTF-8
 		"%61.yml", "my%20file%2eyml", "%c3%a6.yml", "a b.yml", "a!b.yml", "a%.yml", // not the escaped form
 		"checks.txt", "checks.yml%20", "yml", ".", "..", "", strings.Repeat("a", 252) + ".yml",
 	} {
-		if plan, err := PlanREST(http.MethodGet, root+sent, ""); !errors.Is(err, ErrUnmapped) {
+		if plan, err := PlanREST(http.MethodGet, root+sent, ""); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%q registered as %q: %v", sent, plan.Suffix, err)
 		}
+	}
+	// A raw slash makes it another route.
+	if plan, err := PlanREST(http.MethodGet, root+"a/b.yml", ""); !errors.Is(err, ErrUnmapped) {
+		t.Errorf("registered as %q: %v", plan.Suffix, err)
 	}
 }
 
@@ -399,7 +403,7 @@ func TestRESTActionReadRegistration(t *testing.T) {
 		{"/actions/runs", "unknown=value", ErrUnmapped},
 		{"/actions/runs", "branch=bad..ref", ErrInvalid},
 		{"/actions/runs", "head_sha=f00", ErrInvalid},
-		{"/actions/runs/043", "", ErrUnmapped},
+		{"/actions/runs/043", "", ErrInvalid},
 		{"/releases/assets/17", "", ErrUnmapped},
 		{"/releases/tags/v1", "page=2", ErrUnmapped},
 	} {
