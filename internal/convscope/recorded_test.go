@@ -49,7 +49,7 @@ func TestRecordedPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	yes := func(context.Context, string, decider.RequestInfo) (bool, error) { return true, nil }
-	dirs, _ := filepath.Glob("testdata/policies/*/*")
+	dirs, _ := filepath.Glob("testdata/policies/[a-z]*/[a-z]*")
 	for _, dir := range dirs {
 		t.Run(strings.TrimPrefix(dir, "testdata/policies/"), func(t *testing.T) {
 			language, ext := Lua, ".lua"

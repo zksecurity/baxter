@@ -49,17 +49,20 @@ type Session struct {
 	Conversation func() ([]Turn, Facts)
 
 	Agent PermissionAgent
-	Model Model     // for covers() in a policy
-	Log   func(Run) // gets the inputs of every run
-	Goal  string
+	Model Model // for covers() in a policy
+	// Screen is optional. What it flags does not reach Agent.
+	Screen Screen
+	Log    func(Run) // gets the inputs of every run
+	Goal   string
 	// Policy is a program in Language.
 	Policy   string
 	Language Language
 	// Configured is what the working agent may see of the configuration.
 	Configured map[string][]string
 
-	heard   int            // messages of the parent when Policy was written
-	blocked map[string]int // request to the number of turns when it was blocked
+	heard   int             // messages of the parent when Policy was written
+	blocked map[string]int  // request to the number of turns when it was blocked
+	flagged map[string]bool // message to what Screen said
 }
 
 // Authorize decides a request. Both the agent's own conversation and its parent
@@ -92,7 +95,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if at, ok := s.blocked[string(id)]; ok && at == len(turns) {
 		return false // nothing new to consider
 	}
-	verdict, err := s.Agent.Judge(ctx, Explorer{turns, facts, s.Configured}, s.Goal, s.Policy, req)
+	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, turns), facts, s.Configured}, s.Goal, s.Policy, req)
 	if err != nil {
 		return false // not remembered
 	}
