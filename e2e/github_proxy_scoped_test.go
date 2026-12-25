@@ -470,7 +470,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	if got := run("pr", "view", "42", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx add github:pull-requests:read=acme/widgets") {
 		t.Fatalf("PR access was implied by Issues read: %+v", got)
 	}
-	fixture.grant(t, githubpolicy.PermPullRequestsWrite, slug)
+	prGrant := fixture.grant(t, githubpolicy.PermPullRequestsWrite, slug)
 	if got := run("pr", "view", "42", "-R", slug); got.code != 0 || !strings.Contains(got.out, "Review Team") && !strings.Contains(got.out, "acme/review-team") {
 		t.Fatalf("default PR with PR read authority: %+v", got)
 	}
@@ -478,7 +478,9 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		t.Fatalf("scoped PR pagination: %+v", got)
 	}
 	scopedFields(t, run)
-	issueGrant = scopedLinkedIssues(t, run, fixture, issueGrant, parent)
+	issueGrant = scopedLinkedItems(t, run, fixture, "pullRequest(number:42)", "closingIssuesReferences", githubpolicy.PermIssuesRead, issueGrant, parent, 7)
+	fixture.revoke(t, scopedLinkedItems(t, run, fixture, "issue(number:7)", "closedByPullRequestsReferences", githubpolicy.PermPullRequestsRead, prGrant, parent, 42))
+	fixture.grant(t, githubpolicy.PermPullRequestsWrite, slug)
 	for _, args := range [][]string{{"release", "view"}, {"release", "view", slashTag}, {"release", "view", punctuatedTag}} {
 		if got := run(append(args, "-R", slug)...); got.code == 0 || !strings.Contains(got.err, "bx add github:contents:read=acme/widgets") {
 			t.Fatalf("%v without Contents read: %+v", args, got)

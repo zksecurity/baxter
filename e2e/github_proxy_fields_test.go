@@ -3,11 +3,10 @@
 package e2e_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 )
 
 // ghJSONFields returns the fields gh itself lists for a command, so that a
@@ -28,19 +27,20 @@ func ghJSONFields(t *testing.T, run func(...string) commandResult, command ...st
 func scopedFields(t *testing.T, run func(...string) commandResult) {
 	const repo = "Acme/widgets"
 	values := map[string]struct{ jq, want string }{
-		"baseRefOid":              {".baseRefOid", strings.Repeat("b", 40)},
-		"headRefOid":              {".headRefOid", strings.Repeat("a", 40)},
-		"fullDatabaseId":          {".fullDatabaseId", "4200000000"},
-		"changedFiles":            {".changedFiles", "1"},
-		"files":                   {`.files[] | "\(.path) +\(.additions) -\(.deletions) \(.changeType // "ADDED")"`, "docs/new.md +3 -1 ADDED"},
-		"commits":                 {`.commits[] | "\(.oid) \(.messageHeadline)/\(.messageBody) \(.authoredDate) \(.committedDate) \(.authors[0] | "\(.name) \(.email) \(.login) \(.id)")"`, strings.Repeat("a", 40) + " Headline/Details 2025-01-02T03:04:05Z 2025-01-02T03:04:06Z Octo octo@example.com octo U1"},
-		"latestReviews":           {`.latestReviews[] | "\(.author.login) \(.state) \(.body)"`, "octo APPROVED Good"},
-		"reviewDecision":          {".reviewDecision", "APPROVED"},
-		"mergedBy":                {".mergedBy.login", "octo"},
-		"mergeCommit":             {".mergeCommit.oid", strings.Repeat("c", 40)},
-		"potentialMergeCommit":    {".potentialMergeCommit.oid", strings.Repeat("d", 40)},
-		"closingIssuesReferences": {`.closingIssuesReferences[] | "\(.number) \(.url) \(.repository.owner.login)/\(.repository.name)"`, "7 https://github.com/Acme/widgets/issues/7 Acme/widgets"},
-		"isPinned":                {".isPinned", "true"},
+		"baseRefOid":                     {".baseRefOid", strings.Repeat("b", 40)},
+		"headRefOid":                     {".headRefOid", strings.Repeat("a", 40)},
+		"fullDatabaseId":                 {".fullDatabaseId", "4200000000"},
+		"changedFiles":                   {".changedFiles", "1"},
+		"files":                          {`.files[] | "\(.path) +\(.additions) -\(.deletions) \(.changeType // "ADDED")"`, "docs/new.md +3 -1 ADDED"},
+		"commits":                        {`.commits[] | "\(.oid) \(.messageHeadline)/\(.messageBody) \(.authoredDate) \(.committedDate) \(.authors[0] | "\(.name) \(.email) \(.login) \(.id)")"`, strings.Repeat("a", 40) + " Headline/Details 2025-01-02T03:04:05Z 2025-01-02T03:04:06Z Octo octo@example.com octo U1"},
+		"latestReviews":                  {`.latestReviews[] | "\(.author.login) \(.state) \(.body)"`, "octo APPROVED Good"},
+		"reviewDecision":                 {".reviewDecision", "APPROVED"},
+		"mergedBy":                       {".mergedBy.login", "octo"},
+		"mergeCommit":                    {".mergeCommit.oid", strings.Repeat("c", 40)},
+		"potentialMergeCommit":           {".potentialMergeCommit.oid", strings.Repeat("d", 40)},
+		"closingIssuesReferences":        {`.closingIssuesReferences[] | "\(.number) \(.url) \(.repository.owner.login)/\(.repository.name)"`, "7 https://github.com/Acme/widgets/issues/7 Acme/widgets"},
+		"closedByPullRequestsReferences": {`.closedByPullRequestsReferences[] | "\(.number) \(.url) \(.repository.owner.login)/\(.repository.name)"`, "42 https://github.com/Acme/widgets/pull/42 Acme/widgets"},
+		"isPinned":                       {".isPinned", "true"},
 	}
 	for _, tc := range []struct{ kind, number string }{{"pr", "42"}, {"issue", "7"}} {
 		view := []string{tc.kind, "view", tc.number, "-R", repo}
@@ -48,13 +48,6 @@ func scopedFields(t *testing.T, run func(...string) commandResult) {
 		for _, field := range ghJSONFields(t, run, view...) {
 			t.Run(tc.kind+" view field "+field, func(t *testing.T) {
 				args := append(slices.Clone(view), "--json", field)
-				if field == "closedByPullRequestsReferences" {
-					// It lists pull requests, which an issues grant does not cover.
-					if got := run(args...); got.code == 0 || !strings.Contains(got.err, "Unsupported field: Issue."+field+".") {
-						t.Errorf("got %+v", got)
-					}
-					return
-				}
 				supported = append(supported, field)
 				value, known := values[field]
 				if known {
@@ -82,25 +75,36 @@ func scopedFields(t *testing.T, run func(...string) commandResult) {
 	})
 }
 
-// scopedLinkedIssues checks which linked issues a pull request read shows under
-// each set of issue grants. It returns the replacement for issueGrant.
-func scopedLinkedIssues(t *testing.T, run func(...string) commandResult, fixture *bearerFixture, issueGrant, other string) string {
+// scopedLinkedItems checks which linked items a read of an issue or pull
+// request shows under each set of grants for the linked kind. It returns the
+// replacement for grant.
+func scopedLinkedItems(t *testing.T, run func(...string) commandResult, fixture *bearerFixture, item, field, permission, grant, other string, number int) string {
 	const repo = "Acme/widgets"
-	check := func(name, want string) {
+	key, _, _ := strings.Cut(item, "(")
+	native := key == "issue" && slices.Contains(ghJSONFields(t, run, "issue", "view", "7", "-R", repo), field)
+	check := func(name string, want ...string) {
 		t.Helper()
-		// gh 2.46 has no closingIssuesReferences field.
-		got := run("api", "graphql", "-f", `query={repository(owner:"Acme",name:"widgets"){pullRequest(number:42){title closingIssuesReferences(first:100){totalCount nodes{id number url repository{id name owner{id login}}} pageInfo{hasNextPage endCursor}}}}}`,
-			"--jq", `.data.repository.pullRequest | "\(.title): \(.closingIssuesReferences.totalCount) \([.closingIssuesReferences.nodes[] | "\(.number)@\(.repository.owner.login)/\(.repository.name)"] | join(","))"`)
-		if got.code != 0 || strings.TrimSpace(got.out) != strings.TrimSpace("Fixture pull request: "+want) {
-			t.Errorf("linked issues with %s: want %q, got %+v", name, want, got)
+		list := strings.Join(want, ",")
+		// gh 2.46 has neither field.
+		got := run("api", "graphql", "-f", `query={repository(owner:"Acme",name:"widgets"){`+item+`{title `+field+`(first:100){totalCount nodes{id number url repository{id name owner{id login}}} pageInfo{hasNextPage endCursor}}}}}`,
+			"--jq", `.data.repository.`+key+` | "\(.title)|\(.`+field+` | "\(.totalCount)|\([.nodes[] | "\(.number)@\(.repository.owner.login)/\(.repository.name)"] | join(","))|\(.pageInfo.hasNextPage)|\(.pageInfo.endCursor)")"`)
+		if title, links, _ := strings.Cut(strings.TrimSpace(got.out), "|"); got.code != 0 || !strings.HasPrefix(title, "Fixture ") || links != fmt.Sprintf("%d|%s|false|null", len(want), list) {
+			t.Errorf("%s with %s: want %q, got %+v", field, name, list, got)
+		}
+		if native {
+			got := run("issue", "view", "7", "-R", repo, "--json", field, "--jq", `[.`+field+`[] | "\(.number)@\(.repository.owner.login)/\(.repository.name)"] | join(",")`)
+			if got.code != 0 || strings.TrimSpace(got.out) != list {
+				t.Errorf("native %s with %s: want %q, got %+v", field, name, list, got)
+			}
 		}
 	}
-	check("issues of the same repository", "1 7@Acme/widgets")
-	otherGrant := fixture.grant(t, githubpolicy.PermIssuesRead, other)
-	check("issues of both repositories", "2 7@Acme/widgets,8@Other/upstream")
-	fixture.revoke(t, issueGrant)
-	check("issues of the other repository", "1 8@Other/upstream")
+	same, linked := fmt.Sprintf("%d@Acme/widgets", number), fmt.Sprintf("%d@Other/upstream", number+1)
+	check("a grant for the same repository", same)
+	otherGrant := fixture.grant(t, permission, other)
+	check("grants for both repositories", same, linked)
+	fixture.revoke(t, grant)
+	check("a grant for the other repository", linked)
 	fixture.revoke(t, otherGrant)
-	check("no issues grant", "0")
-	return fixture.grant(t, githubpolicy.PermIssuesRead, repo)
+	check("no grant")
+	return fixture.grant(t, permission, repo)
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/vektah/gqlparser/v2/ast"
+	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 )
 
 // Read projections intentionally avoid unrestricted schema edges. Fields
@@ -19,8 +20,8 @@ var fieldsByType = map[string]string{
 	"Team":                                "organization name slug",
 	"Actor":                               "login",
 	"Ref":                                 "name",
-	"Issue":                               "id number url state stateReason createdAt updatedAt closedAt closed title body author milestone assignees labels reactionGroups comments issueType parent subIssues subIssuesSummary blockedBy blocking projectItems projectCards repository isPinned",
-	"PullRequest":                         "id number url state createdAt updatedAt closedAt closed mergedAt merged title body author autoMergeRequest isDraft maintainerCanModify mergeable mergeStateStatus additions deletions commits baseRefName headRefName headRepositoryOwner headRepository isCrossRepository reviewRequests reviews assignees assignedActors labels projectCards projectItems milestone comments reactionGroups baseRefOid headRefOid fullDatabaseId changedFiles files reviewDecision latestReviews mergedBy mergeCommit potentialMergeCommit closingIssuesReferences",
+	"Issue":                               "id number url state stateReason createdAt updatedAt closedAt closed title body author milestone assignees labels reactionGroups comments issueType parent subIssues subIssuesSummary blockedBy blocking projectItems projectCards repository isPinned closedByPullRequestsReferences",
+	"PullRequest":                         "id number url state createdAt updatedAt closedAt closed mergedAt merged title body author autoMergeRequest isDraft maintainerCanModify mergeable mergeStateStatus additions deletions commits baseRefName headRefName headRepositoryOwner headRepository isCrossRepository reviewRequests reviews assignees assignedActors labels projectCards projectItems milestone comments reactionGroups baseRefOid headRefOid fullDatabaseId changedFiles files reviewDecision latestReviews mergedBy mergeCommit potentialMergeCommit closingIssuesReferences repository",
 	"IssueConnection":                     "nodes totalCount pageInfo",
 	"PullRequestConnection":               "nodes totalCount pageInfo",
 	"PageInfo":                            "hasNextPage endCursor",
@@ -67,35 +68,47 @@ var fieldsByType = map[string]string{
 type fieldKey struct{ parent, name string }
 
 var relatedFields = map[fieldKey]RelatedScope{
-	{"Repository", "parent"}:                   ForkParent,
-	{"Issue", "parent"}:                        LinkedIssues,
-	{"Issue", "subIssues"}:                     LinkedIssues,
-	{"Issue", "subIssuesSummary"}:              LinkedIssues,
-	{"Issue", "blockedBy"}:                     LinkedIssues,
-	{"Issue", "blocking"}:                      LinkedIssues,
-	{"Issue", "repository"}:                    LinkedIssues,
-	{"Issue", "projectItems"}:                  Projects,
-	{"Issue", "projectCards"}:                  Projects,
-	{"PullRequest", "closingIssuesReferences"}: LinkedIssues,
-	{"PullRequest", "projectItems"}:            Projects,
-	{"PullRequest", "projectCards"}:            Projects,
-	{"PullRequest", "headRepository"}:          HeadRepository,
-	{"PullRequest", "headRepositoryOwner"}:     HeadRepository,
-	{"Commit", "statusCheckRollup"}:            StatusChecks,
+	{"Repository", "parent"}:                    ForkParent,
+	{"Issue", "parent"}:                         LinkedIssues,
+	{"Issue", "subIssues"}:                      LinkedIssues,
+	{"Issue", "subIssuesSummary"}:               LinkedIssues,
+	{"Issue", "blockedBy"}:                      LinkedIssues,
+	{"Issue", "blocking"}:                       LinkedIssues,
+	{"Issue", "repository"}:                     LinkedIssues,
+	{"Issue", "projectItems"}:                   Projects,
+	{"Issue", "projectCards"}:                   Projects,
+	{"Issue", "closedByPullRequestsReferences"}: LinkedPullRequests,
+	{"PullRequest", "closingIssuesReferences"}:  LinkedIssues,
+	{"PullRequest", "repository"}:               LinkedPullRequests,
+	{"PullRequest", "projectItems"}:             Projects,
+	{"PullRequest", "projectCards"}:             Projects,
+	{"PullRequest", "headRepository"}:           HeadRepository,
+	{"PullRequest", "headRepositoryOwner"}:      HeadRepository,
+	{"Commit", "statusCheckRollup"}:             StatusChecks,
 }
 
-// via is the type whose field led to this selection, empty for the root
+// linkedPermissions lists the permission each linked item needs on its own
+// repository.
+var linkedPermissions = map[RelatedScope]string{
+	LinkedIssues:       githubpolicy.PermIssuesRead,
+	LinkedPullRequests: githubpolicy.PermPullRequestsRead,
+}
+
+// via is the field that led to this selection, empty for the root
 // repository. Some types expose fewer fields on some paths.
-func (p *GraphQL) walk(schema *ast.Schema, set ast.SelectionSet, parents []string, vars map[string]any, via string) error {
+func (p *GraphQL) walk(schema *ast.Schema, set ast.SelectionSet, parents []string, vars map[string]any, via fieldKey) error {
 	for _, sel := range set {
 		switch s := sel.(type) {
 		case *ast.Field:
 			typ := s.ObjectDefinition.Name
 			fields := fieldsByType[typ]
 			switch {
-			case typ == "Repository" && via != "":
+			case typ == "Repository" && via == (fieldKey{"PullRequest", "repository"}):
+				// A pull request names its repository, but does not describe it.
+				fields = "id name nameWithOwner owner"
+			case typ == "Repository" && via != (fieldKey{}):
 				fields = "id databaseId name nameWithOwner owner sshUrl hasIssuesEnabled description hasWikiEnabled viewerPermission defaultBranchRef"
-			case typ == "Commit" && via != "PullRequestCommit":
+			case typ == "Commit" && via.parent != "PullRequestCommit":
 				// Only the commits of a pull request are part of it. A merge
 				// or reviewed commit is named, but not described.
 				fields = "oid statusCheckRollup"
@@ -117,7 +130,7 @@ func (p *GraphQL) walk(schema *ast.Schema, set ast.SelectionSet, parents []strin
 				if len(types) == 0 {
 					return ErrUnmapped
 				}
-				if err := p.walk(schema, s.SelectionSet, types, vars, typ); err != nil {
+				if err := p.walk(schema, s.SelectionSet, types, vars, fieldKey{typ, s.Name}); err != nil {
 					return err
 				}
 			}

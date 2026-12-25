@@ -90,11 +90,12 @@ const (
 type RelatedScope string
 
 const (
-	LinkedIssues   RelatedScope = "linked_issues"
-	Projects       RelatedScope = "projects"
-	HeadRepository RelatedScope = "head_repository"
-	StatusChecks   RelatedScope = "status_checks"
-	ForkParent     RelatedScope = "fork_parent"
+	LinkedIssues       RelatedScope = "linked_issues"
+	LinkedPullRequests RelatedScope = "linked_pull_requests"
+	Projects           RelatedScope = "projects"
+	HeadRepository     RelatedScope = "head_repository"
+	StatusChecks       RelatedScope = "status_checks"
+	ForkParent         RelatedScope = "fork_parent"
 )
 
 // Read describes the root grant and any additional response policy needed.
@@ -298,7 +299,7 @@ func (p *GraphQL) register(schema *ast.Schema, fields ast.SelectionSet, vars map
 	case RepositoryView, ReleaseView:
 		p.Grant.Permission = githubpolicy.PermContentsRead
 	}
-	return p.walk(schema, fields, []string{"Repository"}, vars, "")
+	return p.walk(schema, fields, []string{"Repository"}, vars, fieldKey{})
 }
 
 func positiveGraphInt(value any, max int64) bool {
