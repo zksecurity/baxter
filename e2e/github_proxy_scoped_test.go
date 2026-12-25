@@ -467,6 +467,8 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	if got := run("pr", "list", "-R", slug); got.code != 0 || !strings.Contains(got.out, "Second fixture pull request") {
 		t.Fatalf("scoped PR pagination: %+v", got)
 	}
+	scopedFields(t, run)
+	issueGrant = scopedLinkedIssues(t, run, fixture, issueGrant, parent)
 	for _, args := range [][]string{{"release", "view"}, {"release", "view", slashTag}} {
 		if got := run(append(args, "-R", slug)...); got.code == 0 || !strings.Contains(got.err, "bx add github:contents:read=acme/widgets") {
 			t.Fatalf("%v without Contents read: %+v", args, got)

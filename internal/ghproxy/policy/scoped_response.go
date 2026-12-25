@@ -61,7 +61,7 @@ func (s *ScopedRead) Project(raw []byte, expectedID int64, authorize RelatedAuth
 	if !ok || binding.id != expectedID || binding.target != s.plan.Grant.Target {
 		return nil, ErrRepositoryChanged
 	}
-	projector := responseProjector{authorize: authorize}
+	projector := responseProjector{authorize: authorize, root: s.plan.Grant.Permission}
 	visible, err := projector.projectObject(s.root, repo, binding, "Repository")
 	if err != nil {
 		return nil, err
@@ -89,7 +89,10 @@ func readBinding(obj map[string]any) (repositoryBinding, bool) {
 	return repositoryBinding{id: n, target: target}, err == nil
 }
 
-type responseProjector struct{ authorize RelatedAuthorizer }
+type responseProjector struct {
+	authorize RelatedAuthorizer
+	root      string // permission that admitted the read
+}
 
 func (p responseProjector) projectObject(shape responseObject, obj map[string]any, repo repositoryBinding, runtimeType string) (map[string]any, error) {
 	out := make(map[string]any, len(shape))
@@ -234,7 +237,9 @@ func (p responseProjector) related(value any, permission string, current reposit
 	if !ok {
 		return repositoryBinding{}, false, nil
 	}
-	if binding == current {
+	// The root grant covers its own repository, except that a pull request
+	// grant does not cover the issues there.
+	if binding == current && (permission != githubpolicy.PermIssuesRead || p.root == permission) {
 		return binding, true, nil
 	}
 	if p.authorize == nil {

@@ -26,6 +26,16 @@ var (
 	ErrDispatchDenied = errors.New("workflow dispatch outside the configured rules")
 )
 
+// UnmappedFieldError names the unregistered field that made a query unmapped.
+// Both names come from the schema, never from the client.
+type UnmappedFieldError struct{ Type, Field string }
+
+func (e *UnmappedFieldError) Error() string {
+	return ErrUnmapped.Error() + ": " + e.Type + "." + e.Field
+}
+
+func (e *UnmappedFieldError) Unwrap() error { return ErrUnmapped }
+
 //go:embed schema.docs.graphql
 var githubSchema string
 
@@ -288,7 +298,7 @@ func (p *GraphQL) register(schema *ast.Schema, fields ast.SelectionSet, vars map
 	case RepositoryView, ReleaseView:
 		p.Grant.Permission = githubpolicy.PermContentsRead
 	}
-	return p.walk(schema, fields, []string{"Repository"}, vars, true)
+	return p.walk(schema, fields, []string{"Repository"}, vars, "")
 }
 
 func positiveGraphInt(value any, max int64) bool {

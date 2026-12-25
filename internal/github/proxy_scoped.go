@@ -121,10 +121,13 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			} else if errors.Is(err, policy.ErrUnmapped) && len(r.Header.Values(wire.GraphTargetHeader)) == 1 {
 				// A page of an item returns no new hint, so bx keeps the
 				// one it has for the next page or a mutation.
-				target := r.Header.Get(wire.GraphTargetHeader)
+				target, planErr := r.Header.Get(wire.GraphTargetHeader), err
 				plan, err = policy.PlanItemPage(request, target)
 				if errors.Is(err, policy.ErrUnmapped) {
 					write, err = policy.PlanMutation(request, target)
+				}
+				if errors.Is(err, policy.ErrUnmapped) {
+					err = planErr // it can name the refused field
 				}
 			}
 			if err == nil && plan != nil {
@@ -369,7 +372,12 @@ func scopedPlanRefusal(w http.ResponseWriter, err error) int {
 	case errors.Is(err, policy.ErrInvalid):
 		return proxyRefusal(w, http.StatusBadRequest, errcode.InvalidRequest, policy.ErrInvalid.Error())
 	case errors.Is(err, policy.ErrUnmapped), errors.Is(err, policy.ErrDispatchDenied):
-		return proxyRefusal(w, http.StatusForbidden, errcode.GithubProxyOperation, "This GitHub operation is not supported with scoped grants.")
+		message := "This GitHub operation is not supported with scoped grants."
+		var unmapped *policy.UnmappedFieldError
+		if errors.As(err, &unmapped) {
+			message += " Unsupported field: " + unmapped.Type + "." + unmapped.Field + "."
+		}
+		return proxyRefusal(w, http.StatusForbidden, errcode.GithubProxyOperation, message)
 	default:
 		return proxyRefusal(w, http.StatusInternalServerError, errcode.InternalError, "Could not plan the scoped GitHub request.")
 	}
