@@ -144,7 +144,7 @@ func TestScopedProxyHidesRelatedRepositoryCap(t *testing.T) {
 		return jsonResponse(r, http.StatusOK, map[string]any{"data": map[string]any{"repository": repo}}), nil
 	})}))
 	t.Cleanup(svc.CloseIdleConnections)
-	const query = `{"query":"{repository(owner:\"acme\",name:\"widgets\"){issue(number:1){blockedBy(first:100){totalCount nodes{title}} blocking(first:100){totalCount nodes{title}}}}}"}`
+	const query = `{"query":"{repository(owner:\"acme\",name:\"widgets\"){issue(number:1){blockedBy(first:50){totalCount nodes{title}} blocking(first:50){totalCount nodes{title}}}}}"}`
 	const want = `{"data":{"repository":{"issue":{"blockedBy":{"nodes":[],"totalCount":0},"blocking":{"nodes":[{"title":"visible fixture"}],"totalCount":1}}}}}`
 	for _, n := range []int{maxRelatedRepositories, maxRelatedRepositories + 1} {
 		hidden = n

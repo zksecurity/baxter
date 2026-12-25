@@ -23,8 +23,8 @@ func TestGraphQLReadRegistration(t *testing.T) {
 		{"issue union", `hasIssuesEnabled issue:issueOrPullRequest(number:7){__typename ...on Issue{number state author{login ...on User{name}}} ...on PullRequest{number state}}`, IssueView, githubpolicy.PermIssuesRead, nil, nil},
 		{"issue dependencies", `issue(number:7){title parent{number repository{id}} projectItems(first:10){nodes{project{id title}}}}`, IssueView, githubpolicy.PermIssuesRead, []RelatedScope{LinkedIssues, Projects}, nil},
 		{"PR dependencies", `pullRequest(number:42){title fork:headRepository{id name} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:10){pageInfo{endCursor}}}}}}}`, PullRequestView, githubpolicy.PermPullRequestsRead, []RelatedScope{HeadRepository, StatusChecks}, nil},
-		{"PR linked issues", `pullRequest(number:42){closingIssuesReferences(first:1){nodes{number}}}`, PullRequestView, githubpolicy.PermPullRequestsRead, []RelatedScope{LinkedIssues}, nil},
-		{"issue closing PRs", `issue(number:7){closedByPullRequestsReferences(first:1){nodes{number repository{name}}}}`, IssueView, githubpolicy.PermIssuesRead, []RelatedScope{LinkedPullRequests}, nil},
+		{"PR linked issues", `pullRequest(number:42){closingIssuesReferences(first:100){nodes{number}}}`, PullRequestView, githubpolicy.PermPullRequestsRead, []RelatedScope{LinkedIssues}, nil},
+		{"issue closing PRs", `issue(number:7){closedByPullRequestsReferences(first:100){nodes{number repository{name}}}}`, IssueView, githubpolicy.PermIssuesRead, []RelatedScope{LinkedPullRequests}, nil},
 		{"issue list", `hasIssuesEnabled issues(first:10,after:"cursor"){nodes{number title} pageInfo{hasNextPage endCursor}}`, IssueList, githubpolicy.PermIssuesRead, nil, nil},
 		{"PR list", `pullRequests(first:10,baseRefName:"main"){nodes{number title} pageInfo{hasNextPage endCursor}}`, PullRequestList, githubpolicy.PermPullRequestsRead, nil, nil},
 		{"repo dependencies", `name parent{id name owner{login}}`, RepositoryView, githubpolicy.PermContentsRead, []RelatedScope{ForkParent}, nil},
@@ -75,11 +75,11 @@ func TestGraphQLNamesRefusedField(t *testing.T) {
 		{`pullRequest(number:42){potentialMergeCommit{...on Commit{authors(first:1){nodes{email}}}}}`, "Commit.authors"},
 		{`pullRequest(number:42){reviews(first:1){nodes{commit{messageHeadline}}}}`, "Commit.messageHeadline"},
 		{`pullRequest(number:42){latestReviews(first:1){nodes{commit{messageHeadline}}}}`, "Commit.messageHeadline"},
-		{`pullRequest(number:42){closingIssuesReferences(first:1){nodes{repository{issues(first:1){totalCount}}}}}`, "Repository.issues"},
-		{`issue(number:7){closedByPullRequestsReferences(first:1){nodes{timelineItems(first:1){totalCount}}}}`, "PullRequest.timelineItems"},
-		{`issue(number:7){closedByPullRequestsReferences(first:1){nodes{repository{description}}}}`, "Repository.description"},
+		{`pullRequest(number:42){closingIssuesReferences(first:100){nodes{repository{issues(first:1){totalCount}}}}}`, "Repository.issues"},
+		{`issue(number:7){closedByPullRequestsReferences(first:100){nodes{timelineItems(first:1){totalCount}}}}`, "PullRequest.timelineItems"},
+		{`issue(number:7){closedByPullRequestsReferences(first:100){nodes{repository{description}}}}`, "Repository.description"},
 		{`pullRequest(number:42){repository{defaultBranchRef{name}}}`, "Repository.defaultBranchRef"},
-		{`issue(number:7){closedByPullRequestsReferences(first:1){nodes{mergeCommit{messageBody}}}}`, "Commit.messageBody"},
+		{`issue(number:7){closedByPullRequestsReferences(first:100){nodes{mergeCommit{messageBody}}}}`, "Commit.messageBody"},
 	} {
 		_, err := PlanGraphQL(Request{Query: `{repository(owner:"Acme",name:"Widgets"){` + tc.selection + `}}`})
 		var unmapped *UnmappedFieldError

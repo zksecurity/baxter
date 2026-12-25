@@ -36,6 +36,20 @@ func (e *UnmappedFieldError) Error() string {
 
 func (e *UnmappedFieldError) Unwrap() error { return ErrUnmapped }
 
+// LinkedArgumentsError refuses the arguments of a linked connection. The names
+// come from the schema, never from the client. First is the only page size
+// allowed, or zero if the connection has none registered.
+type LinkedArgumentsError struct {
+	Type, Field string
+	First       int
+}
+
+func (e *LinkedArgumentsError) Error() string {
+	return fmt.Sprintf("%v: %s.%s accepts only the argument first: %d", ErrInvalid, e.Type, e.Field, e.First)
+}
+
+func (e *LinkedArgumentsError) Unwrap() error { return ErrInvalid }
+
 //go:embed schema.docs.graphql
 var githubSchema string
 

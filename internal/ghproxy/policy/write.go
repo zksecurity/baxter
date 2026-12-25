@@ -2,7 +2,6 @@ package policy
 
 import (
 	"bytes"
-	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"maps"
 	"regexp"
@@ -135,20 +134,35 @@ func requestShape(q Request, kind ast.Operation) (string, error) {
 // ListedPullRequests returns the item part of a routing hint for a pull request
 // list: the number and node ID of each pull request, as "42.PR_a,43.PR_b". A
 // branch lookup is such a list, and the mutation after it has only the node ID.
-func ListedPullRequests(response []byte) string {
+// The response is one that Project returned.
+func (s *ScopedRead) ListedPullRequests(response []byte) string {
+	// An alias can put another field under a key read below.
+	shape := s.root
+	for _, name := range []string{"pullRequests", "nodes"} {
+		if shape[name] == nil || shape[name].name != name {
+			return ""
+		}
+		shape = shape[name].nested
+	}
+	for _, name := range []string{"number", "id"} {
+		if shape[name] == nil || shape[name].name != name {
+			return ""
+		}
+	}
 	var list struct {
 		Data struct {
 			Repository struct {
 				PullRequests struct {
 					Nodes []struct {
-						Number int
-						ID     string
-					}
-				}
-			}
-		}
+						Number int    `json:"number"`
+						ID     string `json:"id"`
+					} `json:"nodes"`
+				} `json:"pullRequests"`
+			} `json:"repository"`
+		} `json:"data"`
 	}
-	if json.Unmarshal(response, &list) != nil {
+	// Unlike encoding/json, this does not read an alias such as ID as id.
+	if jsonv2.Unmarshal(response, &list) != nil {
 		return ""
 	}
 	var items []string

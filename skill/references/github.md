@@ -44,6 +44,11 @@ the pull request's own repository. Project and status check fields are empty.
 repositories where you hold `github:pull-requests:read`, including the issue's
 own repository. The refusal of an unsupported field names it.
 
+In a GraphQL query, these fields and the `subIssues`, `blockedBy` and `blocking`
+fields of an issue accept only the page size `gh` uses, `first: 50` for
+`blockedBy` and `blocking` and `first: 100` for the others. Other arguments
+could reveal linked items you cannot read, so they are refused.
+
 `gh` 2.46 changes a release tag that contains `#` or a percent escape such as
 `%41` before Baxter sees it, so `release view 'v1#2'` can show release `v1`. Use a
 newer `gh`, or `gh api` with the tag escaped (`repos/OWNER/REPO/releases/tags/v1%232`).
