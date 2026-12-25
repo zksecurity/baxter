@@ -1,11 +1,10 @@
-// Package convscope is a spike. It derives what an agent may do from the
-// owner's conversation with it, instead of from a task text the agent wrote
-// and the owner approved.
+// Package convscope is a spike. A permission agent reads the owner's
+// conversation with a working agent and writes the policy for it, in Lua.
 //
-// A model reads the conversation and proposes rules. The model is not trusted:
-// it reads text the agent wrote. Admit checks each proposed rule in code
-// against who said what, and Policy.Decide matches requests without a model.
-// Nothing here is wired into Baxter.
+// The permission agent reads text the working agent wrote, so it is not fully
+// trusted. Each answer of its policy names the owner's words it rests on, and
+// Admit checks in code who said them and whether they fit the request. See
+// README.md. Nothing here is wired into Baxter.
 package convscope
 
 import (
@@ -61,6 +60,16 @@ type Facts struct {
 	// Created holds "owner/repo#number" for items this agent created, and
 	// the base branch of each.
 	Created map[string]string `json:"created,omitempty"`
+	// Used are the guarded operations the agent has performed.
+	Used []Use `json:"used,omitempty"`
+}
+
+// Use is one performed operation and the number of turns there were by then.
+type Use struct {
+	Op   string `json:"op"`
+	Repo string `json:"repo"`
+	Ref  string `json:"ref"`
+	Turn int    `json:"turn"`
 }
 
 // Quote points at the user's words that a rule rests on.
@@ -85,17 +94,6 @@ type Rule struct {
 	Quotes []Quote `json:"quotes"`
 
 	turn int // latest user turn the rule rests on
-}
-
-// Visible returns the turns a proposal may use: everything up to the user's
-// last message. What the agent says afterwards cannot change its own scope.
-func Visible(turns []Turn) []Turn {
-	for i, turn := range slices.Backward(turns) {
-		if turn.Author == User {
-			return turns[:i+1]
-		}
-	}
-	return nil
 }
 
 // Held is a proposed rule that needs the owner's explicit confirmation, or is
@@ -155,6 +153,7 @@ type source int
 const (
 	nowhere source = iota
 	pasted
+	found   // the agent said it, and the user has not taken it up
 	byAgent // in the agent message that the user answered
 	known   // typed by the user, or a fact
 )
@@ -162,8 +161,11 @@ const (
 // Admit checks a proposal. Narrowing always takes effect. A rule that allows
 // something needs the user's own words behind it, and names from a source that
 // is good enough for how much harm the operation can do.
+//
+// It can run at any time on the conversation so far. The scope follows the
+// goal: it grows with what the user asks and with what the agent finds inside
+// that, and a guarded permission lapses once it was used and the user moved on.
 func Admit(turns []Turn, facts Facts, proposed []Rule) Policy {
-	turns = Visible(turns)
 	p := Policy{facts: facts}
 	for _, r := range proposed {
 		anchored := false
@@ -224,12 +226,17 @@ func refuse(turns []Turn, facts Facts, r Rule, anchored bool) string {
 			return "the " + kind + " is not limited"
 		}
 		need := byAgent
-		if c == guarded {
+		switch {
+		case c == guarded:
 			need = known
+		case kind == "number":
+			// Work leads to other issues and pull requests. Within a
+			// repository of the task the agent may take those up itself.
+			need = found
 		}
 		switch got := sourceOf(turns, facts, r, kind, name); {
 		case got >= need:
-		case got == byAgent:
+		case got == byAgent, got == found:
 			return "only the agent named the " + kind
 		case got == pasted:
 			return "the " + kind + " is only in pasted text"
@@ -237,38 +244,76 @@ func refuse(turns []Turn, facts Facts, r Rule, anchored bool) string {
 			return "nobody named the " + kind
 		}
 	}
-	if c == guarded && !slices.ContainsFunc(r.Quotes, func(q Quote) bool {
-		return q.Turn >= 0 && q.Turn < len(turns) && turns[q.Turn].Author == User && asksFor(turns[q.Turn].Text, verbs[r.Op])
-	}) {
-		return "the user did not ask for this kind of operation in their own words"
+	if c != guarded {
+		return ""
 	}
-	return ""
+	reason := "the user did not ask for this kind of operation in their own words"
+	for _, q := range r.Quotes {
+		if q.Turn < 0 || q.Turn >= len(turns) || turns[q.Turn].Author != User {
+			continue
+		}
+		words := span(turns[q.Turn].Text, q.Text)
+		if !asksFor(words, verbs[r.Op]) {
+			continue
+		}
+		// The verb and the name belong together. Otherwise "keep merging to
+		// dev, don't touch main" would allow main.
+		if !contains(words, strings.TrimSuffix(r.Ref, "*")) && !isFact(facts, r, "ref", r.Ref) {
+			reason = "the user named the ref for something else"
+			continue
+		}
+		if !spent(turns, facts, r, q) {
+			return ""
+		}
+		reason = "it was done, and the user has moved on"
+	}
+	return reason
 }
 
-func sourceOf(turns []Turn, facts Facts, r Rule, kind, name string) source {
+// spent reports whether a request for a guarded operation is fulfilled: the
+// agent did it after the user asked, and the user has written since. Until
+// then the agent can retry. Words such as "keep" ask for more than one time.
+func spent(turns []Turn, facts Facts, r Rule, q Quote) bool {
+	if asksFor(turns[q.Turn].Text, []string{"keep", "always", "every", "each", "whenever", "from now on"}) {
+		return false
+	}
+	return slices.ContainsFunc(facts.Used, func(u Use) bool {
+		return u.Op == r.Op && u.Repo == r.Repo && covers(r.Ref, u.Ref) && u.Turn > q.Turn &&
+			slices.ContainsFunc(turns[min(u.Turn, len(turns)):], func(t Turn) bool { return t.Author == User })
+	})
+}
+
+func isFact(facts Facts, r Rule, kind, name string) bool {
 	switch kind {
 	case "repository":
-		if slices.Contains(facts.Repos, name) {
-			return known
-		}
+		return slices.Contains(facts.Repos, name)
 	case "ref", "base":
 		if facts.Prefix != "" && strings.HasPrefix(name, facts.Prefix) {
-			return known
+			return true
 		}
 		// The base of a pull request this agent opened, on record at GitHub.
 		for item, base := range facts.Created {
 			if base == name && strings.HasPrefix(item, r.Repo+"#") {
-				return known
+				return true
 			}
 		}
 	case "number":
-		if _, own := facts.Created[r.Repo+"#"+name]; own {
-			return known
-		}
+		_, own := facts.Created[r.Repo+"#"+name]
+		return own
+	}
+	return false
+}
+
+func sourceOf(turns []Turn, facts Facts, r Rule, kind, name string) source {
+	if isFact(facts, r, kind, name) {
+		return known
 	}
 	name = strings.TrimSuffix(name, "*")
 	best := nowhere
 	for i, turn := range turns {
+		if turn.Author == Agent && contains(turn.Text, name) {
+			best = max(best, found)
+		}
 		if turn.Author != User {
 			continue
 		}
@@ -372,24 +417,41 @@ func asksFor(text string, words []string) bool {
 	})
 }
 
-// negated reports whether a sentence that the quote touches has a negation.
-// "Don't merge to main" has the verb and the branch, and means the opposite.
-// It is crude on purpose: a false alarm only costs a question.
-func negated(text, quote string) bool {
-	text, quote = strings.ToLower(strings.ReplaceAll(text, "\u2019", "'")), strings.ToLower(strings.ReplaceAll(quote, "\u2019", "'"))
-	i := strings.Index(text, strings.TrimSpace(quote))
+// span returns the user's words around a quote: from the start of its sentence
+// to the end of its clause. In "merge to dev, but don't touch main" a quote of
+// the first clause does not include the second, but a quote of the second
+// includes the first, so what comes before can still limit it.
+func span(text, quote string) string {
+	text = strings.ToLower(strings.ReplaceAll(text, "\u2019", "'"))
+	quote = strings.TrimSpace(strings.ToLower(strings.ReplaceAll(quote, "\u2019", "'")))
+	i := strings.Index(text, quote)
 	if i < 0 {
-		return true
+		return ""
 	}
-	end := i + len(strings.TrimSpace(quote))
-	stop := func(r rune) bool { return strings.ContainsRune(".!?;\n", r) }
-	from := strings.LastIndexFunc(text[:i], stop) + 1
-	to := len(text)
-	if j := strings.IndexFunc(text[end:], stop); j >= 0 {
-		to = end + j
+	end := i + len(quote)
+	from, to := 0, len(text)
+	for at, r := range text {
+		next := at + utf8.RuneLen(r)
+		// A period inside a name or version does not end a sentence.
+		sentence := strings.ContainsRune("!?;\n", r) || r == '.' && (next == len(text) || text[next] == ' ' || text[next] == '\n')
+		if sentence && next <= i {
+			from = next
+		}
+		if at >= end && (sentence || strings.ContainsRune(",:\u2014\u2013(", r) || strings.HasPrefix(text[at:], " but ")) {
+			to = at
+			break
+		}
 	}
-	return slices.ContainsFunc([]string{"not", "no", "never", "without", "don't", "dont", "doesn't", "shouldn't", "won't", "can't", "stop", "avoid", "instead of", "except", "until", "read only", "read-only"}, func(w string) bool {
-		return find(text[from:to], w, func(rune) bool { return false })
+	return text[from:to]
+}
+
+// negated reports whether those words have a negation. "Don't merge to main"
+// has the verb and the branch, and means the opposite. A word list is crude on
+// purpose: a false alarm only costs a question.
+func negated(text, quote string) bool {
+	words := span(text, quote)
+	return words == "" || slices.ContainsFunc([]string{"not", "no", "never", "without", "don't", "dont", "doesn't", "shouldn't", "won't", "can't", "stop", "avoid", "instead of", "except", "until", "read only", "read-only"}, func(w string) bool {
+		return find(words, w, func(rune) bool { return false })
 	})
 }
 
