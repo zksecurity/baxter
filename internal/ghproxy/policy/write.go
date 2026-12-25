@@ -22,6 +22,7 @@ const (
 	PullRequestCreate  Operation = "pr.create"
 	IssueComment       Operation = "issue.comment"
 	PullRequestComment Operation = "pr.comment"
+	PullRequestEdit    Operation = "pr.edit"
 )
 
 type Write struct {
@@ -85,6 +86,7 @@ func (d Dispatch) Allowed(repo githubpolicy.RepoPolicy, id string) bool {
 const createIssue = "mutation($input: CreateIssueInput!) { createIssue(input:$input) { issue { id url } } }"
 const createPR = "mutation($input: CreatePullRequestInput!) { createPullRequest(input:$input) { pullRequest { id url } } }"
 const addComment = "mutation($input: AddCommentInput!) { addComment(input:$input) { commentEdge { node { url } } } }"
+const updatePR = "mutation($input: UpdatePullRequestInput!) { updatePullRequest(input:$input) { __typename } }"
 
 func normalized(doc *ast.QueryDocument) string {
 	var b bytes.Buffer
@@ -94,7 +96,7 @@ func normalized(doc *ast.QueryDocument) string {
 
 var mutationShapes = func() map[string]string {
 	shapes := make(map[string]string)
-	for _, document := range []string{createIssue, createPR, addComment} {
+	for _, document := range []string{createIssue, createPR, addComment, updatePR} {
 		doc, err := parser.ParseQuery(&ast.Source{Input: document})
 		if err != nil {
 			panic(err)
@@ -135,16 +137,18 @@ func PlanMutation(q Request, hint string) (*Write, error) {
 		p.Operation, p.Grant.Permission = IssueCreate, githubpolicy.PermIssuesWrite
 	case createPR:
 		p.Operation, p.Grant.Permission = PullRequestCreate, githubpolicy.PermPullRequestsWrite
-	case addComment:
+	case addComment, updatePR:
 		n, err := strconv.ParseInt(parts[2], 10, 32)
 		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != parts[2] {
 			return nil, ErrInvalid
 		}
 		p.Number = parts[2]
-		switch Operation(parts[1]) {
-		case IssueView:
+		switch view := Operation(parts[1]); {
+		case p.Query == updatePR && view == PullRequestView:
+			p.Operation, p.Grant.Permission = PullRequestEdit, githubpolicy.PermPullRequestsWrite
+		case p.Query == addComment && view == IssueView:
 			p.Operation, p.Grant.Permission = IssueComment, githubpolicy.PermIssuesWrite
-		case PullRequestView:
+		case p.Query == addComment && view == PullRequestView:
 			p.Operation, p.Grant.Permission = PullRequestComment, githubpolicy.PermPullRequestsWrite
 		default:
 			return nil, ErrUnmapped

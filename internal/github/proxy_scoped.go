@@ -241,9 +241,18 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	var data []byte
 	var nextQuery string
 	if graph != nil {
-		data, err = s.scopedGraph(ctx, apiBase, token, root.RepoID, read.Grant.Target.String(), graph)
-		if err == nil {
-			data, err = graph.Project(data, root.RepoID, authorizeRelated)
+		readGraph := func(graph *policy.ScopedRead) ([]byte, error) {
+			data, err := s.scopedGraph(ctx, apiBase, token, root.RepoID, read.Grant.Target.String(), graph)
+			if err != nil {
+				return nil, err
+			}
+			return graph.Project(data, root.RepoID, authorizeRelated)
+		}
+		data, err = readGraph(graph)
+		if errors.Is(err, policy.ErrInsufficientScope) {
+			if reduced := graph.WithoutTeamFields(); reduced != nil {
+				data, err = readGraph(reduced)
+			}
 		}
 	} else {
 		var more bool
@@ -281,6 +290,9 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			return proxyRefusal(w, http.StatusBadGateway, errcode.RepositoryIdentityChanged, policy.ErrRepositoryChanged.Error())
 		case errors.Is(err, policy.ErrNotFound):
 			return proxyRefusal(w, http.StatusNotFound, errcode.NotFound, policy.ErrNotFound.Error())
+		case errors.Is(err, policy.ErrInsufficientScope):
+			problem := insufficientScopesProblem(err)
+			return proxyRefusal(w, problem.Status, problem.Code, problem.Message)
 		default:
 			return proxyRefusal(w, http.StatusBadGateway, errcode.UpstreamError, "GitHub scoped read failed.")
 		}

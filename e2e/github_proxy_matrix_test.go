@@ -188,6 +188,8 @@ func scopedWrites(t *testing.T, run func(...string) commandResult, trace *ghTrac
 		{"issue create -t Hello -b Text", "IssueCreate", "/issues/7"},
 		{"issue comment 7 -b Text", "CommentCreate", "#issuecomment-1"},
 		{"pr comment 42 -b Text", "CommentCreate", "#issuecomment-2"},
+		{"pr edit 42 -t Hello -b Text", "PullRequestUpdate", "/pull/42"},
+		{"pr edit 42 -b Text", "PullRequestUpdate", "/pull/42"},
 		{"pr create --head topic --base main -t Hello -b Text", "PullRequestCreate", "/pull/42"},
 		{"pr create --head topic --base main -t Hello -b Text --draft", "PullRequestCreate", "/pull/42"},
 		{"run rerun 43", "/actions/runs/43/rerun", ""},

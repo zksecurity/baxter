@@ -43,6 +43,9 @@ func (s *ScopedRead) Project(raw []byte, expectedID int64, authorize RelatedAuth
 		return nil, ErrUpstreamResponse
 	}
 	if len(envelope.Errors) > 0 {
+		if !slices.ContainsFunc(envelope.Errors, func(err struct{ Type string }) bool { return err.Type != "INSUFFICIENT_SCOPES" }) {
+			return nil, ErrInsufficientScope
+		}
 		for _, err := range envelope.Errors {
 			if err.Type != "NOT_FOUND" {
 				return nil, ErrUpstreamResponse

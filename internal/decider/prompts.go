@@ -62,6 +62,8 @@ func operationGuidance(r RequestInfo) string {
 		return "This is the narrowest way to read pull requests in the repository: one pull request, its comments, its diff or its checks all need it."
 	case "pr.comment":
 		return "Covered by a task that asks to comment on or reply in this pull request. The repository and the number must be the ones in the task."
+	case "pr.edit":
+		return "This replaces the title or description of this pull request and changes nothing else. Covered by a task that asks to update either of them. The repository and the number must be the ones in the task."
 	case "issue.comment":
 		return "Covered by a task that asks to comment on or reply in this issue or pull request. The repository and the number must be the ones in the task."
 	case "workflow.dispatch":

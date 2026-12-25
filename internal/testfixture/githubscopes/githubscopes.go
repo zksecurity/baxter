@@ -15,6 +15,9 @@
 //	reviewRequests { nodes { requestedReviewer { ... on Team { slug name } } } }
 //	two errors, "The 'slug' field requires one of the following scopes:
 //	['read:org', 'read:discussion'], ..." and the same for 'name'.
+//
+// On 2026-12-25 GitHub served such a token ... on Team { __typename }, so the
+// type name of a scoped object needs no scope.
 package githubscopes
 
 import (
@@ -53,7 +56,8 @@ var (
 		{start: regexp.MustCompile(`\bprojectItems\b`), scopes: []string{"read:project"}, covered: githubpolicy.ClassicTokenCoversProject, firstOnly: true, nodes: true},
 		{start: regexp.MustCompile(`\.\.\.\s*on\s+Team\s*\{`), scopes: []string{"read:org", "read:discussion"}, covered: githubpolicy.ClassicTokenCoversTeamReviewers},
 	}
-	reName = regexp.MustCompile(`^[_A-Za-z][_0-9A-Za-z]*`)
+	reTypeName = regexp.MustCompile(`^(?:[_A-Za-z][_0-9A-Za-z]*\s*:\s*)?__typename\b`)
+	reName     = regexp.MustCompile(`^[_A-Za-z][_0-9A-Za-z]*`)
 )
 
 // ProjectRefusal is Refusal for a token with the NoProject scopes.
@@ -83,6 +87,9 @@ func Refusal(query string, granted ...string) (map[string]any, bool) {
 				}
 			}
 			for _, offset := range fieldOffsets(query, body) {
+				if reTypeName.MatchString(query[offset:]) {
+					continue
+				}
 				field := reName.FindString(query[offset:])
 				line, column := Location(query, offset)
 				errs = append(errs, map[string]any{

@@ -26,6 +26,7 @@ func TestGraphQLReadRegistration(t *testing.T) {
 		{"PR list", `pullRequests(first:10,baseRefName:"main"){nodes{number title} pageInfo{hasNextPage endCursor}}`, PullRequestList, githubpolicy.PermPullRequestsRead, nil, nil},
 		{"repo dependencies", `name parent{id name owner{login}}`, RepositoryView, githubpolicy.PermContentsRead, []RelatedScope{ForkParent}, nil},
 		{"draft release lookup", `release(tagName:"v1"){databaseId isDraft}`, ReleaseView, githubpolicy.PermContentsRead, nil, nil},
+		{"PR assignees as actors", `pullRequest(number:42){assignedActors(first:10){nodes{...on User{id login name __typename} ...on Bot{id login __typename}} totalCount}}`, PullRequestView, githubpolicy.PermPullRequestsRead, nil, nil},
 		{"unregistered release assets", `release(tagName:"v1"){releaseAssets(first:1){nodes{name}}}`, "", "", nil, ErrUnmapped},
 		{"PR without limit", `pullRequests{nodes{number}}`, "", "", nil, ErrInvalid},
 		{"PR beyond limit", `pullRequests(first:101){nodes{number}}`, "", "", nil, ErrInvalid},

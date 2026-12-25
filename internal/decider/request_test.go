@@ -100,6 +100,7 @@ func TestTierOf(t *testing.T) {
 		{RequestInfo{Operation: "pr.comment", Permission: "github:pull-requests:write"}, "", TierSmall},
 		{RequestInfo{Operation: "run.rerun", Permission: "github:actions:write"}, "", TierSmall},
 		{RequestInfo{Operation: "hcloud:read", Permission: "hcloud:read"}, "", TierSmall},
+		{RequestInfo{Operation: "pr.edit", Permission: "github:pull-requests:write"}, "", TierOther},
 		{RequestInfo{Operation: "workflow.dispatch", Permission: "github:actions:write"}, "", TierOther},
 		{RequestInfo{Operation: "git.push", Permission: "github:contents:write"}, "", TierOther},
 		{RequestInfo{Operation: "hcloud:write", Permission: "hcloud:write"}, "", TierOther},

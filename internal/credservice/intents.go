@@ -1300,6 +1300,8 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			authority = "Open a pull request proposing changes from head to base. This writes PR metadata. Review, approval and merge are separate operations."
 		case "pr.comment", "issue.comment":
 			authority = "Post comments only on the numbered item in this repository."
+		case "pr.edit":
+			authority = "Edit the title and description of the numbered pull request only."
 		case "issue.create":
 			authority = "Open issues in this repository only."
 		case "run.rerun":
