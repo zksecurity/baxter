@@ -61,7 +61,7 @@ const (
 
 // smallWrites are the write operations that leave a visible, easily undone
 // trace on something the task already works on.
-var smallWrites = []string{"pr.create", "pr.comment", "issue.create", "issue.comment", "run.rerun"}
+var smallWrites = []string{"pr.create", "pr.comment", "pr.edit", "issue.create", "issue.comment", "run.rerun"}
 
 // readPermissions are the permissions outside GitHub that only read.
 var readPermissions = []string{"hcloud:read"}

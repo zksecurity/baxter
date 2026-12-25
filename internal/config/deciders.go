@@ -187,7 +187,8 @@ type DeciderFastCheck struct {
 // model leans to approve.
 type DeciderApproveConfidence struct {
 	// Small applies to reads and small writes (comments, opening an issue
-	// or pull request, rerunning CI) on targets the intent names.
+	// or pull request, editing a pull request's title or body, rerunning CI)
+	// on targets the intent names.
 	Small *float64 `yaml:"small,omitempty"`
 	// Other applies to every other operation on targets the intent names.
 	Other *float64 `yaml:"other,omitempty"`
