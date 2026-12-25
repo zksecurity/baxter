@@ -93,6 +93,132 @@ func TestScopedProjectionAuthorizesLinkedIssuesOfPullRequest(t *testing.T) {
 	}
 }
 
+const (
+	sameRepo  = `{"gwProxyRepositoryID":"123","gwProxyRepositoryName":"acme/widgets","name":"widgets"}`
+	otherRepo = `{"gwProxyRepositoryID":"456","gwProxyRepositoryName":"other/repo","name":"repo"}`
+)
+
+// allowPairs authorizes exactly the listed "permission=owner/repo" pairs.
+func allowPairs(pairs ...string) RelatedAuthorizer {
+	ids := map[string]int64{"acme/widgets": 123, "other/repo": 456}
+	return func(pair grantval.Pair, id int64) (bool, error) {
+		repo := pair.Target.String()
+		return ids[repo] == id && slices.Contains(pairs, pair.Permission+"="+repo), nil
+	}
+}
+
+// An issues grant does not cover pull requests, not even those of the same
+// repository. Nothing about a hidden one shows, not even that it exists.
+func TestScopedProjectionAuthorizesPullRequestsClosingIssue(t *testing.T) {
+	plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){issue(number:7){number closedByPullRequestsReferences(first:9){totalCount nodes{number repository{name}} pageInfo{hasNextPage endCursor}}}}}`)
+	item := func(number, repo string) string {
+		return `{"number":` + number + `,"gwProxyItemRepository":` + repo + `,"repository":` + repo + `}`
+	}
+	raw := `{"data":{"repository":{"gwProxyRepositoryID":"123","gwProxyRepositoryName":"acme/widgets","issue":{"number":7,"gwProxyItemRepository":` + sameRepo +
+		`,"closedByPullRequestsReferences":{"totalCount":9,"pageInfo":{"hasNextPage":true,"endCursor":"hidden"},"nodes":[` + item("42", sameRepo) + `,` + item("43", otherRepo) + `,{"number":44},null]}}}}}`
+	const (
+		same   = `{"number":42,"repository":{"name":"widgets"}}`
+		other  = `{"number":43,"repository":{"name":"repo"}}`
+		pulls  = githubpolicy.PermPullRequestsRead
+		issues = githubpolicy.PermIssuesRead
+	)
+	for _, tc := range []struct {
+		name      string
+		authorize RelatedAuthorizer
+		nodes     string
+		count     int
+	}{
+		{"no authorizer", nil, "", 0},
+		{"no grant", allowPairs(), "", 0},
+		{"issues only", allowPairs(issues+"=acme/widgets", issues+"=other/repo"), "", 0},
+		{"own repository", allowPairs(pulls + "=acme/widgets"), same, 1},
+		{"other repository", allowPairs(pulls + "=other/repo"), other, 1},
+		{"both", allowPairs(pulls+"=acme/widgets", pulls+"=other/repo"), same + "," + other, 2},
+	} {
+		body, err := plan.Project([]byte(raw), 123, tc.authorize)
+		want := fmt.Sprintf(`{"data":{"repository":{"issue":{"closedByPullRequestsReferences":{"nodes":[%s],"pageInfo":{"endCursor":null,"hasNextPage":false},"totalCount":%d},"number":7}}}}`, tc.nodes, tc.count)
+		if err != nil || string(body) != want {
+			t.Errorf("%s: got %s, %v, want %s", tc.name, body, err, want)
+		}
+	}
+	moved := strings.Replace(raw, `"repository":`+sameRepo, `"repository":`+otherRepo, 1)
+	if _, err := plan.Project([]byte(moved), 123, allowPairs(pulls+"=acme/widgets")); !errors.Is(err, ErrRepositoryChanged) {
+		t.Errorf("accepted a pull request with another repository: %v", err)
+	}
+}
+
+// Each hop needs its own permission on the repository it reaches. The grant
+// that admitted the previous hop, or the root, does not stand in for it.
+func TestScopedProjectionAuthorizesNestedLinks(t *testing.T) {
+	const (
+		issues   = githubpolicy.PermIssuesRead
+		pulls    = githubpolicy.PermPullRequestsRead
+		contents = githubpolicy.PermContentsRead
+	)
+	item := func(repo, fields string) string { return `{"gwProxyItemRepository":` + repo + `,` + fields + `}` }
+	nodes := func(items ...string) string { return `{"nodes":[` + strings.Join(items, ",") + `]}` }
+	response := func(key, value string) string {
+		return `{"data":{"repository":{"gwProxyRepositoryID":"123","gwProxyRepositoryName":"acme/widgets","` + key + `":` + value + `}}}`
+	}
+	closing := func(repo string) string {
+		return `"closingIssuesReferences":` + nodes(item(repo, `"title":"leaf"`))
+	}
+	head := func(repo string) string {
+		return `"title":"pull","headRepository":` + repo + `,"gwProxyHeadRepository":` + repo + `,"headRepositoryOwner":{"login":"head-owner","gwProxyType":"User"}`
+	}
+	const (
+		issueQuery = `issue(number:7){closedByPullRequestsReferences(first:1){nodes{title closingIssuesReferences(first:1){nodes{title}}}}}`
+		pullQuery  = `pullRequest(number:42){closingIssuesReferences(first:1){nodes{title closedByPullRequestsReferences(first:1){nodes{title}}}}}`
+		headQuery  = `issue(number:7){closedByPullRequestsReferences(first:1){nodes{title headRepository{name} headRepositoryOwner{login} projectItems(first:1){totalCount} commits(first:1){nodes{commit{oid statusCheckRollup{contexts(first:1){nodes{__typename}}}}}}}}}`
+	)
+	issueVia := func(pull string) string {
+		return response("issue", item(sameRepo, `"closedByPullRequestsReferences":`+nodes(pull)))
+	}
+	pullVia := func(repo, leaf string) string {
+		return response("pullRequest", item(sameRepo, `"closingIssuesReferences":`+nodes(item(repo, `"title":"middle","closedByPullRequestsReferences":`+nodes(item(leaf, `"title":"leaf"`))))))
+	}
+	for _, tc := range []struct {
+		name, query, raw string
+		grants           []string
+		want, hidden     []string
+	}{
+		{"other pull request does not cover its issues", issueQuery, issueVia(item(otherRepo, `"title":"pull",`+closing(otherRepo))), []string{pulls + "=other/repo"}, []string{`"pull"`}, []string{"leaf"}},
+		{"issue of other pull request", issueQuery, issueVia(item(otherRepo, `"title":"pull",`+closing(otherRepo))), []string{pulls + "=other/repo", issues + "=other/repo"}, []string{`"pull"`, `"leaf"`}, nil},
+		{"back to the root repository", issueQuery, issueVia(item(otherRepo, `"title":"pull",`+closing(sameRepo))), []string{pulls + "=other/repo"}, []string{`"pull"`}, []string{"leaf"}},
+		{"hidden pull request hides a readable issue", issueQuery, issueVia(item(otherRepo, `"title":"pull",`+closing(otherRepo))), []string{issues + "=other/repo"}, []string{`"nodes":[]`}, []string{"pull", "leaf"}},
+		{"other issue does not cover its pull requests", pullQuery, pullVia(otherRepo, otherRepo), []string{issues + "=other/repo"}, []string{`"middle"`}, []string{"leaf"}},
+		{"pull request of other issue", pullQuery, pullVia(otherRepo, otherRepo), []string{issues + "=other/repo", pulls + "=other/repo"}, []string{`"middle"`, `"leaf"`}, nil},
+		{"head of the same repository", headQuery, issueVia(item(otherRepo, head(otherRepo))), []string{pulls + "=other/repo"}, []string{`"headRepository":{"name":"repo"}`, `"login":"head-owner"`, `"projectItems":null`}, nil},
+		{"head without contents", headQuery, issueVia(item(otherRepo, head(sameRepo))), []string{pulls + "=other/repo", pulls + "=acme/widgets"}, []string{`"pull"`, `"headRepository":null,"headRepositoryOwner":null`}, []string{"widgets", "head-owner"}},
+		{"head with contents", headQuery, issueVia(item(otherRepo, head(sameRepo))), []string{pulls + "=other/repo", contents + "=acme/widgets"}, []string{`"headRepository":{"name":"widgets"}`, `"login":"head-owner"`}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){`+tc.query+`}}`)
+			if tc.query == headQuery {
+				for _, want := range []string{headRepoField + ": headRepository", "projectItems(first: 1) @skip(if: true)", "statusCheckRollup @skip(if: true)"} {
+					if !strings.Contains(plan.Request.Query, want) {
+						t.Errorf("missing %q in %s", want, plan.Request.Query)
+					}
+				}
+			}
+			body, err := plan.Project([]byte(tc.raw), 123, allowPairs(tc.grants...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(string(body), want) {
+					t.Errorf("missing %s in %s", want, body)
+				}
+			}
+			for _, hidden := range append(tc.hidden, reservedPrefix) {
+				if strings.Contains(string(body), hidden) {
+					t.Errorf("disclosed %q in %s", hidden, body)
+				}
+			}
+		})
+	}
+}
+
 func TestScopedProjectionAuthorizesForkAndHeadRepository(t *testing.T) {
 	fork := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){name parent{id name owner{login}}}}`)
 	const data = `{"data":{"repository":{"gwProxyRepositoryID":123,"gwProxyRepositoryName":"Acme/Widgets","name":"widgets","parent":{"gwProxyRepositoryID":456,"gwProxyRepositoryName":"acme/fork","name":"fork","id":"NODE","owner":{"login":"acme","gwProxyType":"User"}}}}}`

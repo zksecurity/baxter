@@ -40,8 +40,9 @@ automatic access for the exact target, such as
 `pr view` and `pr list` accept every `--json` field. `closingIssuesReferences`
 shows only issues in repositories where you hold `github:issues:read`, including
 the pull request's own repository. Project and status check fields are empty.
-`issue view --json closedByPullRequestsReferences` is refused. The refusal names
-an unsupported field.
+`issue view --json closedByPullRequestsReferences` shows only pull requests in
+repositories where you hold `github:pull-requests:read`, including the issue's
+own repository. The refusal of an unsupported field names it.
 
 `gh` 2.46 changes a release tag that contains `#` or a percent escape such as
 `%41` before Baxter sees it, so `release view 'v1#2'` can show release `v1`. Use a

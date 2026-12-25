@@ -181,7 +181,7 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 					&ast.Argument{Name: "if", Value: &ast.Value{Kind: ast.BooleanValue, Raw: "true"}},
 				}}}
 				continue
-			case scope == ForkParent || (scope == HeadRepository && s.Name == "headRepository") || (scope == LinkedIssues && s.Name == "repository"):
+			case scope == ForkParent || (scope == HeadRepository && s.Name == "headRepository") || (linkedPermissions[scope] != "" && s.Name == "repository"):
 				s.SelectionSet = append(s.SelectionSet, repositoryEvidence()...)
 			}
 			switch f.typ.Name() {
@@ -203,7 +203,7 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 				if err := p.annotate(children, f.nested, types); err != nil {
 					return err
 				}
-				if scope == LinkedIssues && s.Name != "parent" && s.Name != "repository" {
+				if linkedPermissions[scope] != "" && s.Name != "parent" && s.Name != "repository" {
 					for _, child := range children {
 						nodes, ok := child.(*ast.Field)
 						if !ok {

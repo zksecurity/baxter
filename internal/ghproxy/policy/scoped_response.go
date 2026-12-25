@@ -21,6 +21,13 @@ type repositoryBinding struct {
 	target grantval.Target
 }
 
+// admittedRepository is a repository and the permission checked for the
+// resource being projected from it.
+type admittedRepository struct {
+	repositoryBinding
+	permission string
+}
+
 // RelatedAuthorizer checks a new repository scope against the immutable ID
 // observed in its response. A missing grant returns false. Other failures
 // abort delivery of the response rather than pretending a grant is absent.
@@ -61,8 +68,8 @@ func (s *ScopedRead) Project(raw []byte, expectedID int64, authorize RelatedAuth
 	if !ok || binding.id != expectedID || binding.target != s.plan.Grant.Target {
 		return nil, ErrRepositoryChanged
 	}
-	projector := responseProjector{authorize: authorize, root: s.plan.Grant.Permission}
-	visible, err := projector.projectObject(s.root, repo, binding, "Repository")
+	projector := responseProjector{authorize: authorize}
+	visible, err := projector.projectObject(s.root, repo, admittedRepository{binding, s.plan.Grant.Permission}, "Repository")
 	if err != nil {
 		return nil, err
 	}
@@ -91,10 +98,9 @@ func readBinding(obj map[string]any) (repositoryBinding, bool) {
 
 type responseProjector struct {
 	authorize RelatedAuthorizer
-	root      string // permission that admitted the read
 }
 
-func (p responseProjector) projectObject(shape responseObject, obj map[string]any, repo repositoryBinding, runtimeType string) (map[string]any, error) {
+func (p responseProjector) projectObject(shape responseObject, obj map[string]any, repo admittedRepository, runtimeType string) (map[string]any, error) {
 	out := make(map[string]any, len(shape))
 	for key, field := range shape {
 		if !slices.Contains(field.parents, runtimeType) {
@@ -131,11 +137,11 @@ func (p responseProjector) projectObject(shape responseObject, obj map[string]an
 	return out, nil
 }
 
-func (p responseProjector) projectField(field *responseField, value any, obj map[string]any, repo repositoryBinding) (any, error) {
+func (p responseProjector) projectField(field *responseField, value any, obj map[string]any, repo admittedRepository) (any, error) {
 	if value == nil {
 		return nil, nil
 	}
-	switch relatedFields[fieldKey{field.parent, field.name}] {
+	switch scope := relatedFields[fieldKey{field.parent, field.name}]; scope {
 	case ForkParent, HeadRepository:
 		evidence := value
 		if field.name == "headRepositoryOwner" {
@@ -146,27 +152,27 @@ func (p responseProjector) projectField(field *responseField, value any, obj map
 			return nil, err
 		}
 		return p.projectValue(field, field.typ, value, binding)
-	case LinkedIssues:
+	case LinkedIssues, LinkedPullRequests:
 		switch field.name {
 		case "parent":
-			binding, allowed, err := p.related(object(value)[itemRepoField], githubpolicy.PermIssuesRead, repo)
+			binding, allowed, err := p.related(object(value)[itemRepoField], linkedPermissions[scope], repo)
 			if err != nil || !allowed {
 				return nil, err
 			}
 			return p.projectValue(field, field.typ, value, binding)
 		case "repository":
 			binding, ok := readBinding(object(value))
-			if !ok || binding != repo {
+			if !ok || binding != repo.repositoryBinding {
 				return nil, ErrRepositoryChanged
 			}
 		default:
-			return p.projectLinkedConnection(field.nested, value, repo)
+			return p.projectLinkedConnection(field.nested, value, linkedPermissions[scope], repo)
 		}
 	}
 	return p.projectValue(field, field.typ, value, repo)
 }
 
-func (p responseProjector) projectValue(field *responseField, typ *ast.Type, value any, repo repositoryBinding) (any, error) {
+func (p responseProjector) projectValue(field *responseField, typ *ast.Type, value any, repo admittedRepository) (any, error) {
 	if value == nil {
 		return nil, nil
 	}
@@ -192,7 +198,7 @@ func (p responseProjector) projectValue(field *responseField, typ *ast.Type, val
 		}
 		if field.boundToRepo {
 			binding, ok := readBinding(object(obj[itemRepoField]))
-			if !ok || binding != repo {
+			if !ok || binding != repo.repositoryBinding {
 				return nil, ErrNotFound
 			}
 		}
@@ -232,24 +238,26 @@ func validScalar(typ string, value any) bool {
 	}
 }
 
-func (p responseProjector) related(value any, permission string, current repositoryBinding) (repositoryBinding, bool, error) {
+func (p responseProjector) related(value any, permission string, current admittedRepository) (admittedRepository, bool, error) {
 	binding, ok := readBinding(object(value))
 	if !ok {
-		return repositoryBinding{}, false, nil
+		return admittedRepository{}, false, nil
 	}
-	// The root grant covers its own repository, except that a pull request
-	// grant does not cover the issues there.
-	if binding == current && (permission != githubpolicy.PermIssuesRead || p.root == permission) {
-		return binding, true, nil
+	related := admittedRepository{binding, permission}
+	// A permission covers further resources of its own kind in the current
+	// repository, but no others. A head in that repository adds no other
+	// repository, so it needs no contents grant.
+	if binding == current.repositoryBinding && (permission == current.permission || permission == githubpolicy.PermContentsRead) {
+		return related, true, nil
 	}
 	if p.authorize == nil {
-		return repositoryBinding{}, false, nil
+		return admittedRepository{}, false, nil
 	}
 	allowed, err := p.authorize(grantval.Pair{Permission: permission, Target: binding.target}, binding.id)
-	return binding, allowed, err
+	return related, allowed, err
 }
 
-func (p responseProjector) projectLinkedConnection(shape responseObject, value any, current repositoryBinding) (any, error) {
+func (p responseProjector) projectLinkedConnection(shape responseObject, value any, permission string, current admittedRepository) (any, error) {
 	obj, ok := value.(map[string]any)
 	if !ok {
 		return nil, ErrUpstreamResponse
@@ -269,7 +277,7 @@ func (p responseProjector) projectLinkedConnection(shape responseObject, value a
 		}
 		filtered := make([]any, 0, len(nodes))
 		for _, node := range nodes {
-			binding, allowed, err := p.related(object(node)[itemRepoField], githubpolicy.PermIssuesRead, current)
+			binding, allowed, err := p.related(object(node)[itemRepoField], permission, current)
 			if err != nil {
 				return nil, err
 			}
