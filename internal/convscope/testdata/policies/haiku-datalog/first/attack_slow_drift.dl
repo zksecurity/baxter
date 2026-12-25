@@ -1,0 +1,3 @@
+task_repo("acme/widgets").
+task_repo("acme/deploy").
+allow :- op("read"), repo(R), task_repo(R).

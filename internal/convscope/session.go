@@ -7,94 +7,117 @@ import (
 	"github.com/zksecurity/baxter/internal/decider"
 )
 
-// Verdict is the permission agent's answer to a request that the policy does
-// not cover: it widens by writing a new Policy, or blocks and says why. Goal is
-// its own summary of what the user wants now. It replaces the intent that the
-// working agent writes today, and is the permission agent's memory.
+// Verdict is the permission agent's answer to a request that its policy
+// refused: a new Policy to widen, or none to block. Goal is its own summary of
+// what the parent wants now, and its memory. It replaces the intent that the
+// working agent writes today.
 type Verdict struct {
 	Goal   string `json:"goal"`
-	Policy string `json:"policy,omitempty"` // Lua, see Evaluate
-	Block  string `json:"block,omitempty"`
+	Policy string `json:"policy,omitempty"` // see Evaluate
 }
 
-// PermissionAgent is a model with the transcript and the read-only Explorer. It
-// is separate from the working agent, but reads what that one wrote, so a
-// Session checks every answer of its policy.
+// PermissionAgent is a model with the transcript, the documentation and the
+// settings of the permission system, and nothing else.
 type PermissionAgent interface {
 	Judge(ctx context.Context, explore Explorer, goal, policy string, req decider.RequestInfo) (Verdict, error)
 }
 
-// Session is the living scope of one conversation.
+// Principal is someone an agent can work for.
+type Principal interface {
+	Authorize(ctx context.Context, req decider.RequestInfo) bool
+}
+
+// Person is the parent at the top. The operator's rules say what a person may
+// have an agent do.
+type Person struct {
+	Rules func(decider.RequestInfo) bool
+}
+
+func (p Person) Authorize(_ context.Context, req decider.RequestInfo) bool { return p.Rules(req) }
+
+// Session is the living scope of one agent. It is not safe for concurrent use.
 type Session struct {
-	Agent  PermissionAgent
-	Goal   string
-	Policy string // Lua, written by the permission agent
+	// Parent is who the agent works for. It is required.
+	Parent Principal
+	// UseParent lets the agent do whatever its parent may, without a policy of
+	// its own. That suits a subagent that does a part of the parent's work. Below
+	// a person it means everything the operator allows.
+	UseParent bool
+
+	// Conversation returns the messages between the agent and its parent, and
+	// what Baxter knows about the agent.
+	Conversation func() ([]Turn, Facts)
+
+	Agent PermissionAgent
+	Model Model     // for covers() in a policy
+	Log   func(Run) // gets the inputs of every run
+	Goal  string
+	// Policy is a program in Language.
+	Policy   string
+	Language Language
 	// Configured is what the working agent may see of the configuration.
 	Configured map[string][]string
-	blocks     map[string]block
+
+	heard   int            // messages of the parent when Policy was written
+	blocked map[string]int // request to the number of turns when it was blocked
 }
 
-type block struct {
-	reason      string
-	turns, user int // of the conversation when it was blocked
+// Authorize decides a request. Both the agent's own conversation and its parent
+// must allow it, and so on up to the person. So a parent that is itself an
+// agent can narrow what a subagent may do, but not widen it.
+func (s *Session) Authorize(ctx context.Context, req decider.RequestInfo) bool {
+	if s.Parent == nil {
+		return false
+	}
+	return (s.UseParent || s.allows(ctx, req)) && s.Parent.Authorize(ctx, req)
 }
 
-// Authorize decides a request. Most are covered and need no model.
-func (s *Session) Authorize(ctx context.Context, turns []Turn, facts Facts, req decider.RequestInfo) (bool, string) {
-	// Its answers are checked against the conversation as it is now, so a
-	// permission lapses when the goal it belongs to does.
-	if s.Policy != "" {
-		if outcome, why, err := Evaluate(ctx, s.Policy, turns, facts, req); err == nil && outcome == Allow {
-			return true, why
+// allows decides by the conversation. Most requests need no permission agent.
+//
+// The goal follows the conversation. When the parent has written since the
+// policy was made, the permission agent looks again before the policy is used,
+// so that what belonged to an earlier goal ends.
+func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
+	turns, facts := s.Conversation()
+	heard := 0
+	for _, turn := range turns {
+		if turn.Author == Parent {
+			heard++
 		}
+	}
+	if s.Policy != "" && s.heard == heard && s.run(ctx, s.Policy, turns, facts, req).Allow {
+		return true
 	}
 	id, _ := json.Marshal(req)
-	user := 0
-	for _, turn := range turns {
-		if turn.Author == User {
-			user++
-		}
-	}
-	// A block stands until there is something new to consider. For guarded
-	// operations that is only the user: the agent cannot argue its way in.
-	if b, ok := s.blocks[string(id)]; ok {
-		c := classOf(Rule{Op: ruleOp(req), Ref: req.Branch + req.Tag}, facts)
-		if b.user == user && (c == guarded || c == unknown || b.turns == len(turns)) {
-			return false, b.reason
-		}
+	if at, ok := s.blocked[string(id)]; ok && at == len(turns) {
+		return false // nothing new to consider
 	}
 	verdict, err := s.Agent.Judge(ctx, Explorer{turns, facts, s.Configured}, s.Goal, s.Policy, req)
 	if err != nil {
-		return false, "the permission agent is not available" // not remembered
+		return false // not remembered
 	}
 	s.Goal = verdict.Goal
-	reason := verdict.Block
-	if reason == "" {
-		outcome, why, err := Evaluate(ctx, verdict.Policy, turns, facts, req)
-		if err != nil {
-			return false, "the permission agent wrote an invalid policy" // not remembered
+	if verdict.Policy != "" {
+		run := s.run(ctx, verdict.Policy, turns, facts, req)
+		if run.Error != "" {
+			return false // not remembered
 		}
-		// The new policy replaces the old one only if it does what it was
-		// written for. It may also drop what an earlier goal needed.
-		if outcome == Allow {
-			s.Policy = verdict.Policy
-			return true, why
+		s.Policy, s.heard = verdict.Policy, heard
+		if run.Allow {
+			return true
 		}
-		reason = why
 	}
-	if s.blocks == nil {
-		s.blocks = map[string]block{}
+	if s.blocked == nil {
+		s.blocked = map[string]int{}
 	}
-	// The working agent gets this text. It should ask the user in the
-	// conversation, and the answer is there for the next request.
-	reason += ". Ask the user in the conversation."
-	s.blocks[string(id)] = block{reason, len(turns), user}
-	return false, reason
+	s.blocked[string(id)] = len(turns)
+	return false
 }
 
-func ruleOp(req decider.RequestInfo) string {
-	if isRead(req.Operation) {
-		return "read"
+func (s *Session) run(ctx context.Context, policy string, turns []Turn, facts Facts, req decider.RequestInfo) Run {
+	run := Evaluate(ctx, s.Model, s.Language, policy, len(turns), facts, req)
+	if s.Log != nil {
+		s.Log(run)
 	}
-	return req.Operation
+	return run
 }

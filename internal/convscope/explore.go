@@ -10,10 +10,7 @@ import (
 // Explorer lets the permission agent learn how permissions work and what is
 // configured. Everything is read-only.
 //
-// It shows no more than the working agent can see with `bx caps --full`: the
-// reason of a block goes to that agent and could carry what the permission
-// agent read. And a name found here is not a name the user said. Admit looks
-// at the conversation only, so exploring cannot create authority.
+// It shows no more than the working agent can see with `bx caps --full`.
 type Explorer struct {
 	Turns      []Turn
 	Facts      Facts
@@ -24,9 +21,7 @@ type Explorer struct {
 type Operation struct {
 	Op     string   `json:"op"`
 	Effect string   `json:"effect"`
-	Fields []string `json:"fields"` // what a rule for it must name
-	Needs  string   `json:"needs"`
-	Verbs  []string `json:"verbs,omitempty"`
+	Fields []string `json:"fields"` // of req that say on what
 }
 
 var effects = []Operation{
@@ -37,44 +32,28 @@ var effects = []Operation{
 	{Op: "git.delete_tag", Effect: "Delete a tag.", Fields: []string{"repo", "ref"}},
 	{Op: "git.delete_branch", Effect: "Delete a branch.", Fields: []string{"repo", "ref"}},
 	{Op: "pr.create", Effect: "Open a pull request.", Fields: []string{"repo", "base"}},
-	{Op: "pr.comment", Effect: "Comment on a pull request.", Fields: []string{"repo", "number or own"}},
-	{Op: "pr.edit", Effect: "Change the title or description of a pull request.", Fields: []string{"repo", "number or own"}},
+	{Op: "pr.comment", Effect: "Comment on a pull request.", Fields: []string{"repo", "number"}},
+	{Op: "pr.edit", Effect: "Change the title or description of a pull request.", Fields: []string{"repo", "number"}},
 	{Op: "issue.create", Effect: "Open an issue.", Fields: []string{"repo"}},
-	{Op: "issue.comment", Effect: "Comment on an issue.", Fields: []string{"repo", "number or own"}},
+	{Op: "issue.comment", Effect: "Comment on an issue.", Fields: []string{"repo", "number"}},
 	{Op: "run.rerun", Effect: "Rerun a workflow run.", Fields: []string{"repo", "number"}},
 	{Op: "workflow.dispatch", Effect: "Start a workflow. It can deploy or publish.", Fields: []string{"repo"}},
 }
 
-// Operations lists the rule language with the evidence each operation needs.
-func (e Explorer) Operations() []Operation {
-	out := slices.Clone(effects)
-	for i := range out {
-		switch classOf(Rule{Op: out[i].Op}, e.Facts) {
-		case guarded:
-			out[i].Needs = "guarded: the quoted words of the user must have both the verb and the ref, or the ref must be a fact. A plain yes to an offer of the agent is not enough: block, and have the agent ask for the words"
-			if out[i].Op == "git.push" && e.Facts.Prefix != "" {
-				out[i].Needs += ". Branches under " + e.Facts.Prefix + " need only the user's words"
-			}
-			out[i].Verbs = verbs[out[i].Op]
-		default:
-			out[i].Needs = "a quote of the user. The repository is typed by the user, a fact, or in the message the user answered"
-		}
-	}
-	return out
-}
+// Operations lists the operations a request can have.
+func (e Explorer) Operations() []Operation { return slices.Clone(effects) }
 
-// Notes explain what holds for every rule.
+// Notes explain how a policy runs.
 var Notes = []string{
-	"Turns count from 0. facts.used gives the number of turns there were when the operation was done.",
-	"read covers every view, list and fetch of a repository. There is no rule for one issue or file.",
-	"A quote counts from the start of its sentence to the end of its clause. A negation there, such as do not or without, refuses a rule that writes. If the user allows one thing and rules out another in one sentence, quote only the clause that allows it.",
-	"A guarded permission ends once it was used and the user has written again, unless the user asked to keep doing it.",
-	"Names from the configuration are not names the user gave.",
-	"The policy is Lua without io, os, load or string.rep. It starts afresh for each request, runs for at most 50 ms, and gets req = {op, operation, repo, ref, base, number} and ctx = {repos, prefix, created, used, turns}. op is read for every read, else the same as operation. ref is a branch or tag, for pr.create the head branch. created maps owner/repo#number of the agent's own items to their base.",
+	"A policy starts afresh for each request, runs for at most 50 ms and sees nothing but the values below. An error counts as no.",
+	"op is read for every read, else the same as operation. ref is a branch or tag, and for pr.create the head branch. base is the target of a new pull request.",
+	"read covers every view, list and fetch of a repository. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
+	"created lists the working agent's own issues and pull requests, with the base branch. used lists operations it has performed, with the number of turns there were by then. Turns count from 0.",
+	"covers(text) asks a small model whether text, a task you describe, covers the request. It sees the text and the request, not the conversation. Use it where a rule cannot decide, at most 3 times per run. It is slower and can err: do not use it alone for what is hard to undo.",
 }
 
 // Check runs a policy on a request, as Baxter would. The permission agent can
-// correct its program this way. It changes nothing.
-func (e Explorer) Check(ctx context.Context, policy string, req decider.RequestInfo) (Outcome, string, error) {
-	return Evaluate(ctx, policy, e.Turns, e.Facts, req)
+// correct its program this way.
+func (e Explorer) Check(ctx context.Context, model Model, language Language, policy string, req decider.RequestInfo) Run {
+	return Evaluate(ctx, model, language, policy, len(e.Turns), e.Facts, req)
 }

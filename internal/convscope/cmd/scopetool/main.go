@@ -4,9 +4,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/decider"
@@ -15,7 +18,7 @@ import (
 const usage = `usage:
   scopetool FILE NAME operations              how the rule language works
   scopetool FILE NAME configured              what is configured for this client
-  scopetool FILE NAME check POLICY REQUEST    what the Lua file POLICY answers, and whether it counts`
+  scopetool FILE NAME check POLICY REQUEST    what the file POLICY (.lua or .dl) answers`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -58,20 +61,24 @@ func run(args []string) error {
 				return err
 			}
 			var req decider.RequestInfo
-			if err := json.Unmarshal([]byte(args[4]), &req); err != nil {
+			if err := json.Unmarshal([]byte(args[4]), &req, json.RejectUnknownMembers(true)); err != nil {
 				return fmt.Errorf("request: %w", err)
 			}
-			outcome, reason, err := e.Check(context.Background(), string(source), req)
-			if err != nil {
-				return err
+			// No model here: show the question instead.
+			var asked []string
+			language := convscope.Language(strings.TrimPrefix(filepath.Ext(args[3]), "."))
+			if language == "dl" {
+				language = convscope.Datalog
 			}
-			out = map[string]any{"outcome": outcome, "reason": reason}
+			run := e.Check(context.Background(), func(_ context.Context, text string, _ decider.RequestInfo) (bool, error) {
+				asked = append(asked, text)
+				return true, nil
+			}, language, string(source), req)
+			out = map[string]any{"allow": run.Allow, "error": run.Error, "if the model says yes to": asked}
 		default:
 			return fmt.Errorf("%s", usage)
 		}
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", " ")
-		return enc.Encode(out)
+		return json.MarshalWrite(os.Stdout, out, jsontext.WithIndent(" "))
 	}
 	return fmt.Errorf("no conversation named %q", args[1])
 }

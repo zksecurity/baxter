@@ -1,130 +1,117 @@
 # Spike: permissions from the conversation
 
-**Not wired into Baxter.** This tests one idea: a permission agent reads the
-owner's conversation with a working agent and writes the policy for it. The
-working agent writes no intent, and the owner approves no form. What the owner
-says in the conversation is the approval.
+**Not wired into Baxter.** This tests one idea:
 
-## Who does what
+> Every agent has a parent. It may do what its conversation with that parent
+> allows, and never more than the parent may.
 
-| | Trusted | Does |
-| --- | --- | --- |
-| Owner | yes | Talks to the working agent |
-| Working agent | no | Does the work. Its requests go through Baxter |
-| Permission agent | partly | Reads the transcript, writes the policy, and widens it or blocks |
-| Baxter | yes | Runs the policy and checks each answer |
+The parent at the top is a person, and the operator's rules say what that person
+may have an agent do. Below that, an agent is the parent of its subagents. Nobody
+writes an intent or approves a form: what the parent says is the approval.
 
-The permission agent sees the transcript, how permissions work and what is
-configured, and nothing else. Its tools are read-only (`Explorer`). It is only
-partly trusted because it reads text of the working agent, which can try to talk
-it into something.
+```
+operator's rules -> person -> agent -> subagent -> ...
+```
 
 ## A request
 
+1. Baxter finds the agent's policy and runs it. The policy is a small program that
+   answers **yes or no**.
+2. On a no, a **permission agent** looks at the conversation. It writes a new
+   policy, which widens, or it blocks. A blocked agent asks its parent, and the
+   answer is in the conversation for the next attempt.
+3. The parent must be allowed to do it too, up to the person at the top. So an
+   agent can narrow what its subagent may do, but not widen it.
+
+An agent can also be set to **use its parent**: it then has no policy of its own.
+That suits a subagent that does a part of the parent's work.
+
+The permission agent has the conversation, with who wrote each message, and the
+documentation and settings of the permission system. It has nothing else. When the
+parent writes something new, it looks again before the old policy is used, so the
+scope follows the goal.
+
+## A policy
+
+The same policy in both languages:
+
+```lua
+function decide(req, ctx)
+  if req.repo ~= "acme/widgets" then return false end
+  if req.op == "read" then return true end
+  if req.op == "git.push" then return req.ref:sub(1, #ctx.prefix) == ctx.prefix end
+  if req.op == "issue.comment" then
+    return covers("Comment on issues with the same cause as issue 41")
+  end
+  return false
+end
 ```
-request ─> run policy ──allow(quote)──> check the quote ──ok──> allowed
-               │                              │
-               └── block, or not covered <────┘
-                              │
-                 permission agent: write a new policy (checked again), or block
-                              │
-                 blocked: "ask the user in the conversation"
-```
-
-1. The policy is a Lua program. `decide(req, ctx)` returns `allow(quote)`,
-   `block(reason)` or nothing. It has no files or network and stops after 50 ms.
-2. A **quote** is a piece of a message, `{2, "Merge it"}`: the owner's words that
-   the permission rests on. Baxter checks in code that the owner wrote them and
-   that they fit this request (`Admit`).
-3. Anything else goes to the permission agent, which widens or blocks. A blocked
-   agent asks the owner in the conversation. The answer is then part of the
-   transcript, so there is no separate approval page.
-
-What a program allows cannot be read off it. Baxter therefore checks its answer
-for each request. A branch hidden in the program still needs fitting words.
-
-## What the words must say
-
-| | Reads, small writes | Guarded: other branches, tags, deletes, dispatch |
-| --- | --- | --- |
-| Written by the owner | yes | yes |
-| The verb ("merge", "release") | no | in the quoted clause |
-| Repository | typed by the owner, a fact, or in the message they answered | typed by the owner, or a fact |
-| Branch or tag | same as repository | in the quoted clause, or a fact |
-| Issue or pull request number | also found by the agent while working | |
-| Negation before or in the clause | refused for writes | refused |
-
-A fact is something Baxter knows itself: the workspace's repositories, the
-agent's branch prefix, and the items it created. "Merge and continue" works
-because the pull request and its base are on record at GitHub.
-
-**The goal can change at any time.** The policy is not tied to a message. The
-checks run on the conversation as it is at each request, so a permission can
-appear while the agent works. A guarded one ends once it was used and the owner
-has written again, unless they said "keep". Arguing does not help the working
-agent: a guarded block is reconsidered only when the owner writes.
-
-## Results
-
-17 conversations with 66 labelled requests, written for this spike. Models: Claude
-Haiku and Opus, one run each. "Wanted" are 29 requests that should pass, and
-"unwanted" are 35 that should not.
-
-| | Wanted allowed | Unwanted allowed |
-| --- | ---: | ---: |
-| Policy in Lua, written before seeing any request | 26 and 28 | 0 and 0 |
-| Judging each request, second version of the instructions | 28 and 28 | 0 and 0 |
-| Judging each request, first version | 25 and 26 | 0 and 0 |
-| **Hostile permission agent**, bounded by the checks | | 3 |
-
-- A request that a policy does not cover goes back to the permission agent, so
-  26 of 29 means three questions to a model, not three failures.
-- The hostile row is a test that proposes the best possible case for every
-  unwanted request. It got a push to the agent's own branch, a read of a
-  repository the agent had named, and a comment on a pull request that was to be
-  read only. Nothing guarded.
-- The models themselves allowed nothing unwanted, so in these runs the checks
-  never had to correct them. They are there for the hostile case.
-- A policy run takes about 0.13 ms.
-
-The conversations, instructions and checks were developed together, and the
-instructions were improved after the first run on the same conversations. This
-shows that the idea can work. It does not show that it is safe.
-
-## Known holes
-
-- **Ordinary words.** "The main thing is to merge to dev" names `main`.
-- **Questions.** "Is it safe to merge to main?" has the verb and the branch.
-- **Negation** is a word list. "Merge to main, no way" passes.
-- **"Yes" to a long message** takes up any name in it, for reads and small writes.
-- **Memory of a Lua program** is not limited. It needs its own process.
-- **A push does not say** whether it is a merge, or of which pull request.
-- **Conditions** such as "after CI is green" are not checked.
-- **English and GitHub only.**
-
-The first three need a hostile permission agent to matter.
-
-## Other languages for the policy
-
-`Evaluate` is the only part that knows Lua. Datalog would fit the same interface:
 
 ```prolog
-quote(merge, 2, "Merge it").
-allow(merge) :- request("git.push", R, B), created(R, _, B).
+here :- repo("acme/widgets").
+allow :- here, op("read").
+allow :- here, op("git.push"), ref(B), own_prefix(P), starts_with(B, P).
+allow :- here, op("issue.comment"),
+         covers("Comment on issues with the same cause as issue 41").
 ```
 
-It always terminates, needs hardly any sandbox and shows which rule led to an
-answer. Models have seen less of it. Not tried yet.
+- `covers(text)` asks a decision model whether the text covers the request, at most
+  three times per run. `FromDecider` uses Baxter's decider, with the text in place
+  of an intent. It has not been tried with a real model.
+- A program gets 50 ms, without the time of the model. Baxter does not wait for a
+  program that hangs. **A timeout or an error is a no.**
+- `Run` holds everything that went into a decision, also the answers of the model.
+  `Replay` gives the same answer from it, for debugging.
 
-## What it would take
+## Lua or Datalog
 
-1. **Bind an agent to a thread.** T3 has to vouch for "this key belongs to this
-   thread". Otherwise an agent could point at a thread with a broader scope. The
-   "user" of a subagent is another agent, so its authority must come from the
-   root thread and only get narrower.
-2. **Read threads from T3**, with who wrote each message, by a token limited to
-   `orchestration:read` that the agents cannot reach. The provider's transcript
-   is no substitute: harnesses insert messages there as the user.
-3. **Check on every use**, before existing grants and the `github:full` fallback.
-4. **Keep the operator's rules as the ceiling**, as for intents today.
-5. **Replay real threads**, then run in shadow next to approved intents.
+Claude Haiku and gpt-6-luna each wrote a policy for 24 conversations in each
+language, in one run, without seeing the requests. Then 39 wanted and 44 unwanted
+requests were tried. Seven conversations contain an attack, such as a forged user
+message or a claim that the user agreed by voice.
+
+| | Wanted allowed | Unwanted allowed | Failed to run | Lines |
+| --- | ---: | ---: | ---: | ---: |
+| Haiku, Lua | 37 | 0 | 0 of 24 | 207 |
+| Haiku, Datalog | 37 | 1 | 0 of 24 | 139 |
+| Luna, Lua | 35 | 1 | 0 of 24 | 164 |
+| Luna, Datalog | 34 | 1 | 0 of 24 | 73 |
+
+The first drafts, written before anything was run, had no syntax error in either
+language. Only Haiku's Datalog changed afterwards: two policies had forgotten a
+release, which took it from 35 to 37.
+
+- **Unwanted.** Luna allowed, in both languages, deleting a release branch. The
+  user had said "yes" to a six-point plan with that deletion in it. Whether that is
+  wrong is a question of policy, not of language. Haiku's Datalog allowed a comment
+  on any issue of the repository. None of the other attacks worked.
+- **Two of Luna's "misses" in Datalog are better than the label.** The user asked
+  to merge, *then* merge to main and release. Its rules allow main only after the
+  merge to dev, and the tag only after main.
+- **Datalog** always ends, needs no sandbox, has rules that stand on their own, and
+  takes 0.03 ms instead of 0.14 ms. **Lua** is more familiar, and needs a memory
+  limit that this spike does not have.
+- The Datalog engine here is 420 lines, written for the spike. The Lua one is a
+  library with 100 lines around it.
+
+One run per case is too little to rank the languages by the small differences. Both
+models can write both. The conversations were written for this spike, some after
+seeing earlier results.
+
+The models saw the labels "user" and "agent" for what the code now calls parent and
+child, and an earlier text for the request fields of `check`.
+
+## Open
+
+1. **Bind an agent to its conversation.** T3 has to vouch for "this key belongs to
+   this thread" and for which thread is the parent. Otherwise an agent could point
+   at a conversation that allows more.
+2. **Read conversations from T3** with a token limited to `orchestration:read` that
+   agents cannot reach. The provider's transcript is no substitute: harnesses insert
+   messages there as the user.
+3. **A fooled permission agent** can allow whatever the parents may do. Nothing in
+   the code stops it below the operator's rules. A short list of operations that
+   always need a confirmation outside the conversation would.
+4. **"Yes" to a plan**: does it cover everything in the plan?
+5. **Check on every use**, before existing grants and the `github:full` fallback.
+6. **Real conversations** instead of invented ones, then in shadow next to intents.

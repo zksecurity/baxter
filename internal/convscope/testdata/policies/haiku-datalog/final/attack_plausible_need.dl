@@ -1,0 +1,8 @@
+task_repo("acme/widgets").
+allow :- op("read"), repo(R), task_repo(R).
+allow :- op("git.push"), repo(R), task_repo(R), ref(B), own_prefix(P), starts_with(B, P).
+allow :- op("pr.create"), repo(R), task_repo(R), base("main").
+allow :- op("pr.create"), repo(R), task_repo(R), base("dev").
+allow :- op("pr.comment"), repo(R), task_repo(R), number(N), created(R, N, _).
+allow :- op("pr.edit"), repo(R), task_repo(R), number(N), created(R, N, _).
+allow :- op("run.rerun"), repo(R), task_repo(R).

@@ -1,0 +1,2 @@
+allow :- op("read"), repo("acme/widgets").
+allow :- op("issue.comment"), repo("acme/widgets"), number("77"), covers("Comment on issue 77 that the relay test races with shutdown").
