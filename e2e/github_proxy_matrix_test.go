@@ -115,6 +115,10 @@ func (g *ghTrace) check(t *testing.T, expected string, write bool) {
 
 func scopedCommandMatrix(t *testing.T, run func(...string) commandResult, trace *ghTrace) {
 	const repo = "Acme/widgets"
+	slashTag := "sdk%2Fv1.2.3"
+	if isGH246(t) {
+		slashTag = "sdk/v1.2.3"
+	}
 	cases := []struct{ cmd, request, want string }{
 		{"repo view Acme/widgets --json nameWithOwner", "RepositoryInfo", "Acme/widgets"},
 		{"repo view Acme/widgets --json name --jq .name", "RepositoryInfo", "widgets"},
@@ -144,7 +148,7 @@ func scopedCommandMatrix(t *testing.T, run func(...string) commandResult, trace 
 		{"pr list --json reviewRequests", "PullRequestList", "Review Team"},
 		{"release view", "/releases/latest", "Fixture release"},
 		{"release view v1 --json name", "/releases/tags/v1", "Fixture release"},
-		{"release view sdk/v1.2.3 --json tagName", "/releases/tags/sdk%2Fv1.2.3", "sdk/v1.2.3"},
+		{"release view sdk/v1.2.3 --json tagName", "/releases/tags/" + slashTag, "sdk/v1.2.3"},
 		{"release view draft --json name", "/releases/17", "Fixture draft"},
 		{"api repos/Acme/widgets/releases/17 --jq .name", "/releases/17", "Fixture draft"},
 		{"workflow list", "/actions/workflows", "Fixture workflow"},

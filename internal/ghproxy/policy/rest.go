@@ -52,16 +52,21 @@ func PlanREST(method, escapedPath, rawQuery string) (REST, error) {
 	case restPath(plan.Suffix, "releases", ":id"):
 		plan.Operation = ReleaseView
 		plan.ID, _ = strconv.ParseInt(plan.Suffix[1], 10, 64)
-	case len(plan.Suffix) == 3 && restPath(plan.Suffix[:2], "releases", "tags"):
+	case len(plan.Suffix) >= 3 && restPath(plan.Suffix[:2], "releases", "tags"):
 		// A release tag is the only route component that may be escaped.
-		// Reject an escape that would acquire meaning on a second decode.
-		escapedTag := plan.Suffix[2]
-		tag, err := url.PathUnescape(escapedTag)
-		if err != nil || len(tag) > 256 || githubpolicy.ValidateUTF8TagName(tag) != nil ||
-			url.PathEscape(tag) != escapedTag || pathEscapeSequence.MatchString(tag) {
+		// Older gh versions send its slashes raw. GitHub has no route below a
+		// tag, so the rest of the path is the tag. Its slashes must be all
+		// escaped or all raw. Reject an escape that would acquire meaning on
+		// a second decode.
+		sentTag := strings.Join(plan.Suffix[2:], "/")
+		tag, err := url.PathUnescape(sentTag)
+		escapedTag := url.PathEscape(tag)
+		if err != nil || len(tag) > 256 || githubpolicy.ValidateUTF8TagName(tag) != nil || pathEscapeSequence.MatchString(tag) ||
+			sentTag != escapedTag && sentTag != strings.ReplaceAll(escapedTag, "%2F", "/") {
 			return REST{}, ErrUnmapped
 		}
-		plan.Suffix[2] = tag
+		// One component, so the request upstream has the slashes escaped.
+		plan.Suffix = []string{"releases", "tags", tag}
 		plan.Operation = ReleaseView
 	default:
 		permission = githubpolicy.PermActionsRead

@@ -37,6 +37,7 @@ import (
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
+	"github.com/zksecurity/baxter/internal/testfixture/oracletools"
 	"github.com/zksecurity/baxter/internal/tlsutil"
 )
 
@@ -54,6 +55,15 @@ func nativeGHBinary(t *testing.T) string {
 	}
 	verifyRealGitHubGHOracle(t, gh)
 	return gh
+}
+
+// isGH246 reports whether the oracle is gh 2.46, the version Debian ships. It
+// sends the slashes in a release tag raw and dispatches a workflow without
+// asking for the run details.
+func isGH246(t *testing.T) bool {
+	t.Helper()
+	tool, _ := oracletools.MustTool(t, "gh")
+	return strings.HasPrefix(tool.Version, "2.46.")
 }
 
 func TestNativeGitHubProxy(t *testing.T) {
