@@ -229,9 +229,11 @@ func checkForeignServerHolder(
 	return nil
 }
 
-// checkBackupDestruction requires hcloud:dangerous for deletes that destroy
+// checkBackupDestruction requires hcloud:dangerous for requests that destroy
 // backups: deleting a server deletes the backups bound to it, and deleting a
 // backup image removes a recovery copy, the same effect as disable_backup.
+// Converting a backup image to a snapshot ends this protection, so it counts
+// as well: nothing marks the snapshot as a former backup when it is deleted.
 // With a label-scoped dangerous grant the server (or the backup's source
 // server) must be in that scope.
 func checkBackupDestruction(
@@ -246,7 +248,7 @@ func checkBackupDestruction(
 			status:  http.StatusForbidden,
 			reason:  auditlog.DenialDangerousNotGranted,
 			grant:   grantDangerous,
-			message: what + " destroys backups and requires hcloud:dangerous",
+			message: what + " and requires hcloud:dangerous",
 		}
 	}
 	switch rt.ResourceType {
@@ -272,7 +274,7 @@ func checkBackupDestruction(
 		}
 		all, labels, ok := effectiveDangerousScope(caps)
 		if !ok {
-			return denied("deleting a server with backups")
+			return denied("deleting a server with backups destroys backups")
 		}
 		if all {
 			return nil
@@ -286,7 +288,7 @@ func checkBackupDestruction(
 			}
 		}
 		if !labelsMatchGranted(srvLabels, labels) {
-			return denied("deleting a server with backups outside the hcloud:dangerous scope")
+			return denied("deleting a server with backups outside the hcloud:dangerous scope destroys backups")
 		}
 		return nil
 
@@ -295,8 +297,11 @@ func checkBackupDestruction(
 		if err != nil {
 			return mapUpstreamFetchError(err, auditlog.DenialResourceNotInScope, "target resource not found or outside grant scope")
 		}
-		imgType, _, err := extractOptionalString(img, "type")
-		if err != nil {
+		if pErr := requireUpstreamKey(img, "type", "image"); pErr != nil {
+			return pErr
+		}
+		imgType, typed, err := extractOptionalString(img, "type")
+		if err != nil || !typed {
 			return invalidUpstreamResource("image", "type")
 		}
 		if imgType != "backup" {
@@ -304,7 +309,10 @@ func checkBackupDestruction(
 		}
 		all, labels, ok := effectiveDangerousScope(caps)
 		if !ok {
-			return denied("deleting a backup image")
+			if rt.Class == ClassModify {
+				return denied("converting a backup image to a snapshot lets it be deleted")
+			}
+			return denied("deleting a backup image destroys backups")
 		}
 		if all {
 			return nil

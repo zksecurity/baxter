@@ -29,7 +29,7 @@ func PermissionCapabilities() []grantval.PermissionCapability {
 		},
 		{
 			Permission:   PermHCloudDangerous,
-			Description:  "Run dangerous Hetzner Cloud actions (root password reset, console, rescue, ISO attach, rebuild, disk image creation, backup deletion, protection changes, Robot vSwitch binding, zone create/delete, zonefile import; credentials and snapshots created outlive the grant)",
+			Description:  "Run dangerous Hetzner Cloud actions (root password reset, console, rescue, ISO attach, rebuild, disk image creation, deleting a backup or converting it to a snapshot, protection changes, Robot vSwitch binding, zone create/delete, zonefile import; credentials and snapshots created outlive the grant)",
 			TargetFormat: "<project> or <project>[<label>=<value>]",
 			TargetKind:   grantval.CapabilityTargetKindRequired,
 			TargetSyntax: "<project>",

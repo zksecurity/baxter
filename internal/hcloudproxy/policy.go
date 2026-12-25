@@ -572,8 +572,10 @@ func evaluateWrite(
 
 	// 5. Deleting a server deletes its backups, and deleting a backup image
 	//    destroys a recovery copy, so both need hcloud:dangerous like
-	//    disable_backup (third review round).
-	if rt.Class == ClassDelete {
+	//    disable_backup (third review round). Converting a backup to a snapshot
+	//    would let a later plain write delete it, so it needs the same.
+	_, setsType := bodyObj["type"]
+	if rt.Class == ClassDelete || rt.Class == ClassModify && rt.ResourceType == "image" && setsType {
 		if pErr := checkBackupDestruction(ctx, caps, resolver, matched); pErr != nil {
 			return nil, pErr
 		}

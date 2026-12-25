@@ -64,6 +64,7 @@ func FuzzPolicyProxy(f *testing.F) {
 	// Third review round: backups destroyed by deletes, scope labels (R1).
 	f.Add(uint8(5), "DELETE", "/hcloud/staging/v1/servers/12", "")
 	f.Add(uint8(5), "DELETE", "/hcloud/staging/v1/images/84", "")
+	f.Add(uint8(5), "PUT", "/hcloud/staging/v1/images/84", `{"type":"snapshot"}`)
 	f.Add(uint8(6), "PUT", "/hcloud/staging/v1/servers/12", `{"labels":{"env":"dev"}}`)
 	f.Add(uint8(6), "POST", "/hcloud/staging/v1/servers", `{"name":"x","image":82,"labels":{"env":"dev"}}`)
 	f.Add(uint8(6), "POST", "/hcloud/staging/v1/servers/12/actions/enable_rescue", "")
@@ -302,6 +303,10 @@ func FuzzPolicyProxy(f *testing.F) {
 				if (mode == 1 || mode == 5) && r.Method == http.MethodDelete &&
 					(r.Path == "/v1/servers/10" || r.Path == "/v1/servers/12" || r.Path == "/v1/images/83" || r.Path == "/v1/images/84") {
 					t.Fatalf("write grant without dangerous destroyed backups via %s %s", r.Method, r.Path)
+				}
+				if (mode == 1 || mode == 5) && r.Method == http.MethodPut && strings.Contains(r.Body, `"type"`) &&
+					(r.Path == "/v1/images/83" || r.Path == "/v1/images/84") {
+					t.Fatalf("write grant without dangerous converted a backup via %s %s: %s", r.Method, r.Path, r.Body)
 				}
 				if mode == 6 { // hcloud:write staging + hcloud:dangerous staging[env=dev]
 					if r.Class == ClassCreate && strings.Contains(r.Body, `"env"`) {
