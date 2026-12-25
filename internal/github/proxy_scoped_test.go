@@ -45,6 +45,8 @@ func TestScopedRESTRejectsMismatchedResponseIdentity(t *testing.T) {
 		{"/releases/tags/sdk/v1.2.3", `{"id":17,"tag_name":"sdk","created_at":"2026-01-02T03:04:05Z","draft":true}`, policy.ErrUpstreamResponse},
 		{"/releases/tags/v1/assets", `{"id":17,"tag_name":"v1","created_at":"2026-01-02T03:04:05Z","draft":true}`, policy.ErrUpstreamResponse},
 		{"/releases/tags/sdk/v1.2.3", `{"id":17,"tag_name":"sdk/v1.2.3","created_at":"2026-01-02T03:04:05Z","draft":true,"url":"https://api.github.com/repos/acme/other/releases/17"}`, policy.ErrRepositoryChanged},
+		{"/releases/tags/v1,2", `{"id":17,"tag_name":"v1","created_at":"2026-01-02T03:04:05Z","draft":true}`, policy.ErrUpstreamResponse},
+		{"/releases/tags/v1,2", `{"id":17,"tag_name":"v1%2C2","created_at":"2026-01-02T03:04:05Z","draft":true}`, policy.ErrUpstreamResponse},
 		{"/releases/latest", `{"id":17,"tag_name":"v1","created_at":"2026-01-02T03:04:05Z"}`, policy.ErrUpstreamResponse},
 		{"/readme", `{"name":"README.md","path":"README.md","encoding":"base64","content":"aGk=","url":"https://api.github.com/repos/acme/other/contents/README.md?ref=main"}`, policy.ErrRepositoryChanged},
 		{"/readme", `{"name":"README.md","path":"README.md","encoding":"base64","content":"aGk=","url":"https://api.github.com/repos/acme/widgets/contents/README.md?ref=main","html_url":"https://github.com/acme/other/blob/main/README.md"}`, policy.ErrRepositoryChanged},
