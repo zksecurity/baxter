@@ -16,7 +16,7 @@ require (
 	github.com/quic-go/quic-go v0.66.0
 	github.com/rot256/age-plugin-sym v0.2.1
 	github.com/sirupsen/logrus v1.10.2
-	github.com/vektah/gqlparser/v2 v2.5.66
+	github.com/vektah/gqlparser/v2 v2.5.67
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.61.0
 	golang.org/x/mod v0.44.0
