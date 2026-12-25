@@ -64,6 +64,12 @@ issues grant does not cover pull requests. Use the `pr` commands.
 `%41` before Baxter sees it, so `release view 'v1#2'` can show release `v1`. Use a
 newer `gh`, or `gh api` with the tag escaped (`repos/OWNER/REPO/releases/tags/v1%232`).
 
+`run list --branch` and `--commit` leave out the runs of forks where you do not
+hold `github:contents:read`. Other run lists show such a run without its branch
+and commit. Baxter reads at most 1,000 entries for a run list. If more match and
+those do not fill your `--limit`, the command fails instead of returning a part
+of the list. Use a lower `--limit` or a filter such as `--created`.
+
 `pr edit` with `--base`, labels, reviewers, assignees, projects or a milestone
 is refused. Use a same-repository head and an allowed base for PR creation. Extra options
 can require unsupported requests. Check GitHub before retrying an unconfirmed

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,9 +157,13 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 					return
 				}
 				if q := r.URL.Query(); q.Has("branch") || q.Has("head_sha") {
-					run["head_repository"] = run["repository"]
 					run["head_branch"], run["head_sha"] = "main", strings.Repeat("b", 40)
-					if q.Has("branch") && q.Get("branch") != "main" || q.Has("head_sha") && q.Get("head_sha") != strings.Repeat("b", 40) {
+					if branch := q.Get("branch"); branch == "busy" || branch == "crowded" {
+						run["head_branch"] = branch
+					} else {
+						run["head_repository"] = run["repository"]
+					}
+					if q.Has("branch") && q.Get("branch") != run["head_branch"] || q.Has("head_sha") && q.Get("head_sha") != strings.Repeat("b", 40) {
 						t.Error("wrong run filter")
 					}
 				}
@@ -168,8 +174,27 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(run)
 					return
 				}
-				switch r.URL.Query().Get("page") {
-				case "":
+				page, perPage := r.URL.Query().Get("page"), r.URL.Query().Get("per_page")
+				branch := r.URL.Query().Get("branch")
+				if branch == "busy" || branch == "crowded" || r.URL.Query().Get("event") == "schedule" {
+					// Full pages of the fork's runs. On branch busy, one of the
+					// repository's own runs follows them.
+					if perPage != "100" {
+						t.Errorf("long run list requested with page size %q", perPage)
+					}
+					rows := slices.Repeat([]any{run}, 100)
+					if branch == "busy" && page == "2" {
+						own := maps.Clone(run)
+						own["id"], own["display_title"], own["head_repository"] = 48, "Fixture run after forks", run["repository"]
+						rows = []any{own}
+					} else {
+						w.Header().Set("Link", "<"+repoAPI+`/actions/runs>; rel="next"`)
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 2500, "workflow_runs": rows})
+					return
+				}
+				switch page {
+				case "", "1":
 					w.Header().Set("Link", `<https://uploads.github.com/untrusted?marker=private>; rel="next"`)
 				case "2":
 					run["id"], run["display_title"] = 44, "Second fixture run"
@@ -179,7 +204,11 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 				default:
 					t.Error("unexpected workflow run page")
 				}
-				if r.URL.Query().Get("per_page") != "2" {
+				wantSize := "2"
+				if r.URL.Query().Has("branch") || r.URL.Query().Has("head_sha") {
+					wantSize = "100"
+				}
+				if perPage != wantSize {
 					t.Error("pinned workflow run request lost its page size")
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 2, "workflow_runs": []any{run}})
@@ -192,6 +221,19 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 			case pinned + "/actions/workflows/45", pinned + "/actions/workflows/checks.yml":
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"id": 45, "path": ".github/workflows/checks.yml", "name": "Fixture workflow", "state": "active", "url": repoAPI + "/actions/workflows/45",
+				})
+			case pinned + "/actions/workflows/CHECKS.YML":
+				w.WriteHeader(http.StatusNotFound)
+			case pinned + "/actions/workflows/my file.yml", pinned + "/actions/workflows/other file.yml":
+				name, workflowID := "my file.yml", 45
+				if strings.HasSuffix(r.URL.Path, "other file.yml") {
+					name, workflowID = "other file.yml", 49
+				}
+				if got := r.URL.EscapedPath(); !strings.HasSuffix(got, "/"+url.PathEscape(name)) {
+					t.Errorf("pinned workflow path = %q", got)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id": workflowID, "path": ".github/workflows/" + name, "name": "Spaced workflow", "state": "active", "url": fmt.Sprintf("%s/actions/workflows/%d", repoAPI, workflowID),
 				})
 			case pinned + "/actions/workflows":
 				if r.URL.Query().Get("page") == "10" {
@@ -605,6 +647,25 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		!strings.Contains(got.out, "Fixture workflow") || strings.Contains(got.out, "source-branch") {
 		t.Fatalf("scoped run list pagination: %+v", got)
 	}
+	if got := run("run", "list", "-R", slug, "--branch", "busy", "--limit", "1", "--json", "displayTitle", "--jq", ".[].displayTitle"); got.code != 0 || got.out != "Fixture run after forks\n" {
+		t.Errorf("run list after unreadable forks: %+v", got)
+	}
+	for _, args := range [][]string{{"--branch", "crowded", "--limit", "1"}, {"--event", "schedule", "--limit", "1500"}} {
+		if got := run(append([]string{"run", "list", "-R", slug, "--json", "databaseId"}, args...)...); got.code == 0 || got.out != "" || !strings.Contains(got.err, "more entries than Baxter reads") {
+			t.Errorf("incomplete run list %v: %+v", args, got)
+		}
+	}
+	if got := run("workflow", "view", "my file.yml", "-R", slug); got.code != 0 || !strings.Contains(got.out, "Spaced workflow") {
+		t.Errorf("workflow view by a name with a space: %+v", got)
+	}
+	if got := run("run", "list", "--workflow", "my file.yml", "-R", slug); got.code != 0 || !strings.Contains(got.out, "Fixture run") {
+		t.Errorf("run list by a workflow name with a space: %+v", got)
+	}
+	for _, args := range [][]string{{"workflow", "view", "CHECKS.YML"}, {"run", "list", "--workflow", "CHECKS.YML"}} {
+		if got := run(append(args, "-R", slug)...); got.code == 0 || !strings.Contains(got.err, "HTTP 404") {
+			t.Errorf("%v: %+v", args, got)
+		}
+	}
 	viewRun := func() commandResult {
 		return run("run", "view", "43", "-R", slug, "--json", "displayTitle,headBranch,headSha,jobs")
 	}
@@ -629,6 +690,14 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		}.exercise(t)
 	})
 	scopedWrites(t, run, &trace, &writes)
+	// The operator's rule names workflow 45. The file name only selects the ID.
+	for name, allowed := range map[string]bool{"my file.yml": true, "other file.yml": false} {
+		before := writes.Load()
+		got := run("workflow", "run", name, "-R", slug, "--ref", "dev", "-f", "suite=smoke")
+		if sent := writes.Load() != before; (got.code == 0) != allowed || sent != allowed {
+			t.Errorf("workflow run %q, sent %t: %+v", name, sent, got)
+		}
+	}
 	branchPR.Store(true)
 	if got := run("pr", "view", "topic", "-R", slug); got.code != 0 || !strings.Contains(got.out, "review-team") {
 		t.Errorf("PR view by branch: %+v", got)
@@ -750,9 +819,20 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		var data map[string]json.RawMessage
 		err = json.NewDecoder(resp.Body).Decode(&data)
 		_ = resp.Body.Close()
-		if err != nil || resp.StatusCode != http.StatusOK || resp.Header.Get("Link") != "" ||
+		next, _, _ := strings.Cut(strings.TrimPrefix(resp.Header.Get("Link"), "<"), ">")
+		if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(next, "page=11") ||
 			!strings.Contains(string(data[tt.key]), tt.title) {
 			t.Errorf("final page %s returned HTTP %d, Link %q and data %s: %v", tt.path, resp.StatusCode, resp.Header.Get("Link"), data[tt.key], err)
+			continue
+		}
+		// The page after it is an error, so that a client cannot take the list for complete.
+		resp, err = client.Get(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnprocessableEntity {
+			t.Errorf("page after the final page %s returned HTTP %d", tt.path, resp.StatusCode)
 		}
 	}
 	// Both spellings must reach GitHub as the escaped one, whichever this gh sends.

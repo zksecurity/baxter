@@ -159,16 +159,21 @@ func (s scopedGitHubScenario) exercise(t *testing.T) {
 	completed := func(attempt int) {
 		t.Helper()
 		until(fmt.Sprintf("successful run %s attempt %d", run, attempt), func() bool {
+			// gh 2.46 has no attempt field in run view. An attempt number never
+			// decreases, so the status read after it is of this attempt or a later one.
+			current, err := strconv.Atoi(gh(policy.RunView, "api", "repos/"+s.repo+"/actions/runs/"+run, "--jq", ".run_attempt"))
+			if err != nil || current <= 0 || current > attempt {
+				t.Fatalf("run %s returned an unexpected attempt %d: %v", run, current, err)
+			}
 			var v struct {
-				Attempt                                      int
 				WorkflowDatabaseID                           int64
 				Status, Conclusion, DisplayTitle, HeadBranch string
 			}
-			out := gh(policy.RunView, "run", "view", run, "--json", "attempt,status,conclusion,displayTitle,workflowDatabaseId,headBranch")
-			if json.Unmarshal([]byte(out), &v) != nil || v.DisplayTitle != title || v.WorkflowDatabaseID != s.workflowID || v.HeadBranch != s.ref || v.Attempt > attempt {
-				t.Fatalf("run view returned an unexpected workflow or attempt for %s", run)
+			out := gh(policy.RunView, "run", "view", run, "--json", "status,conclusion,displayTitle,workflowDatabaseId,headBranch")
+			if json.Unmarshal([]byte(out), &v) != nil || v.DisplayTitle != title || v.WorkflowDatabaseID != s.workflowID || v.HeadBranch != s.ref {
+				t.Fatalf("run view returned an unexpected workflow for %s", run)
 			}
-			if v.Status != "completed" || v.Attempt < attempt {
+			if v.Status != "completed" || current < attempt {
 				return false
 			}
 			if v.Conclusion != "success" {

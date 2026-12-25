@@ -1,7 +1,11 @@
 package github
 
 import (
+	"context"
 	"fmt"
+	"maps"
+	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/zksecurity/baxter/internal/ghproxy/policy"
@@ -86,39 +90,90 @@ type scopedArtifact struct {
 	} `json:"workflow_run,omitempty"`
 }
 
+type scopedRunList struct {
+	TotalCount   int         `json:"total_count"`
+	WorkflowRuns []scopedRun `json:"workflow_runs"`
+}
+
+// scopedSourceRuns returns one page of the runs of a branch or commit, and
+// whether there are more. The runs of sources the caller cannot read are left
+// out, so pages are counted over the others: it reads GitHub's list from the
+// start, in full pages, until it has the page and one more run. The page, the
+// total and the next link then depend only on runs the caller can read.
+//
+// The exception is a filter that matches more runs than MaxRESTPage pages.
+// Once the readable runs among those are used up, the list ends in an error,
+// as it does for a caller who can read them all.
+func (s *Service) scopedSourceRuns(ctx context.Context, base, token string, plan policy.REST, id int64, authorize policy.RelatedAuthorizer) ([]byte, bool, error) {
+	start, end := plan.Window()
+	query := maps.Clone(plan.Query)
+	query.Set("per_page", strconv.Itoa(policy.MaxRESTPageSize))
+	runs, more := []scopedRun{}, true
+	for page := 1; more && page <= policy.MaxRESTPage && len(runs) <= end; page++ {
+		query.Set("page", strconv.Itoa(page))
+		body, next, err := s.scopedUpstream(ctx, base, token, http.MethodGet, append(repositoryPath(id), plan.Suffix...), query, nil)
+		if err != nil {
+			return nil, false, err
+		}
+		list, err := projectScopedRuns(body, plan, id, authorize)
+		if err != nil {
+			return nil, false, err
+		}
+		runs, more = append(runs, list.WorkflowRuns...), next
+	}
+	more = more || len(runs) > end
+	end = min(end, len(runs))
+	start = min(start, end)
+	if more && start == end {
+		return nil, false, policy.ErrListTooLong
+	}
+	// The number of runs known to exist. It must not tell how far the loop read.
+	total := end
+	if more {
+		total++
+	}
+	data, err := strictjson.Marshal(scopedRunList{TotalCount: total, WorkflowRuns: runs[start:end]})
+	return data, more, err
+}
+
+func projectScopedRuns(body []byte, plan policy.REST, id int64, authorize policy.RelatedAuthorizer) (scopedRunList, error) {
+	var result scopedRunList
+	if strictjson.Unmarshal(body, &result) != nil || result.WorkflowRuns == nil || result.TotalCount < len(result.WorkflowRuns) || len(result.WorkflowRuns) > policy.MaxRESTPageSize {
+		return scopedRunList{}, policy.ErrUpstreamResponse
+	}
+	for i := range result.WorkflowRuns {
+		if plan.ID != 0 && result.WorkflowRuns[i].WorkflowID != plan.ID {
+			return scopedRunList{}, policy.ErrRepositoryChanged
+		}
+		if err := result.WorkflowRuns[i].project(plan.Grant.Target.String(), id, authorize); err != nil {
+			return scopedRunList{}, err
+		}
+	}
+	// A filter on source metadata must never identify a redacted head.
+	if plan.FiltersSource() {
+		visible := result.WorkflowRuns[:0]
+		for _, run := range result.WorkflowRuns {
+			if run.HeadRepository == nil {
+				continue
+			}
+			if plan.Query.Has("branch") && plan.Query.Get("branch") != run.HeadBranch || plan.Query.Has("head_sha") && !strings.EqualFold(plan.Query.Get("head_sha"), run.HeadSHA) {
+				return scopedRunList{}, policy.ErrUpstreamResponse
+			}
+			visible = append(visible, run)
+		}
+		result.WorkflowRuns = visible
+		result.TotalCount = len(visible)
+	}
+	return result, nil
+}
+
 func projectScopedActions(body []byte, plan policy.REST, id int64, authorize policy.RelatedAuthorizer) ([]byte, error) {
 	slug := plan.Grant.Target.String()
 	switch plan.Operation {
 	case policy.RunList:
-		var result struct {
-			TotalCount   int         `json:"total_count"`
-			WorkflowRuns []scopedRun `json:"workflow_runs"`
-		}
-		if strictjson.Unmarshal(body, &result) != nil || result.WorkflowRuns == nil || result.TotalCount < len(result.WorkflowRuns) || len(result.WorkflowRuns) > 100 {
-			return nil, policy.ErrUpstreamResponse
-		}
-		for i := range result.WorkflowRuns {
-			if plan.ID != 0 && result.WorkflowRuns[i].WorkflowID != plan.ID {
-				return nil, policy.ErrRepositoryChanged
-			}
-			if err := result.WorkflowRuns[i].project(slug, id, authorize); err != nil {
-				return nil, err
-			}
-		}
-		// A filter on source metadata must never identify a redacted head.
-		if plan.Query.Has("branch") || plan.Query.Has("head_sha") {
-			visible := result.WorkflowRuns[:0]
-			for _, run := range result.WorkflowRuns {
-				if run.HeadRepository == nil {
-					continue
-				}
-				if plan.Query.Has("branch") && plan.Query.Get("branch") != run.HeadBranch || plan.Query.Has("head_sha") && !strings.EqualFold(plan.Query.Get("head_sha"), run.HeadSHA) {
-					return nil, policy.ErrUpstreamResponse
-				}
-				visible = append(visible, run)
-			}
-			result.WorkflowRuns = visible
-			result.TotalCount = len(visible)
+		result, err := projectScopedRuns(body, plan, id, authorize)
+		if err != nil {
+			return nil, err
 		}
 		return strictjson.Marshal(result)
 	case policy.RunView:

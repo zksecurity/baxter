@@ -38,7 +38,7 @@ type Write struct {
 type Dispatch struct {
 	Ref           string            `json:"ref"`
 	Inputs        map[string]string `json:"inputs"`
-	ReturnDetails bool              `json:"return_run_details,omitempty"`
+	ReturnDetails bool              `json:"return_run_details,omitzero"`
 }
 
 func PlanAction(path string, body []byte, repos map[string]githubpolicy.RepoPolicy) (*Write, error) {

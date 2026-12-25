@@ -5,6 +5,8 @@ import (
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"strings"
 	"testing"
+
+	"github.com/zksecurity/baxter/internal/strictjson"
 )
 
 func TestScopedActionPolicy(t *testing.T) {
@@ -26,6 +28,8 @@ func TestScopedActionPolicy(t *testing.T) {
 		{base + "runs/22/cancel", "", ""},
 		{base + "runs/022/rerun", "", ""},
 		{base + "workflows/46/dispatches", dispatch, ""},
+		{base + "workflows/checks.yml/dispatches", dispatch, ""},
+		{base + "workflows/45.yml/dispatches", dispatch, ""},
 		{"/repos/other/widgets/actions/workflows/45/dispatches", dispatch, ""},
 		{path, `{"ref":"dev","ref":"dev","inputs":{"suite":"smoke"}}`, ""},
 		{path, `{"ref":"dev","inputs":{"suite":"smoke"},"extra":false}`, ""},
@@ -40,6 +44,23 @@ func TestScopedActionPolicy(t *testing.T) {
 		}
 		if err != nil || p.Operation != tc.want || p.Grant.Permission != githubpolicy.PermActionsWrite || p.Grant.Target.String() != "acme/widgets" {
 			t.Errorf("%s: %v %v", tc.path, p, err)
+		}
+	}
+}
+
+// gh 2.46 does not ask for run details, and Baxter must not add the field.
+func TestDispatchKeepsReturnDetails(t *testing.T) {
+	rules := map[string]githubpolicy.RepoPolicy{"acme/widgets": {Dispatches: []githubpolicy.DispatchRule{{WorkflowID: 45, Ref: "dev", Inputs: map[string]string{"suite": "smoke"}}}}}
+	for _, body := range []string{
+		`{"ref":"dev","inputs":{"suite":"smoke"}}`,
+		`{"ref":"dev","inputs":{"suite":"smoke"},"return_run_details":true}`,
+	} {
+		p, err := PlanAction("/repos/acme/widgets/actions/workflows/45/dispatches", []byte(body), rules)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := strictjson.Marshal(p.Dispatch); err != nil || string(got) != body {
+			t.Errorf("sent %s, %v, want %s", got, err, body)
 		}
 	}
 }

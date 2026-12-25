@@ -321,6 +321,31 @@ func TestRESTReleaseTagPunctuation(t *testing.T) {
 	}
 }
 
+func TestRESTWorkflowFilename(t *testing.T) {
+	const root = "/repos/Acme/Widgets/actions/workflows/"
+	for sent, want := range map[string]string{
+		"checks.yml": "checks.yml", "CHECKS.YAML": "CHECKS.YAML", "my%20file.yml": "my file.yml",
+		"%C3%A6.yml": "æ.yml", "a%23b%3Fc.yml": "a#b?c.yml", "100%25.yml": "100%.yml", "..yml": "..yml",
+		strings.Repeat("a", 251) + ".yml": strings.Repeat("a", 251) + ".yml",
+	} {
+		plan, err := PlanREST(http.MethodGet, root+sent, "")
+		if err != nil || plan.Operation != WorkflowView || plan.ID != 0 || !slices.Equal(plan.Suffix, []string{"actions", "workflows", want}) {
+			t.Errorf("%s registered as %+v: %v", sent, plan, err)
+		}
+	}
+	for _, sent := range []string{
+		"a%2Fb.yml", "..%2Fb.yml", "a/b.yml", "a%5Cb.yml", // more than one component
+		"a%252Fb.yml", "a%2520b.yml", // changes on a second decode
+		"a%0Ab.yml", "a%00.yml", "a%7Fb.yml", "%C2%85.yml", "%FF.yml", // control characters and invalid UTF-8
+		"%61.yml", "my%20file%2eyml", "%c3%a6.yml", "a b.yml", "a!b.yml", "a%.yml", // not the escaped form
+		"checks.txt", "checks.yml%20", "yml", ".", "..", "", strings.Repeat("a", 252) + ".yml",
+	} {
+		if plan, err := PlanREST(http.MethodGet, root+sent, ""); !errors.Is(err, ErrUnmapped) {
+			t.Errorf("%q registered as %q: %v", sent, plan.Suffix, err)
+		}
+	}
+}
+
 func TestRESTActionReadRegistration(t *testing.T) {
 	const root = "/repos/Acme/Widgets"
 	for _, tt := range []struct {
@@ -336,6 +361,7 @@ func TestRESTActionReadRegistration(t *testing.T) {
 		{"/actions/runs/43/artifacts", "per_page=100", RunArtifacts, 43},
 		{"/actions/workflows/45", "", WorkflowView, 45},
 		{"/actions/workflows", "per_page=100&page=1", WorkflowList, 0},
+		{"/actions/workflows/45.yml", "", WorkflowView, 0},
 		{"/releases/latest", "", ReleaseView, 0},
 		{"/releases/tags/v1", "", ReleaseView, 0},
 		{"/releases/17", "", ReleaseView, 17},
@@ -367,7 +393,8 @@ func TestRESTActionReadRegistration(t *testing.T) {
 		{"/actions/runs", "exclude_pull_requests=false", ErrUnmapped},
 		{"/actions/runs", "actor=@me", ErrInvalid},
 		{"/actions/runs", "page=1&page=2", ErrInvalid},
-		{"/actions/runs", "page=11", ErrInvalid},
+		{"/actions/runs", "page=11", ErrListTooLong},
+		{"/actions/runs/43/jobs", "per_page=100&page=11", ErrListTooLong},
 		{"/actions/runs", "per_page=101", ErrInvalid},
 		{"/actions/runs", "unknown=value", ErrUnmapped},
 		{"/actions/runs", "branch=bad..ref", ErrInvalid},
