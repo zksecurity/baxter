@@ -10,8 +10,6 @@ import (
 	"github.com/zksecurity/baxter/internal/decider"
 )
 
-func jsonNumber(s string) json.Number { return json.Number(s) }
-
 type scenario struct {
 	Name     string `json:"name"`
 	Turns    []Turn `json:"turns"`
