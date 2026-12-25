@@ -379,3 +379,30 @@ func TestFullGrantForwardsLargeRequest(t *testing.T) {
 		}
 	}
 }
+
+// The client chooses the mode. Leaving it out must not reach the decision that
+// the scoped rules prevent. GitHub's Git host has no scoped rules.
+func TestUnscopedAPIRequestNeverAsksForFullAccess(t *testing.T) {
+	const slug = "acme/widgets"
+	full := grants.Pair{Permission: githubpolicy.PermFull}
+	for _, mode := range []string{"", "other"} {
+		for _, tc := range []struct{ method, target, body string }{
+			{http.MethodPost, "/repos/" + slug + "/actions/workflows/45/dispatches", `{"ref":"main","inputs":{}}`},
+			{http.MethodPost, "/graphql", "{"},
+			{http.MethodGet, "/user", ""},
+		} {
+			svc, mgr, identity, deciderCalls := newScopedIntentProxy(t, slug)
+			req := scopedRequest(t, tc.method, tc.target, tc.body)
+			req.Header.Del(wire.ModeHeader)
+			if mode != "" {
+				req.Header.Set(wire.ModeHeader, mode)
+			}
+			reply := httptest.NewRecorder()
+			svc.serveProxy(reply, req, identity)
+			var missing *credservice.MissingGrantError
+			if _, err := mgr.Authorize(credservice.WithoutGrantActivity(t.Context()), identity, full); !errors.As(err, &missing) || deciderCalls.Load() != 0 || reply.Code != http.StatusForbidden {
+				t.Errorf("%s %s with mode %q: HTTP %d, %d decisions, full grant: %v", tc.method, tc.target, mode, reply.Code, deciderCalls.Load(), err)
+			}
+		}
+	}
+}
