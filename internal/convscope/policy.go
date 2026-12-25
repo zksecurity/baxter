@@ -38,6 +38,7 @@ type Run struct {
 	Turns    int                 `json:"turns"`
 	Asked    []Asked             `json:"asked,omitempty"`
 	Allow    bool                `json:"allow"`
+	Block    bool                `json:"block,omitempty"` // refused for good, see Session
 	Error    string              `json:"error,omitempty"`
 }
 
@@ -49,7 +50,7 @@ type Asked struct {
 }
 
 // Language of a policy. In Lua, function decide(req, ctx) returns true or false.
-// In Datalog, the program derives allow or does not.
+// In Datalog, the program derives allow(), block() or neither.
 type Language string
 
 const (
@@ -70,11 +71,11 @@ func Evaluate(ctx context.Context, model Model, language Language, source string
 	done := make(chan Run, 1)
 	go func() {
 		own := run
-		allow, err := own.execute(ctx, cancel, model)
+		allow, block, err := own.execute(ctx, cancel, model)
 		if err != nil {
 			own.Error = err.Error()
 		} else {
-			own.Allow = allow
+			own.Allow, own.Block = allow, block
 		}
 		done <- own
 	}()
@@ -87,7 +88,7 @@ func Evaluate(ctx context.Context, model Model, language Language, source string
 		}
 	}
 	if ctx.Err() != nil {
-		run.Allow, run.Error = false, errTimeout.Error()
+		run.Allow, run.Block, run.Error = false, false, errTimeout.Error()
 	}
 	return run
 }
@@ -113,9 +114,9 @@ var errTimeout = errors.New("the policy took too long")
 
 // execute calls cancel when the time of the program is up. The time of the
 // model does not count, and has its own limit.
-func (run *Run) execute(ctx context.Context, cancel context.CancelFunc, model Model) (bool, error) {
+func (run *Run) execute(ctx context.Context, cancel context.CancelFunc, model Model) (allow, block bool, err error) {
 	if len(run.Policy) > maxPolicyBytes {
-		return false, errors.New("the policy is too long")
+		return false, false, errors.New("the policy is too long")
 	}
 	left, started := policyTimeout, time.Now()
 	timer := time.AfterFunc(left, cancel)
@@ -153,11 +154,12 @@ func (run *Run) execute(ctx context.Context, cancel context.CancelFunc, model Mo
 	}
 	switch run.Language {
 	case Lua:
-		return runLua(ctx, run.Policy, run.Turns, run.Facts, run.Request, covers)
+		allow, err = runLua(ctx, run.Policy, run.Turns, run.Facts, run.Request, covers)
+		return allow, false, err
 	case Datalog:
 		return runDatalog(ctx, run.Policy, run.Turns, run.Facts, run.Request, covers)
 	}
-	return false, errors.New("unknown policy language")
+	return false, false, errors.New("unknown policy language")
 }
 
 func ruleOp(req decider.RequestInfo) string {

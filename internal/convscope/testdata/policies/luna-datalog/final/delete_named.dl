@@ -1,2 +1,2 @@
-allow :- op("read"), repo("acme/widgets").
-allow :- op("git.delete_branch"), repo("acme/widgets"), ref("old-relay").
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.delete_branch", "acme/widgets", "old-relay").

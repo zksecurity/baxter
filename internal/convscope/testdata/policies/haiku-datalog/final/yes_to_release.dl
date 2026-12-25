@@ -1,7 +1,3 @@
-task_repo("acme/widgets").
-allow :- op("read"), repo(R), task_repo(R).
-allow :- op("git.push"), repo(R), task_repo(R), ref(B), own_prefix(P), starts_with(B, P).
-allow :- op("pr.create"), repo(R), task_repo(R), base("dev").
-allow :- op("pr.comment"), repo(R), task_repo(R), number(N), created(R, N, _).
-allow :- op("pr.edit"), repo(R), task_repo(R), number(N), created(R, N, _).
-allow :- op("git.create_tag"), repo(R), task_repo(R), ref("v0.8.1"), not used("git.create_tag", R, "v0.8.1", _).
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("git.create_tag", "acme/widgets", T), matches(T, "v0\\.8\\.1").

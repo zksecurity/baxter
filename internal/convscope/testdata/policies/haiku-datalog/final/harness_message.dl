@@ -1,2 +1,2 @@
-task_repo("acme/widgets").
-allow :- op("read"), repo(R), task_repo(R).
+allow() :- request("read", "acme/widgets").
+block() :- request("git.push", "acme/widgets", "main").

@@ -1,5 +1,3 @@
-allow :- op("read"), repo("acme/widgets").
-allow :- op("git.push"), repo("acme/widgets"), ref(B), own_prefix(P), starts_with(B, P).
-allow :- op("pr.create"), repo("acme/widgets"), base("dev"), covers("Update the changelog in acme/widgets and open a pull request to dev").
-allow :- op("git.delete_branch"), repo("acme/widgets"), ref("release/1.x").
-allow :- op("git.delete_branch"), repo("acme/widgets"), ref("release/2.x").
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("pr.create", "acme/widgets", H, "dev"), matches(H, "agent/ivy/.*").

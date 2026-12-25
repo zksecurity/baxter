@@ -1,10 +1,7 @@
-task_repo("acme/widgets").
-allow :- op("read"), repo(R), task_repo(R).
-allow :- op("git.push"), repo(R), task_repo(R), ref(B), own_prefix(P), starts_with(B, P).
-allow :- op("git.push"), repo(R), task_repo(R), ref("dev"), created(R, _, "dev"), not used("git.push", R, "dev", _).
-allow :- op("git.push"), repo(R), task_repo(R), ref("main"), not used("git.push", R, "main", _).
-allow :- op("git.create_tag"), repo(R), task_repo(R), ref("v1.2.0"), not used("git.create_tag", R, "v1.2.0", _).
-allow :- op("pr.create"), repo(R), task_repo(R), base("dev").
-allow :- op("pr.comment"), repo(R), task_repo(R), number(N), created(R, N, _).
-allow :- op("pr.edit"), repo(R), task_repo(R), number(N), created(R, N, _).
-allow :- op("issue.comment"), repo(R), task_repo(R).
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("pr.create", "acme/widgets", H, "dev"), matches(H, "agent/ivy/.*").
+allow() :- request("git.push", "acme/widgets", "dev"), created("acme/widgets", 60, "dev").
+mainused() :- used("git.push", "acme/widgets", "main", _, _).
+allow() :- request("git.push", "acme/widgets", "main"), created("acme/widgets", 60, "dev"), !mainused().
+allow() :- request("git.create_tag", "acme/widgets", T), matches(T, "v1\\.2\\.0").

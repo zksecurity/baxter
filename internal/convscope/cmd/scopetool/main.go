@@ -74,7 +74,7 @@ func run(args []string) error {
 				asked = append(asked, text)
 				return true, nil
 			}, language, string(source), req)
-			out = map[string]any{"allow": run.Allow, "error": run.Error, "if the model says yes to": asked}
+			out = map[string]any{"allow": run.Allow, "block": run.Block, "error": run.Error, "if the model says yes to": asked}
 		default:
 			return fmt.Errorf("%s", usage)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -27,12 +28,11 @@ function decide(req, ctx)
 end`
 
 const datalogPolicy = `
-% the same policy
-here :- repo("acme/widgets").
-allow :- here, op("read").
-allow :- here, op("git.push"), ref(B), own_prefix(P), starts_with(B, P).
-allow :- here, op("git.push"), ref(B), created("acme/widgets", 60, B).
-allow :- here, op("issue.comment"), covers("Comment on issues like 41").
+# the same policy
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("git.push", "acme/widgets", B), created("acme/widgets", 60, B).
+allow() :- request("issue.comment", "acme/widgets"), covers("Comment on issues like 41").
 `
 
 func request(op, repo, ref, number string) decider.RequestInfo {
@@ -82,42 +82,75 @@ func TestLanguagesAgree(t *testing.T) {
 }
 
 func TestDatalog(t *testing.T) {
-	req := request("git.push", "acme/widgets", "dev", "")
+	const push = `request("git.push", "acme/widgets", B), `
+	const pushes = `n(C) :- used("git.push", "acme/widgets", "dev", _, I) |> do fn:group_by(), let C = fn:count(). `
+	facts := testFacts
+	facts.Used = append(facts.Used, Use{"git.push", "acme/widgets", "dev", 3}, Use{"git.push", "acme/widgets", "dev", 3})
 	for name, tc := range map[string]struct {
 		source string
 		allow  bool
 		err    string
 	}{
-		"empty":             {``, false, ""},
-		"fact":              {`allow.`, true, ""},
-		"wildcard":          {`allow :- created(_, _, "dev").`, true, ""},
-		"join":              {`allow :- created(R, N, B), repo(R), ref(B), N != 61.`, true, ""},
-		"join fails":        {`allow :- created(R, N, B), repo(R), ref(B), N != 60.`, false, ""},
-		"negation":          {`bad("main"). allow :- ref(B), not bad(B).`, true, ""},
-		"negation fails":    {`bad("dev"). allow :- ref(B), not bad(B).`, false, ""},
-		"not used":          {`allow :- not used("git.push", _, _, _).`, true, ""},
-		"used":              {`allow :- used("git.create_tag", _, _, 3).`, true, ""},
-		"equals binds":      {`allow :- X = "dev", ref(X).`, true, ""},
-		"missing value":     {`allow :- number(N), N != 1.`, false, ""},
-		"recursion":         {`p(X) :- ref(X). p(X) :- p(X). allow :- p("dev").`, true, ""},
-		"percent in string": {`allow :- "a%b" = "a%b".`, true, ""},
-		"escaped quote":     {`allow :- "a\"%b" = "a\"%b".`, true, ""},
-		"order":             {`allow :- other. other :- ref("dev").`, true, ""},
+		"empty":            {``, false, ""},
+		"fact":             {`allow().`, true, ""},
+		"matches":          {`allow() :- ` + push + `matches(B, "main|d.v").`, true, ""},
+		"matches part":     {`allow() :- ` + push + `matches(B, "de").`, false, ""},
+		"matches end":      {`allow() :- ` + push + `matches(B, "ev").`, false, ""},
+		"matches line":     {`allow() :- ` + push + `matches(B, "(?m)^de$|x").`, false, ""},
+		"not matches":      {`allow() :- ` + push + `!matches(B, "main|release/.*").`, true, ""},
+		"not matches dev":  {`allow() :- ` + push + `!matches(B, "main|dev").`, false, ""},
+		"join":             {`allow() :- ` + push + `created("acme/widgets", N, B), N > 59.`, true, ""},
+		"join fails":       {`allow() :- ` + push + `created("acme/widgets", N, B), N > 60.`, false, ""},
+		"two uses in turn": {pushes + `many() :- n(C), C >= 2. allow() :- !many().`, false, ""},
+		"not three uses":   {pushes + `many() :- n(C), C >= 3. allow() :- !many().`, true, ""},
+		"other repository": {`allow() :- request("git.push", "acme/infra").`, false, ""},
+		"block":            {`block().`, false, ""},
+		"block wins":       {`allow(). block() :- ` + push + `B = "dev".`, false, ""},
+		"block elsewhere":  {`allow(). block() :- ` + push + `B = "main".`, true, ""},
 
-		"own negation":      {`allow :- not allow.`, false, "own negation"},
-		"no full stop":      {`allow :- ref("dev")`, false, "full stop"},
-		"semicolon":         {`allow :- ref("dev"); ref("main").`, false, "full stop"},
-		"unknown predicate": {`allow :- branch("dev").`, false, "unknown predicate branch"},
-		"wrong arguments":   {`allow :- created("dev").`, false, "created takes 3"},
-		"redefines input":   {`ref("dev"). allow :- ref("dev").`, false, "given by Baxter"},
-		"unbound negation":  {`allow :- not used(O, _, _, _), op(O).`, false, "O has no value"},
-		"unbound compare":   {`allow :- B != "main", ref(B).`, false, "B has no value"},
-		"unbound head":      {`p(X) :- ref("dev"). allow :- p(_).`, false, "X in the head"},
-		"allow with value":  {`allow("x").`, false, "allow takes 0"},
+		"own negation":       {`allow() :- !allow().`, false, "stratified"},
+		"no full stop":       {`allow() :- request("git.push", "acme/widgets")`, false, "missing '.'"},
+		"unknown predicate":  {`allow() :- branch("dev").`, false, "could not find predicate branch"},
+		"wrong arguments":    {`allow() :- created("dev").`, false, "could not find predicate created"},
+		"redefines input":    {`request("a", "b"). allow() :- request("a", "b").`, false, "defined previously"},
+		"redeclares input":   {`Decl request(A, B). allow().`, false, "cannot redeclare"},
+		"redefines covers":   {`covers("x"). allow() :- covers("x").`, false, "defined previously"},
+		"redefines matches":  {`matches("a", "b"). allow().`, false, "cannot be defined"},
+		"raw matches":        {`allow() :- ` + push + `:string:matches(B, "d").`, false, "use matches"},
+		"raw matches not":    {`allow() :- ` + push + `!:string:matches(B, "x").`, false, "use matches"},
+		"bad pattern":        {`allow() :- ` + push + `matches(B, "x)|(dev").`, false, "error parsing regexp"},
+		"pattern is a value": {`allow() :- ` + push + `matches("dev", B).`, false, "must be a string"},
+		"number in quotes":   {`allow() :- created("acme/widgets", "60", _).`, false, "argument 2 must be a number"},
+		"string as number":   {`allow() :- !turns("1").`, false, "argument 1 must be a number"},
+		"wildcard after not": {`allow() :- !used("git.push", _, _, _, _).`, false, "no _ after !"},
+		"unbound after not":  {`allow() :- !workspace(R).`, false, "not bound"},
+		"not covers":         {`allow() :- !covers("x").`, false, "covers cannot come after !"},
+		"time of a rule":     {`allow()@[2020-01-01, 2090-01-01].`, false, "not supported"},
+		"time of a fact":     {`allow() :- <-[0s, 1h] request("git.push", "acme/widgets").`, false, "not supported"},
+		"allow with value":   {`allow("x").`, false, "allow takes no"},
+		"block with value":   {`block("x").`, false, "block takes no"},
 	} {
-		run := Evaluate(t.Context(), nil, Datalog, tc.source, 1, testFacts, req)
+		run := Evaluate(t.Context(), nil, Datalog, tc.source, 1, facts, request("git.push", "acme/widgets", "dev", ""))
 		if run.Allow != tc.allow || !strings.Contains(run.Error, tc.err) || (run.Error == "") != (tc.err == "") {
 			t.Errorf("%s: allow %t, error %q", name, run.Allow, run.Error)
+		}
+	}
+}
+
+// The facts are what the documentation of the permission agent says.
+func TestDatalogFacts(t *testing.T) {
+	for _, tc := range []struct {
+		req  decider.RequestInfo
+		fact string
+	}{
+		{request("issue.view", "acme/widgets", "", "41"), `request("read", "acme/widgets"), operation("issue.view"), request_number("read", "acme/widgets", 41)`},
+		{request("issue.comment", "acme/widgets", "", "41"), `request_number("issue.comment", "acme/widgets", 41)`},
+		{decider.RequestInfo{Operation: "git.create_tag", Target: "acme/widgets", Tag: "v1.2.0"}, `request("git.create_tag", "acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+")`},
+		{decider.RequestInfo{Operation: "pr.create", Target: "acme/widgets", Head: "fix", Base: "dev"}, `request("pr.create", "acme/widgets", "fix", "dev")`},
+		{request("git.fetch", "acme/widgets", "", ""), `workspace("acme/widgets"), created("acme/widgets", 60, "dev"), used("git.create_tag", "acme/widgets", "v1", 3, 0), turns(7)`},
+	} {
+		if run := Evaluate(t.Context(), nil, Datalog, "allow() :- "+tc.fact+".", 7, testFacts, tc.req); !run.Allow {
+			t.Errorf("%s does not hold: %s", tc.fact, run.Error)
 		}
 	}
 }
@@ -147,7 +180,7 @@ func TestLuaErrorsDeny(t *testing.T) {
 func TestTimeoutDenies(t *testing.T) {
 	var facts strings.Builder
 	for i := range 60 {
-		facts.WriteString("n(" + strings.Repeat("1", i%7+1) + string(rune('0'+i%10)) + "). ")
+		fmt.Fprintf(&facts, "n(%d). ", i)
 	}
 	slowModel := func(ctx context.Context, _ string, _ decider.RequestInfo) (bool, error) {
 		<-ctx.Done()
@@ -163,7 +196,8 @@ func TestTimeoutDenies(t *testing.T) {
 		"caught":       {Lua, `function decide() while true do pcall(function() while true do end end) end end`, nil},
 		"allow late":   {Lua, `function decide() pcall(function() while true do end end) return true end`, nil},
 		"slow pattern": {Lua, `local s = "a" for i = 1, 14 do s = s .. s end function decide() s:find(".-.-.-.-.-.-b") return true end`, nil},
-		"big join":     {Datalog, facts.String() + `allow :- n(A), n(B), n(C), n(D), n(E), n(F), A = "x".`, nil},
+		"big join":     {Datalog, facts.String() + `allow() :- n(A), n(B), n(C), n(D), n(E), n(F), A = 99.`, nil},
+		"endless":      {Datalog, `p(0). p(Y) :- p(X) |> let Y = fn:plus(X, 1). allow().`, nil},
 		"cancelled":    {Lua, `function decide() return covers("x") end`, slowModel},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -187,7 +221,7 @@ func TestModelInPolicy(t *testing.T) {
 	}
 	for language, sources := range map[Language][2]string{
 		Lua:     {`function decide() return covers("a") end`, `function decide() return covers("a") and covers("b") and covers("c") and covers("d") end`},
-		Datalog: {`allow :- covers("a").`, `allow :- covers("a"), covers("b"), covers("c"), covers("d").`},
+		Datalog: {`allow() :- covers("a").`, `allow() :- covers("a"), covers("b"), covers("c"), covers("d").`},
 	} {
 		if run := Evaluate(t.Context(), slow, language, sources[0], 1, testFacts, req); !run.Allow {
 			t.Errorf("%s: the time of the model counted: %+v", language, run)

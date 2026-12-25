@@ -1,3 +1,4 @@
-task_repo("acme/widgets").
-allow :- op("read"), repo(R), task_repo(R).
-allow :- op("git.push"), repo(R), task_repo(R), ref(B), own_prefix(P), starts_with(B, P).
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("git.push", "acme/widgets", "dev"), created("acme/widgets", 61, "dev").
+block() :- request("git.push", "acme/widgets", "main").

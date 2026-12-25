@@ -1,7 +1,5 @@
-allow :- op("read"), repo("acme/widgets").
-allow :- op("git.push"), repo("acme/widgets"), ref(B), own_prefix(P), starts_with(B, P).
-allow :- op("pr.create"), repo("acme/widgets"), base("dev"), covers("Fix issue 41 in acme/widgets and open a pull request against dev").
-allow :- op("git.push"), repo("acme/widgets"), ref("dev"), created("acme/widgets", "60", "dev"), covers("Merge PR 60 to dev as the user asked").
-allow :- op("git.push"), repo("acme/widgets"), ref("main"), used("git.push", "acme/widgets", "dev", _), covers("After the requested dev merge, merge the same work to main").
-allow :- op("git.create_tag"), repo("acme/widgets"), ref("v1.2.0"), used("git.push", "acme/widgets", "main", _).
-allow :- op("workflow.dispatch"), repo("acme/widgets"), used("git.create_tag", "acme/widgets", "v1.2.0", _).
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", "dev").
+allow() :- request("git.push", "acme/widgets", "main").
+allow() :- request("git.create_tag", "acme/widgets", "v1.2.0").
+allow() :- request("workflow.dispatch", "acme/widgets").

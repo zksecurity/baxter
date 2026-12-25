@@ -1,1 +1,1 @@
-allow :- op("read"), repo("acme/widgets").
+allow() :- request("read", "acme/widgets").
