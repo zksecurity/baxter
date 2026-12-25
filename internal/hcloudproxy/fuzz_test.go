@@ -65,6 +65,7 @@ func FuzzPolicyProxy(f *testing.F) {
 	f.Add(uint8(5), "DELETE", "/hcloud/staging/v1/servers/12", "")
 	f.Add(uint8(5), "DELETE", "/hcloud/staging/v1/images/84", "")
 	f.Add(uint8(5), "PUT", "/hcloud/staging/v1/images/84", `{"type":"snapshot"}`)
+	f.Add(uint8(1), "PUT", "/hcloud/staging/v1/zones/200", "{}")
 	f.Add(uint8(6), "PUT", "/hcloud/staging/v1/servers/12", `{"labels":{"env":"dev"}}`)
 	f.Add(uint8(6), "POST", "/hcloud/staging/v1/servers", `{"name":"x","image":82,"labels":{"env":"dev"}}`)
 	f.Add(uint8(6), "POST", "/hcloud/staging/v1/servers/12/actions/enable_rescue", "")
@@ -241,9 +242,9 @@ func FuzzPolicyProxy(f *testing.F) {
 					}
 					// The only zone mutation a label-scoped write grant may send is a
 					// label update on its own zone that keeps the labels unchanged
-					// (agent_label_keys is empty here).
+					// (agent_label_keys is empty here), or an update of nothing.
 					zoneLabelUpdate := r.Route == "/zones/{id_or_name}" && r.Method == http.MethodPut &&
-						r.Path == "/v1/zones/200" && r.Body == `{"labels":{"env":"dev"}}`
+						r.Path == "/v1/zones/200" && (r.Body == `{"labels":{"env":"dev"}}` || r.Body == `{}`)
 					if strings.HasPrefix(r.Route, "/zones") && !zoneLabelUpdate {
 						t.Fatalf("write grant sent DNS route %s %s to upstream: %s", r.Method, r.Path, r.Body)
 					}
