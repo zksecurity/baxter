@@ -71,7 +71,7 @@ BX_HCLOUD_PROJECT=<project> bx run terraform plan
 | --- | --- | --- |
 | `hcloud:read` | `<project>` | Read all Hetzner Cloud resources. |
 | `hcloud:write` | `<project>` or `<project>[<label>=<value>]` | Read, create, change, delete, non-dangerous actions (limited to resources with the label). |
-| `hcloud:dangerous` | `<project>` or `<project>[<label>=<value>]` | Dangerous actions: root password reset, console, rescue, ISO, rebuild, image creation, backup deletion, protection changes, vSwitch, zone create/delete, zonefile import. Must overlap a `hcloud:write` scope. |
+| `hcloud:dangerous` | `<project>` or `<project>[<label>=<value>]` | Dangerous actions: root password reset, console, rescue, ISO, rebuild, image creation, deleting a backup or converting it to a snapshot, protection changes, vSwitch, zone create/delete, zonefile import. Must overlap a `hcloud:write` scope. |
 | `hcloud:dns` | `<project>/<zone>` or `<project>/<zone>/<record-name>` | DNS zones and RRsets in that zone or for that record name. |
 | `hetzner:storage:read` | `<project>` | Read Storage Boxes, snapshots, subaccounts, folders. |
 | `hetzner:storage:write` | `<project>` or `<project>[<label>=<value>]` | Change, delete, non-dangerous actions on Storage Boxes. |

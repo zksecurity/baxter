@@ -407,6 +407,57 @@ func TestBackupDestructionRequiresDangerous(t *testing.T) {
 	h.api.setMangle("", "")
 }
 
+// A backup converted to a snapshot could be deleted with a plain write grant,
+// so the conversion needs the grant that deleting the backup needs.
+func TestBackupConversionRequiresDangerous(t *testing.T) {
+	h := newTestHarness(t)
+	h.api.seed("staging", "/images", 1701, "dev-labelled", map[string]string{"env": "dev"}, map[string]any{"type": "backup", "bound_to": int64(10)})
+	h.api.seed("staging", "/images", 1702, "prod-labelled-dev", map[string]string{"env": "dev"}, map[string]any{"type": "backup", "bound_to": int64(12)})
+	h.api.seed("staging", "/images", 1703, "dev-snapshot", map[string]string{"env": "dev"}, map[string]any{"type": "snapshot"})
+	h.api.seed("staging", "/images", 1704, "untyped", map[string]string{"env": "dev"}, map[string]any{"type": nil})
+	h.api.seed("staging", "/images", 1705, "no-type-field", map[string]string{"env": "dev"}, map[string]any{"type": "backup"})
+	h.api.mu.Lock()
+	h.api.resources["staging"]["/images"][1705].Drop = []string{"type"}
+	h.api.mu.Unlock()
+	const convert, convertAndLabel = `{"type":"snapshot"}`, `{"description":"x","labels":{"env":"dev"},"type":"snapshot"}`
+	w, _, _ := h.grantToken(pi("hcloud:write", "staging[env=dev]"))
+	wd, _, _ := h.grantToken(pi("hcloud:write", "staging[env=dev]"), pi("hcloud:dangerous", "staging[env=dev]"))
+	wAll, _, _ := h.grantToken(pi("hcloud:write", "staging"))
+	wAllDev, _, _ := h.grantToken(pi("hcloud:write", "staging"), pi("hcloud:dangerous", "staging[env=dev]"))
+	wAllD, _, _ := h.grantToken(pi("hcloud:write", "staging"), pi("hcloud:dangerous", "staging"))
+	runProbes(t, h, w, []probe{
+		{"scoped: convert", "PUT", cl + "/images/1701", convert, "deny"},
+		{"scoped: convert with labels", "PUT", cl + "/images/1701", convertAndLabel, "deny"},
+		{"scoped: null type", "PUT", cl + "/images/1701", `{"type":null}`, "deny"},
+		{"scoped: describe backup", "PUT", cl + "/images/1701", `{"description":"x"}`, "allow"},
+		{"scoped: snapshot stays snapshot", "PUT", cl + "/images/1703", convert, "allow"},
+	})
+	runProbes(t, h, wAll, []probe{
+		{"project: convert", "PUT", cl + "/images/84", convert, "deny"},
+		{"project: convert with labels", "PUT", cl + "/images/84", convertAndLabel, "deny"},
+		{"project: describe backup", "PUT", cl + "/images/84", `{"description":"x"}`, "allow"},
+		{"project: type null upstream", "PUT", cl + "/images/1704", convert, "deny"},
+		{"project: type missing upstream", "PUT", cl + "/images/1705", convert, "deny"},
+		{"project: delete, type null upstream", "DELETE", cl + "/images/1704", "", "deny"},
+		{"project: delete, type missing upstream", "DELETE", cl + "/images/1705", "", "deny"},
+	})
+	runProbes(t, h, wd, []probe{
+		{"scoped dangerous: own backup", "PUT", cl + "/images/1701", convert, "allow"},
+		{"scoped dangerous: backup of foreign server", "PUT", cl + "/images/1702", convert, "deny"},
+	})
+	runProbes(t, h, wAllDev, []probe{
+		{"project write, scoped dangerous: own backup", "PUT", cl + "/images/83", convert, "allow"},
+		{"project write, scoped dangerous: foreign backup", "PUT", cl + "/images/84", convert, "deny"},
+	})
+	runProbes(t, h, wAllD, []probe{
+		{"project dangerous: foreign backup", "PUT", cl + "/images/84", convert, "allow"},
+	})
+	rec := h.do("PUT", cl+"/images/84", wAll, convert)
+	if !strings.Contains(rec.Body.String(), "converting a backup image to a snapshot lets it be deleted and requires hcloud:dangerous") {
+		t.Errorf("refusal: HTTP %d %s", rec.Code, rec.Body)
+	}
+}
+
 // Evidence must belong to the requested object and lists must be complete.
 func TestUpstreamEvidenceBinding(t *testing.T) {
 	h := newTestHarness(t)
