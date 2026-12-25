@@ -223,8 +223,8 @@ func scopedRefusals(t *testing.T, run func(...string) commandResult, trace *ghTr
 			n := writes.Load()
 			got := run(append(strings.Fields(cmd), "-R", "Acme/widgets")...)
 			trace.check(t, "", false)
-			if got.code == 0 || !strings.Contains(got.err, reason) || writes.Load() != n {
-				t.Errorf("want %q without a write, got %+v", reason, got)
+			if got.code == 0 || strings.Count(got.err, reason) != 1 || writes.Load() != n {
+				t.Errorf("want %q once without a write, got %+v", reason, got)
 			}
 		})
 	}

@@ -652,7 +652,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		"issue close 7", "issue reopen 9", "pr review 42 --approve", "pr review 42 --comment -b Text", "pr review 42 --request-changes -b Text",
 		"pr edit 42 --base dev", "pr edit 42 -t Hello --base dev", "pr edit 42 --add-label bug", "pr edit 42 --add-reviewer octo", "pr close 42", "pr reopen 44", "pr diff 42", "pr checks 42", "pr create --base dev --head topic -t Hello -b Text",
 		"workflow run checks.yml --ref main -f suite=smoke", "workflow run checks.yml --ref dev -f suite=other", "workflow run 45 --ref dev -f suite=smoke -f extra=true",
-		"run rerun 43 --debug", "run cancel 43", "run delete 43", "workflow disable checks.yml", "workflow enable checks.yml",
+		"run rerun 43 --debug", "run rerun --job 46", "run cancel 43", "run delete 43", "workflow disable checks.yml", "workflow enable checks.yml",
 	}, "not supported with scoped grants")
 	mismatch.Store(true)
 	scopedRefusals(t, run, &trace, &writes, []string{"issue comment 7 -b Text", "pr comment 42 -b Text", "pr edit 42 -t Hello", "issue create -t Hello -b Text", "pr create --base main --head topic -t Hello -b Text"}, "target could not be verified")
