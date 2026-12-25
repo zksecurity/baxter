@@ -114,15 +114,22 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			if err := strictjson.Unmarshal(input, &request, jsonv2.RejectUnknownMembers(true)); err != nil {
 				return planRefusal(policy.ErrInvalid)
 			}
-			plan, planErr := policy.PlanGraphQL(request)
-			if planErr == nil {
-				graph, err = plan.Scoped()
+			var plan *policy.GraphQL
+			plan, err = policy.PlanGraphQL(request)
+			if err == nil {
+				hint = fmt.Sprintf("%s:%s:%s", plan.Grant.Target.String(), plan.Operation, plan.ItemNumber)
+			} else if errors.Is(err, policy.ErrUnmapped) && len(r.Header.Values(wire.GraphTargetHeader)) == 1 {
+				// A page of an item returns no new hint, so bx keeps the
+				// one it has for the next page or a mutation.
+				target := r.Header.Get(wire.GraphTargetHeader)
+				plan, err = policy.PlanItemPage(request, target)
+				if errors.Is(err, policy.ErrUnmapped) {
+					write, err = policy.PlanMutation(request, target)
+				}
+			}
+			if err == nil && plan != nil {
 				read = plan.Read
-				hint = fmt.Sprintf("%s:%s:%s", read.Grant.Target.String(), read.Operation, plan.ItemNumber)
-			} else if errors.Is(planErr, policy.ErrUnmapped) && len(r.Header.Values(wire.GraphTargetHeader)) == 1 {
-				write, err = policy.PlanMutation(request, r.Header.Get(wire.GraphTargetHeader))
-			} else {
-				err = planErr
+				graph, err = plan.Scoped()
 			}
 		}
 		if err != nil {

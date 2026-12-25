@@ -102,14 +102,35 @@ func normalized(doc *ast.QueryDocument) string {
 var mutationShapes = func() map[string]string {
 	shapes := make(map[string]string)
 	for _, document := range []string{createIssue, createPR, addComment, updatePR} {
-		doc, err := parser.ParseQuery(&ast.Source{Input: document})
-		if err != nil {
-			panic(err)
-		}
-		shapes[normalized(doc)] = document
+		shapes[fixedShape(document)] = document
 	}
 	return shapes
 }()
+
+func fixedShape(document string) string {
+	doc, err := parser.ParseQuery(&ast.Source{Input: document})
+	if err != nil {
+		panic(err)
+	}
+	return normalized(doc)
+}
+
+// requestShape returns the normalized document of a request, without its name.
+func requestShape(q Request, kind ast.Operation) (string, error) {
+	if len(q.Query) > 64<<10 {
+		return "", ErrUnmapped
+	}
+	doc, err := parser.ParseQueryWithTokenLimit(&ast.Source{Input: q.Query}, 12000)
+	if err != nil || len(doc.Operations) != 1 || len(doc.Fragments) != 0 {
+		return "", ErrUnmapped
+	}
+	op := doc.Operations[0]
+	if op.Operation != kind || q.OperationName != "" && op.Name != q.OperationName || !withinGraphLimits(doc, op.SelectionSet) {
+		return "", ErrUnmapped
+	}
+	op.Name = ""
+	return normalized(doc), nil
+}
 
 // ListedPullRequests returns the item part of a routing hint for a pull request
 // list: the number and node ID of each pull request, as "42.PR_a,43.PR_b". A
@@ -149,25 +170,42 @@ func listedNumber(items string, id any) string {
 	return ""
 }
 
-func PlanMutation(q Request, hint string) (*Write, error) {
+// parseHint splits a routing hint into its repository, the preceding read and
+// the items of that read.
+func parseHint(hint string) (target grantval.Target, view Operation, items string, err error) {
 	parts := strings.Split(hint, ":")
-	if len(parts) != 3 || len(q.Query) > 64<<10 || len(q.Variables) != 1 {
-		return nil, ErrUnmapped
+	if len(parts) != 3 {
+		return target, "", "", ErrUnmapped
 	}
-	target, err := githubpolicy.ParseRepoTarget(parts[0])
+	target, err = githubpolicy.ParseRepoTarget(parts[0])
 	if err != nil {
+		return target, "", "", ErrUnmapped
+	}
+	return target, Operation(parts[1]), parts[2], nil
+}
+
+// hintedItem selects the number of the item with a node ID. A pull request from
+// a list is treated as one that was viewed.
+func hintedItem(view Operation, items string, id any) (Operation, string, error) {
+	if view == PullRequestList {
+		view, items = PullRequestView, listedNumber(items, id)
+	}
+	n, err := strconv.ParseInt(items, 10, 32)
+	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != items {
+		return "", "", ErrInvalid
+	}
+	return view, items, nil
+}
+
+func PlanMutation(q Request, hint string) (*Write, error) {
+	target, view, items, err := parseHint(hint)
+	if err != nil || len(q.Variables) != 1 {
 		return nil, ErrUnmapped
 	}
-	doc, err := parser.ParseQueryWithTokenLimit(&ast.Source{Input: q.Query}, 12000)
-	if err != nil || len(doc.Operations) != 1 || len(doc.Fragments) != 0 {
-		return nil, ErrUnmapped
+	shape, err := requestShape(q, ast.Mutation)
+	if err != nil {
+		return nil, err
 	}
-	op := doc.Operations[0]
-	if op.Operation != ast.Mutation || q.OperationName != "" && op.Name != q.OperationName || !withinGraphLimits(doc, op.SelectionSet) {
-		return nil, ErrUnmapped
-	}
-	op.Name = ""
-	shape := normalized(doc)
 	input, ok := q.Variables["input"].(map[string]any)
 	if !ok {
 		return nil, ErrInvalid
@@ -181,17 +219,13 @@ func PlanMutation(q Request, hint string) (*Write, error) {
 	case createPR:
 		p.Operation, p.Grant.Permission = PullRequestCreate, githubpolicy.PermPullRequestsWrite
 	case addComment, updatePR:
-		view, number := Operation(parts[1]), parts[2]
-		if view == PullRequestList {
-			subject := input["subjectId"]
-			if p.Query == updatePR {
-				subject = input["pullRequestId"]
-			}
-			view, number = PullRequestView, listedNumber(number, subject)
+		subject := input["subjectId"]
+		if p.Query == updatePR {
+			subject = input["pullRequestId"]
 		}
-		n, err := strconv.ParseInt(number, 10, 32)
-		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != number {
-			return nil, ErrInvalid
+		view, number, err := hintedItem(view, items, subject)
+		if err != nil {
+			return nil, err
 		}
 		p.Number = number
 		switch {

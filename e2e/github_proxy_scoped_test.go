@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -67,7 +68,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	var graphCalls, writes atomic.Int32
 	var createdIssue, createdPR, issueComment, prComment atomic.Bool
 	var attempt atomic.Int32
-	var mismatch, noTeamScope, branchPR atomic.Bool
+	var mismatch, noTeamScope, branchPR, longItems atomic.Bool
 	var editedPR atomic.Pointer[map[string]string]
 	var trace ghTrace
 	readStarted, readStopped := make(chan struct{}), make(chan struct{})
@@ -345,6 +346,13 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 				}
 			}
 		}
+		if longItems.Load() {
+			cursor, _ := request.Variables["endCursor"].(string)
+			for _, key := range []string{"issue", "pullRequest"} {
+				item := repo[key].(map[string]any)
+				item["comments"], item["reviews"] = longConnection("comment", cursor), longConnection("review", cursor)
+			}
+		}
 		data["node"] = repo
 		repo["id"], repo["databaseId"], repo["viewerPermission"] = repositoryNode, 123, "ADMIN"
 		if mismatch.Load() {
@@ -597,6 +605,10 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 			t.Errorf("%v: %+v", args, got)
 		}
 	}
+	longItems.Store(true)
+	scopedPages(t, run, &trace)
+	pageThenComment(t, session, slug)
+	longItems.Store(false)
 	mismatch.Store(true)
 	scopedRefusals(t, run, &trace, &writes, []string{"pr comment topic -b Text"}, "target could not be verified")
 	mismatch.Store(false)
@@ -774,6 +786,87 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("revoked read did not finish")
+	}
+}
+
+// longConnection is a page of 250 comments or reviews. A cursor is the number
+// of nodes before the page.
+func longConnection(kind, cursor string) map[string]any {
+	const total = 250
+	start, _ := strconv.Atoi(cursor)
+	end := min(start+100, total)
+	var nodes []any
+	for n := start; n < end; n++ {
+		nodes = append(nodes, map[string]any{
+			"id": fmt.Sprintf("%s-%d", kind, n), "url": fmt.Sprintf("https://github.com/Acme/widgets/%s-%d", kind, n), "body": fmt.Sprintf("%s body %d.", kind, n),
+			"author": map[string]any{"__typename": "User", "login": "octo", "id": "U1", "name": "Octo"}, "authorAssociation": "MEMBER",
+			"createdAt": "2025-01-02T03:04:05Z", "submittedAt": "2025-01-02T03:04:05Z", "state": "APPROVED", "commit": map[string]any{"oid": strings.Repeat("a", 40)},
+			"includesCreatedEdit": false, "isMinimized": false, "minimizedReason": "", "viewerDidAuthor": false, "reactionGroups": []any{},
+		})
+	}
+	return map[string]any{"nodes": nodes, "totalCount": total, "pageInfo": map[string]any{"hasNextPage": end < total, "endCursor": strconv.Itoa(end)}}
+}
+
+func scopedPages(t *testing.T, run func(...string) commandResult, trace *ghTrace) {
+	const ids = `[(.comments, .reviews // [])[].id] | "\(length) \(unique | length)"`
+	for _, tc := range []struct {
+		args    []string
+		request string
+		want    string
+	}{
+		{[]string{"issue", "view", "7", "--json", "comments", "--jq", ids}, "CommentsForIssue", "250 250\n"},
+		{[]string{"issue", "view", "7", "--comments"}, "CommentsForIssue", "comment body 249."},
+		{[]string{"pr", "view", "42", "--json", "comments", "--jq", ids}, "CommentsForPullRequest", "250 250\n"},
+		{[]string{"pr", "view", "42", "--json", "reviews", "--jq", `.reviews | last | .body`}, "ReviewsForPullRequest", "review body 249.\n"},
+		// Both kinds of page are read at the same time.
+		{[]string{"pr", "view", "42", "--json", "comments,reviews", "--jq", ids}, "ReviewsForPullRequest", "500 500\n"},
+		{[]string{"pr", "view", "topic", "--json", "comments,reviews", "--jq", ids}, "CommentsForPullRequest", "500 500\n"},
+		{[]string{"pr", "view", "42", "--comments"}, "CommentsForPullRequest", "review body 249."},
+	} {
+		t.Run("pages "+strings.Join(tc.args[:4], " "), func(t *testing.T) {
+			trace.take()
+			got := run(append(tc.args, "-R", "Acme/widgets")...)
+			trace.check(t, tc.request, false)
+			if got.code != 0 || !strings.Contains(got.out, tc.want) {
+				t.Errorf("want %q, got exit %d, stderr %q, %d bytes", tc.want, got.code, got.err, len(got.out))
+			}
+		})
+	}
+}
+
+// A page read must leave the routing hint of the branch lookup in place.
+func pageThenComment(t *testing.T, session *gwclient.GatewaySession, slug string) {
+	t.Helper()
+	p, err := session.StartGitHubProxy(t.Context(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	client := proxyFixtureClient(t, p.URL, p.CAPath)
+	owner, name, _ := strings.Cut(slug, "/")
+	const page = `query CommentsForPullRequest($endCursor:String!$id:ID!){node(id: $id){...on PullRequest{comments(first: 100, after: $endCursor){nodes{id,author{login},authorAssociation,body,createdAt,includesCreatedEdit,isMinimized,minimizedReason,reactionGroups{content,users{totalCount}},url,viewerDidAuthor},totalCount,pageInfo{hasNextPage,endCursor}}}}}`
+	for _, step := range []struct {
+		request policy.Request
+		want    string
+	}{
+		{policy.Request{Query: fmt.Sprintf(`{repository(owner:%q,name:%q){pullRequests(first:30,headRefName:"topic"){nodes{id number}}}}`, owner, name)}, `"PR42"`},
+		{policy.Request{Query: page, Variables: map[string]any{"id": "PR42", "endCursor": "100"}}, `"comment-199"`},
+		{policy.Request{Query: page, Variables: map[string]any{"id": "PR42", "endCursor": "200"}}, `"comment-249"`},
+		{policy.Request{Query: `mutation CommentCreate($input:AddCommentInput!){addComment(input: $input){commentEdge{node{url}}}}`, Variables: map[string]any{"input": map[string]any{"subjectId": "PR42", "body": "Text"}}}, "#issuecomment-2"},
+	} {
+		body, err := json.Marshal(step.request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Post("https://api.github.com/graphql", "application/json", strings.NewReader(string(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(string(reply), step.want) {
+			t.Fatalf("want %s, got HTTP %d after %.40q: %.300s", step.want, resp.StatusCode, step.request.Query, reply)
+		}
 	}
 }
 

@@ -47,7 +47,7 @@ var fieldsByType = map[string]string{
 	"ReviewRequestConnection":             "nodes",
 	"ReviewRequest":                       "requestedReviewer",
 	"PullRequestReviewConnection":         "nodes totalCount pageInfo",
-	"PullRequestReview":                   "id author authorAssociation submittedAt body state commit reactionGroups",
+	"PullRequestReview":                   "id author authorAssociation submittedAt body state commit reactionGroups includesCreatedEdit url",
 	"PullRequestCommitConnection":         "nodes totalCount",
 	"PullRequestCommit":                   "commit",
 	"Commit":                              "oid statusCheckRollup",

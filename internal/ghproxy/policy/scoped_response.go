@@ -66,6 +66,9 @@ func (s *ScopedRead) Project(raw []byte, expectedID int64, authorize RelatedAuth
 	if err != nil {
 		return nil, err
 	}
+	if s.plan.pageOf != "" {
+		return s.plan.itemPageResponse(visible)
+	}
 	return json.Marshal(map[string]any{"data": map[string]any{"repository": visible}})
 }
 
