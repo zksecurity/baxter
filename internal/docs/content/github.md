@@ -39,8 +39,7 @@ automatic access for the exact target, such as
 `github:contents:write=OWNER/REPO@agent/alice/fix`.
 
 `pr edit` with `--base`, labels, reviewers, assignees, projects or a milestone
-is refused. Name the pull request by number for `pr comment` and `pr edit`.
-Use a same-repository head and an allowed base for PR creation. Extra options
+is refused. Use a same-repository head and an allowed base for PR creation. Extra options
 can require unsupported requests. Check GitHub before retrying an unconfirmed
 write. For an operation without a scoped permission, Baxter can request
 `github:full` under an intent when the operator allows automatic approval

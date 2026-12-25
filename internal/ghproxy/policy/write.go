@@ -2,8 +2,10 @@ package policy
 
 import (
 	"bytes"
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"maps"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -88,6 +90,9 @@ const createPR = "mutation($input: CreatePullRequestInput!) { createPullRequest(
 const addComment = "mutation($input: AddCommentInput!) { addComment(input:$input) { commentEdge { node { url } } } }"
 const updatePR = "mutation($input: UpdatePullRequestInput!) { updatePullRequest(input:$input) { __typename } }"
 
+// Node IDs that fit in a routing hint.
+var reNodeID = regexp.MustCompile(`^[A-Za-z0-9_=+/-]{1,128}$`)
+
 func normalized(doc *ast.QueryDocument) string {
 	var b bytes.Buffer
 	formatter.NewFormatter(&b).FormatQueryDocument(doc)
@@ -105,6 +110,44 @@ var mutationShapes = func() map[string]string {
 	}
 	return shapes
 }()
+
+// ListedPullRequests returns the item part of a routing hint for a pull request
+// list: the number and node ID of each pull request, as "42.PR_a,43.PR_b". A
+// branch lookup is such a list, and the mutation after it has only the node ID.
+func ListedPullRequests(response []byte) string {
+	var list struct {
+		Data struct {
+			Repository struct {
+				PullRequests struct {
+					Nodes []struct {
+						Number int
+						ID     string
+					}
+				}
+			}
+		}
+	}
+	if json.Unmarshal(response, &list) != nil {
+		return ""
+	}
+	var items []string
+	for _, pr := range list.Data.Repository.PullRequests.Nodes {
+		if pr.Number > 0 && reNodeID.MatchString(pr.ID) {
+			items = append(items, strconv.Itoa(pr.Number)+"."+pr.ID)
+		}
+	}
+	return strings.Join(items, ",")
+}
+
+// listedNumber finds the number ListedPullRequests recorded for a node ID.
+func listedNumber(items string, id any) string {
+	for item := range strings.SplitSeq(items, ",") {
+		if number, node, ok := strings.Cut(item, "."); ok && node == id {
+			return number
+		}
+	}
+	return ""
+}
 
 func PlanMutation(q Request, hint string) (*Write, error) {
 	parts := strings.Split(hint, ":")
@@ -138,12 +181,20 @@ func PlanMutation(q Request, hint string) (*Write, error) {
 	case createPR:
 		p.Operation, p.Grant.Permission = PullRequestCreate, githubpolicy.PermPullRequestsWrite
 	case addComment, updatePR:
-		n, err := strconv.ParseInt(parts[2], 10, 32)
-		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != parts[2] {
+		view, number := Operation(parts[1]), parts[2]
+		if view == PullRequestList {
+			subject := input["subjectId"]
+			if p.Query == updatePR {
+				subject = input["pullRequestId"]
+			}
+			view, number = PullRequestView, listedNumber(number, subject)
+		}
+		n, err := strconv.ParseInt(number, 10, 32)
+		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != number {
 			return nil, ErrInvalid
 		}
-		p.Number = parts[2]
-		switch view := Operation(parts[1]); {
+		p.Number = number
+		switch {
 		case p.Query == updatePR && view == PullRequestView:
 			p.Operation, p.Grant.Permission = PullRequestEdit, githubpolicy.PermPullRequestsWrite
 		case p.Query == addComment && view == IssueView:

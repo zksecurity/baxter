@@ -297,6 +297,9 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			return proxyRefusal(w, http.StatusBadGateway, errcode.UpstreamError, "GitHub scoped read failed.")
 		}
 	}
+	if read.Operation == policy.PullRequestList {
+		hint += policy.ListedPullRequests(data)
+	}
 	controller := http.NewResponseController(w)
 	_ = controller.SetWriteDeadline(time.Now().Add(defaultHTTPTimeout))
 	stop := context.AfterFunc(ctx, func() { _ = controller.SetWriteDeadline(time.Now()) })

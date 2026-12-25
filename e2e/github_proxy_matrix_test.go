@@ -141,6 +141,7 @@ func scopedCommandMatrix(t *testing.T, run func(...string) commandResult, trace 
 		{"pr list --base main", "PullRequestList", "Fixture pull request"},
 		{"pr list --head topic", "PullRequestList", "Fixture pull request"},
 		{"pr list --json number,title", "PullRequestList", "Fixture pull request"},
+		{"pr list --json reviewRequests", "PullRequestList", "Review Team"},
 		{"release view", "/releases/latest", "Fixture release"},
 		{"release view v1 --json name", "/releases/tags/v1", "Fixture release"},
 		{"release view sdk/v1.2.3 --json tagName", "/releases/tags/sdk%2Fv1.2.3", "sdk/v1.2.3"},
