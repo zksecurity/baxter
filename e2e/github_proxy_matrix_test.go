@@ -5,11 +5,13 @@ package e2e_test
 import (
 	"bytes"
 	"encoding/json"
-
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -225,6 +227,80 @@ func scopedRefusals(t *testing.T, run func(...string) commandResult, trace *ghTr
 			trace.check(t, "", false)
 			if got.code == 0 || strings.Count(got.err, reason) != 1 || writes.Load() != n {
 				t.Errorf("want %q once without a write, got %+v", reason, got)
+			}
+		})
+	}
+}
+
+// Baxter names the reason of a refusal in its own words.
+func scopedReasons(t *testing.T, run func(...string) commandResult) {
+	const plain = "This GitHub operation is not supported with scoped grants."
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"pr", "create", "--base", "dev", "--head", "topic", "-t", "Hello", "-b", "Text"}, plain + " The base branch is not allowed. Allowed bases: main."},
+		{[]string{"workflow", "run", "checks.yml", "--ref", "main", "-f", "suite=smoke"}, plain + " The operator's rules do not allow this workflow, ref and inputs."},
+		{[]string{"run", "list", "--commit", "bbbbbbb"}, "the commit filter is not a full commit SHA of 40 characters"},
+		{[]string{"run", "list", "--user", "@me"}, "the user filter must be a login name, not @me"},
+		{[]string{"repo", "view", "--json", "issues"}, plain + " Unsupported field: Repository.issues."},
+		{[]string{"repo", "view", "--json", "pullRequests"}, plain + " Unsupported field: Repository.pullRequests."},
+		{[]string{"issue", "comment", "7", "-b", " "}, "the body is empty"},
+		{[]string{"pr", "edit", "42", "-t", "a\tb"}, "the title is empty, too long or has control characters"},
+	} {
+		t.Run("reason "+strings.Join(tc.args, " "), func(t *testing.T) {
+			args := append(tc.args, "-R", "Acme/widgets")
+			if tc.args[0] == "repo" {
+				args = append(tc.args, "Acme/widgets")
+			}
+			if got := run(args...); got.code == 0 || strings.Count(got.err, tc.want) != 1 {
+				t.Errorf("want %q once, got %+v", tc.want, got)
+			}
+		})
+	}
+}
+
+func scopedRejections(t *testing.T, run func(...string) commandResult, writes *atomic.Int32) {
+	const invalid = "GitHub rejected the write as invalid and changed nothing."
+	for cmd, want := range map[string]string{
+		"pr create --head topic --base main -t Hello -b Text": invalid + " Check that both branches are on GitHub",
+		"pr edit 42 -b Text":      invalid,
+		"issue comment 7 -b Text": invalid,
+		"run rerun 43":            "GitHub refused the rerun and changed nothing",
+		"workflow run checks.yml --ref dev -f suite=smoke": invalid + " Check that the workflow accepts",
+	} {
+		t.Run("rejected "+cmd, func(t *testing.T) {
+			n := writes.Load()
+			got := run(append(strings.Fields(cmd), "-R", "Acme/widgets")...)
+			if got.code == 0 || !strings.Contains(got.err, want) || strings.Contains(got.err, "could not be confirmed") || strings.Contains(got.out+got.err, "upstream detail") || writes.Load() != n+1 {
+				t.Errorf("want %q after one write, got %+v", want, got)
+			}
+		})
+	}
+}
+
+// GitHub takes 65,536 characters. gh writes < as six bytes.
+func scopedLongBodies(t *testing.T, run func(...string) commandResult, writes *atomic.Int32, dir string, sent *atomic.Pointer[string]) {
+	defer sent.Store(nil)
+	file := filepath.Join(dir, "body.md")
+	for _, tc := range []struct {
+		char  string
+		count int
+		fits  bool
+	}{{"я", 65536, true}, {"語", 65536, true}, {"<", 65536, true}, {"a", 1 << 20, false}, {"a", 8 << 20, false}} {
+		t.Run(fmt.Sprintf("body of %d %s", tc.count, tc.char), func(t *testing.T) {
+			body := strings.Repeat(tc.char, tc.count)
+			if err := os.WriteFile(file, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			sent.Store(&body)
+			n := writes.Load()
+			got := run("issue", "comment", "7", "-F", file, "-R", "Acme/widgets")
+			if tc.fits && (got.code != 0 || writes.Load() != n+1) {
+				t.Errorf("exit %d: %s", got.code, got.err)
+			}
+			if !tc.fits && (got.code == 0 || writes.Load() != n || !strings.Contains(got.err, "The GitHub request is over Baxter's limit of 512 KiB.") || !strings.Contains(got.err, "413")) {
+				t.Errorf("want 413 with the limit, got exit %d: %s", got.code, got.err)
 			}
 		})
 	}

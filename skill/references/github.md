@@ -72,8 +72,15 @@ of the list. Use a lower `--limit` or a filter such as `--created`.
 
 `pr edit` with `--base`, labels, reviewers, assignees, projects or a milestone
 is refused. Use a same-repository head and an allowed base for PR creation. Extra options
-can require unsupported requests. Check GitHub before retrying an unconfirmed
-write. An existing `github:full` grant bypasses repository and operation
+can require unsupported requests.
+
+When GitHub rejects a write, Baxter says so and nothing changed. After a timeout,
+a server error or an unreadable reply, the write may have happened. Baxter then
+says that it could not be confirmed: check GitHub before retrying. A scoped
+request can be up to 512 KiB, enough for a body of 65,536 characters, GitHub's
+limit. A larger one is refused with HTTP 413.
+
+An existing `github:full` grant bypasses repository and operation
 checks across the configured account, including dispatch restrictions.
 Use `bx git` for scoped pushes and signing.
 

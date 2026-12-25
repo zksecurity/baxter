@@ -63,7 +63,7 @@ func PlanItemPage(q Request, hint string) (*GraphQL, error) {
 	}
 	target, view, item, err := parseHint(hint)
 	if err != nil {
-		return nil, err
+		return nil, errNoTarget
 	}
 	id, _ := q.Variables["id"].(string)
 	cursor, ok := q.Variables["endCursor"]
@@ -74,7 +74,7 @@ func PlanItemPage(q Request, hint string) (*GraphQL, error) {
 		return nil, err
 	}
 	if view != page.view {
-		return nil, ErrUnmapped
+		return nil, errNoTarget
 	}
 	number, err := strconv.ParseInt(item, 10, 32)
 	if err != nil {

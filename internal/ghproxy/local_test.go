@@ -380,6 +380,9 @@ func TestLocalProxyRerunRefusalStatus(t *testing.T) {
 			p, err := Start(t.Context(), time.Now().Add(time.Hour), func(context.Context, string, *http.Request) (*http.Response, error) {
 				w := httptest.NewRecorder()
 				if tc.code != (errcode.Code{}) {
+					if tc.status == http.StatusTooManyRequests {
+						w.Header().Set("Retry-After", "42")
+					}
 					wire.Reject(w, tc.status, tc.code, tc.message)
 				} else {
 					w.WriteHeader(tc.status)
@@ -420,6 +423,9 @@ func TestLocalProxyRerunRefusalStatus(t *testing.T) {
 			}
 			if resp.StatusCode != tc.want || got.Message != tc.message || resp.Header.Get(wire.ErrorHeader) != tc.code.String() {
 				t.Errorf("got HTTP %d, code %q and message %q, want HTTP %d", resp.StatusCode, resp.Header.Get(wire.ErrorHeader), got.Message, tc.want)
+			}
+			if limited := tc.status == http.StatusTooManyRequests; limited != (resp.Header.Get("Retry-After") == "42") {
+				t.Errorf("Retry-After %q", resp.Header.Get("Retry-After"))
 			}
 		})
 	}

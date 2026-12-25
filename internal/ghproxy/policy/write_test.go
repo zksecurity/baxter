@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"errors"
 	"fmt"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"strings"
@@ -149,6 +150,69 @@ func TestListedPullRequestsAliases(t *testing.T) {
 		}
 		if got := scopedQuery(t, query).ListedPullRequests([]byte(response)); got != tc.want {
 			t.Errorf("%s: hint %q, want %q", tc.list, got, tc.want)
+		}
+	}
+}
+
+// Only ErrUnmapped can lead to a decision about account-wide access.
+func TestRefusalKinds(t *testing.T) {
+	action := func(path, body string) error {
+		_, err := PlanAction("/repos/acme/widgets/"+path, []byte(body), nil)
+		return err
+	}
+	rest := func(path string) error {
+		path, query, _ := strings.Cut(path, "?")
+		_, err := PlanREST("GET", "/repos/acme/widgets"+path, query)
+		return err
+	}
+	mutation := func(query, hint string, variables map[string]any) error {
+		_, err := PlanMutation(Request{Query: query, Variables: variables}, hint)
+		return err
+	}
+	input := map[string]any{"input": map[string]any{"subjectId": "PR_7", "pullRequestId": "PR_7"}}
+	const otherDocument = "mutation($input:CreateIssueInput!){createIssue(input:$input){issue{id url body}}}"
+	for name, tc := range map[string]struct{ got, want error }{
+		"rerun with debug":        {action("actions/runs/43/rerun", `{"enable_debug_logging":true}`), ErrUnmapped},
+		"rerun with bad options":  {action("actions/runs/43/rerun", `{`), ErrInvalid},
+		"rerun of bad ID":         {action("actions/runs/x/rerun", ""), ErrInvalid},
+		"rerun of job":            {action("actions/jobs/46/rerun", ""), ErrUnmapped},
+		"cancel":                  {action("actions/runs/43/cancel", ""), ErrUnmapped},
+		"dispatch without rule":   {action("actions/workflows/45/dispatches", `{"ref":"dev"}`), ErrDispatchDenied},
+		"dispatch without ref":    {action("actions/workflows/45/dispatches", `{}`), ErrInvalid},
+		"mutation without hint":   {mutation(addComment, "", input), ErrInvalid},
+		"mutation of other item":  {mutation(addComment, "acme/widgets:pr.list:8.PR_8", input), ErrInvalid},
+		"edit of issue":           {mutation(updatePR, "acme/widgets:issue.view:7", input), ErrInvalid},
+		"mutation with variables": {mutation(addComment, "acme/widgets:pr.view:7", map[string]any{"input": input["input"], "a": 1}), ErrInvalid},
+		"other document":          {mutation(otherDocument, "", input), ErrUnmapped},
+		"job":                     {rest("/actions/jobs/x"), ErrInvalid},
+		"annotations":             {rest("/check-runs/0/annotations"), ErrInvalid},
+		"runs of workflow file":   {rest("/actions/workflows/ci.yml/runs"), ErrUnmapped},
+		"runs of bad workflow":    {rest("/actions/workflows/ci/runs"), ErrInvalid},
+		"release":                 {rest("/releases/x"), ErrInvalid},
+		"empty tag":               {rest("/releases/tags/"), ErrInvalid},
+		"hidden route":            {rest("/actions/runs/43%2Fjobs"), ErrInvalid},
+		"dots":                    {rest("/actions/x/../runs"), ErrInvalid},
+		"escaped branch":          {rest("/branches/a%2Fb"), ErrUnmapped},
+		"attempt":                 {rest("/actions/runs/43/attempts/1"), ErrUnmapped},
+		"bad option":              {rest("/actions/runs?exclude_pull_requests=x"), ErrInvalid},
+		"bad and unknown option":  {rest("/actions/runs?a=b&per_page=0"), ErrInvalid},
+	} {
+		if !errors.Is(tc.got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, tc.got, tc.want)
+		}
+	}
+}
+
+func TestRepositoryCountsNameField(t *testing.T) {
+	for selection, want := range map[string]string{
+		"id issues(states:OPEN){totalCount}": "unmapped GitHub operation: Repository.issues",
+		"id prs:pullRequests{totalCount}":    "unmapped GitHub operation: Repository.pullRequests",
+		"issues(first:0){totalCount}":        "invalid GitHub request",
+		"issues{nodes{title}}":               "invalid GitHub request",
+	} {
+		_, err := PlanGraphQL(Request{Query: `{repository(owner:"acme",name:"widgets"){` + selection + `}}`})
+		if err == nil || err.Error() != want {
+			t.Errorf("%s: %v, want %s", selection, err, want)
 		}
 	}
 }

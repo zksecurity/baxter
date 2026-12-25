@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/ghproxy/policy"
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
+	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/logtext"
@@ -27,8 +30,16 @@ import (
 )
 
 const (
-	maxScopedRequestBytes  = 128 << 10
+	// A body has at most 65,536 characters on GitHub, and gh writes a
+	// character as up to six bytes. The rest is for the document and title.
+	maxScopedRequestBytes  = 512 << 10
+	maxScopedRequestTokens = 10000
 	maxRelatedRepositories = 128
+)
+
+var (
+	errScopedRequestSize  = errors.New("scoped GitHub request too large")
+	errScopedResponseSize = errors.New("scoped GitHub response too large")
 )
 
 type scopedAudit struct {
@@ -72,18 +83,25 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	planRefusal := func(err error) int {
 		// An unmapped operation can need account-wide access. A malformed
 		// request or refusal of a scoped operation must never initiate it.
-		auth, authErr := tryFull(errors.Is(err, policy.ErrUnmapped))
+		if errors.Is(err, policy.ErrUnmapped) && policy.IsDispatch(target.Path) {
+			err = policy.ErrDispatchDenied
+		}
+		unmapped := errors.Is(err, policy.ErrUnmapped)
+		auth, authErr := tryFull(unmapped)
 		if auth != nil {
 			return full(auth)
 		}
 		var missing *credservice.MissingGrantError
-		if authErr != nil && (!errors.As(authErr, &missing) || missing.AdviceFor(0).RequiresIntent && !errors.Is(err, policy.ErrRepositoryNetwork)) {
+		if authErr != nil && (!errors.As(authErr, &missing) || unmapped && missing.AdviceFor(0).RequiresIntent) {
 			return proxyGrantRefusal(w, authErr)
 		}
 		return scopedPlanRefusal(w, err)
 	}
-	if host != wire.APIHost || target.ForceQuery {
+	if host != wire.APIHost {
 		return planRefusal(policy.ErrUnmapped)
+	}
+	if target.ForceQuery || method != strings.ToUpper(method) {
+		return planRefusal(policy.ErrInvalid)
 	}
 
 	var read policy.Read
@@ -94,7 +112,13 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	var err error
 	if method == http.MethodPost {
 		if target.RawPath != "" || target.RawQuery != "" {
+			if policy.IsScopedPost(target.Path) {
+				return planRefusal(policy.ErrInvalid)
+			}
 			return planRefusal(policy.ErrUnmapped)
+		}
+		if r.ContentLength > maxScopedRequestBytes {
+			return planRefusal(errScopedRequestSize)
 		}
 		controller := http.NewResponseController(w)
 		_ = controller.SetReadDeadline(time.Now().Add(defaultHTTPTimeout))
@@ -105,11 +129,15 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		}
 		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(input), r.Body))
 		if len(input) > maxScopedRequestBytes {
-			return planRefusal(policy.ErrInvalid)
+			return planRefusal(errScopedRequestSize)
 		}
 		if target.Path != "/graphql" {
 			write, err = policy.PlanAction(target.EscapedPath(), input, cfg.Repos)
 		} else {
+			// Decoded, many small values take up to 45 times their size.
+			if tooManyTokens(input) {
+				return planRefusal(policy.ErrInvalid)
+			}
 			var request policy.Request
 			if err := strictjson.Unmarshal(input, &request, jsonv2.RejectUnknownMembers(true)); err != nil {
 				return planRefusal(policy.ErrInvalid)
@@ -118,10 +146,15 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			plan, err = policy.PlanGraphQL(request)
 			if err == nil {
 				hint = fmt.Sprintf("%s:%s:%s", plan.Grant.Target.String(), plan.Operation, plan.ItemNumber)
-			} else if errors.Is(err, policy.ErrUnmapped) && len(r.Header.Values(wire.GraphTargetHeader)) == 1 {
+			} else if errors.Is(err, policy.ErrUnmapped) {
 				// A page of an item returns no new hint, so bx keeps the
-				// one it has for the next page or a mutation.
-				target, planErr := r.Header.Get(wire.GraphTargetHeader), err
+				// one it has for the next page or a mutation. A supported
+				// document without a usable hint is invalid, not unmapped.
+				var target string
+				if hints := r.Header.Values(wire.GraphTargetHeader); len(hints) == 1 {
+					target = hints[0]
+				}
+				planErr := err
 				plan, err = policy.PlanItemPage(request, target)
 				if errors.Is(err, policy.ErrUnmapped) {
 					write, err = policy.PlanMutation(request, target)
@@ -139,14 +172,14 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			return planRefusal(err)
 		}
 		if write != nil {
-			if !validWrite(write) {
-				return planRefusal(policy.ErrUnmapped)
+			if err := checkWrite(write); err != nil {
+				return planRefusal(err)
 			}
 			read = write.Read
 		}
 	} else {
-		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
-			return planRefusal(policy.ErrUnmapped)
+		if method == http.MethodGet && (r.ContentLength != 0 || len(r.TransferEncoding) != 0) {
+			return planRefusal(policy.ErrInvalid)
 		}
 		rest, err = policy.PlanREST(method, target.EscapedPath(), target.RawQuery)
 		if err != nil {
@@ -257,11 +290,15 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	var nextQuery string
 	if graph != nil {
 		readGraph := func(graph *policy.ScopedRead) ([]byte, error) {
-			data, err := s.scopedGraph(ctx, apiBase, token, root.RepoID, read.Grant.Target.String(), graph)
+			data, header, err := s.scopedGraph(ctx, apiBase, token, root.RepoID, read.Grant.Target.String(), graph)
 			if err != nil {
 				return nil, err
 			}
-			return graph.Project(data, root.RepoID, authorizeRelated)
+			visible, err := graph.Project(data, root.RepoID, authorizeRelated)
+			if errors.Is(err, policy.ErrRateLimited) {
+				err = graphRateLimit(header)
+			}
+			return visible, err
 		}
 		data, err = readGraph(graph)
 		if errors.Is(err, policy.ErrInsufficientScope) {
@@ -274,7 +311,9 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		if rest.FiltersSource() {
 			data, more, err = s.scopedSourceRuns(ctx, apiBase, token, rest, root.RepoID, authorizeRelated)
 		} else {
-			data, more, err = s.scopedUpstream(ctx, apiBase, token, http.MethodGet, append(repositoryPath(root.RepoID), rest.Suffix...), rest.Query, nil)
+			var header http.Header
+			data, header, err = s.scopedUpstream(ctx, apiBase, token, http.MethodGet, append(repositoryPath(root.RepoID), rest.Suffix...), rest.Query, nil)
+			more = hasNextPage(header)
 			if err == nil {
 				data, err = projectScopedREST(data, rest, root.RepoID, redactor, authorizeRelated)
 			}
@@ -304,9 +343,14 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	}
 	if err != nil {
 		audit.result = "upstream_error"
+		var upstream *APIError
 		switch {
 		case errors.Is(err, policy.ErrListTooLong):
 			return scopedPlanRefusal(w, err)
+		case errors.As(err, &upstream) && upstream.RateLimited:
+			return proxyRateLimited(w, upstream.RetryAfter)
+		case errors.Is(err, errScopedResponseSize):
+			return proxyRefusal(w, http.StatusBadGateway, errcode.ResultTooLarge, fmt.Sprintf("GitHub's response is over Baxter's limit of %d MiB. Ask for fewer items or fields.", maxAPIResponseBytes>>20))
 		case errors.Is(err, policy.ErrRepositoryChanged):
 			return proxyRefusal(w, http.StatusBadGateway, errcode.RepositoryIdentityChanged, policy.ErrRepositoryChanged.Error())
 		case errors.Is(err, policy.ErrNotFound):
@@ -355,10 +399,10 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	return audit.status
 }
 
-func (s *Service) scopedGraph(ctx context.Context, base, token string, id int64, name string, graph *policy.ScopedRead) ([]byte, error) {
+func (s *Service) scopedGraph(ctx context.Context, base, token string, id int64, name string, graph *policy.ScopedRead) ([]byte, http.Header, error) {
 	metadata, _, err := s.scopedUpstream(ctx, base, token, http.MethodGet, repositoryPath(id), nil, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var repository struct {
 		ID       int64  `json:"id"`
@@ -366,32 +410,62 @@ func (s *Service) scopedGraph(ctx context.Context, base, token string, id int64,
 		NodeID   string `json:"node_id"`
 	}
 	if strictjson.Unmarshal(metadata, &repository) != nil {
-		return nil, policy.ErrUpstreamResponse
+		return nil, nil, policy.ErrUpstreamResponse
 	}
 	if repository.ID != id || !strings.EqualFold(repository.FullName, name) {
-		return nil, policy.ErrRepositoryChanged
+		return nil, nil, policy.ErrRepositoryChanged
 	}
 	query, err := graph.ForRepository(repository.NodeID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	payload, err := strictjson.Marshal(query)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	data, _, err := s.scopedUpstream(ctx, base, token, http.MethodPost, []string{"graphql"}, nil, payload)
-	return data, err
+	return s.scopedUpstream(ctx, base, token, http.MethodPost, []string{"graphql"}, nil, payload)
+}
+
+// graphRateLimit is the error for a GraphQL reply of RATE_LIMITED errors,
+// which GitHub sends with HTTP 200 and the usual rate limit headers.
+func graphRateLimit(header http.Header) *APIError {
+	wait, _ := githubpolicy.RateLimitWait(http.StatusTooManyRequests, header, time.Now())
+	return &APIError{StatusCode: http.StatusTooManyRequests, RateLimited: true, RetryAfter: wait}
+}
+
+// proxyRateLimited names the wait in the message too: gh prints no headers.
+func proxyRateLimited(w http.ResponseWriter, wait time.Duration) int {
+	seconds := max(1, int64((wait+time.Second-1)/time.Second))
+	w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+	return proxyRefusal(w, http.StatusTooManyRequests, errcode.RateLimited, fmt.Sprintf("GitHub is rate limiting Baxter's GitHub credential. Retry after %d seconds.", seconds))
+}
+
+// tooManyTokens leaves invalid JSON to the decoder.
+func tooManyTokens(input []byte) bool {
+	decoder := jsontext.NewDecoder(bytes.NewReader(input))
+	for range maxScopedRequestTokens {
+		if _, err := decoder.ReadToken(); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func scopedPlanRefusal(w http.ResponseWriter, err error) int {
+	var reason *policy.ReasonError
+	errors.As(err, &reason)
 	switch {
 	case errors.Is(err, policy.ErrListTooLong):
 		return proxyRefusal(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "The list has more entries than Baxter reads. Lower the limit or use narrower filters, such as --created for runs.")
+	case errors.Is(err, errScopedRequestSize):
+		return proxyRefusal(w, http.StatusRequestEntityTooLarge, errcode.BodyTooLarge, fmt.Sprintf("The GitHub request is over Baxter's limit of %d KiB.", maxScopedRequestBytes>>10))
 	case errors.Is(err, policy.ErrInvalid):
 		message := policy.ErrInvalid.Error()
 		var linked *policy.LinkedArgumentsError
 		if errors.As(err, &linked) {
 			message = linked.Error()
+		} else if reason != nil {
+			message = reason.Error()
 		}
 		return proxyRefusal(w, http.StatusBadRequest, errcode.InvalidRequest, message)
 	case errors.Is(err, policy.ErrRepositoryNetwork):
@@ -401,6 +475,10 @@ func scopedPlanRefusal(w http.ResponseWriter, err error) int {
 		var unmapped *policy.UnmappedFieldError
 		if errors.As(err, &unmapped) {
 			message += " Unsupported field: " + unmapped.Type + "." + unmapped.Field + "."
+		} else if reason != nil {
+			message += " " + reason.Reason
+		} else if errors.Is(err, policy.ErrDispatchDenied) {
+			message += " The operator's rules do not allow this workflow, ref and inputs."
 		}
 		return proxyRefusal(w, http.StatusForbidden, errcode.GithubProxyOperation, message)
 	default:
@@ -432,17 +510,17 @@ func scopedGrantRefusal(w http.ResponseWriter, err error, pair grants.Pair) int 
 	}
 }
 
-func (s *Service) scopedUpstream(ctx context.Context, base, token, method string, segments []string, query url.Values, payload []byte) ([]byte, bool, error) {
+func (s *Service) scopedUpstream(ctx context.Context, base, token, method string, segments []string, query url.Values, payload []byte) ([]byte, http.Header, error) {
 	return s.scopedExchange(ctx, base, token, method, segments, query, payload, http.StatusOK)
 }
-func (s *Service) scopedExchange(ctx context.Context, base, token, method string, segments []string, query url.Values, payload []byte, expected int) ([]byte, bool, error) {
+func (s *Service) scopedExchange(ctx context.Context, base, token, method string, segments []string, query url.Values, payload []byte, expected int) ([]byte, http.Header, error) {
 	endpoint, err := s.buildEndpointURL(base, segments, query)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	request, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Accept", "application/vnd.github+json")
@@ -454,21 +532,28 @@ func (s *Service) scopedExchange(ctx context.Context, base, token, method string
 	}
 	response, err := s.apiClient.Do(request)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
-		return nil, false, policy.ErrNotFound
+		return nil, nil, policy.ErrNotFound
+	}
+	if response.StatusCode != expected {
+		// Without the body: GitHub's text must not reach the agent.
+		return nil, nil, newGitHubAPIError(response, nil)
 	}
 	encoding := strings.TrimSpace(response.Header.Get("Content-Encoding"))
-	if response.StatusCode != expected || (encoding != "" && !strings.EqualFold(encoding, "identity")) {
-		return nil, false, policy.ErrUpstreamResponse
+	if encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return nil, nil, policy.ErrUpstreamResponse
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxAPIResponseBytes+1))
-	if err != nil || int64(len(body)) > maxAPIResponseBytes {
-		return nil, false, policy.ErrUpstreamResponse
+	if err != nil {
+		return nil, nil, policy.ErrUpstreamResponse
 	}
-	return body, hasNextPage(response.Header), nil
+	if int64(len(body)) > maxAPIResponseBytes {
+		return nil, nil, errScopedResponseSize
+	}
+	return body, response.Header, nil
 }
 
 func projectScopedREST(body []byte, read policy.REST, id int64, redactor wire.Redactor, authorize policy.RelatedAuthorizer) ([]byte, error) {
