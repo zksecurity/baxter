@@ -308,7 +308,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		}
 	}
 	if read.Operation == policy.PullRequestList {
-		hint += policy.ListedPullRequests(data)
+		hint += graph.ListedPullRequests(data)
 	}
 	controller := http.NewResponseController(w)
 	_ = controller.SetWriteDeadline(time.Now().Add(defaultHTTPTimeout))
@@ -321,7 +321,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		w.Header().Set("Link", redactor.String("<"+next.String()+`>; rel="next"`))
 	}
 	if hint != "" {
-		w.Header().Set(wire.GraphTargetHeader, hint)
+		w.Header().Set(wire.GraphTargetHeader, redactor.String(hint))
 	}
 	audit.status = http.StatusOK
 	w.WriteHeader(audit.status)
@@ -370,7 +370,12 @@ func (s *Service) scopedGraph(ctx context.Context, base, token string, id int64,
 func scopedPlanRefusal(w http.ResponseWriter, err error) int {
 	switch {
 	case errors.Is(err, policy.ErrInvalid):
-		return proxyRefusal(w, http.StatusBadRequest, errcode.InvalidRequest, policy.ErrInvalid.Error())
+		message := policy.ErrInvalid.Error()
+		var linked *policy.LinkedArgumentsError
+		if errors.As(err, &linked) {
+			message = linked.Error()
+		}
+		return proxyRefusal(w, http.StatusBadRequest, errcode.InvalidRequest, message)
 	case errors.Is(err, policy.ErrUnmapped), errors.Is(err, policy.ErrDispatchDenied):
 		message := "This GitHub operation is not supported with scoped grants."
 		var unmapped *policy.UnmappedFieldError

@@ -13,7 +13,7 @@ import (
 )
 
 func TestScopedProjectionPinsRootAndFiltersRelatedIssues(t *testing.T) {
-	plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){issue(number:7){number parent{title repository{nameWithOwner}} subIssues(first:2){totalCount nodes{title repository{nameWithOwner}} pageInfo{hasNextPage endCursor}} subIssuesSummary{total} projectItems(first:1){nodes{project{title}}}}}}`)
+	plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){issue(number:7){number parent{title repository{nameWithOwner}} subIssues(first:100){totalCount nodes{title repository{nameWithOwner}} pageInfo{hasNextPage endCursor}} subIssuesSummary{total} projectItems(first:1){nodes{project{title}}}}}}`)
 	for _, field := range []string{repoIDField + ": fullDatabaseId", itemRepoField + ": repository", "projectItems(first: 1) @skip(if: true)", "subIssuesSummary @skip(if: true)"} {
 		if !strings.Contains(plan.Request.Query, field) {
 			t.Errorf("missing evidence or suppression %q in %s", field, plan.Request.Query)
@@ -51,7 +51,7 @@ func TestScopedProjectionPinsRootAndFiltersRelatedIssues(t *testing.T) {
 // A pull request grant does not cover issues, not even those of the same
 // repository. The issues grant is checked for each linked issue and its parent.
 func TestScopedProjectionAuthorizesLinkedIssuesOfPullRequest(t *testing.T) {
-	plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){pullRequest(number:42){fullDatabaseId closingIssuesReferences(first:9){totalCount nodes{title repository{name} parent{title}}}}}}`)
+	plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){pullRequest(number:42){fullDatabaseId closingIssuesReferences(first:100){totalCount nodes{title repository{name} parent{title}}}}}}`)
 	const same = `{"gwProxyRepositoryID":"123","gwProxyRepositoryName":"acme/widgets","name":"widgets"}`
 	const other = `{"gwProxyRepositoryID":"456","gwProxyRepositoryName":"other/repo","name":"repo"}`
 	item := func(title, repo, parent string) string {
@@ -110,7 +110,7 @@ func allowPairs(pairs ...string) RelatedAuthorizer {
 // An issues grant does not cover pull requests, not even those of the same
 // repository. Nothing about a hidden one shows, not even that it exists.
 func TestScopedProjectionAuthorizesPullRequestsClosingIssue(t *testing.T) {
-	plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){issue(number:7){number closedByPullRequestsReferences(first:9){totalCount nodes{number repository{name}} pageInfo{hasNextPage endCursor}}}}}`)
+	plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){issue(number:7){number closedByPullRequestsReferences(first:100){totalCount nodes{number repository{name}} pageInfo{hasNextPage endCursor}}}}}`)
 	item := func(number, repo string) string {
 		return `{"number":` + number + `,"gwProxyItemRepository":` + repo + `,"repository":` + repo + `}`
 	}
@@ -167,9 +167,9 @@ func TestScopedProjectionAuthorizesNestedLinks(t *testing.T) {
 		return `"title":"pull","headRepository":` + repo + `,"gwProxyHeadRepository":` + repo + `,"headRepositoryOwner":{"login":"head-owner","gwProxyType":"User"}`
 	}
 	const (
-		issueQuery = `issue(number:7){closedByPullRequestsReferences(first:1){nodes{title closingIssuesReferences(first:1){nodes{title}}}}}`
-		pullQuery  = `pullRequest(number:42){closingIssuesReferences(first:1){nodes{title closedByPullRequestsReferences(first:1){nodes{title}}}}}`
-		headQuery  = `issue(number:7){closedByPullRequestsReferences(first:1){nodes{title headRepository{name} headRepositoryOwner{login} projectItems(first:1){totalCount} commits(first:1){nodes{commit{oid statusCheckRollup{contexts(first:1){nodes{__typename}}}}}}}}}`
+		issueQuery = `issue(number:7){closedByPullRequestsReferences(first:100){nodes{title closingIssuesReferences(first:100){nodes{title}}}}}`
+		pullQuery  = `pullRequest(number:42){closingIssuesReferences(first:100){nodes{title closedByPullRequestsReferences(first:100){nodes{title}}}}}`
+		headQuery  = `issue(number:7){closedByPullRequestsReferences(first:100){nodes{title headRepository{name} headRepositoryOwner{login} projectItems(first:1){totalCount} commits(first:1){nodes{commit{oid statusCheckRollup{contexts(first:1){nodes{__typename}}}}}}}}}`
 	)
 	issueVia := func(pull string) string {
 		return response("issue", item(sameRepo, `"closedByPullRequestsReferences":`+nodes(pull)))
@@ -343,6 +343,102 @@ func TestScopedGraphQLBoundsConnectionPageSizes(t *testing.T) {
 		if _, err := PlanGraphQL(Request{Query: tt.query, Variables: tt.vars}); !errors.Is(err, tt.want) {
 			t.Errorf("%s returned %v, want %v", tt.query, err, tt.want)
 		}
+	}
+}
+
+// GitHub sorts and pages a linked connection before Baxter filters it, so only
+// the argument gh sends is accepted.
+func TestLinkedConnectionArguments(t *testing.T) {
+	const root = `{repository(owner:"acme",name:"widgets")`
+	refused := func(name, query string, vars map[string]any, want string) {
+		t.Helper()
+		_, err := PlanGraphQL(Request{Query: query, Variables: vars})
+		var linked *LinkedArgumentsError
+		if !errors.Is(err, ErrInvalid) || !errors.As(err, &linked) || err.Error() != want {
+			t.Errorf("%s: got %v, want %s", name, err, want)
+		}
+	}
+	accepted := func(name, query string, vars map[string]any) {
+		t.Helper()
+		if _, err := PlanGraphQL(Request{Query: query, Variables: vars}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	connections := []struct {
+		parent, field string
+		size          int
+		other         []string
+	}{
+		{"issue", "subIssues", 100, nil},
+		{"issue", "blockedBy", 50, []string{`orderBy:{field:DEPENDENCY_ADDED_AT,direction:ASC}`}},
+		{"issue", "blocking", 50, []string{`orderBy:{field:DEPENDENCY_ADDED_AT,direction:ASC}`}},
+		{"issue", "closedByPullRequestsReferences", 100, []string{`includeClosedPrs:true`, `includeClosedPrs:false`, `orderByState:true`, `userLinkedOnly:true`, `excludeUserLinked:true`}},
+		{"pullRequest", "closingIssuesReferences", 100, []string{`orderBy:{field:UPDATED_AT,direction:ASC}`, `userLinkedOnly:true`, `excludeUserLinked:true`}},
+	}
+	for _, tc := range connections {
+		typ := map[string]string{"issue": "Issue", "pullRequest": "PullRequest"}[tc.parent]
+		want := fmt.Sprintf("invalid GitHub request: %s.%s accepts only the argument first: %d", typ, tc.field, tc.size)
+		view := func(args string) string {
+			return root + `{` + tc.parent + `(number:7){alias:` + tc.field + args + `{nodes{title}}}}}`
+		}
+		native := fmt.Sprintf("first:%d", tc.size)
+		accepted(tc.field, view("("+native+")"), nil)
+		refused(tc.field+" without arguments", view(""), nil, want)
+		for _, args := range append([]string{`after:"c"`, `after:null`, `before:"c"`, `last:1`}, tc.other...) {
+			refused(tc.field+" "+args, view("("+native+","+args+")"), nil, want)
+		}
+		for _, args := range []string{"first:1", fmt.Sprintf("first:%d", tc.size-1), fmt.Sprintf("last:%d", tc.size)} {
+			refused(tc.field+" "+args, view("("+args+")"), nil, want)
+		}
+
+		// Variables and their defaults count with the value they resolve to.
+		variable := `query($n:Int=1)` + view("(first:$n)")
+		size := json.Number(fmt.Sprint(tc.size))
+		accepted(tc.field+" variable", variable, map[string]any{"n": size})
+		accepted(tc.field+" default", strings.Replace(variable, "=1", "="+size.String(), 1), nil)
+		refused(tc.field+" other variable", strings.Replace(variable, "=1", "="+size.String(), 1), map[string]any{"n": json.Number("2")}, want)
+		refused(tc.field+" other default", variable, nil, want)
+		refused(tc.field+" unset variable", strings.Replace(variable, "=1", "", 1), nil, want)
+		refused(tc.field+" variable cursor", `query($c:String)`+view("("+native+",after:$c)"), nil, want)
+
+		// Lists, fragments and items of another linked connection.
+		list := map[string]string{"issue": "issues", "pullRequest": "pullRequests"}[tc.parent]
+		outer := `pullRequest(number:42){closingIssuesReferences(first:100)`
+		if tc.parent == "pullRequest" {
+			outer = `issue(number:7){closedByPullRequestsReferences(first:100)`
+		}
+		for _, args := range []string{native, "first:2"} {
+			for name, query := range map[string]string{
+				"list":     root + `{` + list + `(first:30){nodes{` + tc.field + `(` + args + `){totalCount}}}}}`,
+				"fragment": root + `{` + tc.parent + `(number:7){...F}}} fragment F on ` + typ + `{` + tc.field + `(` + args + `){totalCount}}`,
+				"nested":   root + `{` + outer + `{nodes{` + tc.field + `(` + args + `){totalCount}}}}}}`,
+			} {
+				if args == native {
+					accepted(tc.field+" "+name, query, nil)
+				} else {
+					refused(tc.field+" "+name, query, nil, want)
+				}
+			}
+		}
+	}
+	accepted("other linked fields", root+`{issue(number:7){parent{title} repository{name} subIssuesSummary{total}}}}`, nil)
+
+	schema, err := loadSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes := 0
+	for key, scope := range relatedFields {
+		if linkedPermissions[scope] == "" || len(schema.Types[key.parent].Fields.ForName(key.name).Arguments) == 0 {
+			continue
+		}
+		sizes++
+		if linkedPageSizes[key] == 0 {
+			t.Errorf("%s.%s has no page size", key.parent, key.name)
+		}
+	}
+	if sizes != len(connections) || sizes != len(linkedPageSizes) {
+		t.Errorf("%d linked connections, %d page sizes and %d tested", sizes, len(linkedPageSizes), len(connections))
 	}
 }
 

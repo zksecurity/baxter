@@ -3,6 +3,7 @@ package policy
 import (
 	"fmt"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
+	"strings"
 	"testing"
 )
 
@@ -84,6 +85,8 @@ func TestScopedMutationRouting(t *testing.T) {
 }
 
 func TestListedPullRequests(t *testing.T) {
+	const query = `{repository(owner:"acme",name:"widgets"){pullRequests(first:30,headRefName:"dev"){nodes{number id}}}}`
+	graph := scopedQuery(t, query)
 	const list = `{"data":{"repository":{"pullRequests":{"nodes":[%s]}}}}`
 	for _, tc := range []struct{ nodes, want string }{
 		{`{"id":"PR_8","number":8},{"id":"MDExOlB1bGw3+/==","number":7}`, "8.PR_8,7.MDExOlB1bGw3+/=="},
@@ -91,11 +94,40 @@ func TestListedPullRequests(t *testing.T) {
 		{`{"id":"PR_8,7.PR_7","number":8},{"id":"PR:8","number":8},{"id":"PR\r\n","number":8}`, ""},
 		{"", ""},
 	} {
-		if got := ListedPullRequests(fmt.Appendf(nil, list, tc.nodes)); got != tc.want {
+		if got := graph.ListedPullRequests(fmt.Appendf(nil, list, tc.nodes)); got != tc.want {
 			t.Errorf("%s: hint %q, want %q", tc.nodes, got, tc.want)
 		}
 	}
-	if got := ListedPullRequests([]byte("[]")); got != "" {
+	if got := graph.ListedPullRequests([]byte("[]")); got != "" {
 		t.Errorf("hint %q from an invalid response", got)
+	}
+}
+
+// The hint reads response keys. An alias must not put another field there.
+func TestListedPullRequestsAliases(t *testing.T) {
+	const response = `{"data":{"repository":{"pullRequests":{"nodes":[{"id":"PR_7","number":7,"ID":"title","Number":9}]}}}}`
+	for _, tc := range []struct{ list, want string }{
+		{`pullRequests(first:1){nodes{number id}}`, "7.PR_7"},
+		{`pullRequests(first:1){totalCount nodes{...pr}}`, "7.PR_7"},
+		{`pullRequests(first:1){nodes{number id ID:title Number:additions}}`, "7.PR_7"},
+		{`pullRequests(first:1){nodes{number id:title}}`, ""},
+		{`pullRequests(first:1){nodes{number id:headRefName node:id}}`, ""},
+		{`pullRequests(first:1){nodes{number:additions id}}`, ""},
+		{`pullRequests(first:1){nodes{...aliased}}`, ""},
+		{`pullRequests(first:1){nodes{number}}`, ""},
+		{`pullRequests(first:1){totalCount}`, ""},
+		{`list:pullRequests(first:1){nodes{number id}}`, ""},
+		{`pullRequests(first:1){list:nodes{number id}}`, ""},
+	} {
+		query := `{repository(owner:"acme",name:"widgets"){` + tc.list + `}}`
+		if strings.Contains(tc.list, "...pr") {
+			query += `fragment pr on PullRequest{number,id}`
+		}
+		if strings.Contains(tc.list, "...aliased") {
+			query += `fragment aliased on PullRequest{number,id:title}`
+		}
+		if got := scopedQuery(t, query).ListedPullRequests([]byte(response)); got != tc.want {
+			t.Errorf("%s: hint %q, want %q", tc.list, got, tc.want)
+		}
 	}
 }

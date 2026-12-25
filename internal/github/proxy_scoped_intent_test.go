@@ -343,7 +343,7 @@ func TestScopedProxyAutoIntentAuthorization(t *testing.T) {
 
 	// 2. Scoped GraphQL read for acme/widgets auto-decides github:issues:read
 	// via s.auth.Authorize, serves the in-ceiling node, and hides the unauthorized companion.
-	const query = `{"query":"{repository(owner:\"acme\",name:\"widgets\"){issue(number:1){blockedBy(first:100){totalCount nodes{title}} blocking(first:100){totalCount nodes{title}}}}}"}`
+	const query = `{"query":"{repository(owner:\"acme\",name:\"widgets\"){issue(number:1){blockedBy(first:50){totalCount nodes{title}} blocking(first:50){totalCount nodes{title}}}}}"}`
 	const want = `{"data":{"repository":{"issue":{"blockedBy":{"nodes":[],"totalCount":0},"blocking":{"nodes":[{"title":"in scope"}],"totalCount":1}}}}}`
 	runScoped := func(q string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, wire.Route, strings.NewReader(q))
@@ -557,7 +557,7 @@ func TestScopedProxyCompanionRedactionNeverCallsDecider(t *testing.T) {
 		})}))
 		t.Cleanup(svc.CloseIdleConnections)
 
-		const q = `{"query":"{repository(owner:\"acme\",name:\"widgets\"){issue(number:1){blockedBy(first:100){totalCount nodes{title}}}}}"}`
+		const q = `{"query":"{repository(owner:\"acme\",name:\"widgets\"){issue(number:1){blockedBy(first:50){totalCount nodes{title}}}}}"}`
 		const want = `{"data":{"repository":{"issue":{"blockedBy":{"nodes":[],"totalCount":0}}}}}`
 		for i := range 4 {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, wire.Route, strings.NewReader(q))
@@ -634,7 +634,7 @@ func TestScopedProxyCompanionRedactionNeverCallsDecider(t *testing.T) {
 		})}))
 		t.Cleanup(svc.CloseIdleConnections)
 
-		const q = `{"query":"{repository(owner:\"acme\",name:\"widgets\"){issue(number:1){blockedBy(first:100){totalCount nodes{title}}}}}"}`
+		const q = `{"query":"{repository(owner:\"acme\",name:\"widgets\"){issue(number:1){blockedBy(first:50){totalCount nodes{title}}}}}"}`
 		const want = `{"data":{"repository":{"issue":{"blockedBy":{"nodes":[{"title":"acme/r0"}],"totalCount":1}}}}}`
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, wire.Route, strings.NewReader(q))
 		req.Header.Set(wire.HostHeader, wire.APIHost)

@@ -212,12 +212,54 @@ func TestScopedRefusalNamesField(t *testing.T) {
 	for _, tc := range []struct{ query, hint, want string }{
 		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, "", plain + " Unsupported field: PullRequest.timelineItems."},
 		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, slug + ":pr.view:42", plain + " Unsupported field: PullRequest.timelineItems."},
+		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:closingIssuesReferences(first:2){totalCount}}}}`, "", "invalid GitHub request: PullRequest.closingIssuesReferences accepts only the argument first: 100"},
 		{`mutation{mergePullRequest(input:{pullRequestId:"PR42"}){clientMutationId}}`, slug + ":pr.view:42", plain},
 	} {
 		reply := httptest.NewRecorder()
 		svc.serveProxy(reply, scopedGraphRequest(t, tc.query, nil, tc.hint), reader.identity)
-		if reply.Code != http.StatusForbidden || !strings.Contains(reply.Body.String(), `"`+tc.want+`"`) {
+		status := http.StatusForbidden
+		if strings.HasPrefix(tc.want, "invalid") {
+			status = http.StatusBadRequest
+		}
+		if reply.Code != status || !strings.Contains(reply.Body.String(), `"`+tc.want+`"`) {
 			t.Errorf("%s with hint %q: HTTP %d %s, want %q", tc.query, tc.hint, reply.Code, reply.Body, tc.want)
 		}
+	}
+}
+
+// The routing hint repeats response data, so it needs the redaction and the
+// field checks that the body gets.
+func TestScopedPRListHint(t *testing.T) {
+	const slug = "acme/widgets"
+	id := githubrepo.ID(slug)
+	binding := map[string]any{"gwProxyRepositoryID": id, "gwProxyRepositoryName": slug}
+	mgr := newLiveManager(t)
+	reader := grantLive(t, mgr, enrollGitHub(t, mgr), [2]string{githubpolicy.PermPullRequestsRead, slug})
+	for _, tc := range []struct{ name, fields, value, want string }{
+		{"branch lookup", "number,id", "PR_7", slug + ":pr.list:7.PR_7"},
+		{"token", "number,id", liveGitHubToken, slug + ":pr.list:7.[redacted]"},
+		{"aliased title", "number,id:title", "Title", slug + ":pr.list:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewService(mgr, auditlog.New(io.Discard, 10), WithBaseURL(liveAPIBase), WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodGet {
+					return jsonResponse(r, http.StatusOK, map[string]any{"id": id, "full_name": slug, "node_id": "R_widgets"}), nil
+				}
+				return jsonResponse(r, http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
+					"gwProxyRepositoryID": id, "gwProxyRepositoryName": slug,
+					"pullRequests": map[string]any{"nodes": []any{map[string]any{"number": 7, "id": tc.value, "gwProxyItemRepository": binding}}},
+				}}}), nil
+			})}))
+			t.Cleanup(svc.CloseIdleConnections)
+			reply := httptest.NewRecorder()
+			query := `fragment pr on PullRequest{` + tc.fields + `}query PullRequestForBranch{repository(owner:"acme",name:"widgets"){pullRequests(headRefName:"dev",first:30){nodes{...pr}}}}`
+			svc.serveProxy(reply, scopedGraphRequest(t, query, nil, ""), reader.identity)
+			if hint := reply.Header().Get(wire.GraphTargetHeader); reply.Code != http.StatusOK || hint != tc.want {
+				t.Fatalf("HTTP %d with hint %q, want %q: %s", reply.Code, hint, tc.want, reply.Body)
+			}
+			if strings.Contains(reply.Body.String(), liveGitHubToken) {
+				t.Fatalf("the body has the token: %s", reply.Body)
+			}
+		})
 	}
 }

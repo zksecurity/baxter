@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -94,6 +95,18 @@ var linkedPermissions = map[RelatedScope]string{
 	LinkedPullRequests: githubpolicy.PermPullRequestsRead,
 }
 
+// linkedPageSizes lists the page size gh requests for each linked connection.
+// Baxter removes unreadable items after GitHub has sorted and paged them, so
+// any other argument could show how many there are, their state or their place.
+// A linked connection missing here is refused.
+var linkedPageSizes = map[fieldKey]int{
+	{"Issue", "subIssues"}:                      100,
+	{"Issue", "blockedBy"}:                      50,
+	{"Issue", "blocking"}:                       50,
+	{"Issue", "closedByPullRequestsReferences"}: 100,
+	{"PullRequest", "closingIssuesReferences"}:  100,
+}
+
 // via is the field that led to this selection, empty for the root
 // repository. Some types expose fewer fields on some paths.
 func (p *GraphQL) walk(schema *ast.Schema, set ast.SelectionSet, parents []string, vars map[string]any, via fieldKey) error {
@@ -122,7 +135,15 @@ func (p *GraphQL) walk(schema *ast.Schema, set ast.SelectionSet, parents []strin
 					return ErrInvalid
 				}
 			}
-			if scope := relatedFields[fieldKey{typ, s.Name}]; scope != "" && !slices.Contains(p.Related, scope) {
+			scope := relatedFields[fieldKey{typ, s.Name}]
+			// Of the linked fields, only connections take arguments.
+			if linkedPermissions[scope] != "" && len(s.Definition.Arguments) != 0 {
+				size := linkedPageSizes[fieldKey{typ, s.Name}]
+				if len(s.Arguments) != 1 || fmt.Sprint(args["first"]) != fmt.Sprint(size) {
+					return &LinkedArgumentsError{Type: typ, Field: s.Definition.Name, First: size}
+				}
+			}
+			if scope != "" && !slices.Contains(p.Related, scope) {
 				p.Related = append(p.Related, scope)
 			}
 			if len(s.SelectionSet) != 0 {
