@@ -22,6 +22,7 @@ func TestGraphQLReadRegistration(t *testing.T) {
 		{"issue union", `hasIssuesEnabled issue:issueOrPullRequest(number:7){__typename ...on Issue{number state author{login ...on User{name}}} ...on PullRequest{number state}}`, IssueView, githubpolicy.PermIssuesRead, nil, nil},
 		{"issue dependencies", `issue(number:7){title parent{number repository{id}} projectItems(first:10){nodes{project{id title}}}}`, IssueView, githubpolicy.PermIssuesRead, []RelatedScope{LinkedIssues, Projects}, nil},
 		{"PR dependencies", `pullRequest(number:42){title fork:headRepository{id name} commits(last:1){nodes{commit{statusCheckRollup{contexts(first:10){pageInfo{endCursor}}}}}}}`, PullRequestView, githubpolicy.PermPullRequestsRead, []RelatedScope{HeadRepository, StatusChecks}, nil},
+		{"PR linked issues", `pullRequest(number:42){closingIssuesReferences(first:1){nodes{number}}}`, PullRequestView, githubpolicy.PermPullRequestsRead, []RelatedScope{LinkedIssues}, nil},
 		{"issue list", `hasIssuesEnabled issues(first:10,after:"cursor"){nodes{number title} pageInfo{hasNextPage endCursor}}`, IssueList, githubpolicy.PermIssuesRead, nil, nil},
 		{"PR list", `pullRequests(first:10,baseRefName:"main"){nodes{number title} pageInfo{hasNextPage endCursor}}`, PullRequestList, githubpolicy.PermPullRequestsRead, nil, nil},
 		{"repo dependencies", `name parent{id name owner{login}}`, RepositoryView, githubpolicy.PermContentsRead, []RelatedScope{ForkParent}, nil},
@@ -31,8 +32,8 @@ func TestGraphQLReadRegistration(t *testing.T) {
 		{"PR without limit", `pullRequests{nodes{number}}`, "", "", nil, ErrInvalid},
 		{"PR beyond limit", `pullRequests(first:101){nodes{number}}`, "", "", nil, ErrInvalid},
 		{"mixed permissions", `issue(number:7){number} pullRequest(number:42){number}`, "", "", nil, ErrUnmapped},
-		{"unmapped selection under alias", `pullRequest(number:42){title fake:closingIssuesReferences(first:1){totalCount}}`, "", "", nil, ErrUnmapped},
-		{"unmapped selection under fragment", `pullRequest(number:42){...on PullRequest{closingIssuesReferences(first:1){totalCount}}}`, "", "", nil, ErrUnmapped},
+		{"unmapped selection under alias", `pullRequest(number:42){title fake:timelineItems(first:1){totalCount}}`, "", "", nil, ErrUnmapped},
+		{"unmapped selection under fragment", `pullRequest(number:42){...on PullRequest{timelineItems(first:1){totalCount}}}`, "", "", nil, ErrUnmapped},
 		{"other repository join", `pullRequest(number:42){headRepository{issues(first:1){nodes{title}}}}`, "", "", nil, ErrUnmapped},
 		{"invalid field", `pullRequest(number:42){outOfSchema}`, "", "", nil, ErrInvalid},
 		{"non-native union shape", `issue:issueOrPullRequest(number:7){__typename ...on PullRequest{number}}`, "", "", nil, ErrUnmapped},
@@ -56,6 +57,30 @@ func TestGraphQLReadRegistration(t *testing.T) {
 				t.Fatal("Issues read selected a pull request")
 			}
 		})
+	}
+}
+
+// The cases include commits reached through a merge or a review. Those show
+// only their SHA.
+func TestGraphQLNamesRefusedField(t *testing.T) {
+	for _, tc := range []struct{ selection, field string }{
+		{`pullRequest(number:42){title secret:timelineItems(first:1){totalCount}}`, "PullRequest.timelineItems"},
+		{`pullRequest(number:42){author{avatarUrl}}`, "Actor.avatarUrl"},
+		{`pullRequest(number:42){commits(first:1){nodes{commit{history(first:1){totalCount}}}}}`, "Commit.history"},
+		{`pullRequest(number:42){commits(first:1){nodes{commit{authors(first:1){nodes{date}}}}}}`, "GitActor.date"},
+		{`pullRequest(number:42){files(first:1){nodes{viewerViewedState}}}`, "PullRequestChangedFile.viewerViewedState"},
+		{`pullRequest(number:42){mergeCommit{oid messageBody}}`, "Commit.messageBody"},
+		{`pullRequest(number:42){potentialMergeCommit{...on Commit{authors(first:1){nodes{email}}}}}`, "Commit.authors"},
+		{`pullRequest(number:42){reviews(first:1){nodes{commit{messageHeadline}}}}`, "Commit.messageHeadline"},
+		{`pullRequest(number:42){latestReviews(first:1){nodes{commit{messageHeadline}}}}`, "Commit.messageHeadline"},
+		{`pullRequest(number:42){closingIssuesReferences(first:1){nodes{repository{issues(first:1){totalCount}}}}}`, "Repository.issues"},
+		{`issue(number:7){closedByPullRequestsReferences(first:1){totalCount}}`, "Issue.closedByPullRequestsReferences"},
+	} {
+		_, err := PlanGraphQL(Request{Query: `{repository(owner:"Acme",name:"Widgets"){` + tc.selection + `}}`})
+		var unmapped *UnmappedFieldError
+		if !errors.Is(err, ErrUnmapped) || !errors.As(err, &unmapped) || unmapped.Type+"."+unmapped.Field != tc.field {
+			t.Errorf("%s: got %v, want %s", tc.selection, err, tc.field)
+		}
 	}
 }
 

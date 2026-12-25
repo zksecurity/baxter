@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,6 +45,51 @@ func TestScopedProjectionPinsRootAndFiltersRelatedIssues(t *testing.T) {
 	}
 	if _, err := plan.Project([]byte(strings.Replace(raw, "Acme/Widgets", "Acme/new-name", 1)), 123, nil); !errors.Is(err, ErrRepositoryChanged) {
 		t.Fatalf("accepted name change: %v", err)
+	}
+}
+
+// A pull request grant does not cover issues, not even those of the same
+// repository. The issues grant is checked for each linked issue and its parent.
+func TestScopedProjectionAuthorizesLinkedIssuesOfPullRequest(t *testing.T) {
+	plan := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){pullRequest(number:42){fullDatabaseId closingIssuesReferences(first:9){totalCount nodes{title repository{name} parent{title}}}}}}`)
+	const same = `{"gwProxyRepositoryID":"123","gwProxyRepositoryName":"acme/widgets","name":"widgets"}`
+	const other = `{"gwProxyRepositoryID":"456","gwProxyRepositoryName":"other/repo","name":"repo"}`
+	item := func(title, repo, parent string) string {
+		return `{"title":"` + title + `","gwProxyItemRepository":` + repo + `,"repository":` + repo + `,"parent":` + parent + `}`
+	}
+	parent := func(title, repo string) string {
+		return `{"title":"` + title + `","gwProxyItemRepository":` + repo + `}`
+	}
+	raw := `{"data":{"repository":{"gwProxyRepositoryID":"123","gwProxyRepositoryName":"acme/widgets","pullRequest":{"fullDatabaseId":"4200000000","gwProxyItemRepository":` + same +
+		`,"closingIssuesReferences":{"totalCount":3,"nodes":[` + item("same", same, parent("other parent", other)) + `,` + item("other", other, parent("same parent", same)) + `,{"title":"unproven"}]}}}}}`
+	for _, tc := range []struct {
+		name    string
+		granted []string
+		want    string
+	}{
+		{"none", nil, `{"nodes":[],"totalCount":0}`},
+		{"same", []string{"acme/widgets"}, `{"nodes":[{"parent":null,"repository":{"name":"widgets"},"title":"same"}],"totalCount":1}`},
+		{"other", []string{"other/repo"}, `{"nodes":[{"parent":null,"repository":{"name":"repo"},"title":"other"}],"totalCount":1}`},
+		{"both", []string{"acme/widgets", "other/repo"}, `{"nodes":[{"parent":{"title":"other parent"},"repository":{"name":"widgets"},"title":"same"},{"parent":{"title":"same parent"},"repository":{"name":"repo"},"title":"other"}],"totalCount":2}`},
+	} {
+		ids := map[string]int64{"acme/widgets": 123, "other/repo": 456}
+		body, err := plan.Project([]byte(raw), 123, func(pair grantval.Pair, id int64) (bool, error) {
+			return pair.Permission == githubpolicy.PermIssuesRead && slices.Contains(tc.granted, pair.Target.String()) && ids[pair.Target.String()] == id, nil
+		})
+		want := `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":` + tc.want + `,"fullDatabaseId":"4200000000"}}}}`
+		if err != nil || string(body) != want {
+			t.Errorf("%s: got %s, %v, want %s", tc.name, body, err, want)
+		}
+	}
+	// Without an authorizer, no issue is covered.
+	if body, err := plan.Project([]byte(raw), 123, nil); err != nil || !strings.Contains(string(body), `"nodes":[]`) {
+		t.Errorf("no authorizer: got %s, %v", body, err)
+	}
+	// An issue read already holds the grant for its own repository.
+	issue := scopedQuery(t, `{repository(owner:"acme",name:"widgets"){issue(number:7){parent{title}}}}`)
+	body, err := issue.Project([]byte(`{"data":{"repository":{"gwProxyRepositoryID":"123","gwProxyRepositoryName":"acme/widgets","issue":{"gwProxyItemRepository":`+same+`,"parent":`+parent("same parent", same)+`}}}}`), 123, nil)
+	if err != nil || !strings.Contains(string(body), `"same parent"`) {
+		t.Errorf("issue read: got %s, %v", body, err)
 	}
 }
 

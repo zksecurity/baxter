@@ -21,6 +21,7 @@ import (
 	"github.com/zksecurity/baxter/internal/ghproxy/policy"
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
+	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 )
 
 func TestNativeGitHubReadPolicyParity(t *testing.T) {
@@ -219,6 +220,22 @@ func readPolicyFixture(secondPage bool) map[string]any {
 	const repoURL = "https://github.com/Acme/widgets"
 	issue := map[string]any{"__typename": "Issue", "id": "I7", "number": 7, "title": "Fixture issue", "url": repoURL + "/issues/7", "state": "OPEN", "body": "Issue body", "author": user, "labels": empty, "assignees": empty, "comments": empty, "subIssues": empty, "blockedBy": empty, "blocking": empty, "projectItems": projects, "reactionGroups": []any{}, "createdAt": "2025-01-02T03:04:05Z", "updatedAt": "2025-01-02T03:04:05Z"}
 	pr := map[string]any{"__typename": "PullRequest", "id": "PR42", "number": 42, "title": "Fixture pull request", "url": repoURL + "/pull/42", "state": "OPEN", "body": "PR body", "author": user, "labels": empty, "assignees": empty, "assignedActors": empty, "comments": empty, "projectItems": projects, "reviews": empty, "reviewRequests": map[string]any{"nodes": []any{map[string]any{"requestedReviewer": user}, map[string]any{"requestedReviewer": team}}}, "reactionGroups": []any{}, "baseRefName": "main", "headRefName": "topic", "headRepositoryOwner": user, "isCrossRepository": false, "isDraft": false, "createdAt": "2025-01-02T03:04:05Z"}
+	commit := func(oid string) map[string]any {
+		return map[string]any{"oid": strings.Repeat(oid, 40), "messageHeadline": "Headline", "messageBody": "Details", "authoredDate": "2025-01-02T03:04:05Z", "committedDate": "2025-01-02T03:04:06Z",
+			"authors": map[string]any{"nodes": []any{map[string]any{"name": "Octo", "email": "octo@example.com", "user": user}}}}
+	}
+	linked := func(owner, name string, number int) map[string]any {
+		return map[string]any{"id": fmt.Sprintf("I%d", number), "number": number, "url": fmt.Sprintf("https://github.com/%s/%s/issues/%d", owner, name, number),
+			"repository": map[string]any{"id": "R_" + name, "fullDatabaseId": githubrepo.ID(owner + "/" + name), "nameWithOwner": owner + "/" + name, "name": name,
+				"owner": map[string]any{"__typename": "Organization", "id": "O_" + owner, "login": owner}}}
+	}
+	issue["isPinned"] = true
+	pr["baseRefOid"], pr["headRefOid"], pr["fullDatabaseId"] = strings.Repeat("b", 40), strings.Repeat("a", 40), "4200000000"
+	pr["changedFiles"], pr["files"] = 1, map[string]any{"nodes": []any{map[string]any{"path": "docs/new.md", "additions": 3, "deletions": 1, "changeType": "ADDED"}}}
+	pr["commits"] = map[string]any{"nodes": []any{map[string]any{"commit": commit("a")}}}
+	pr["reviewDecision"], pr["latestReviews"] = "APPROVED", map[string]any{"nodes": []any{map[string]any{"author": user, "authorAssociation": "MEMBER", "submittedAt": "2025-01-02T03:04:05Z", "state": "APPROVED", "body": "Good"}}}
+	pr["mergedBy"], pr["mergeCommit"], pr["potentialMergeCommit"] = user, commit("c"), commit("d")
+	pr["closingIssuesReferences"] = map[string]any{"nodes": []any{linked("Acme", "widgets", 7), linked("Other", "upstream", 8)}, "totalCount": 2, "pageInfo": map[string]any{"hasNextPage": true, "endCursor": "hidden"}}
 	if secondPage {
 		issue["number"], issue["title"], issue["id"] = 8, "Second fixture issue", "I8"
 		pr["number"], pr["title"], pr["id"] = 43, "Second fixture pull request", "PR43"

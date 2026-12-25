@@ -196,3 +196,28 @@ func TestScopedPRReadWithoutTeamScope(t *testing.T) {
 		})
 	}
 }
+
+// bx sends the hint of the previous read with every GraphQL request. A query is
+// then also tried as a mutation, which must not lose the refused field.
+func TestScopedRefusalNamesField(t *testing.T) {
+	const slug = "acme/widgets"
+	mgr := newLiveManager(t)
+	reader := grantLive(t, mgr, enrollGitHub(t, mgr), [2]string{githubpolicy.PermPullRequestsRead, slug})
+	svc := NewService(mgr, auditlog.New(io.Discard, 10), WithBaseURL(liveAPIBase), WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("a refused read reached GitHub: %s %s", r.Method, r.URL.Path)
+		return jsonResponse(r, http.StatusNotFound, nil), nil
+	})}))
+	t.Cleanup(svc.CloseIdleConnections)
+	const plain = "This GitHub operation is not supported with scoped grants."
+	for _, tc := range []struct{ query, hint, want string }{
+		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, "", plain + " Unsupported field: PullRequest.timelineItems."},
+		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, slug + ":pr.view:42", plain + " Unsupported field: PullRequest.timelineItems."},
+		{`mutation{mergePullRequest(input:{pullRequestId:"PR42"}){clientMutationId}}`, slug + ":pr.view:42", plain},
+	} {
+		reply := httptest.NewRecorder()
+		svc.serveProxy(reply, scopedGraphRequest(t, tc.query, nil, tc.hint), reader.identity)
+		if reply.Code != http.StatusForbidden || !strings.Contains(reply.Body.String(), `"`+tc.want+`"`) {
+			t.Errorf("%s with hint %q: HTTP %d %s, want %q", tc.query, tc.hint, reply.Code, reply.Body, tc.want)
+		}
+	}
+}
