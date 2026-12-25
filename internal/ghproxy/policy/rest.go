@@ -1,22 +1,31 @@
 package policy
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	api "github.com/zksecurity/baxter/internal/github/githubapi"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 )
 
-const maxRESTPage = 10
+// MaxRESTPage and MaxRESTPageSize bound a list. GitHub returns no more than
+// this number of runs for a filter either, although it links to a next page.
+const (
+	MaxRESTPage     = 10
+	MaxRESTPageSize = 100
+)
+
+// ErrListTooLong refuses a list instead of returning a part of it as complete.
+var ErrListTooLong = fmt.Errorf("%w: list too long", ErrInvalid)
 
 var fullCommitSHA = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
-
-var workflowFilename = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*[.]ya?ml$`)
 
 var pathEscapeSequence = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 
@@ -28,7 +37,8 @@ type REST struct {
 	Suffix []string
 	Query  url.Values
 	ID     int64
-	page   int
+
+	page, perPage int
 }
 
 func PlanREST(method, escapedPath, rawQuery string) (REST, error) {
@@ -53,9 +63,10 @@ func PlanREST(method, escapedPath, rawQuery string) (REST, error) {
 		plan.Operation = ReleaseView
 		plan.ID, _ = strconv.ParseInt(plan.Suffix[1], 10, 64)
 	case len(plan.Suffix) >= 3 && restPath(plan.Suffix[:2], "releases", "tags"):
-		// A release tag is the only route component that may be escaped.
-		// GitHub has no route below a tag, so the rest of the path is the
-		// tag. Reject an escape that would acquire meaning on a second decode.
+		// A release tag and a workflow file name are the only route components
+		// that may be escaped. GitHub has no route below a tag, so the rest of
+		// the path is the tag. Reject an escape that would acquire meaning on a
+		// second decode.
 		sentTag := strings.Join(plan.Suffix[2:], "/")
 		tag, err := url.PathUnescape(sentTag)
 		if err != nil || len(tag) > 256 || githubpolicy.ValidateUTF8TagName(tag) != nil || pathEscapeSequence.MatchString(tag) ||
@@ -92,6 +103,20 @@ func unescapedTagPath(tag string) string {
 	return (&url.URL{Path: tag, RawPath: tag}).EscapedPath()
 }
 
+// workflowFilename decodes the one path component that gh sends for a workflow
+// file. It refuses a second path separator, and an escape that would acquire
+// meaning on a second decode.
+func workflowFilename(sent string) (string, bool) {
+	name, err := url.PathUnescape(sent)
+	lower := strings.ToLower(name)
+	if err != nil || len(name) > 255 || !utf8.ValidString(name) || sent != url.PathEscape(name) ||
+		!strings.HasSuffix(lower, ".yml") && !strings.HasSuffix(lower, ".yaml") ||
+		strings.ContainsAny(name, `/\`) || strings.ContainsFunc(name, unicode.IsControl) || pathEscapeSequence.MatchString(name) {
+		return "", false
+	}
+	return name, true
+}
+
 func (p *REST) registerActions() bool {
 	switch {
 	case restPath(p.Suffix, "check-runs", ":id", "annotations"):
@@ -110,7 +135,14 @@ func (p *REST) registerActions() bool {
 		p.Operation = RunArtifacts
 	case restPath(p.Suffix, "actions", "workflows", ":id", "runs"):
 		p.Operation = RunList
-	case restPath(p.Suffix, "actions", "workflows", ":id"), len(p.Suffix) == 3 && restPath(p.Suffix[:2], "actions", "workflows") && len(p.Suffix[2]) <= 255 && workflowFilename.MatchString(p.Suffix[2]):
+	case restPath(p.Suffix, "actions", "workflows", ":id"):
+		p.Operation = WorkflowView
+	case len(p.Suffix) == 3 && restPath(p.Suffix[:2], "actions", "workflows"):
+		name, ok := workflowFilename(p.Suffix[2])
+		if !ok {
+			return false
+		}
+		p.Suffix = []string{"actions", "workflows", name}
 		p.Operation = WorkflowView
 	case restPath(p.Suffix, "actions", "workflows"):
 		p.Operation = WorkflowList
@@ -187,18 +219,19 @@ func (p *REST) setQuery(raw string) error {
 		}
 	}
 	page, perPage := 1, 30
-	for key, bound := range map[string]int{"page": maxRESTPage, "per_page": 100} {
+	for key, number := range map[string]*int{"page": &page, "per_page": &perPage} {
 		if value := values.Get(key); value != "" {
-			number, err := strconv.Atoi(value)
-			if err != nil || number <= 0 || number > bound || strconv.Itoa(number) != value {
+			*number, err = strconv.Atoi(value)
+			if err != nil || *number <= 0 || strconv.Itoa(*number) != value {
 				return ErrInvalid
 			}
-			if key == "page" {
-				page = number
-			} else {
-				perPage = number
-			}
 		}
+	}
+	if perPage > MaxRESTPageSize {
+		return ErrInvalid
+	}
+	if page > MaxRESTPage {
+		return ErrListTooLong
 	}
 	if p.Operation == RunList && githubpolicy.ValidateCIRunsFilters(api.CIRunsInput{
 		Repo: p.Grant.Target.String(), Limit: perPage, Event: values.Get("event"),
@@ -209,19 +242,16 @@ func (p *REST) setQuery(raw string) error {
 	if p.Operation == RunList || p.Operation == RunView {
 		values.Set("exclude_pull_requests", "true")
 	}
-	p.Query, p.page = values, page
+	p.Query, p.page, p.perPage = values, page, perPage
 	return nil
 }
 
 // NextQuery rebuilds the next-page query from an admitted request, retaining
-// all of its filters. At the page cap it returns an empty query so the
-// current page can be delivered without a next link.
+// all of its filters. After the last page that Baxter reads, the query is one
+// that PlanREST refuses, so that gh reports an error and not a partial list.
 func (p REST) NextQuery() (string, error) {
 	if !p.paged() {
 		return "", ErrUpstreamResponse
-	}
-	if p.page >= maxRESTPage {
-		return "", nil
 	}
 	values := make(url.Values, len(p.Query)+1)
 	for key, entries := range p.Query {
@@ -229,6 +259,18 @@ func (p REST) NextQuery() (string, error) {
 	}
 	values.Set("page", strconv.Itoa(p.page+1))
 	return values.Encode(), nil
+}
+
+// FiltersSource reports whether the runs are selected by their source. Such a
+// list must leave out the runs whose source is redacted.
+func (p REST) FiltersSource() bool {
+	return p.Operation == RunList && (p.Query.Has("branch") || p.Query.Has("head_sha"))
+}
+
+// Window returns the positions of the first entry of the page and of the first
+// entry after it.
+func (p REST) Window() (start, end int) {
+	return (p.page - 1) * p.perPage, p.page * p.perPage
 }
 
 func (p REST) paged() bool {

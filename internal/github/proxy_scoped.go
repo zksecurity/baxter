@@ -214,7 +214,9 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		if allowed, ok := checked[key]; ok {
 			return allowed, nil
 		}
-		if len(checked) >= maxRelatedRepositories {
+		// A run list can check more sources. It counts only the readable ones,
+		// below, so that unreadable ones cannot hide or fail the others.
+		if rest.Operation != policy.RunList && len(checked) >= maxRelatedRepositories {
 			return false, nil
 		}
 		companion, err := s.auth.Authorize(credservice.WithoutAutoDecide(ctx), identity, pair)
@@ -230,6 +232,9 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		if companion.RepoID != repoID || companion.SessionID != root.SessionID {
 			checked[key] = false
 			return false, nil
+		}
+		if len(companionGrants) >= maxRelatedRepositories {
+			return false, policy.ErrListTooLong
 		}
 		unbind, err := companion.BindRequestCancellation(cancelDelivery)
 		if err != nil {
@@ -266,9 +271,13 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		}
 	} else {
 		var more bool
-		data, more, err = s.scopedUpstream(ctx, apiBase, token, http.MethodGet, append(repositoryPath(root.RepoID), rest.Suffix...), rest.Query, nil)
-		if err == nil {
-			data, err = projectScopedREST(data, rest, root.RepoID, redactor, authorizeRelated)
+		if rest.FiltersSource() {
+			data, more, err = s.scopedSourceRuns(ctx, apiBase, token, rest, root.RepoID, authorizeRelated)
+		} else {
+			data, more, err = s.scopedUpstream(ctx, apiBase, token, http.MethodGet, append(repositoryPath(root.RepoID), rest.Suffix...), rest.Query, nil)
+			if err == nil {
+				data, err = projectScopedREST(data, rest, root.RepoID, redactor, authorizeRelated)
+			}
 		}
 		if err == nil && more {
 			nextQuery, err = rest.NextQuery()
@@ -296,6 +305,8 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	if err != nil {
 		audit.result = "upstream_error"
 		switch {
+		case errors.Is(err, policy.ErrListTooLong):
+			return scopedPlanRefusal(w, err)
 		case errors.Is(err, policy.ErrRepositoryChanged):
 			return proxyRefusal(w, http.StatusBadGateway, errcode.RepositoryIdentityChanged, policy.ErrRepositoryChanged.Error())
 		case errors.Is(err, policy.ErrNotFound):
@@ -374,6 +385,8 @@ func (s *Service) scopedGraph(ctx context.Context, base, token string, id int64,
 
 func scopedPlanRefusal(w http.ResponseWriter, err error) int {
 	switch {
+	case errors.Is(err, policy.ErrListTooLong):
+		return proxyRefusal(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "The list has more entries than Baxter reads. Lower the limit or use narrower filters, such as --created for runs.")
 	case errors.Is(err, policy.ErrInvalid):
 		message := policy.ErrInvalid.Error()
 		var linked *policy.LinkedArgumentsError
