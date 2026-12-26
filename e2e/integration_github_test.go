@@ -301,7 +301,7 @@ func (gh *integrationGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		write(map[string]any{"total_count": 1, "workflows": []map[string]any{{"id": 88, "name": "Workflow name", "state": "active"}}})
 	case "GET " + githubIDPath + "/actions/workflows/88/runs":
 		q := r.URL.Query()
-		if q.Get("actor") != "octocat" || q.Get("branch") != "main" || q.Get("created") != ">=2024-01-01" || q.Get("event") != "pull_request" || q.Get("status") != "failure" || q.Get("head_sha") != githubSHA || q.Get("per_page") != "20" {
+		if q.Get("actor") != "octocat" || q.Get("branch") != "main" || q.Get("created") != ">=2024-01-01" || q.Get("event") != "pull_request" || q.Get("status") != "failure" || q.Get("head_sha") != githubSHA || q.Get("per_page") != "100" {
 			gh.t.Errorf("run filters not forwarded: %v", q)
 		}
 		write(map[string]any{"total_count": 1, "workflow_runs": []map[string]any{{
