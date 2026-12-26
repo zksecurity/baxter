@@ -37,6 +37,9 @@ func TestDescribe(t *testing.T) {
 		`allow() :- workspace("a/b").`: "?",
 		`allow() :- request("pr.create", "a/b", B, B).`:              "?", // equal branches
 		`allow() :- request("pr.create", "a/b", B).`:                 "?", // never true
+		`allow() :- request(_, "a/b").`:                              "a/b|Everything|!",
+		`allow() :- request(_, _).`:                                  "|Everything|!",
+		`allow() :- request(_, "a/b", _).`:                           "?",
 		`allow() :- request(Op, "a/b").`:                             "?",
 		`allow() :- request("hcloud.delete", "a/b").`:                "?",
 		`allow() :- request("read", "a/b"), !helper().`:              "?",
@@ -70,7 +73,7 @@ func TestDescribe(t *testing.T) {
 
 // How many rules of real models have words.
 func TestDescribeRecorded(t *testing.T) {
-	files, _ := filepath.Glob("testdata/policies/*-datalog/*/*.dl")
+	files, _ := filepath.Glob("testdata/policies/*/*/*.dl")
 	var known, all int
 	for _, file := range files {
 		source, err := os.ReadFile(file)

@@ -2,7 +2,7 @@ package convscope
 
 import (
 	"context"
-	"embed"
+	_ "embed"
 	"slices"
 	"strings"
 	"text/template"
@@ -47,15 +47,15 @@ var effects = []Operation{
 // Operations lists the operations a request can have.
 func (e Explorer) Operations() []Operation { return slices.Clone(effects) }
 
-//go:embed prompts
-var prompts embed.FS
+//go:embed prompt.md
+var prompt string
 
-var instructions = template.Must(template.ParseFS(prompts, "prompts/*.md"))
+var instructions = template.Must(template.New("prompt").Parse(prompt))
 
 // Instructions are the prompt of the permission agent.
-func (e Explorer) Instructions(language Language) (string, error) {
+func (e Explorer) Instructions() (string, error) {
 	var out strings.Builder
-	err := instructions.ExecuteTemplate(&out, string(language)+".md", e)
+	err := instructions.Execute(&out, e)
 	return out.String(), err
 }
 
@@ -79,6 +79,6 @@ const coversNote = "covers(text) asks a small model whether text, a task you des
 
 // Check runs a policy on a request, as Baxter would. The permission agent can
 // correct its program this way.
-func (e Explorer) Check(ctx context.Context, model Model, language Language, policy string, req decider.RequestInfo) Run {
-	return Evaluate(ctx, model, language, policy, len(e.Turns), e.Facts, req)
+func (e Explorer) Check(ctx context.Context, model Model, policy string, req decider.RequestInfo) Run {
+	return Evaluate(ctx, model, policy, len(e.Turns), e.Facts, req)
 }

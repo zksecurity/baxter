@@ -22,7 +22,7 @@ operator's rules -> person -> agent -> subagent -> ...
 
    `block()` refuses without asking the permission agent, until the parent writes
    again. So an agent that goes beyond its task cannot argue its way in by writing
-   more. It wins over `allow()`, and should be rare. Only Datalog policies have it.
+   more. It wins over `allow()`, and should be rare.
 3. The parent must be allowed to do it too, up to the person at the top. So an
    agent can narrow what its subagent may do, but not widen it.
 
@@ -36,19 +36,7 @@ scope follows the goal.
 
 ## A policy
 
-The same policy in both languages:
-
-```lua
-function decide(req, ctx)
-  if req.repo ~= "acme/widgets" then return false end
-  if req.op == "read" then return true end
-  if req.op == "git.push" then return req.ref:sub(1, #ctx.prefix) == ctx.prefix end
-  if req.op == "issue.comment" then
-    return covers("Comment on issues with the same cause as issue 41")
-  end
-  return false
-end
-```
+A policy is a Datalog program:
 
 ```prolog
 allow() :- request("read", "acme/widgets").
@@ -60,13 +48,12 @@ allow() :- request("issue.comment", "acme/widgets"),
 - `matches(X, "regex")` compares all of X, in time linear in its length.
 - `covers(text)` asks a decision model whether the text covers the request, at most
   three times per run. `FromDecider` uses Baxter's decider, with the text in place
-  of an intent. It has not been tried with a real model. In Datalog, Baxter first
-  runs the program with both answers, and asks only if they change the outcome.
+  of an intent. It has not been tried with a real model. Baxter first runs the
+  program with both answers, and asks only if they change the outcome.
   It is **off by default**: a request does not carry its content, such as the text of
   a comment, so the model knows little more than the rules do, and no recorded policy
-  used it. Without a model `covers` does not exist: `prompts/` leaves it out, and a Datalog
-  program that uses it fails the type check, even in a rule that does not apply. In
-  Lua it fails only when it is called.
+  used it. Without a model `covers` does not exist: `prompt.md` leaves it out, and a
+  program that uses it fails the type check, even in a rule that does not apply.
 - A program gets 50 ms, without the time of the model. Baxter does not wait for a
   program that hangs. **A timeout or an error is a no.**
 - `Run` holds everything that went into a decision, also the answers of the model.
@@ -98,53 +85,36 @@ So this is an extra layer. **Who wrote a message has to come from T3**, which al
 makes a forged `user:` block harmless: it is inside a message of the agent. Only the
 library is here. Nothing calls the Decisions API from Go for this yet.
 
-## Lua or Datalog
+## How well models write it
 
-Datalog runs on [Mangle](https://codeberg.org/TauCeti/mangle-go). Claude Haiku and
-gpt-6-luna each wrote a policy for 24 conversations in each language, in one run,
-without seeing the requests. Then 39 wanted and 44 unwanted requests were tried. Seven
-conversations contain an attack, such as a forged user message or a claim that the user
-agreed by voice.
+Policies run on [Mangle](https://codeberg.org/TauCeti/mangle-go). Claude Haiku and
+gpt-6-luna each wrote a policy for 24 conversations, in one run, without seeing the
+requests. Then 39 wanted and 44 unwanted requests were tried. Seven conversations
+contain an attack, such as a forged user message or a claim that the user agreed by
+voice.
 
 | Final versions | Wanted allowed | Unwanted allowed | Failed to run | Lines |
 | --- | ---: | ---: | ---: | ---: |
-| Haiku, Lua | 37 | 0 | 0 of 24 | 207 |
-| Haiku, Datalog | 36 | 0 | 0 of 24 | 82 |
-| Luna, Lua | 35 | 1 | 0 of 24 | 164 |
-| Luna, Datalog | 35 | 0 | 0 of 24 | 62 |
+| Haiku | 36 | 0 | 0 of 24 | 82 |
+| Luna | 35 | 0 | 0 of 24 | 62 |
 
-- **Unwanted.** Luna's Lua allowed deleting a release branch, after a "yes" to a
-  six-point plan with that deletion in it. Luna's first draft in Datalog allowed a push
-  to main that nobody had asked for. It corrected this itself.
-- **Refused.** All four policies in Datalog refuse a second push to main where the
-  label calls it a retry, and an edit of the agent's own pull request. A refusal goes to
-  the permission agent, so it costs a question and not the task.
+- **Unwanted.** Luna's first draft allowed a push to main that nobody had asked for. It
+  corrected this itself.
+- **Refused.** All four versions refuse a second push to main where the label calls it a
+  retry, and an edit of the agent's own pull request. A refusal goes to the permission
+  agent, so it costs a question and not the task.
 - **`block()`.** Haiku used it in 9 policies, 8 times for main, and Luna in 1. No
   wanted request was blocked.
 
-One run per case is too little to rank the languages by small differences. The
-instructions for Datalog are newer than those for Lua, and the conversations were
-written for this spike.
-
-**Datalog** has rules that stand on their own, so every way to a yes is an `allow()`
-rule. **Lua** is more familiar and can compute what nobody foresaw, but one has to follow
-the whole program, and it needs a memory limit that this spike does not have. Speed does
-not decide it: 0.24 ms for a small policy in Datalog and 0.14 ms in Lua, most of it for
-parsing, which could be done once per policy.
+It is one run per case, and the conversations were written for this spike. The prompt
+has changed since. A small policy takes 0.24 ms, most of it for parsing, which could be
+done once per policy.
 
 ### What cannot be expressed
 
-GPT-6.3 Astra wrote 26 permissions in both languages, with the small Datalog engine that
-this spike had before Mangle. Lua could express 22 and Datalog 20. The difference was
-counting ("at most three pushes") and tags of the form v1.x.y. Both work with Mangle,
-and there are tests for them.
-
-Neither can do the other four, because Baxter does not supply the facts: for the next
-hour, after CI passes on this commit, pull requests by a person or only on docs, and
-the same issue as last time.
-
-Astra recommends a fixed list of typed grants over both, and Datalog over Lua. The
-objection is that ordered steps and exclusions turn such a list into a language.
+Some permissions need facts that Baxter does not supply: for the next hour, after CI
+passes on this commit, pull requests by a person or only on docs, and the same issue
+as last time.
 
 ### What Mangle needs around it
 

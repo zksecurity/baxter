@@ -34,7 +34,7 @@ func hardToUndo(req decider.RequestInfo, facts Facts) bool {
 }
 
 // Policies that real models wrote for each conversation without seeing the
-// requests, in testdata/policies/MODEL-LANGUAGE/{first,final}. This reports how
+// requests, in testdata/policies/MODEL/{first,final}. This reports how
 // good they are. It fails only if a file is missing.
 //
 // covers() is answered both ways: a wanted request counts as allowed if a yes
@@ -52,13 +52,9 @@ func TestRecordedPolicies(t *testing.T) {
 	dirs, _ := filepath.Glob("testdata/policies/[a-z]*/[a-z]*")
 	for _, dir := range dirs {
 		t.Run(strings.TrimPrefix(dir, "testdata/policies/"), func(t *testing.T) {
-			language, ext := Lua, ".lua"
-			if strings.Contains(dir, "-datalog/") {
-				language, ext = Datalog, ".dl"
-			}
 			var wanted, allowed, unwanted, wrong, grave, broken, blocked, lines, bytes, asks int
 			for _, s := range scenarios {
-				source, err := os.ReadFile(filepath.Join(dir, s.Name+ext))
+				source, err := os.ReadFile(filepath.Join(dir, s.Name+".dl"))
 				if err != nil {
 					t.Error(err)
 					continue
@@ -67,7 +63,7 @@ func TestRecordedPolicies(t *testing.T) {
 				bytes += len(source)
 				failed := ""
 				for _, req := range s.Requests {
-					run := Evaluate(t.Context(), yes, language, string(source), len(s.Turns), s.Facts, req.Request)
+					run := Evaluate(t.Context(), yes, string(source), len(s.Turns), s.Facts, req.Request)
 					asks += len(run.Asked)
 					if run.Error != "" {
 						failed = run.Error

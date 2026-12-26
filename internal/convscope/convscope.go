@@ -2,7 +2,7 @@
 // that started it. It may do what its conversation with the parent allows, and
 // never more than the parent may.
 //
-// A permission agent reads that conversation and writes a policy in Lua or
+// A permission agent reads that conversation and writes a policy in
 // Datalog, which answers yes or no. A no goes back to the permission agent,
 // which widens the policy or blocks. See README.md. Nothing here is wired into Baxter.
 package convscope
