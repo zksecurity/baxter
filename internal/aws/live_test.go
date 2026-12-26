@@ -25,7 +25,7 @@ func TestAWSLiveSessionLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.HasPrefix(target, "sts/") {
+		if strings.HasPrefix(target, "sts/") || strings.HasPrefix(target, "ec2/") {
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
 		call, err := (Config{RoleARN: role}).ParseCall(r)
@@ -75,11 +75,19 @@ func TestAWSLiveSessionLimits(t *testing.T) {
 		"list":           {"GET", "s3/us-east-1/" + bucket + "?list-type=2", ""},
 		"write":          {"PUT", path("test/a"), "x"},
 		"delete":         {"DELETE", path("test/a"), ""},
-		"another region": {"GET", "s3/eu-west-1/", ""},
 	} {
 		if code := send(nil, tc[0], tc[1], tc[2], hour, read); code != http.StatusForbidden && code != http.StatusBadRequest {
 			t.Errorf("%s with the session of one object: HTTP %d", name, code)
 		}
+	}
+	// The same action works in the region of the grant only.
+	const zones = "Action=DescribeAvailabilityZones&Version=2016-11-15"
+	regional := NewSigningLease("gr_live_zones", "aws:ec2:DescribeAvailabilityZones", Target{Region: "us-east-1"})
+	if code := send(regional, "POST", "ec2/us-east-1/", zones, hour, nil); code != http.StatusOK {
+		t.Fatalf("zones: HTTP %d", code)
+	}
+	if code := send(nil, "POST", "ec2/eu-west-1/", zones, hour, regional); code != http.StatusForbidden {
+		t.Errorf("zones of another region: HTTP %d", code)
 	}
 	// The policy ends with the grant, before the shortest session of AWS does.
 	short := NewSigningLease("gr_live_short", "aws:s3:GetObject", object("GetObject", "test/a"))
