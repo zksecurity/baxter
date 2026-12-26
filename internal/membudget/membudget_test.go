@@ -35,7 +35,7 @@ func TestBudget(t *testing.T) {
 
 func TestReadAll(t *testing.T) {
 	b := &Budget{Total: 64 << 10, PerAgent: 64 << 10}
-	for size, want := range map[int]error{0: nil, 1: nil, 4096: nil, 4097: nil, 32 << 10: nil, 65 << 10: ErrBusy} {
+	for size, want := range map[int]error{0: nil, 1: nil, 4096: nil, 4097: nil, 32<<10 - 1: nil, 32 << 10: ErrBusy, 65 << 10: ErrBusy} {
 		r, data := b.For("a"), bytes.Repeat([]byte("x"), size)
 		got, err := r.ReadAll(iotest.HalfReader(bytes.NewReader(data)))
 		if !errors.Is(err, want) || err == nil && !bytes.Equal(got, data) {

@@ -50,6 +50,16 @@ func (r *Reservation) Grow(size int64) error {
 	return nil
 }
 
+// shrink lowers the reservation to size bytes.
+func (r *Reservation) shrink(size int64) {
+	b, less := r.budget, r.held-size
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.held -= less
+	b.agents[r.agent] -= less
+	r.held = size
+}
+
 // Release gives everything back. It can be called again.
 func (r *Reservation) Release() {
 	if r.held == 0 {
@@ -70,11 +80,13 @@ func (r *Reservation) ReadAll(src io.Reader) ([]byte, error) {
 	var buf []byte
 	for {
 		if len(buf) == cap(buf) {
-			size := max(4096, 2*cap(buf))
-			if err := r.Grow(int64(size)); err != nil {
+			// Both buffers exist while one is copied to the other.
+			old, size := cap(buf), max(4096, 2*cap(buf))
+			if err := r.Grow(int64(old + size)); err != nil {
 				return nil, err
 			}
 			buf = append(make([]byte, 0, size), buf...)
+			r.shrink(int64(size))
 		}
 		n, err := src.Read(buf[len(buf):cap(buf)])
 		buf = buf[:len(buf)+n]

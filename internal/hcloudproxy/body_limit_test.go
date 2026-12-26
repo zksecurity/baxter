@@ -37,7 +37,7 @@ func TestBodyMemory(t *testing.T) {
 		t.Errorf("GET with a body: HTTP %d after %d bytes", code, large.n)
 	}
 
-	h.proxy.bodies.PerAgent = 20 << 10
+	h.proxy.bodies.PerAgent = 28 << 10 // 8 + 16 KiB while the buffer grows
 	done := make(chan int)
 	pr, pw := io.Pipe()
 	go func() { done <- send("POST", pr) }()
