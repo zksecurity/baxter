@@ -248,3 +248,17 @@ func TestPathInAnotherWay(t *testing.T) {
 		}
 	}
 }
+
+func TestAWSRequestIsForOneThing(t *testing.T) {
+	for _, req := range []requestinfo.RequestInfo{
+		{AWSRegion: "*", AWSResource: "arn:q", AWSFunctionARN: "arn:f"},
+		{AWSRegion: "eu-west-1", AWSResource: "arn:*", AWSFunctionARN: "arn:f"},
+		{AWSRegion: "eu-west-1", AWSResource: "arn:q", AWSFunctionARN: "arn:*"},
+		{AWSRegion: "eu-west-1", AWSFunctionARN: "arn:f"},
+	} {
+		req.Permission = "aws:lambda:CreateEventSourceMapping"
+		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+			t.Errorf("%+v", run)
+		}
+	}
+}

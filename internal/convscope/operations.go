@@ -243,7 +243,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 	}
 	if aws.IsPermission(perm) {
 		// A rule of a grant can be for many objects.
-		if req.AWSRegion == "" || strings.Contains(req.AWSResource, "*") {
+		if req.AWSRegion == "" || strings.Contains(req.AWSRegion+req.AWSResource+req.AWSFunctionARN, "*") || req.AWSResource == "" && req.AWSFunctionARN != "" {
 			return call{}, errOneThing
 		}
 		service, action, _ := strings.Cut(strings.TrimPrefix(perm, "aws:"), ":")
