@@ -79,6 +79,8 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`allow() :- request("git.push", R, B), mine(B), matches(R, "acme/[^/]+\\D*"). mine(B) :- request("git.push", _, B), matches(B, "Release/.*").`,
 		`deny() :- request("cloudflare", _, _, M), M != "GET".`,
 		`allow().`,
+		`allow() :- request("git.push", R), request(_, "Acme/Widgets", "dev"), request(_, "acme/widgets").`,
+		`allow() :- request("aws", "s3", "GetObject", "eu-west-1").`,
 	} {
 		if err := Check(good); err != nil {
 			t.Errorf("%s: %v", good, err)
@@ -100,8 +102,11 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`allow() :- request("read", R), matches(R, "(").`:                                            "",
 		`n(X) :- request("read", X). n(Y) :- n(X), Y = fn:string:concat(X, "a"). allow() :- n("b").`: "",
 		"": "empty",
-		`allow(). block() :- request("git.push").`: "deny() instead of block()",
-		"# only comments":                          "no allow(), auto() or deny()",
+		`allow(). block() :- request("git.push").`:              "deny() instead of block()",
+		`allow() :- request("read"), request("git.push").`:      `both "read" and "git.push"`,
+		`allow() :- request("read", "a/b"), request(_, "a/c").`: `both "a/b" and "a/c"`,
+		`allow() :- request("aws", "s3", "GetObejct").`:         "no AWS action s3:GetObejct",
+		"# only comments": "no allow(), auto() or deny()",
 	} {
 		if err := Check(bad); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", bad, err, want)

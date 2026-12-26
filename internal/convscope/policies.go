@@ -11,6 +11,7 @@ import (
 	"codeberg.org/TauCeti/mangle-go/ast"
 	"codeberg.org/TauCeti/mangle-go/parse"
 
+	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
@@ -172,6 +173,9 @@ var escaped = regexp.MustCompile(`\\.`)
 
 // checkNames refuses names in a rule that no request can have.
 func checkNames(clause ast.Clause) error {
+	if err := checkOneRequest(clause); err != nil {
+		return err
+	}
 	// What each variable of a request stands for: an argument, or "Op".
 	names := map[string]string{}
 	check := func(name, value string) error {
@@ -214,6 +218,13 @@ func checkNames(clause ast.Clause) error {
 				return fmt.Errorf("%s takes %d argument%s, not %d", op, len(known), plural, n)
 			}
 			args = append(args, known...)
+			if op == "aws" && len(atom.Args) > 2 {
+				service, ok1 := words(atom.Args[1])
+				action, ok2 := words(atom.Args[2])
+				if ok1 && ok2 && !aws.IsPermission("aws:"+service+":"+action) {
+					return fmt.Errorf("there is no AWS action %s:%s", service, action)
+				}
+			}
 		}
 		for i, name := range args[:min(len(args), len(atom.Args))] {
 			if v, ok := atom.Args[i].(ast.Variable); ok {
@@ -253,6 +264,27 @@ func checkNames(clause ast.Clause) error {
 		}
 		if err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkOneRequest refuses a rule about two different requests, as there is only one.
+func checkOneRequest(clause ast.Clause) error {
+	var seen [5]string
+	for _, premise := range clause.Premises {
+		atom, ok := premise.(ast.Atom)
+		if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) > len(seen) {
+			continue
+		}
+		for i, arg := range atom.Args {
+			value, ok := words(arg)
+			if ok && seen[i] != "" && !strings.EqualFold(seen[i], value) {
+				return fmt.Errorf("a request cannot be for both %q and %q: write two rules", seen[i], value)
+			}
+			if ok {
+				seen[i] = value
+			}
 		}
 	}
 	return nil
