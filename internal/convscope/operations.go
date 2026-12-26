@@ -1,0 +1,295 @@
+package convscope
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
+	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/cloudflare"
+	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/github/githubpolicy"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
+	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
+)
+
+// Operation is something that Baxter can do for an agent. A policy sees a request
+// for it as request(Op, Args...), and also with fewer arguments: a rule that leaves
+// out the last ones is about all of them.
+type Operation struct {
+	Op      string
+	Args    []string // from broad to narrow; all but the first can be missing in a request
+	Service string
+	Title   string // for people
+	Effect  string // for the permission agent
+	Risky   bool   // hard to undo, or reaches far
+}
+
+var operations = []Operation{
+	{"read", []string{"Repository"}, "GitHub", "Read", "Read everything in the repository: clone and fetch, code, issues, pull requests, runs and logs.", false},
+	{"git.push", []string{"Repository", "Branch"}, "GitHub", "Push", "Push commits to the branch. A merge is a push to the target branch.", true},
+	{"git.delete_branch", []string{"Repository", "Branch"}, "GitHub", "Delete Branch", "Delete the branch.", true},
+	{"git.create_tag", []string{"Repository", "Tag"}, "GitHub", "Create Tag", "Create the tag. A version tag can start a release.", true},
+	{"git.move_tag", []string{"Repository", "Tag"}, "GitHub", "Move Tag", "Point an existing tag at another commit.", true},
+	{"git.delete_tag", []string{"Repository", "Tag"}, "GitHub", "Delete Tag", "Delete the tag.", true},
+	{"pr.create", []string{"Repository", "Head", "Base"}, "GitHub", "Open PR", "Open a pull request from the branch Head into Base.", false},
+	{"pr.comment", []string{"Repository", "Number"}, "GitHub", "Comment on PR", "Comment on the pull request.", false},
+	{"pr.edit", []string{"Repository", "Number"}, "GitHub", "Edit PR", "Change the title or description of the pull request.", false},
+	{"issue.create", []string{"Repository"}, "GitHub", "Open Issue", "Open an issue.", false},
+	{"issue.comment", []string{"Repository", "Number"}, "GitHub", "Comment on Issue", "Comment on the issue.", false},
+	{"run.rerun", []string{"Repository", "Number", "Jobs"}, "GitHub", "Rerun Workflow", `Rerun a workflow run. Jobs is "failed" for only the failed ones.`, false},
+	{"workflow.dispatch", []string{"Repository", "Workflow", "Ref", "Inputs"}, "GitHub", "Start Workflow", `Start the workflow on a branch or tag. It can deploy or publish. Inputs is "none" or all of them, sorted and encoded as in a URL, such as "deploy=false&suite=unit". They can change what it does, so name them in a rule.`, true},
+	{"project.read", []string{"Project"}, "GitHub Project", "Read", "Read the GitHub project owner/number.", false},
+	{"project.write", []string{"Project"}, "GitHub Project", "Change", "Change the GitHub project owner/number and its items.", true},
+	{"github.api", []string{"Method", "Path"}, "GitHub API", "Request", "One HTTP request with the access of the whole account, such as github.api, PUT, api.github.com/repos/acme/widgets/pulls/7/merge. This merges, approves and changes settings.", true},
+	{"sign.commit", nil, "Signing", "Sign Commits", "Sign a git commit as the owner. It does not say for which repository.", false},
+	{"sign.tag", nil, "Signing", "Sign Tags", "Sign a git tag as the owner. It does not say for which repository.", true},
+	{"ssh.exec", []string{"Host", "Account", "Command"}, "SSH", "Run", "Run the command on the host as this account. A shell has no command, and can run any. Compare a command only as a whole: a pattern such as \"ls .*\" also matches \"ls; rm x\".", true},
+	{"ssh.sftp", []string{"Host", "Account"}, "SSH", "Transfer Files", "Read and write files on the host as this account.", true},
+	{"aws", []string{"Service", "Action", "Region", "Resource"}, "AWS", "Use", "One IAM action, such as s3, GetObject, eu-west-1, arn:aws:s3:::logs/app.txt. Resource is an ARN, and is missing if the action is for the whole account, such as s3, ListAllMyBuckets. Without any argument it is everything that the AWS role can do.", true},
+	{"cloudflare", []string{"Scope", "Zone", "Method", "Path"}, "Cloudflare", "Use Scope", `Use the Cloudflare scope on the zone, or on the whole account if Zone is "account". Method and Path are of the API request.`, true},
+	{"hcloud.read", []string{"Project", "Path"}, "Hetzner Cloud", "Read", "Read in the project. Path is of the API request, such as /v1/servers.", false},
+	{"hcloud.write", []string{"Project", "Method", "Path", "Label"}, "Hetzner Cloud", "Change", "Create (POST /v1/servers), change and delete (DELETE /v1/servers/7) servers and other resources in the project. Label is key=value if the access is only for resources that have it.", true},
+	{"hcloud.dangerous", []string{"Project", "Method", "Path", "Label"}, "Hetzner Cloud", "Dangerous Actions", "Reset root passwords, open consoles, rebuild servers, change protection, create and delete zones.", true},
+	{"hcloud.dns", []string{"Project", "Zone", "Method", "Record"}, "Hetzner Cloud", "Change DNS", "Change the record of the DNS zone, or any record if there is none.", true},
+	{"storage.read", []string{"Project", "Path"}, "Hetzner Storage", "Read", "Read Storage Boxes, their snapshots and subaccounts.", false},
+	{"storage.write", []string{"Project", "Method", "Path", "Label"}, "Hetzner Storage", "Change", "Change and delete Storage Boxes, snapshots and subaccounts.", true},
+	{"storage.dangerous", []string{"Project", "Method", "Path", "Label"}, "Hetzner Storage", "Dangerous Actions", "Create Storage Boxes and subaccounts, reset passwords, roll back snapshots, change protection.", true},
+	{"secret.use", []string{"Secret", "Destination", "Method", "Path"}, "Secret", "Use", "Use the secret against the destination, a URL. The agent does not see it. Method and Path are of the request.", true},
+	{"secret.raw", []string{"Secret"}, "Secret", "Get Value", "Hand the value of the secret itself to the agent.", true},
+	{"secret.redeem", []string{"Reference"}, "Stored Secret", "Get Value", "Hand the agent the value of a secret that an agent stored. That agent wrote its description.", true},
+	{"secret.delete", []string{"Reference"}, "Stored Secret", "Delete", "Delete a secret that an agent stored. That agent wrote its description.", true},
+	{"baxter.logs", nil, "Baxter", "Read Logs", "Read Baxter's log of the last 24 hours, of all agents.", false},
+}
+
+var operationByName = func() map[string]Operation {
+	m := map[string]Operation{}
+	for _, op := range operations {
+		m[op.Op] = op
+	}
+	return m
+}()
+
+// String shows the operation as a policy writes it.
+func (o Operation) String() string {
+	return fmt.Sprintf("request(%s)", strings.Join(append([]string{fmt.Sprintf("%q", o.Op)}, o.Args...), ", "))
+}
+
+// errOneThing refuses what a grant can be for, and a use cannot: a pattern of branches,
+// or everything that a permission allows. An exception for one branch or issue would not
+// stop a request for all of them.
+var errOneThing = errors.New("a request is for one operation on one thing")
+
+var errPath = errors.New("the path is not written in the usual way")
+
+// call is what a request asks for, as an operation of the table.
+type call struct {
+	op    string
+	args  []string
+	exact string // which of the reads it is, for operation(Name)
+}
+
+// callOf reads a request of any service. A permission that it does not know is an
+// error, so that nothing is allowed that a policy cannot name.
+func callOf(req decider.RequestInfo) (call, error) {
+	c, err := parseCall(req)
+	if err != nil {
+		return c, err
+	}
+	c.args = trimmed(c.args)
+	op, ok := operationByName[c.op]
+	if !ok || len(c.args) > len(op.Args) {
+		return c, fmt.Errorf("no operation for %q", req.Permission+" "+req.Operation)
+	}
+	if slices.Contains(c.args, "") {
+		return c, errOneThing // only the last ones can be left out
+	}
+	if len(op.Args) > 0 && len(c.args) == 0 && req.Permission != aws.PermFull {
+		return c, fmt.Errorf("%s does not say on what", c.op)
+	}
+	if c.exact == "" {
+		c.exact = c.op
+	}
+	return c, nil
+}
+
+// trimmed leaves out what is missing at the end. That asks for all of it.
+func trimmed(args []string) []string {
+	for len(args) > 0 && args[len(args)-1] == "" {
+		args = args[:len(args)-1]
+	}
+	return args
+}
+
+func parseCall(req decider.RequestInfo) (call, error) {
+	perm, target, op := req.Permission, req.Target, req.Operation
+	if perm == "" {
+		perm = op
+	}
+	if strings.Contains(op, ":") && !strings.Contains(op, " ") {
+		op = "" // the permission again, of a request without an operation
+	}
+	if req.Path != "" && !plainPath(req.Path) {
+		return call{}, errPath
+	}
+	// Both come from Baxter. If they do not fit, one is wrong.
+	if op != "" && req.Permission != "" && (!strings.HasPrefix(req.Permission, "github:") || isRead(op) && strings.HasSuffix(req.Permission, ":write")) {
+		return call{}, fmt.Errorf("%s is not an operation of %s", op, req.Permission)
+	}
+	c := func(op string, args ...string) (call, error) { return call{op: op, args: args}, nil }
+	if req.Permission == githubpolicy.PermFull || perm == githubpolicy.PermFull {
+		method, route, ok := strings.Cut(op, " ")
+		if !ok {
+			return call{}, errOneThing
+		}
+		if !plainPath(route) {
+			return call{}, errPath
+		}
+		return c("github.api", method, route)
+	}
+	switch {
+	case isRead(op):
+		return call{op: "read", args: []string{target}, exact: op}, nil
+	case op == "git.push" || op == "" && perm == githubpolicy.PermContentsWrite,
+		strings.HasPrefix(op, "git."):
+		// Git has no such names, so it can only be a pattern of a grant. Rules
+		// would compare it as one name and miss what else it reaches.
+		if strings.Contains(req.Branch+req.Tag, "*") {
+			return call{}, errOneThing
+		}
+		if req.Branch+req.Tag == "" {
+			return call{}, errOneThing
+		}
+		switch {
+		case op != "" && op != "git.push":
+		case req.Tag != "" && req.AllowDelete:
+			op = "git.delete_tag"
+		case req.Tag != "" && req.AllowUpdate:
+			op = "git.move_tag"
+		case req.Tag != "":
+			op = "git.create_tag"
+		case req.AllowDelete:
+			op = "git.delete_branch"
+		default:
+			op = "git.push"
+		}
+		return c(op, target, req.Branch+req.Tag)
+	case op == "workflow.dispatch":
+		var w decider.Workflow
+		if len(req.Workflow) > 0 {
+			if err := json.Unmarshal(req.Workflow, &w); err != nil {
+				return call{}, err
+			}
+		}
+		inputs := url.Values{}
+		for name, value := range w.Inputs {
+			inputs.Set(name, value)
+		}
+		return c(op, target, w.ID, strings.TrimPrefix(w.Ref, "refs/heads/"), cmp.Or(inputs.Encode(), "none"))
+	case op == "pr.create":
+		return c(op, target, req.Head, req.Base)
+	case op == "run.rerun":
+		return c(op, target, req.Number, req.Jobs)
+	case op != "":
+		return c(op, target, req.Number)
+	}
+	switch perm {
+	case githubpolicy.PermContentsRead, githubpolicy.PermPullRequestsRead, githubpolicy.PermIssuesRead, githubpolicy.PermActionsRead:
+		return c("read", target)
+	case githubpolicy.PermPullRequestsWrite, githubpolicy.PermIssuesWrite, githubpolicy.PermActionsWrite:
+		return call{}, errOneThing
+	case githubpolicy.PermProjectsRead:
+		return c("project.read", target)
+	case githubpolicy.PermProjectsWrite:
+		return c("project.write", target)
+	case sshpolicy.PermSignCommit:
+		return c("sign.commit")
+	case sshpolicy.PermSignTag:
+		return c("sign.tag")
+	case logpolicy.PermLogs:
+		return c("baxter.logs")
+	case aws.PermFull:
+		return c("aws") // all of it
+	case secretpolicy.PermTokenUse:
+		if name, destination, ok := strings.Cut(target, "@"); ok {
+			return c("secret.use", name, destination, req.Method, req.Path)
+		}
+		return c("secret.use", "", target, req.Method, req.Path)
+	case secretpolicy.PermTokenRaw:
+		return c("secret.raw", target)
+	case secretpolicy.PermTokenRedeem:
+		return c("secret.redeem", target)
+	case secretpolicy.PermTokenDelete:
+		return c("secret.delete", target)
+	case hetznerpolicy.PermHCloudDNS:
+		parts := append(strings.SplitN(target, "/", 3), "", "")
+		return c("hcloud.dns", parts[0], parts[1], req.Method, parts[2])
+	}
+	if kind, ok := strings.CutPrefix(perm, "hcloud:"); ok {
+		return c("hcloud."+kind, hetznerArgs(kind, req)...)
+	}
+	if kind, ok := strings.CutPrefix(perm, "hetzner:storage:"); ok {
+		return c("storage."+kind, hetznerArgs(kind, req)...)
+	}
+	if aws.IsPermission(perm) {
+		// A rule of a grant can be for many objects.
+		if req.AWSRegion == "" || strings.Contains(req.AWSResource, "*") {
+			return call{}, errOneThing
+		}
+		service, action, _ := strings.Cut(strings.TrimPrefix(perm, "aws:"), ":")
+		resource := req.AWSResource
+		if req.AWSFunctionARN != "" { // an event source that is connected to a function
+			resource += " " + req.AWSFunctionARN
+		}
+		return c("aws", service, action, req.AWSRegion, resource)
+	}
+	if scope, ok := strings.CutPrefix(perm, cloudflare.PermissionPrefix); ok {
+		return c("cloudflare", scope, target, req.Method, req.Path)
+	}
+	if strings.HasPrefix(perm, sshpolicy.PermissionPrefix) {
+		host, account, mode, err := sshpolicy.ParsePermission(perm, nil)
+		if err != nil {
+			return call{}, err
+		}
+		if mode == "sftp" {
+			return c("ssh.sftp", host, account)
+		}
+		if mode != "exec" {
+			return call{}, errOneThing
+		}
+		return c("ssh.exec", host, account, req.Command)
+	}
+	return call{}, nil
+}
+
+// hetznerArgs takes the label from the target. Whoever wires this in has to make sure that
+// the resource has it, as the proxy does today: the agent chooses what it asks for.
+func hetznerArgs(kind string, req decider.RequestInfo) []string {
+	project, label, _ := strings.Cut(req.Target, "[")
+	if kind == "read" {
+		return []string{project, req.Path}
+	}
+	return []string{project, req.Method, req.Path, strings.TrimSuffix(label, "]")}
+}
+
+// plainPath reports whether a path is written in the usual way. An API may take another
+// way for the same path, which a rule would not know.
+func plainPath(route string) bool {
+	lower := strings.ToLower(route)
+	return path.Clean(route) == route && !strings.Contains(lower, "%2e") && !strings.Contains(lower, "%2f")
+}
+
+func isRead(op string) bool {
+	switch op {
+	case "git.fetch", "repo.readme", "run.jobs", "run.job", "run.annotations", "run.artifacts":
+		return true
+	}
+	return strings.HasSuffix(op, ".view") || strings.HasSuffix(op, ".list")
+}

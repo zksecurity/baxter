@@ -1,0 +1,59 @@
+package convscope
+
+import (
+	"context"
+	_ "embed"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/zksecurity/baxter/internal/decider"
+)
+
+// Explorer lets the permission agent learn how permissions work and what is
+// configured. Everything is read-only.
+//
+// It shows no more than the working agent can see with `bx caps --full`.
+type Explorer struct {
+	Turns      []Turn // see Compact
+	Latest     []Turn // what the agent wrote after them
+	Total      int    // turns in the whole conversation
+	Facts      Facts
+	Configured map[string][]string // by kind, such as "repositories"
+	Key        string              // see Session
+	Problem    string              // what was wrong with the last answer, if this is a second try
+}
+
+// Operations lists the operations a request can have, one on each line.
+func (e Explorer) Operations() string {
+	var out strings.Builder
+	for _, op := range operations {
+		fmt.Fprintf(&out, "- `%s`: %s\n", op, op.Effect)
+	}
+	return out.String()
+}
+
+//go:embed prompt.md
+var prompt string
+
+// Instructions are the prompt of the permission agent.
+func (e Explorer) Instructions() string { return prompt }
+
+// Notes explain how a policy runs.
+func (e Explorer) Notes() []string { return slices.Clone(notes) }
+
+var notes = []string{
+	"A policy starts afresh for each request, runs for at most 50 ms and sees nothing but the facts below. An error counts as no.",
+	"A request has the arguments of its operation, and the same fact is there with fewer: request(\"git.push\", \"acme/widgets\", \"dev\") also gives request(\"git.push\", \"acme/widgets\") and request(\"git.push\"). So a rule that leaves out the last arguments allows all of them.",
+	"If a request leaves out its last arguments, it asks for all of them, such as an AWS role on every resource. A rule that names a resource does not match it.",
+	"For a read, operation(Name) has the exact name, such as issue.view.",
+	"deny() wins over allow(). A request that is neither allowed nor denied comes to you. One that is denied does not, until the parent writes again.",
+	"read covers every view, list and fetch of a repository. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
+	"created lists the working agent's own issues and pull requests, with the base branch. used lists operations it has performed, with the number of turns there were by then. Turns count from 0.",
+}
+
+// Check runs a policy on a request, as Baxter would. The permission agent can
+// correct its program this way.
+func (e Explorer) Check(ctx context.Context, policy string, req decider.RequestInfo) Run {
+	return Evaluate(ctx, policy, e.Total, e.Facts, req)
+}

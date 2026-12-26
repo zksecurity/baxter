@@ -1,0 +1,240 @@
+package convscope
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/zksecurity/baxter/internal/decider"
+)
+
+// PermissionAgent is a model with the transcript, the documentation and the
+// settings of the permission system, and nothing else.
+type PermissionAgent interface {
+	Judge(ctx context.Context, explore Explorer, goal, policy string, req decider.RequestInfo) (Verdict, error)
+}
+
+// Principal is someone an agent can work for.
+type Principal interface {
+	Authorize(ctx context.Context, req decider.RequestInfo) bool
+}
+
+// Everything is the policy of a person without limits.
+const Everything = "allow()."
+
+// Person is the parent at the top. It has a policy like everyone else, but the
+// operator writes it, and it does not end. There is nobody to ask, so what it
+// does not allow is refused. An empty policy allows nothing.
+type Person struct {
+	Policy string
+	Log    func(Run)
+}
+
+func (p Person) Authorize(ctx context.Context, req decider.RequestInfo) bool {
+	run := Evaluate(ctx, p.Policy, 0, Facts{}, req)
+	if p.Log != nil {
+		p.Log(run)
+	}
+	return run.Allow
+}
+
+// DefaultIdle is a suggestion for Session.Idle.
+const DefaultIdle = 6 * time.Hour
+
+// Session is the living scope of one agent. It is not safe for concurrent use.
+type Session struct {
+	// Parent is who the agent works for. It is required.
+	Parent Principal
+	// UseParent lets the agent do whatever its parent may, without a policy of
+	// its own. That suits a subagent that does a part of the parent's work. Below
+	// a person it means everything the policy of that person allows.
+	UseParent bool
+
+	// Conversation is nil for an agent without a chat. Then only Intents count.
+	Conversation Conversation
+	// Intents returns the approved intents that are still valid. One that ends takes
+	// its permissions with it, as the policy is then written again.
+	Intents func() []Intent
+	// Facts returns what Baxter knows about the agent.
+	Facts func() Facts
+
+	Agent PermissionAgent
+	// Screen is optional. What it flags does not reach Agent.
+	Screen Screen
+	Log    func(Run) // gets the inputs of every run
+	// LogDropped gets the rules that CheckQuotes left out of a new policy, and why.
+	LogDropped func([]string)
+	Goal       string
+	Policy     string // a Datalog program
+	// Configured is what the working agent may see of the configuration.
+	Configured map[string][]string
+
+	// Idle is how long the conversation may be silent before the policy is
+	// suspended. Messages of subagents count too. A message of the parent resumes
+	// it. 0 is no limit.
+	Idle time.Duration
+	Now  func() time.Time // time.Now if nil
+
+	key     string            // marks who wrote a message in the prompt; the agent must not learn it
+	heard   string            // what the parent had said when Policy was written
+	denied  map[string]string // request to what the parent had said when it was refused
+	flagged map[string]bool   // message to what Screen said
+}
+
+// Authorize decides a request. Both the agent's own conversation and its parent
+// must allow it, and so on up to the person. So a parent that is itself an
+// agent can narrow what a subagent may do, but not widen it.
+func (s *Session) Authorize(ctx context.Context, req decider.RequestInfo) bool {
+	if s.Parent == nil {
+		return false
+	}
+	if s.UseParent {
+		// It has no policy of its own, but it can still be suspended.
+		if _, err := s.turns(ctx); err != nil {
+			return false
+		}
+	} else if !s.allows(ctx, req) {
+		return false
+	}
+	return s.Parent.Authorize(ctx, req)
+}
+
+var errSuspended = errors.New("nobody wrote for too long")
+
+// turns returns the conversation with the intents, or an error if it cannot be read or
+// the session is suspended.
+func (s *Session) turns(ctx context.Context) ([]Turn, error) {
+	var turns []Turn
+	var below []time.Time
+	if s.Conversation != nil {
+		var err error
+		if turns, err = s.Conversation.Turns(ctx); err != nil {
+			return nil, err
+		}
+		below = activity(ctx, s.Conversation)
+	}
+	if s.Intents != nil {
+		turns = withIntents(turns, s.Intents())
+	}
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	if expired(turns, below, s.Idle, now()) {
+		return nil, errSuspended
+	}
+	return turns, nil
+}
+
+// activity returns when the subagents, and those below them, had a message. What
+// cannot be read does not count.
+func activity(ctx context.Context, c Conversation) []time.Time {
+	var times []time.Time
+	subagents, _ := c.Subagents(ctx)
+	for _, sub := range subagents {
+		turns, _ := sub.Turns(ctx)
+		for _, turn := range turns {
+			times = append(times, turn.At)
+		}
+		times = append(times, activity(ctx, sub)...)
+	}
+	return times
+}
+
+// allows decides by the conversation. Most requests need no permission agent.
+//
+// The goal follows the conversation. When the parent has written since the
+// policy was made, the permission agent looks again before the policy is used,
+// so that what belonged to an earlier goal ends.
+func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
+	if _, err := callOf(req); err != nil {
+		return false // no policy can say yes
+	}
+	turns, err := s.turns(ctx)
+	if err != nil {
+		return false
+	}
+	facts, heard := s.Facts(), heardFrom(turns)
+	// The policy names what is configured, so it is written again when that changes.
+	if configured, err := json.Marshal(s.Configured); err != nil {
+		return false
+	} else {
+		heard += string(configured)
+	}
+	if s.Policy != "" && s.heard == heard {
+		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Deny {
+			return run.Allow
+		}
+	}
+	id, _ := json.Marshal([]any{req, facts}) // with new facts it is a new question
+	if at, ok := s.denied[string(id)]; ok && at == heard {
+		return false // the parent said nothing new
+	}
+	// The agent also chose the names and values of the request.
+	if asked, err := describeRequest(req); err != nil || s.deceives(ctx, asked) {
+		return false
+	}
+	if s.key == "" {
+		s.key = rand.Text()
+	}
+	explore := Explorer{Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
+		Total: len(turns), Facts: facts, Configured: s.Configured, Key: s.key}
+	said := Saids(explore.Turns) // a message that was taken out is no reason either
+	size := 0
+	for _, turn := range explore.Turns {
+		size += len(turn.Text) + len(turn.Pasted) + len(turn.Cited)
+	}
+	if size > maxConversation {
+		return false // leaving out words of the parent could widen the permission
+	}
+	for try := range 2 { // a second one if something was wrong with the first
+		verdict, err := s.Agent.Judge(ctx, explore, s.Goal, s.Policy, req)
+		if err != nil {
+			return false // not remembered
+		}
+		if verdict.Policy == "" {
+			break
+		}
+		policy, problems, err := CheckQuotes(verdict.Policy, said)
+		if s.LogDropped != nil && len(problems) > 0 {
+			s.LogDropped(problems)
+		}
+		if err == nil {
+			run := s.run(ctx, policy, turns, facts, req)
+			if run.Error == "" {
+				s.Goal, s.Policy, s.heard = verdict.Goal, policy, heard
+				if run.Allow {
+					return true
+				}
+			} else {
+				err = errors.New(run.Error)
+			}
+		}
+		if err != nil {
+			if try == 1 || err.Error() == errTimeout.Error() {
+				return false // not remembered
+			}
+			problems = append(problems, err.Error())
+		}
+		if len(problems) == 0 {
+			break
+		}
+		explore.Problem = strings.Join(problems, "\n")
+	}
+	if s.denied == nil {
+		s.denied = map[string]string{}
+	}
+	s.denied[string(id)] = heard
+	return false
+}
+
+func (s *Session) run(ctx context.Context, policy string, turns []Turn, facts Facts, req decider.RequestInfo) Run {
+	run := Evaluate(ctx, policy, len(turns), facts, req)
+	if s.Log != nil {
+		s.Log(run)
+	}
+	return run
+}

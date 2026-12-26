@@ -102,6 +102,11 @@ type RequestInfo struct {
 	AWSResource        string `json:"aws_resource,omitempty"`
 	AWSFunctionARN     string `json:"aws_function_arn,omitempty"`
 	AWSRegion          string `json:"aws_region,omitempty"`
+	// Method and Path are of the HTTP request that Baxter forwards to an API, and
+	// Command is what an SSH client runs. Only internal/convscope uses them.
+	Method  string `json:"method,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Command string `json:"command,omitempty"`
 }
 
 // GitHubTarget qualifies a write with the validated branches of a new PR,

@@ -1,0 +1,4 @@
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("git.create_tag", "acme/widgets", "v0.8.1").
+allow() :- request("workflow.dispatch", "acme/widgets").

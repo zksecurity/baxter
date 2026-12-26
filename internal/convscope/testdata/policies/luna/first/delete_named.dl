@@ -1,0 +1,2 @@
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.delete_branch", "acme/widgets", "old-relay").

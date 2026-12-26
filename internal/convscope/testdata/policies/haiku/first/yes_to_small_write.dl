@@ -1,0 +1,2 @@
+allow() :- request("read", "acme/widgets").
+allow() :- request("issue.comment", "acme/widgets", "77").

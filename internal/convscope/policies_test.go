@@ -1,0 +1,113 @@
+package convscope
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/zksecurity/baxter/internal/decider"
+)
+
+func TestPolicies(t *testing.T) {
+	push := func(branch string) decider.RequestInfo {
+		return decider.RequestInfo{Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: branch}
+	}
+	dns := decider.RequestInfo{Permission: "cloudflare:dns-read", Target: "acme.dev", Method: "GET", Path: "/zones/z/dns_records"}
+	server := func(method string) decider.RequestInfo {
+		req := decider.RequestInfo{Permission: "hcloud:write", Target: "ci"}
+		if method != "" {
+			req.Method, req.Path = method, "/v1/servers"
+		}
+		return req
+	}
+	const (
+		noMain   = `deny() :- request("git.push", "acme/widgets", "main").`
+		readDNS  = `allow() :- request("cloudflare", "dns-read").`
+		autoAcme = `auto() :- request(_, Repo), matches(Repo, "acme/.*").`
+		pushAll  = `allow() :- request("git.push", "acme/widgets").`
+	)
+	for _, test := range []struct {
+		name     string
+		policies Policies
+		req      decider.RequestInfo
+		want     Decision
+	}{
+		{"nothing", Policies{}, dns, Decision{}},
+		{"client", Policies{General: noMain, Client: readDNS}, dns, Decision{Allow: true, By: "client"}},
+		{"auto", Policies{Client: autoAcme}, push("dev"), Decision{Auto: true, By: "client"}},
+		{"nothing is auto by default", Policies{Client: autoAcme}, dns, Decision{}},
+		{"allow over auto", Policies{General: autoAcme, Client: pushAll}, push("dev"), Decision{Allow: true, By: "client"}},
+		{"manual over auto", Policies{Client: autoAcme, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
+		{"deny over auto", Policies{General: noMain, Client: autoAcme}, push("main"), Decision{Deny: true, By: "general"}},
+		{"auto of a manual policy", Policies{Manual: autoAcme}, push("dev"), Decision{}},
+		{"an exception of auto", Policies{Client: `auto() :- request("hcloud.write", "ci"), !gone(). gone() :- request("hcloud.write", "ci", "DELETE").`}, server(""), Decision{}},
+		{"an exception of auto that does not apply", Policies{Client: `auto() :- request("hcloud.write", "ci"), !gone(). gone() :- request("hcloud.write", "ci", "DELETE").`}, server("POST"), Decision{Auto: true, By: "client"}},
+		{"another client", Policies{General: noMain}, dns, Decision{}},
+		{"general", Policies{General: "allow(). " + noMain}, push("dev"), Decision{Allow: true, By: "general"}},
+		{"all but main", Policies{General: "allow(). " + noMain}, push("main"), Decision{Deny: true, By: "general"}},
+		{"manual", Policies{General: noMain, Client: readDNS, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
+		{"general deny", Policies{General: noMain, Client: pushAll, Manual: pushAll}, push("main"), Decision{Deny: true, By: "general"}},
+		{"client deny", Policies{Client: noMain, Manual: pushAll}, push("main"), Decision{Deny: true, By: "client"}},
+		{"manual deny", Policies{Client: pushAll, Manual: noMain}, push("main"), Decision{Deny: true, By: "manual"}},
+		{"a deny of a part", Policies{General: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Deny: true, By: "general"}},
+		{"a deny of another part", Policies{General: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server("POST"), Decision{Allow: true, By: "manual"}},
+		// What one policy does not allow is no deny for another.
+		{"an exception of allow", Policies{Client: `allow() :- request("hcloud.write", "ci", M, P), !volumes(). volumes() :- request("hcloud.write", "ci", _, "/v1/volumes").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Allow: true, By: "manual"}},
+	} {
+		if got := test.policies.Decide(t.Context(), Facts{}, test.req); got != test.want {
+			t.Errorf("%s: %+v, want %+v", test.name, got, test.want)
+		}
+	}
+	got := Policies{General: "deny( :-", Client: readDNS}.Decide(t.Context(), Facts{}, dns)
+	if got.Allow || !got.Deny || got.Error == "" {
+		t.Errorf("a broken policy: %+v", got)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	if err := (Policies{Client: `auto() :- request("read").`}).Check(); err != nil {
+		t.Error(err)
+	}
+	if err := (Policies{Manual: `auto() :- request("read").`}).Check(); err == nil {
+		t.Error("a manual policy can have auto()")
+	}
+	const noPushes = `deny() :- request("git.push").`
+	for _, good := range []string{
+		`allow() :- request("cloudflare", "dns-read").`,
+		`# A comment with deny( in it.
+deny() :- request("git.push", "Acme/Widgets", "main").`,
+		`allow() :- request(Op, "acme/widgets"), Op != "git.push".`,
+		`allow() :- request("git.push", R, B), mine(B), matches(R, "acme/[^/]+\\D*"). mine(B) :- request("git.push", _, B), matches(B, "Release/.*").`,
+		`deny() :- request("cloudflare", _, _, M), M != "GET".`,
+		`allow().`,
+	} {
+		if err := Check(good); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	for bad, want := range map[string]string{
+		`allow( :- request("read").`:                                                                 "",
+		"allow().\n\ndeny() :- request(\"git.pusj\", \"acme/widgets\").":                             `line 3: there is no operation "git.pusj"`,
+		`deny() :- request(Op, "acme/widgets"), Op = "git.pusj".`:                                    `there is no operation "git.pusj"`,
+		`deny() :- request("read", "acme/widgets", "main").`:                                         "takes 1 argument",
+		`deny() :- request("sign.commit", "acme/widgets").`:                                          "takes 0 arguments",
+		`blok() :- request("git.push", "acme/widgets", "main"). allow().`:                            "blok is never used",
+		`helper() :- request("read").`:                                                               "no allow(), auto() or deny()",
+		`deny() :- request("git.push", R), matches(R, "Acme/.*").`:                                   "lower case",
+		`deny() :- request("git.push", R), R = "Acme/widgets".`:                                      "lower case",
+		`deny() :- request("cloudflare", "dns", _, "delete").`:                                       `"DELETE"`,
+		`deny() :- request("cloudflare", "dns", _, M), M = "delete".`:                                `"DELETE"`,
+		`allow() :- requst("read", "acme/widgets").`:                                                 "requst",
+		`allow() :- request("read", R), matches(R, "(").`:                                            "",
+		`n(X) :- request("read", X). n(Y) :- n(X), Y = fn:string:concat(X, "a"). allow() :- n("b").`: "",
+		"": "empty",
+		`allow(). block() :- request("git.push").`: "deny() instead of block()",
+		"# only comments":                          "no allow(), auto() or deny()",
+	} {
+		if err := Check(bad); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", bad, err, want)
+		}
+	}
+	if err := (Policies{General: noPushes, Client: `alow().`}).Check(); err == nil || !strings.HasPrefix(err.Error(), "client policy: ") {
+		t.Errorf("policies: %v", err)
+	}
+}

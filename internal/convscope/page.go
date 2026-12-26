@@ -1,0 +1,295 @@
+package convscope
+
+import (
+	_ "embed"
+	"html/template"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+//go:embed page.html
+var pageHTML string
+
+var page = template.Must(template.New("page").Parse(pageHTML))
+
+// PolicyPage shows a Datalog policy in words, with symbols and as it is.
+type PolicyPage struct {
+	Agent  string
+	Policy string
+	Prefix string // the agent's own branches
+	Style  string // URL of Baxter's stylesheet
+}
+
+// service has all rules for GitHub, for example. One without a name is for all.
+type service struct {
+	Name    string
+	Targets []*target
+}
+
+type target struct {
+	Name, Any string
+	Rows      []*row
+	Denied    []Line
+}
+
+// row has all lines with the same action, such as every branch to push to.
+type row struct {
+	Action string
+	Lines  []Line
+}
+
+// Render writes the page. A policy that does not parse is only shown as it is.
+func (p PolicyPage) Render(w io.Writer) error {
+	lines, err := Describe(p.Policy, p.Prefix)
+	code := withoutNotes(tokens(p.Policy))
+	data := struct {
+		PolicyPage
+		Broken   bool
+		Services []*service
+		Other    [][]token
+		Symbols  []token
+		Raw      [][]token
+	}{PolicyPage: p, Broken: err != nil, Raw: codeLines(code), Symbols: withSymbols(code)}
+	for _, l := range lines {
+		switch {
+		case !l.Known():
+			data.Other = append(data.Other, withSymbols(tokens(l.Rule)))
+		default:
+			data.Services = group(data.Services, l)
+		}
+	}
+	return page.Execute(w, data)
+}
+
+func group(services []*service, l Line) []*service {
+	i := slices.IndexFunc(services, func(s *service) bool { return s.Name == l.Service })
+	if i < 0 {
+		i = len(services)
+		services = append(services, &service{Name: l.Service})
+	}
+	s := services[i]
+	i = slices.IndexFunc(s.Targets, func(t *target) bool { return t.Name == l.Target && (t.Name != "" || t.Any == l.Any) })
+	if i < 0 {
+		i = len(s.Targets)
+		s.Targets = append(s.Targets, &target{Name: l.Target, Any: l.Any})
+	}
+	t := s.Targets[i]
+	if l.Deny {
+		t.Denied = append(t.Denied, l)
+		return services
+	}
+	i = slices.IndexFunc(t.Rows, func(r *row) bool { return r.Action == l.Action })
+	if i < 0 {
+		i = len(t.Rows)
+		t.Rows = append(t.Rows, &row{Action: l.Action})
+	}
+	t.Rows[i].Lines = append(t.Rows[i].Lines, l)
+	return services
+}
+
+// token is a piece of a program. Kind is a class of the stylesheet.
+type token struct{ Kind, Text string }
+
+var lexer = regexp.MustCompile(`(#[^\n]*)|("(?:[^"\\\n]|\\.)*")|((?:fn:|:)?[a-z][\w:]*)|([A-Z_]\w*)|([0-9]+)|(:-|\|>|!=|<=|>=|[!=<>])|([(),.\[\]])|(\s+)|(.)`)
+
+// tokens splits a program for highlighting. The texts together are the program.
+func tokens(source string) []token {
+	kinds := []string{"comment", "string", "name", "variable", "number", "operator", "", "", ""}
+	var out []token
+	for _, m := range lexer.FindAllStringSubmatchIndex(source, -1) {
+		for i, kind := range kinds {
+			if m[2*i+2] < 0 {
+				continue
+			}
+			text := source[m[0]:m[1]]
+			switch text {
+			case "allow", "deny":
+				kind = text
+			}
+			out = append(out, token{kind, text})
+			break
+		}
+	}
+	return out
+}
+
+// withoutNotes leaves out the lines with the goal and the quotes. They are for
+// the permission agent and CheckQuotes; the trace has them.
+func withoutNotes(in []token) []token {
+	var out []token
+	ownLine, dropped := true, false
+	for _, t := range in {
+		if dropped {
+			t.Text = strings.TrimPrefix(t.Text, "\n") // the end of its line
+		}
+		_, isQuote := quote(t.Text)
+		_, isGoal := comment(t.Text, "@goal:")
+		dropped = ownLine && t.Kind == "comment" && (isQuote || isGoal)
+		if dropped || t.Text == "" {
+			continue
+		}
+		if strings.TrimSpace(t.Text) != "" {
+			ownLine = false
+		} else if strings.Contains(t.Text, "\n") {
+			ownLine = true
+		}
+		if len(out) == 0 {
+			t.Text = strings.TrimLeft(t.Text, "\n")
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// codeLines splits a program for line numbers.
+func codeLines(in []token) [][]token {
+	lines := [][]token{nil}
+	for _, t := range in {
+		for i, text := range strings.Split(t.Text, "\n") {
+			if i > 0 {
+				lines = append(lines, nil)
+			}
+			if text != "" {
+				lines[len(lines)-1] = append(lines[len(lines)-1], token{t.Kind, text})
+			}
+		}
+	}
+	if n := len(lines); n > 1 && lines[n-1] == nil {
+		lines = lines[:n-1]
+	}
+	return lines
+}
+
+var symbol = map[string]string{":-": "⇐", "!": "¬", "!=": "≠", "<=": "≤", ">=": "≥", "|>": "▷"}
+
+// withSymbols writes a program with logic symbols.
+func withSymbols(in []token) []token {
+	in = withPatterns(in)
+	var out []token
+	depth, transform := 0, false // after |> a comma is not "and"
+	for i, t := range in {
+		if t.Kind == "" {
+			switch t.Text {
+			case "(", "[":
+				depth++
+			case ")", "]":
+				depth--
+			case ",":
+				if depth == 0 && !transform {
+					t = token{"operator", and}
+				} else if i+1 < len(in) && strings.TrimSpace(in[i+1].Text) != "" {
+					t.Text = ", "
+				}
+			case ".":
+				transform = false
+			}
+		} else if s := symbol[t.Text]; s != "" && t.Kind == "operator" {
+			transform = transform || t.Text == "|>"
+			t.Text = s
+		}
+		if t.Kind == "string" {
+			// As matches takes it: without quotes a pattern could be misread.
+			t.Text = strings.ReplaceAll(t.Text, `\\`, `\`)
+		}
+		out = append(out, t)
+	}
+	return splitRules(out)
+}
+
+const (
+	and     = " ∧"
+	maxRule = 76 // characters on one line
+)
+
+// splitRules puts each condition of a long rule on its own line, with ∧ below ⇐.
+func splitRules(in []token) []token {
+	var out []token
+	for len(in) > 0 {
+		// One rule: up to the full stop outside parentheses.
+		end, depth := 0, 0
+		for end < len(in) {
+			t := in[end]
+			end++
+			if t.Kind != "" {
+				continue
+			}
+			switch t.Text {
+			case "(", "[":
+				depth++
+			case ")", "]":
+				depth--
+			}
+			if t.Text == "." && depth == 0 {
+				break
+			}
+		}
+		start := 0
+		for start < end && (in[start].Kind == "comment" || strings.TrimSpace(in[start].Text) == "") {
+			start++
+		}
+		out = append(out, in[:start]...)
+		out = append(out, splitRule(in[start:end])...)
+		in = in[end:]
+	}
+	return out
+}
+
+func splitRule(rule []token) []token {
+	width, column, broken := 0, -1, false
+	for i, t := range rule {
+		if t.Kind == "comment" {
+			return rule
+		}
+		if t.Text == symbol[":-"] && column < 0 {
+			column = width
+		}
+		broken = broken || t.Text == and && i+1 < len(rule) && strings.Contains(rule[i+1].Text, "\n")
+		width += utf8.RuneCountInString(t.Text)
+	}
+	if column < 0 || width <= maxRule && !broken {
+		return rule
+	}
+	var out []token
+	for i, t := range rule {
+		switch {
+		case t.Text == and && t.Kind == "operator":
+			t.Text = "\n" + strings.Repeat(" ", column) + "∧ "
+		case i > 0 && rule[i-1].Text == and && strings.TrimSpace(t.Text) == "":
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// withPatterns writes matches(B, "agent/.*") as B ∼ agent/*, and with ! as ≁.
+func withPatterns(in []token) []token {
+	var out []token
+	for i := 0; i < len(in); i++ {
+		if in[i].Text == "matches" && in[i].Kind == "name" {
+			var args []token
+			end := i + 1
+			for end < len(in) && in[end].Text != ")" {
+				if t := in[end]; strings.TrimSpace(t.Text) != "" {
+					args = append(args, t)
+				}
+				end++
+			}
+			if end < len(in) && len(args) == 4 && args[0].Text == "(" && args[1].Kind == "variable" && args[2].Text == "," && args[3].Kind == "string" {
+				sign := "∼"
+				if n := len(out); n > 0 && out[n-1].Text == "!" {
+					out, sign = out[:n-1], "≁"
+				}
+				pattern := strings.ReplaceAll(strings.Trim(args[3].Text, `"`), `\\`, `\`)
+				out = append(out, args[1], token{"operator", " " + sign + " "}, token{"string", glob(pattern)})
+				i = end
+				continue
+			}
+		}
+		out = append(out, in[i])
+	}
+	return out
+}
