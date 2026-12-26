@@ -60,6 +60,11 @@ type limits struct {
 }
 
 func describe(clause ast.Clause, prefix string) (Line, bool) {
+	for _, premise := range clause.Premises {
+		if atom, ok := premise.(ast.Atom); ok && atom.Predicate.Symbol == "request" && len(atom.Args) == 0 {
+			return Line{}, false
+		}
+	}
 	var line Line
 	if clause.Transform != nil || clause.HeadTime != nil {
 		return line, false

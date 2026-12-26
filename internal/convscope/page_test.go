@@ -110,6 +110,10 @@ helper().`)
 	if n := strings.Count(html, "<bdi>acme/widgets</bdi>"); n != 1 || !strings.Contains(html, "Everything on <bdi>main</bdi>") {
 		t.Errorf("acme/widgets is there %d times", n)
 	}
+	// It parses, and says nothing.
+	if html = render(`allow() :- request().`); !strings.Contains(html, "Other Rules") {
+		t.Error("request() is described")
+	}
 	// A program that does not parse has no description, and says so.
 	html = render(`allow( :-`)
 	if strings.Contains(html, `class="service"`) || !strings.Contains(html, `id="words" disabled`) || !strings.Contains(html, `id="raw" checked`) {
