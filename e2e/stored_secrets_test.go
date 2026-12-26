@@ -134,14 +134,28 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 		t.Fatalf("alpha list: %+v", got)
 	}
 
-	// beta holds no grant: it is told the bx add to run, and a reference
-	// that names nothing is refused.
+	// beta holds no grant: it is told the bx add to run, and gets the same
+	// answer for a reference that names nothing.
 	if got := redeem(beta, ref); got.code != 4 || got.out != "" || !strings.Contains(got.err, "bx add 'token:redeem="+ref+"'") {
 		t.Fatalf("beta redeem without a grant: %+v", got)
 	}
-	missing := "bxref:stored/" + strings.Repeat("0", 32)
-	if got := beta("", nil, "add", "token:redeem="+missing); got.code != 1 || !strings.Contains(got.err, "(stored_missing)") {
-		t.Fatalf("bx add for a missing ref: %+v", got)
+	if want := "bxref:stored/" + alphaName + "/1"; ref != want {
+		t.Fatalf("reference = %q, want %q", ref, want)
+	}
+	missing := "bxref:stored/" + alphaName + "/2"
+	if a, b := redeem(beta, ref), redeem(beta, missing); b.code != a.code || b.err != strings.ReplaceAll(a.err, ref, missing) {
+		t.Fatalf("beta can tell a missing secret: %+v, %+v", a, b)
+	}
+	// The human sees that there is no such secret.
+	wrong := beta("", nil, "add", "token:redeem="+missing)
+	if wrong.code != 10 {
+		t.Fatalf("bx add for a missing ref: %+v", wrong)
+	}
+	if page := getPage(strings.TrimPrefix(extractCLIField(t, wrong.out, "approval_url: "), f.uiOrigin)); !strings.Contains(page, "No stored secret had this reference") || strings.Contains(page, ">Approve</button>") {
+		t.Fatal("the approval page offers a missing secret")
+	}
+	if got := beta("", nil, "clear"); got.code != 0 {
+		t.Fatalf("bx clear: %+v", got)
 	}
 
 	// beta asks, the human sees who stored it and its description.
@@ -222,7 +236,7 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 		t.Fatalf("delete form = %v", del.Fields)
 	}
 	submitForm(t, ui, f.uiOrigin, del, http.StatusOK)
-	if got := redeem(alpha, ref); got.code != 1 || !strings.Contains(got.err, "no stored secret matches this reference") {
+	if got := redeem(alpha, ref); got.code != 4 || !strings.Contains(got.err, "or no stored secret has it") {
 		t.Fatalf("alpha redeem after delete: %+v", got)
 	}
 	if got := alpha("", nil, "status"); strings.Contains(got.out, ref) {
@@ -233,7 +247,11 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 	}
 
 	restart()
-	if got := redeem(alpha, ref); got.code != 1 || !strings.Contains(got.err, "no stored secret matches this reference") {
+	// Its number is not given out again.
+	if got := alpha("next", nil, "tokenize"); got.out != "bxref:stored/"+alphaName+"/2\n" {
+		t.Fatalf("next reference: %+v", got)
+	}
+	if got := redeem(alpha, ref); got.code != 4 || !strings.Contains(got.err, "or no stored secret has it") {
 		t.Fatal("deleted secret returned after restart")
 	}
 }

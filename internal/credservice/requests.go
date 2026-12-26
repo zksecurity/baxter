@@ -1090,16 +1090,12 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 	heldGrants := make([]*grantState, len(specs))
 	heldFlags := make([]bool, len(specs))
 	outcomes := make([]PairOutcome, len(specs))
-	// A pair on a stored secret needs the secret to exist: the reference
-	// is the only thing the agent can present. The refusal says nothing
-	// else about it.
-	for _, item := range specs {
-		if item.pair.Target.Kind == grants.TargetStoredSecret && c.stored[item.pair.Target.Secret] == nil {
-			bad.add(item.index, item.pair.Permission, errcode.StoredMissing, "No stored secret matches this reference.", "Check the reference with the agent that stored the secret.")
-		}
-	}
-	if len(bad.issues) != 0 {
-		return nil, bad
+	// References can be guessed, so the agent is not told when no secret has
+	// one. The approval page shows it, and the request cannot be approved,
+	// even if a secret gets the reference later.
+	for i := range specs {
+		t := specs[i].pair.Target
+		specs[i].storedMissing = t.Kind == grants.TargetStoredSecret && c.stored[t.Secret] == nil
 	}
 	if err := c.checkRepoBindingsLocked(s, existing, specs, bindings, now); err != nil {
 		return nil, err
@@ -1336,18 +1332,6 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 		c.indexGrantLocked(s, g)
 		c.scheduleGrantExpiryLocked(g, now)
 		c.queueInfoLocked("grant_auto_approved", append(append([]any{"session", s.id, "grant", gid, "client", s.client}, g.termLogArgs()...), g.capabilityLogArgs()...)...)
-		if t := item.pair.Target; t.Kind == grants.TargetStoredSecret {
-			// Who an approval-free rule shared what with; never the
-			// description or value. The agent triggers it, so it goes to
-			// the client's own log ring, not the operator ring.
-			owner := ""
-			if stored := c.stored[t.Secret]; stored != nil {
-				owner = stored.creatorID
-			}
-			c.queueInfoLocked("stored_secret_auto_shared", "session", s.id, "grant", gid,
-				"permission", item.pair.Permission, "ref", t.Secret, "owner", owner,
-				"principal_id", s.principal.ID(), "actor", "policy:none", "client", s.client)
-		}
 
 		entries[i].grantID = gid
 		if j == 0 {

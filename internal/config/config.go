@@ -435,6 +435,8 @@ func aclDiagnostic(err error) string {
 			return "decider option set on access entry without decider approver"
 		case ACLInvalidAutoFallback:
 			return "invalid decider-fallback in access configuration"
+		case ACLStoredWithoutApprover:
+			return "access \"none\" covers token:redeem or token:delete, so every agent could use the secrets that others stored; name approvers for these permissions"
 		}
 	}
 	return "invalid access, unlock, capabilities, or credential-groups configuration"

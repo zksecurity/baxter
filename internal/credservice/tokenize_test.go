@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +21,6 @@ import (
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
-	"github.com/zksecurity/baxter/internal/testfixture/examplegateway"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
 
@@ -163,19 +160,15 @@ func TestTokenizeRoundTripCrossIdentityAndDelete(t *testing.T) {
 	if terms := storedGrantTerms(t, m, pA); len(terms) != 2 || terms["token:redeem bxref:stored/"+id].GrantID != "" {
 		t.Fatalf("grants after delete = %+v", terms)
 	}
-	if prob := controlProblem(t, deleteStored(m, t.Context(), pA, id), http.StatusNotFound); prob.Code != errcode.StoredMissing {
-		t.Fatalf("second delete = %+v", prob)
-	}
-	if prob := redeemStoredProblem(t, m, pA, id, http.StatusNotFound); prob.Code != errcode.StoredMissing {
-		t.Fatalf("redeem after delete = %+v", prob)
-	}
+	requireStoredNeed(t, controlProblem(t, deleteStored(m, t.Context(), pA, id), http.StatusForbidden), secretpolicy.PermTokenDelete, id)
+	requireStoredNeed(t, redeemStoredProblem(t, m, pA, id, http.StatusForbidden), secretpolicy.PermTokenRedeem, id)
 
 	// DELETE /gw/v1/tokenize removes what the caller may delete.
 	redeemStored(t, m, pA, defID)
 	if delAll := control(m, t.Context(), pA, http.MethodDelete, routeTokenize, ""); delAll.Code != http.StatusNoContent {
 		t.Fatalf("delete all status = %d", delAll.Code)
 	}
-	redeemStoredProblem(t, m, pA, defID, http.StatusNotFound)
+	redeemStoredProblem(t, m, pA, defID, http.StatusForbidden)
 
 	// Method checks advertise allowed methods.
 	put := control(m, t.Context(), pA, http.MethodPut, routeTokenize, "")
@@ -223,7 +216,7 @@ func TestStoredRedeemAndDeleteGrantsStaySeparate(t *testing.T) {
 	if del := deleteStored(m, t.Context(), p, gone); del.Code != http.StatusNoContent {
 		t.Fatalf("delete under token:delete = %d %s", del.Code, del.Body)
 	}
-	redeemStoredProblem(t, m, p, gone, http.StatusNotFound)
+	redeemStoredProblem(t, m, p, gone, http.StatusForbidden)
 }
 
 func TestTokenizeDescription(t *testing.T) {
@@ -312,14 +305,14 @@ func TestTokenizeSizeLimitsValidationAndMixedRawBatch(t *testing.T) {
 	}
 	controlProblem(t, control(m, t.Context(), p, http.MethodPost, routeRawRedeem,
 		fmt.Sprintf(`{"items":[{"own":%q,"max_value_bytes":16}],"available_value_bytes":16}`, id)), http.StatusBadRequest)
-	controlProblem(t, deleteStored(m, t.Context(), p, "secret-"+id), http.StatusNotFound)
+	controlProblem(t, deleteStored(m, t.Context(), p, "secret-"+id+"/x"), http.StatusBadRequest)
 
 	// Mixed raw + stored batch: a missing stored ref aborts before spending raw budget.
 	rawGrant := rawRequest(t, m, p, `{"permission":"token:raw","target":"deploy","max_redemptions":1}`, http.StatusOK).Pairs[0]
 	rawItem := fmt.Sprintf(`{"secret":"deploy","grant":%q,"max_value_bytes":1024}`, rawGrant.GrantID)
 	missing := storedItem(strings.Repeat("0", 32))
 	controlProblem(t, control(m, t.Context(), p, http.MethodPost, routeRawRedeem,
-		fmt.Sprintf(`{"items":[%s,%s],"available_value_bytes":2048}`, rawItem, missing)), http.StatusNotFound)
+		fmt.Sprintf(`{"items":[%s,%s],"available_value_bytes":2048}`, rawItem, missing)), http.StatusForbidden)
 	caps := controlResult[CapabilitiesResult](t, control(m, t.Context(), p, http.MethodGet, routeCapabilities, ""), http.StatusOK)
 	for _, g := range caps.LiveGrantTerms {
 		if g.GrantID == rawGrant.GrantID && (g.RemainingRedemptions == nil || *g.RemainingRedemptions != 1) {
@@ -330,7 +323,7 @@ func TestTokenizeSizeLimitsValidationAndMixedRawBatch(t *testing.T) {
 	// With allow_missing=true, raw succeeds and the missing stored item returns stored_missing.
 	mixed := redeemItems(t, m, p, rawItem+","+missing, true, 66000, http.StatusOK)
 	if len(mixed) != 2 || mixed[0].Value == nil || *mixed[0].Value != rawTestValue ||
-		mixed[1].Value != nil || mixed[1].Error == nil || mixed[1].Error.Code != errcode.StoredMissing {
+		mixed[1].Value != nil || mixed[1].Error == nil || mixed[1].Error.Code != errcode.GrantMissing {
 		t.Fatalf("mixed allow_missing = %+v", mixed)
 	}
 }
@@ -484,14 +477,7 @@ func TestStoredShareRequestApproveRedeemRevoke(t *testing.T) {
 		pB, ownerB := enrollTestPeer(t, m)
 		id, _ := storeSecret(t, m, pA, storedCanary, "ShareDescription for the db")
 
-		// A reference that names no stored secret is refused without a
-		// request; so is anything but a full reference.
-		missing := strings.Repeat("0", 32)
-		r := control(m, t.Context(), pB, http.MethodPost, routeRequests,
-			fmt.Sprintf(`{"pairs":[{"permission":"token:redeem","target":"bxref:stored/%s"}]}`, missing))
-		if prob := controlProblem(t, r, http.StatusBadRequest); len(prob.Pairs) != 1 || prob.Pairs[0].Code != errcode.StoredMissing {
-			t.Fatalf("request for a missing ref = %+v", prob)
-		}
+		// Anything but a full reference is refused without a request.
 		for _, target := range []string{id, "bxref:own/" + id} {
 			r := control(m, t.Context(), pB, http.MethodPost, routeRequests, fmt.Sprintf(`{"pairs":[{"permission":"token:redeem","target":%q}]}`, target))
 			if prob := controlProblem(t, r, http.StatusBadRequest); len(prob.Pairs) != 1 || prob.Pairs[0].Code != errcode.InvalidPair {
@@ -558,9 +544,7 @@ func TestStoredShareRequestApproveRedeemRevoke(t *testing.T) {
 		if terms := storedGrantTerms(t, m, pB); len(terms) != 0 {
 			t.Fatalf("B's grants after the owner deleted the secret = %+v", terms)
 		}
-		if prob := redeemStoredProblem(t, m, pB, id, http.StatusNotFound); prob.Code != errcode.StoredMissing {
-			t.Fatalf("redeem after delete = %+v", prob)
-		}
+		requireStoredNeed(t, redeemStoredProblem(t, m, pB, id, http.StatusForbidden), secretpolicy.PermTokenRedeem, id)
 
 		// A pending request whose secret is deleted cannot be approved.
 		id2, _ := storeSecret(t, m, pA, "second", "")
@@ -967,7 +951,7 @@ func TestTokenizeGWVersionCheck(t *testing.T) {
 	wantDenial(send(http.MethodPost, routeTokenize, `{"value":"x"}`, false, "gw/v0.1.0"), http.StatusUnauthorized, "unauth POST")
 	wantDenial(send(http.MethodDelete, routeTokenize, "", false, "gw/v0.1.0"), http.StatusUnauthorized, "unauth DELETE all")
 	wantDenial(send(http.MethodPost, routeTokenize, `{"value":""}`, true, "gw/v0.1.0"), http.StatusBadRequest, "invalid POST")
-	wantDenial(send(http.MethodDelete, routeTokenize+"/not-an-id", "", true, "gw/v0.1.0"), http.StatusNotFound, "malformed DELETE ref")
+	wantDenial(send(http.MethodDelete, routeTokenize+"/not-an-id", "", true, "gw/v0.1.0"), http.StatusBadRequest, "malformed DELETE ref")
 
 	// Outdated authenticated POST /gw/v1/tokenize returns 426 and stores nothing.
 	want426(send(http.MethodPost, routeTokenize, `{"value":"must-not-store"}`, true, "gw/v0.1.0"), "outdated POST")
@@ -1110,99 +1094,4 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
-}
-
-// An approval-free token:redeem or token:delete rule is the operator's
-// choice (rule 54): bx add with a valid reference grants the pair at once,
-// a reference that names nothing is refused, and nothing is ever standing
-// access, since only a request can name the reference.
-func TestStoredApprovalFreeRuleGrantsInstantly(t *testing.T) {
-	// The operator's YAML, validated as Baxter loads it.
-	const manual = `  stored-secrets: ["user:alice"]` + "\n"
-	raw := string(examplegateway.Filled(t, filepath.Join("..", "..")))
-	if !strings.Contains(raw, manual) {
-		t.Fatal("examples/baxter.yaml lacks the stored-secrets access entry")
-	}
-	cfg, err := config.ParseStrict([]byte(strings.Replace(raw, manual, "  stored-secrets: none\n", 1)))
-	if err != nil {
-		t.Fatalf("an approval-free stored secret rule is refused: %v", err)
-	}
-	cfg.Agent.HTTPSOrigin = enrolled.Origin
-	cfg.Cloudflare = nil // no upstream in this test
-	cfg.Tokenize.EncryptionKey = enrolled.TokenizeKey
-	log := auditlog.New(io.Discard, 200)
-	m, err := newTestManager(t, enrolled.Config(t, cfg, time.Now()), log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = m.Close() })
-	c := m.core
-	pA, ownerA := enrollTestPeer(t, m)
-	pB, ownerB := enrollTestPeer(t, m)
-	id, _ := storeSecret(t, m, pA, storedCanary, "")
-
-	caps := controlResult[CapabilitiesResult](t, control(m, t.Context(), pB, http.MethodGet, routeCapabilities, ""), http.StatusOK)
-	for _, perm := range []string{secretpolicy.PermTokenRedeem, secretpolicy.PermTokenDelete} {
-		if !slices.Contains(caps.Instant, config.RuleSummary{Permission: perm}) ||
-			slices.ContainsFunc(caps.Standing, func(r config.RuleSummary) bool { return r.Permission == perm }) {
-			t.Fatalf("caps standing %v instant %v, want %s instant", caps.Standing, caps.Instant, perm)
-		}
-	}
-
-	// Without bx add there is no access, standing or otherwise.
-	prob := redeemStoredProblem(t, m, pB, id, http.StatusForbidden)
-	requireStoredNeed(t, prob, secretpolicy.PermTokenRedeem, id)
-	if prob.Need[0].Standing {
-		t.Fatal("the missing grant is described as standing access")
-	}
-
-	// bx add with a valid reference is granted at once, with normal terms.
-	sub := rawRequest(t, m, pB, fmt.Sprintf(`{"permission":"token:redeem","target":"bxref:stored/%s"}`, id), http.StatusOK)
-	if sub.Status != RequestApproved || len(sub.Pairs) != 1 || sub.Pairs[0].GrantID == "" || sub.Pairs[0].Disposition == "standing" {
-		t.Fatalf("approval-free share request = %+v, want an instant grant", sub)
-	}
-	if redeemStored(t, m, pB, id) != storedCanary {
-		t.Fatal("the instant grant did not redeem")
-	}
-	// The share is audited like an approved one, with policy:none as the
-	// actor and the client attached (the agent's own log ring).
-	var shared int
-	for _, e := range log.Tail() {
-		attrs := map[string]string{}
-		for _, a := range e.Attrs {
-			attrs[a.Key] = a.Value
-		}
-		if e.Message == "stored_secret_auto_shared" && attrs["ref"] == id && attrs["owner"] == ownerA.ID() &&
-			attrs["principal_id"] == ownerB.ID() && attrs["permission"] == secretpolicy.PermTokenRedeem &&
-			attrs["actor"] == "policy:none" && attrs["grant"] == sub.Pairs[0].GrantID && attrs["client"] == enrolled.Client {
-			shared++
-		}
-	}
-	if shared != 1 {
-		t.Fatalf("%d stored_secret_auto_shared entries, want 1: %+v", shared, log.Tail())
-	}
-	// It is a grant: bx rm ends it.
-	rel := controlResult[releaseResult](t, control(m, t.Context(), pB, http.MethodPost, routeRelease, `{"all":true}`), http.StatusOK)
-	if len(rel.ReleasedGrantIDs) != 1 || rel.ReleasedGrantIDs[0] != sub.Pairs[0].GrantID {
-		t.Fatalf("release = %+v", rel)
-	}
-	redeemStoredProblem(t, m, pB, id, http.StatusForbidden)
-
-	// A reference that names nothing is refused.
-	r := control(m, t.Context(), pB, http.MethodPost, routeRequests,
-		fmt.Sprintf(`{"pairs":[{"permission":"token:redeem","target":"bxref:stored/%s"}]}`, strings.Repeat("0", 32)))
-	if prob := controlProblem(t, r, http.StatusBadRequest); len(prob.Pairs) != 1 || prob.Pairs[0].Code != errcode.StoredMissing {
-		t.Fatalf("request for a missing ref = %+v", prob)
-	}
-
-	// No standing record exists for any identity.
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, s := range c.sessionsByID {
-		for _, g := range s.grants {
-			if g.isStanding() {
-				t.Fatalf("standing record %+v", g.standing)
-			}
-		}
-	}
 }

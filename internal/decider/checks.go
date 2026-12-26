@@ -231,6 +231,7 @@ type subject struct {
 	record        string
 	secret        string
 	destination   string
+	reference     string // of a secret that an agent stored
 	other         string // a target of a kind Baxter has no name for
 }
 
@@ -266,6 +267,8 @@ func subjectOf(r RequestInfo) subject {
 	case perm == secretpolicy.PermTokenUse, perm == secretpolicy.PermTokenRaw:
 		name, destination, _ := strings.Cut(target, "@")
 		return subject{secret: name, destination: destination}
+	case storedByAgent(r):
+		return subject{reference: target}
 	}
 	return subject{other: target}
 }

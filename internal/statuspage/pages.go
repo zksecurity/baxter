@@ -252,6 +252,7 @@ type permissionRow struct {
 	StoredLabel          string
 	StoredDescription    string
 	StoredGone           bool
+	StoredMissing        bool
 	MaxRedemptions       int
 	RemainingRedemptions *int
 	Scoped               bool
@@ -950,6 +951,7 @@ func reviewPermission(pv credservice.ApprovePairView) (permissionRow, bool) {
 	row.RawDeliverable = pv.RawDeliverable
 	row.StoredRedeem = pv.Pair.Permission == secretpolicy.PermTokenRedeem
 	row.StoredBy, row.StoredDescription, row.StoredGone = pv.StoredBy, pv.StoredDescription, pv.StoredGone
+	row.StoredMissing = pv.StoredMissing
 	row.MaxRedemptions = pv.MaxRedemptions
 	row.RemainingRedemptions = pv.RemainingRedemptions
 	row.RepoID = pv.RepoID
@@ -965,7 +967,7 @@ func reviewPermission(pv credservice.ApprovePairView) (permissionRow, bool) {
 		}
 		row.Unverified = pv.CloudflareResource == ""
 	case secretpolicy.IsStoredPermission(pv.Pair.Permission):
-		// A deleted stored secret cannot be approved: block the Approve
+		// A stored secret that does not exist cannot be approved: block the Approve
 		// button as for any target that no longer checks out.
 		row.EvidenceKind = "Stored secret"
 		row.Unverified = pv.StoredGone
@@ -1031,7 +1033,7 @@ func (h *Handler) routeApprove(w http.ResponseWriter, r *http.Request, sess *uiS
 	case errors.Is(err, credservice.ErrApprovalTermsChanged):
 		h.renderApprove(ctx, w, r, sess, id, http.StatusConflict, approvalTermsChanged, "warning", nil)
 	case errors.Is(err, credservice.ErrStoredSecretGone):
-		h.renderApprove(ctx, w, r, sess, id, http.StatusConflict, "A stored secret in this request has been deleted, so it cannot be approved. Decline it; the agent can ask again if the secret is stored again.", "warning", nil)
+		h.renderApprove(ctx, w, r, sess, id, http.StatusConflict, "A stored secret in this request does not exist, so it cannot be approved. Decline it; the agent can ask again with the right reference.", "warning", nil)
 	case errors.Is(err, credservice.ErrRequestNotPending), errors.Is(err, credservice.ErrInvalidSession):
 		h.renderApprove(ctx, w, r, sess, id, http.StatusConflict, "", "", nil)
 	case errors.Is(err, credservice.ErrNotAuthorized):

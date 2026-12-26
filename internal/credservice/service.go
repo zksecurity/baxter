@@ -104,6 +104,7 @@ type memoryCore struct {
 	storedBytes         int
 	storedBytesByClient map[string]int
 	storedByCreator     map[string]storedUsage
+	storedNumbers       map[string]uint32 // last one used in a reference, by agent name
 	maxStoredBytes      int
 	observedLeaves      map[string]observedLeaf
 	terminal            list.List
@@ -222,6 +223,7 @@ type pairWithSpec struct {
 	cloudflareResource    string
 	maxRedemptions        int
 	rawDeliverable        bool
+	storedMissing         bool // no secret had the reference when it was asked for
 	approvedGrantID       string
 	approvedOutcome       PairOutcome
 }
@@ -437,6 +439,7 @@ func newMemoryCore(cfg *config.Config, log *auditlog.Logger, audit *auditEmitter
 		stored:              make(map[string]*storedSecret),
 		storedBytesByClient: make(map[string]int),
 		storedByCreator:     make(map[string]storedUsage),
+		storedNumbers:       make(map[string]uint32),
 		maxStoredBytes:      maxStoredTotalBytes,
 		observedLeaves:      make(map[string]observedLeaf),
 		terminalByID:        make(map[string]*list.List),

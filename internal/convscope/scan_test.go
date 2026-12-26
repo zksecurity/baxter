@@ -315,8 +315,8 @@ func TestDenyInAnotherWay(t *testing.T) {
 		{`deny() :- request("read", "acme/widgets").`, api("GET api.github.com/repos/acme/widgets/contents/a.txt"), false},
 		{`deny() :- request("git.push", "acme/widgets", "main").`, requestinfo.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main", Tag: "x"}, false},
 
-		{`deny() :- request("secret.redeem", "bxref:stored/a").`, requestinfo.RequestInfo{Permission: "token:redeem"}, false},
-		{`deny() :- request("secret.raw").`, requestinfo.RequestInfo{Permission: "token:redeem"}, true},
+		{`deny() :- request("secret.redeem", "bxref:stored/brisk-otter/1").`, requestinfo.RequestInfo{Permission: "token:redeem", Target: "bxref:stored/brisk-otter/1"}, false},
+		{`deny() :- request("secret.raw").`, requestinfo.RequestInfo{Permission: "token:redeem", Target: "bxref:stored/brisk-otter/1"}, true},
 	} {
 		if err := Check(tc.deny); err != nil {
 			t.Errorf("%s: %v", tc.deny, err)

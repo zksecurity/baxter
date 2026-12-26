@@ -766,13 +766,13 @@ clients:
 		if req.Details["agent_description"] != wantDescs[i] {
 			t.Errorf("call %d agent_description = %v, want %q", i, req.Details["agent_description"], wantDescs[i])
 		}
-		// Exactly the permission, the description and the agent: no target,
-		// ref, storing agent or credential.
-		if _, hasAgent := req.Details["agent_id"]; len(req.Details) != 3 || !hasAgent {
-			t.Errorf("call %d details = %+v, want only permission, agent_description and agent_id", i, req.Details)
+		// Exactly the permission, the reference, the description and the
+		// agent: no credential.
+		if _, hasAgent := req.Details["agent_id"]; len(req.Details) != 4 || !hasAgent {
+			t.Errorf("call %d details = %+v, want only permission, reference, agent_description and agent_id", i, req.Details)
 		}
-		if strings.Contains(string(b), id1) || strings.Contains(string(b), id2) {
-			t.Errorf("call %d leaked stored secret id into decider payload: %s", i, string(b))
+		if want := "bxref:stored/" + []string{id1, id2, id2}[i]; req.Details["reference"] != want {
+			t.Errorf("call %d reference = %v, want %q", i, req.Details["reference"], want)
 		}
 	}
 }

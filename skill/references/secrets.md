@@ -48,6 +48,9 @@ bx wait
 DB_PASS=bxref:stored/<id> bx run ./migrate
 ```
 
+An `<id>` is the name of the agent that stored the secret and a number, such as
+`bxref:stored/brisk-otter/1`. Older ones have 32 hex characters.
+
 Shell syntax needs an explicit shell: `bx run sh -c '...'`.
 
 ## References
@@ -79,7 +82,7 @@ Shell syntax needs an explicit shell: `bx run sh -c '...'`.
 | --- | --- | --- |
 | `token:raw` | `<secret>` (marked `raw=true` in `bx caps --full`) | Receive the value via `bxref:raw/`. `--max-redemptions <n>` sets a budget; omit for unlimited. |
 | `token:use` | `<secret>@https://<host>[:<port>]` or `https://<host>[:<port>]` | Use the secret through Baxter's forwarding proxy for that destination. |
-| `token:redeem` | `bxref:stored/<id>` | Receive a stored secret's value via `bx run`. Usually needs a human's approval (policy may grant it at once or via an approved `bx intent`; never standing), except the grant you get when you store it. |
+| `token:redeem` | `bxref:stored/<id>` | Receive a stored secret's value via `bx run`. Needs a human's approval (or an approved `bx intent`, if policy allows), except the grant you get when you store it. |
 | `token:delete` | `bxref:stored/<id>` | Delete a stored secret. Same policy. Neither of the two implies the other. |
 
 ## `bx tokenize`
@@ -91,8 +94,12 @@ Shell syntax needs an explicit shell: `bx run sh -c '...'`.
 | `bx tokenize --delete <ref>...` | Delete stored secrets by `bxref:stored/<id>`. Needs a live `token:delete` grant on each; without one it prints the `bx add` to run. |
 | `bx tokenize --delete --all` | Delete every stored secret you hold a `token:delete` grant on. |
 
-- The reference is the only handle; anyone who has it can ask for access, and
-  Baxter policy decides (usually a human).
+- The reference is the only handle and no secret: others can guess it, and ask
+  for access. Baxter policy decides (usually a human).
+- Baxter does not tell you whether a secret exists that you have no access to:
+  `bx run` and `--delete` ask for a grant either way, and `bx add` waits for the
+  human, who sees that no secret has the reference and has to decline. Check the
+  reference with whoever stored the secret before you ask.
 - Your own grants have Baxter's `tokenize.lifetimes` terms (by default
   an idle timeout of 30 days, restarted by each use). When they end
   (expiry, `bx rm`, the human revoking them) the secret stays, and you ask

@@ -485,9 +485,20 @@ Baxter stores encrypted values and metadata in `tokenized.v1` under
 `agent-identity.name-state-dir`. Keep the key, instance name and namespace
 stable while the file exists. A mismatched key or damaged file blocks unlock.
 Restore the original key or recover the file from a trusted copy. Restoring
-an older copy can bring back deleted secrets. To change the key, delete the
-stored secrets with the old key active, restart with the new key and store
-the values again. Ordinary policy changes leave the values intact.
+an older copy can bring back deleted secrets, and give a number out again that
+a later secret had.
+
+The file also holds the last number that each agent used in a reference, such
+as 3 for `bxref:stored/brisk-otter/3`, and stays when all secrets are deleted.
+So to change the key, delete the stored secrets and all agents that stored one,
+stop Baxter, remove `tokenized.v1`, and start it with the new key. The agents
+enroll again under new names, so no old reference means a new secret. Then
+store the values again.
+
+Baxter before v0.9 cannot read the file once v0.9 has written it. v0.9 reads
+the older format, and its references keep working.
+
+Ordinary policy changes leave the values intact.
 
 Secrets agents store with `bx tokenize` are bounded to 64 MiB globally, with a per-client cap of `64 MiB / configured_clients` and a per-identity cap of 1 MiB and 64 secrets, counted over the secrets an identity stored that are not yet deleted. Like namespace enrollment shares, per-client shares are admission caps rather than reservations: if a new client is added while existing clients hold more than their new share, the new client may be refused until existing secrets are deleted. Stored secrets survive lock, restart and agent revocation. Delete unused ones on the Credentials page (`/secrets`).
 

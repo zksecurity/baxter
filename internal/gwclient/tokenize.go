@@ -196,7 +196,11 @@ func (s *GatewaySession) DeleteTokenized(ctx context.Context, ref string) error 
 	if err != nil {
 		return err
 	}
-	return s.deleteTokenizedURL(ctx, targetURL)
+	err = s.deleteTokenizedURL(ctx, targetURL)
+	if remote, ok := errors.AsType[*RemoteAPIError](err); ok && remote.isMissingGrant() {
+		return newMissingGrantError(ErrStoredDelete, "", remote.Need)
+	}
+	return err
 }
 
 // DeleteAllTokenized deletes every stored secret this identity holds a

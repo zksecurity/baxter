@@ -116,9 +116,7 @@ func callOf(req requestinfo.RequestInfo) (call, error) {
 	if slices.Contains(c.args, "") {
 		return c, errOneThing // only the last ones can be left out
 	}
-	// Baxter keeps the reference of a stored secret to itself. Without it, the request is for all.
-	stored := op.Service == "Stored Secret"
-	if len(op.Args) > 0 && len(c.args) == 0 && !stored && req.Permission != aws.PermFull {
+	if len(op.Args) > 0 && len(c.args) == 0 && req.Permission != aws.PermFull {
 		return c, fmt.Errorf("%s does not say on what", c.op)
 	}
 	if c.exact == "" {

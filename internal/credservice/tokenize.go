@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"errors"
 	"net/http"
@@ -35,8 +33,9 @@ const (
 )
 
 // ErrStoredSecretGone refuses approving a request whose token:redeem or
-// token:delete pair names a stored secret deleted since it was made.
-var ErrStoredSecretGone = errors.New("the stored secret in this request has been deleted")
+// token:delete pair names a stored secret that was deleted since, or that did
+// not exist when the request was made.
+var ErrStoredSecretGone = errors.New("the stored secret in this request does not exist")
 
 // storedSecret survives its creator and grants. The creator name is display
 // metadata, and cannot authorize access after a restart.
@@ -178,7 +177,13 @@ func (c *memoryCore) removeStoredLocked(sec *storedSecret, now time.Time) {
 	clear(sec.value[:cap(sec.value)])
 	sec.value = nil
 	c.endStoredGrantsLocked(sec.id, now)
-	target := grantval.StoredRefPrefix + sec.id
+	c.forgetStoredDecisionsLocked(sec.id)
+}
+
+// forgetStoredDecisionsLocked drops what the decider said about the stored
+// secret id. It can have been asked before there was one.
+func (c *memoryCore) forgetStoredDecisionsLocked(id string) {
+	target := grantval.StoredRefPrefix + id
 	for _, s := range c.sessionsByID {
 		for _, it := range s.intents {
 			for k := range it.cache {
@@ -209,6 +214,7 @@ func (c *memoryCore) clearAllStoredLocked() {
 	c.storedBytes = 0
 	clear(c.storedBytesByClient)
 	clear(c.storedByCreator)
+	clear(c.storedNumbers)
 }
 
 // ensureGrantSlotLocked returns the identity's live slot, starting one or
@@ -254,11 +260,6 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 		return writeControlError(w, http.StatusBadRequest, errcode.InvalidRequest, "Invalid description: "+err.Error()+".", nil)
 	}
 
-	var idBytes [secretpolicy.StoredIDBytes]byte
-	if _, err := rand.Read(idBytes[:]); err != nil {
-		return writeOperationError(w, err)
-	}
-	id := hex.EncodeToString(idBytes[:])
 	var grantIDs [2]string
 	for i := range grantIDs {
 		gid, err := generateRandomID("gr_")
@@ -318,10 +319,12 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 		c.unlock()
 		return writeControlError(w, http.StatusTooManyRequests, errcode.TokenizeCapacity, "This identity's stored secret memory limit has been reached. Delete unused secrets with \"bx tokenize --delete\" and try again.", nil)
 	}
-	if c.stored[id] != nil {
+	number := c.storedNumbers[p.Name()] + 1
+	if number > secretpolicy.MaxStoredNumber {
 		c.unlock()
-		return writeControlError(w, http.StatusInternalServerError, errcode.InternalError, "Baxter could not complete this request.", nil)
+		return writeControlError(w, http.StatusTooManyRequests, errcode.TokenizeCapacity, "This agent has used all numbers for its references. Enroll again to store more secrets.", nil)
 	}
+	id := secretpolicy.StoredID(p.Name(), number)
 	if s := c.active[owner]; s != nil && c.pruneSessionLocked(s, now) && s.grantCount()+len(grantIDs) > maxLiveGrantsPerIdentity {
 		c.unlock()
 		return writeOperationError(w, errLiveGrantLimit)
@@ -383,9 +386,15 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 	return status
 }
 
-// storedMissing is the refusal for a reference that names no stored secret.
-func storedMissing() apiProblem {
-	return apiProblem{Code: errcode.StoredMissing, Message: "No stored secret matches this reference."}
+// storedNoAccessLocked is the refusal without a grant of permission on the
+// stored secret id. References can be guessed, so it is the same whether or
+// not there is such a secret.
+func (c *memoryCore) storedNoAccessLocked(identity Identity, permission, id string) apiProblem {
+	return apiProblem{
+		Code:    errcode.GrantMissing,
+		Message: "You have no " + permission + " grant on this reference, or no stored secret has it. Check the reference before you ask for access.",
+		Need:    []GrantNeed{c.needLocked(identity.principal(), secretpolicy.StoredPair(permission, id))},
+	}
 }
 
 // deleteStoredLocked checks the whole batch and commits one encrypted snapshot.
@@ -394,16 +403,9 @@ func (c *memoryCore) deleteStoredLocked(identity Identity, s *sessionState, ids 
 	grantIDs := make([]string, len(ids))
 	for i, id := range ids {
 		sec := c.stored[id]
-		if sec == nil {
-			return storedMissing(), http.StatusNotFound
-		}
 		g := c.storedGrantLocked(s, secretpolicy.PermTokenDelete, id, now)
-		if g == nil {
-			pair := secretpolicy.StoredPair(secretpolicy.PermTokenDelete, id)
-			return apiProblem{
-				Code: errcode.GrantMissing, Message: "Deleting this stored secret needs a token:delete grant on it.",
-				Need: []GrantNeed{c.needLocked(identity.principal(), pair)},
-			}, http.StatusForbidden
+		if sec == nil || g == nil {
+			return c.storedNoAccessLocked(identity, secretpolicy.PermTokenDelete, id), http.StatusForbidden
 		}
 		doomed[i], grantIDs[i] = sec, g.id
 	}
@@ -421,7 +423,7 @@ func (c *memoryCore) deleteStoredLocked(identity Identity, s *sessionState, ids 
 func (c *memoryCore) serveDeleteTokenize(w http.ResponseWriter, r *http.Request, identity Identity) int {
 	id := strings.TrimPrefix(r.URL.Path, routeTokenize+"/")
 	if err := secretpolicy.ValidateStoredID(id); err != nil {
-		return writeControlProblem(w, http.StatusNotFound, storedMissing())
+		return writeControlError(w, http.StatusBadRequest, errcode.InvalidRequest, "This is not the reference of a stored secret.", nil)
 	}
 	c.mu.Lock()
 	now := c.now().UTC()
@@ -437,7 +439,7 @@ func (c *memoryCore) serveDeleteTokenize(w http.ResponseWriter, r *http.Request,
 	if s != nil && !c.pruneSessionLocked(s, now) {
 		s = nil
 	}
-	if s != nil && c.stored[id] != nil && c.storedGrantLocked(s, secretpolicy.PermTokenDelete, id, now) == nil {
+	if s != nil && c.storedGrantLocked(s, secretpolicy.PermTokenDelete, id, now) == nil {
 		if _, err := c.tryAutoDecideImplicitLocked(r.Context(), s, secretpolicy.StoredPair(secretpolicy.PermTokenDelete, id), repoBinding{}, "", now); err != nil {
 			c.unlock()
 			return writeOperationError(w, err)

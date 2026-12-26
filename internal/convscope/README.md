@@ -183,6 +183,19 @@ allow() :- request("cloudflare", "dns", "acme.dev").
 allow() :- request("sign.commit").
 ```
 
+A secret that an agent stored is named by its reference, which starts with the name of that
+agent. So these rules let every agent use and delete its own, where `{agent}` is the agent that
+asks. "brisk-otter" does not match "brisk-otter-2":
+
+```prolog
+allow() :- request("secret.redeem", Ref), matches(Ref, "bxref:stored/{agent}/.*").
+allow() :- request("secret.delete", Ref), matches(Ref, "bxref:stored/{agent}/.*").
+```
+
+They are not built in. Today `bx tokenize` gives the agent grants on what it stores. Once
+Datalog decides, an agent cannot get back what it stored without such rules, unless the
+permission agent allows it, and `bx tokenize` has to say so.
+
 A rule that leaves out the last arguments allows all of them. A permission that is not in
 the table is refused, also to someone who may do everything. A test goes through all
 permissions of Baxter and all operations of its GitHub proxy.

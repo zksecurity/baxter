@@ -98,6 +98,7 @@ func details(r RequestInfo) string {
 	b.text("record", s.record)
 	b.text("stored_secret", s.secret)
 	b.text("destination", s.destination)
+	b.text("reference", s.reference)
 	b.text("target", s.other)
 	var workflow Workflow
 	if len(r.Workflow) > 0 && json.Unmarshal(r.Workflow, &workflow) == nil {

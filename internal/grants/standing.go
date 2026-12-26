@@ -25,9 +25,9 @@ const (
 	StandingAllowed
 	// StandingInstantOnly permissions always need a grant; an approval-free
 	// rule only approves their request at once. Reserved for Baxter
-	// permissions the owner keeps out of standing access (gateway:logs)
-	// and to permissions whose target only a request can supply: the
-	// reference of a stored secret (token:redeem, token:delete).
+	// permissions the owner keeps out of standing access (gateway:logs), and
+	// for stored secrets (token:redeem, token:delete), where the
+	// configuration refuses approval-free rules.
 	StandingInstantOnly
 )
 

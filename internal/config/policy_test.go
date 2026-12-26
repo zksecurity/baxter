@@ -27,3 +27,27 @@ func TestPolicies(t *testing.T) {
 		}
 	}
 }
+
+// The policies in examples/baxter.yaml are commented out, but have to work.
+func TestExamplePolicies(t *testing.T) {
+	text := string(loadFilledExampleGatewayYAML(t))
+	_, client, ok := strings.Cut(text, "    # policy: |\n")
+	if !ok {
+		t.Fatal("the example has no policy for a client")
+	}
+	var policy strings.Builder
+	for line := range strings.Lines(client) {
+		line, ok := strings.CutPrefix(line, "    #   ")
+		if !ok {
+			break
+		}
+		policy.WriteString("      " + line)
+	}
+	if !strings.Contains(policy.String(), `request("secret.redeem", Ref)`) || !strings.Contains(policy.String(), `request("secret.delete", Ref)`) {
+		t.Errorf("no rules for an agent's own secrets:\n%s", policy.String())
+	}
+	text = strings.Replace(text, "\nclients:\n  claude:\n", "\nclients:\n  claude:\n    policy: |\n"+policy.String(), 1)
+	if _, err := ParseStrict([]byte(text)); err != nil {
+		t.Error(err)
+	}
+}

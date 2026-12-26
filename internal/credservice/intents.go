@@ -1212,8 +1212,8 @@ func (c *memoryCore) findEligibleIntentLocked(s *sessionState, terms config.Appr
 }
 
 // buildDeciderInputLocked constructs the minimal structured decider input:
-// only the approved intent text, the permission and canonical target (omitted
-// for stored secrets), the requesting agent's gateway-allocated ID, any
+// only the approved intent text, the permission and canonical target, the
+// requesting agent's gateway-allocated ID, any
 // credential description, and resource qualifiers (Hetzner scope, Cloudflare
 // resource). Baxter enforces the rule ceiling and all lifetime, refresh,
 // and redemption-budget constraints itself.
@@ -1221,8 +1221,6 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 	t := ps.pair.Target
 	target := t.String()
 	switch t.Kind {
-	case grants.TargetStoredSecret:
-		target = ""
 	case grants.TargetRepoBranch, grants.TargetRepoTag:
 		target = t.Owner + "/" + t.Repo
 	case grants.TargetAWS:
@@ -1617,6 +1615,9 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 	}
 	cfg := c.cfg
 	sessionID := s.id
+	// nil for a reference that no secret has. The decider is asked as for any
+	// other, so that the agent cannot tell, but nothing is granted.
+	isStored, stored := pair.Target.Kind == grants.TargetStoredSecret, c.stored[pair.Target.Secret]
 	unlocked := false
 	for {
 		if unlocked {
@@ -1631,7 +1632,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			if sNow != s || !c.pruneSessionLocked(s, now) {
 				return nil, ErrInvalidSession
 			}
-			if pair.Target.Kind == grants.TargetStoredSecret && c.stored[pair.Target.Secret] == nil {
+			if isStored && c.stored[pair.Target.Secret] != stored {
 				return nil, nil
 			}
 			if existing := c.findImplicitLiveGrantLocked(operationFrom(ctx).grantScope(), s, pair, binding.id, cloudflareResource, now); existing != nil {
@@ -1695,7 +1696,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 		if denied, hit := it.lookupDenyCacheLocked(key, fp, now); hit {
 			it.use(s, now)
 			c.auditAutoDecisionLocked(s.id, s.client, it.id, pair.Permission, pair.Target.String(), DecidedByCache, denied.reason, denied.decisionDetails, pol.Fallback)
-			if denied.explanation == decider.ReasonPossibleInjection {
+			if denied.explanation == decider.ReasonPossibleInjection && !isStored {
 				return nil, ErrAccessDenied
 			}
 			return nil, nil
@@ -1811,7 +1812,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			releaseFlight()
 			return nil, ErrConfigChanged
 		}
-		if pair.Target.Kind == grants.TargetStoredSecret && c.stored[pair.Target.Secret] == nil {
+		if isStored && c.stored[pair.Target.Secret] != stored {
 			releaseFlight()
 			return nil, nil
 		}
@@ -1833,9 +1834,15 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 				}, now)
 			}
 			releaseFlight()
-			if res.Reason == decider.ReasonPossibleInjection {
+			// The description of a stored secret can be the reason, and would
+			// tell the agent that there is one.
+			if res.Reason == decider.ReasonPossibleInjection && !isStored {
 				return nil, ErrAccessDenied
 			}
+			return nil, nil
+		}
+		if isStored && stored == nil {
+			releaseFlight()
 			return nil, nil
 		}
 

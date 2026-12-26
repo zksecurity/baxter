@@ -70,6 +70,8 @@ func TestInvalidStoredRunReferences(t *testing.T) {
 		"bxref:stored/" + hex32 + "#gr_" + strings.Repeat("a", 64),
 		"bxref:stored/" + hex32 + "/trailing",
 		"bxref:stored/secret-" + hex32,
+		"bxref:stored/brisk-otter/01",
+		"bxref:stored/brisk-otter/1#gr_" + strings.Repeat("a", 64),
 		"bxref:own/" + hex32,
 	} {
 		_, _, err := parseRunReferences([]string{"MY_VAR=" + value})

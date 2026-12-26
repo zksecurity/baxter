@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,10 +30,8 @@ func storedTestConfig(t *testing.T, groups, access, extra string) string {
 	return base
 }
 
-// token:redeem and token:delete rules cover every stored secret. With
-// approvers a human approves; with "none" (the operator's choice) gw add
-// grants the pair at once. Neither is ever standing access: only a request
-// can name the reference.
+// token:redeem and token:delete rules cover every stored secret, so a human
+// or an intent has to approve each use: agents can guess the references.
 func TestStoredSecretRules(t *testing.T) {
 	cfg, err := ParseStrict([]byte(storedTestConfig(t,
 		"  share: [\"token:redeem\", \"token:delete\"]\n", "  share: [\"user:alice\"]\n", "")))
@@ -59,30 +56,20 @@ func TestStoredSecretRules(t *testing.T) {
 		t.Fatal("a token:redeem rule covers token:raw")
 	}
 
-	for _, tc := range []struct {
-		name   string
-		groups string
-		access string
-	}{
-		{"redeem", "  share: [\"token:redeem\"]\n", "  share: none\n"},
-		{"delete", "  share: [\"token:delete\"]\n", "  share: none\n"},
-		{"mixed group", "  share: [\"token:delete\", \"github:contents:read acme/*\"]\n", "  share: {approvers: none, lifetimes: {max: 1h}}\n"},
+	const share = "  share: [\"token:redeem\"]\n"
+	for _, tc := range []struct{ name, groups, access, extra string }{
+		{"redeem", share, "  share: none\n", ""},
+		{"delete", "  share: [\"token:delete\"]\n", "  share: none\n", ""},
+		{"mixed group", "  share: [\"token:delete\", \"github:contents:read acme/*\"]\n", "  share: {approvers: none, lifetimes: {max: 1h}}\n", ""},
+		{"one of two mappings", share, "  share:\n    - {clients: [claude], approvers: none}\n    - {approvers: [\"user:alice\"]}\n", ""},
+		{"capability", "  share: [\"shared-key\"]\n", "  share: none\n",
+			"capabilities:\n  shared-key: {description: x, pairs: [\"token:redeem=bxref:stored/brisk-otter/1\"]}\n"},
 	} {
-		cfg, err := ParseStrict([]byte(storedTestConfig(t, tc.groups, tc.access, "")))
-		if err != nil {
-			t.Fatalf("%s: approval-free rule refused: %v", tc.name, err)
-		}
-		perm := secretpolicy.PermTokenDelete
-		if tc.name == "redeem" {
-			perm = secretpolicy.PermTokenRedeem
-		}
-		terms := ApprovalPair{Pair: secretpolicy.StoredPair(perm, storedTestID), AgentName: "bob"}
-		if _, ok := cfg.StandingAccess(terms); ok || !cfg.IsAutoApproved(terms) {
-			t.Fatalf("%s: want an instant grant, never standing access", tc.name)
-		}
-		standing, instant := cfg.StandingRules(terms.Client)
-		if !slices.Contains(instant, RuleSummary{Permission: perm}) || slices.ContainsFunc(standing, func(r RuleSummary) bool { return r.Permission == perm }) {
-			t.Fatalf("%s: standing %v instant %v, want %s instant", tc.name, standing, instant, perm)
+		_, err := ParseStrict([]byte(storedTestConfig(t, tc.groups, tc.access, tc.extra)))
+		var acl *ACLError
+		if !errors.As(err, &acl) || acl.Reason != ACLStoredWithoutApprover || acl.Group != "share" ||
+			!strings.Contains(err.Error(), "token:redeem or token:delete") || !strings.Contains(err.Error(), "name approvers") {
+			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
 	for _, rule := range []string{"token:redeem bxref:stored/" + storedTestID, "token:delete *"} {

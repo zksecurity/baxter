@@ -404,7 +404,9 @@ func (c *memoryCore) approvePageView(ctx context.Context, requestID, actor strin
 
 	for i := range pairViews {
 		if t := pairViews[i].Pair.Target; t.Kind == grants.TargetStoredSecret {
-			if sec := c.stored[t.Secret]; sec != nil {
+			if specs[i].storedMissing {
+				pairViews[i].StoredGone, pairViews[i].StoredMissing = true, true
+			} else if sec := c.stored[t.Secret]; sec != nil {
 				pairViews[i].StoredBy, pairViews[i].StoredDescription = sec.creatorName, sec.description
 			} else {
 				pairViews[i].StoredGone = true
@@ -675,7 +677,7 @@ func (c *memoryCore) ApproveRequest(ctx context.Context, requestID, actorUsernam
 		return nil, ErrApprovalTermsChanged
 	}
 	for _, item := range specs {
-		if t := item.pair.Target; t.Kind == grants.TargetStoredSecret && c.stored[t.Secret] == nil {
+		if t := item.pair.Target; t.Kind == grants.TargetStoredSecret && (item.storedMissing || c.stored[t.Secret] == nil) {
 			return nil, ErrStoredSecretGone
 		}
 	}

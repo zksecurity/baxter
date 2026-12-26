@@ -45,12 +45,12 @@ func TestCalls(t *testing.T) {
 		`storage.dangerous prod`:                                    {Permission: "hetzner:storage:dangerous", Target: "prod"},
 		`secret.use metrics https://m.example.com`:                  {Permission: "token:use", Target: "metrics@https://m.example.com"},
 		`secret.raw metrics`:                                        {Permission: "token:raw", Target: "metrics"},
-		`secret.redeem bxref:stored/x`:                              {Permission: "token:redeem", Target: "bxref:stored/x"},
+		`secret.redeem bxref:stored/brisk-otter/1`:                  {Permission: "token:redeem", Target: "bxref:stored/brisk-otter/1"},
 		`baxter.logs`:                                               {Permission: "gateway:logs"},
 		`error: no operation for "hcloud:new "`:                     {Permission: "hcloud:new", Target: "staging"},
 		`error: no operation for "new:thing "`:                      {Permission: "new:thing", Target: "x"},
 		`error: no operation for "github:issues:write issue.close"`: {Permission: "github:issues:write", Operation: "issue.close", Target: "acme/widgets"},
-		`secret.redeem`:                                             {Permission: "token:redeem"},
+		`error: secret.redeem does not say on what`:                 {Permission: "token:redeem"},
 		`error: the path is not written in the usual way`:           {Permission: "github:full", Operation: "PUT api.github.com/repos/a/b/../c/merge"},
 	} {
 		c, err := callOf(req)

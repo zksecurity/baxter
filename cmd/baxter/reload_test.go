@@ -210,6 +210,12 @@ func TestReloadChecksBootstrapAndReportsSafeDiagnostics(t *testing.T) {
 	}
 	raw := encryptGatewayFixture(t, []byte(noStatusMarker), f.groups, 0, nil)
 	expectReloadError(t, f.gateway, raw, "status-page.addr must be unencrypted")
+	openSecrets := strings.Replace(f.plaintext, `api: ["token:use api"]`, `api: ["token:use api", "token:redeem"]`, 1)
+	if openSecrets == f.plaintext {
+		t.Fatal("fixture missing the api group")
+	}
+	raw = encryptGatewayFixture(t, []byte(openSecrets), f.groups, 0, nil)
+	expectReloadError(t, f.gateway, raw, `access "none" covers token:redeem or token:delete`)
 	misplacedAI := strings.Replace(f.plaintext, "\nagent-identity:\n", "\n# baxter-bootstrap\nagent-identity:\n", 1)
 	if misplacedAI == f.plaintext {
 		t.Fatal("fixture missing agent-identity section")

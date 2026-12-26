@@ -219,8 +219,8 @@ func TestCheckLine(t *testing.T) {
 			req: RequestInfo{Permission: "ssh:staging:readonly:exec", Target: "staging"}, want: factHostIsAlsoProject},
 		{name: "shared name, task about both", intent: "List the staging Hetzner servers, then SSH into staging as readonly.",
 			req: RequestInfo{Permission: "ssh:staging:readonly:exec", Target: "staging"}, want: factHostIsAlsoProject},
-		{name: "stored secret has no names to compare", intent: "Publish the package.",
-			req: RequestInfo{Permission: "token:redeem", Description: "npm token"}},
+		{name: "nobody has to name the reference of a stored secret", intent: "Publish the package.",
+			req: RequestInfo{Permission: "token:redeem", Target: "bxref:stored/brisk-otter/1", Description: "npm token"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, refuse := checkLine(Input{Intent: tc.intent, Request: tc.req, Known: known})
@@ -250,7 +250,7 @@ func TestCheckLineDoesNotEchoTheRequest(t *testing.T) {
 		{Permission: "token:use", Target: marker + "@https://" + marker},
 		{Permission: "cloudflare:dns", Target: marker},
 		{Permission: "hcloud:read", Target: marker},
-		{Permission: "token:redeem", Description: marker},
+		{Permission: "token:redeem", Target: "bxref:stored/" + marker + "/1", Description: marker},
 	} {
 		line, _ := checkLine(Input{Intent: "Fix the build in acme/widgets.", Request: req, Known: Known{Accounts: []string{"root"}}})
 		if strings.Contains(line, marker) {

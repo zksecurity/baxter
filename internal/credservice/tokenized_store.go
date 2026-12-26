@@ -1,12 +1,14 @@
 package credservice
 
 import (
+	"bytes"
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -28,6 +30,16 @@ type savedSecret struct {
 	ID, CreatorID, CreatorName, Client, Description string
 	CreatedAt                                       time.Time
 	Value                                           []byte
+}
+
+// savedStore is the content of the snapshot. Before v0.9.0 it was only the
+// list of secrets.
+type savedStore struct {
+	Secrets []savedSecret
+	// Numbers has the last number given out for each agent that stored a
+	// secret. It stays when the secrets are deleted: a number that came back
+	// would make old references mean another secret.
+	Numbers map[string]uint32
 }
 
 // Allow for base64 expansion and metadata in addition to the value budget.
@@ -81,13 +93,26 @@ func (c *memoryCore) restoreTokenized() error {
 		return errors.New("cannot authenticate tokenized.v1, check tokenize.encryption-key and the instance namespace")
 	}
 	defer clear(plain)
-	var rows []savedSecret
-	if err := json.Unmarshal(plain, &rows); err != nil {
+	var saved savedStore
+	if bytes.HasPrefix(plain, []byte("[")) {
+		err = json.Unmarshal(plain, &saved.Secrets)
+	} else {
+		err = json.Unmarshal(plain, &saved)
+	}
+	if err != nil {
 		return errTokenizedRead
 	}
-	for _, row := range rows {
+	for agent, number := range saved.Numbers {
+		if secretpolicy.ValidateStoredID(secretpolicy.StoredID(agent, number)) != nil {
+			return errTokenizedRead
+		}
+		c.storedNumbers[agent] = number
+	}
+	for _, row := range saved.Secrets {
 		usage := c.storedByCreator[row.CreatorID]
-		if secretpolicy.ValidateStoredID(row.ID) != nil || c.stored[row.ID] != nil ||
+		agent, number, err := secretpolicy.ParseStoredID(row.ID)
+		if err != nil || c.stored[row.ID] != nil ||
+			number > c.storedNumbers[agent] || number > 0 && agent != row.CreatorName ||
 			row.CreatorID == "" || row.CreatorName == "" || row.Client == "" || row.CreatedAt.IsZero() ||
 			secretpolicy.ValidateDescription(row.Description) != nil ||
 			len(row.Value) == 0 || len(row.Value) > secretpolicy.MaxStoredValueBytes ||
@@ -133,10 +158,18 @@ func (c *memoryCore) updateStoredLocked(add *storedSecret, remove []*storedSecre
 	if add != nil {
 		include(add)
 	}
-	changed, err := c.tokenized.write(rows)
+	numbers := maps.Clone(c.storedNumbers)
+	if add != nil {
+		if agent, number, err := secretpolicy.ParseStoredID(add.id); err == nil && number > 0 {
+			numbers[agent] = number
+		}
+	}
+	changed, err := c.tokenized.write(savedStore{rows, numbers})
 	if changed {
+		c.storedNumbers = numbers
 		if add != nil {
 			c.addStoredLocked(add)
+			c.forgetStoredDecisionsLocked(add.id)
 		}
 		for _, sec := range remove {
 			c.removeStoredLocked(sec, now)
@@ -149,19 +182,23 @@ func (c *memoryCore) updateStoredLocked(add *storedSecret, remove []*storedSecre
 	return nil
 }
 
-func (s *tokenizedStore) write(rows []savedSecret) (bool, error) {
-	if len(rows) == 0 {
+func (s *tokenizedStore) write(saved savedStore) (bool, error) {
+	if len(saved.Secrets) == 0 && len(saved.Numbers) == 0 {
 		return replaceSnapshot(s.path, nil)
 	}
-	plain, err := json.Marshal(rows)
+	plain, err := json.Marshal(saved)
 	if err != nil {
 		return false, err
 	}
 	defer clear(plain)
-	var nonce [24]byte
-	if len(plain)+len(nonce)+secretbox.Overhead > maxTokenizedSnapshot {
+	if len(plain)+24+secretbox.Overhead > maxTokenizedSnapshot {
 		return false, errTokenizedWrite
 	}
+	return replaceSnapshot(s.path, s.seal(plain))
+}
+
+func (s *tokenizedStore) seal(plain []byte) []byte {
+	var nonce [24]byte
 	rand.Read(nonce[:])
-	return replaceSnapshot(s.path, secretbox.Seal(nonce[:], plain, &nonce, &s.key))
+	return secretbox.Seal(nonce[:], plain, &nonce, &s.key)
 }

@@ -131,7 +131,7 @@ func TestStoredSecretsPageDeletes(t *testing.T) {
 	}
 	redeem := agentCall(t, svc, peer, http.MethodPost, "/gw/v1/raw/redeem",
 		`{"items":[{"stored":"`+strings.TrimPrefix(ref, "bxref:stored/")+`","max_value_bytes":64}],"available_value_bytes":64}`)
-	if redeem.Code != http.StatusNotFound {
+	if redeem.Code != http.StatusForbidden {
 		t.Fatalf("redeem of a deleted secret = %d", redeem.Code)
 	}
 
@@ -238,6 +238,9 @@ func TestApprovalPageStoredSecretRows(t *testing.T) {
 		{credservice.ApprovePairView{Pair: pair, AccessDuration: time.Hour, StoredGone: true},
 			[]string{"This stored secret has been deleted.", "Approval is blocked", `type="submit">Decline</button>`},
 			[]string{"Stored by agent", `type="submit">Approve</button>`, "identity could not be verified"}},
+		{credservice.ApprovePairView{Pair: pair, AccessDuration: time.Hour, StoredGone: true, StoredMissing: true},
+			[]string{"No stored secret had this reference when the agent asked for it.", "Approval is blocked", `type="submit">Decline</button>`},
+			[]string{"has been deleted", "Stored by agent", `type="submit">Approve</button>`, "identity could not be verified"}},
 	} {
 		svc := &approvalTargetService{pair: pair}
 		h, cookie := newApprovalTargetHandler(t, svc)

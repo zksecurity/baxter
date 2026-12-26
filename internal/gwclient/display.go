@@ -272,6 +272,7 @@ var safeClientSentinels = []error{
 	ErrRawGrant,
 	ErrStoredMissing,
 	ErrStoredGrant,
+	ErrStoredDelete,
 	ErrServiceCAUsage,
 	ErrGitHubRequestTooLarge,
 	ErrPendingRequestGone,

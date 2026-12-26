@@ -172,12 +172,13 @@ func TestDeciderApproveDenyLowConfidenceAndPayloadIsolation(t *testing.T) {
 		}
 	}
 
-	// 1b. A stored-secret request has no target and carries the storing
+	// 1b. A stored-secret request names the reference and carries the storing
 	// agent's description as plain text, marked as written by an agent.
 	storedIn := decider.Input{
 		Intent: "Run database migration against staging",
 		Request: decider.RequestInfo{
 			Permission:  "token:redeem",
+			Target:      "bxref:stored/brisk-otter/1",
 			Description: "Staging database password",
 			AgentID:     "dev",
 		},
@@ -188,7 +189,7 @@ func TestDeciderApproveDenyLowConfidenceAndPayloadIsolation(t *testing.T) {
 	assertMapKeys(t, "stored top-level", gotBody, "model", "input", "questions")
 	wantStored := `Approved task: "Run database migration against staging"` + "\n" +
 		`Step: ""` + "\n" +
-		`Details: {"permission":"token:redeem","agent_description":"Staging database password","agent_id":"dev"}` + "\n" +
+		`Details: {"permission":"token:redeem","reference":"bxref:stored/brisk-otter/1","agent_description":"Staging database password","agent_id":"dev"}` + "\n" +
 		`Effect: ""`
 	if got := gotBody["input"]; got != wantStored {
 		t.Fatalf("stored input =\n%v\nwant\n%s", got, wantStored)

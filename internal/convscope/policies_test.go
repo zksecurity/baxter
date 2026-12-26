@@ -157,6 +157,43 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 	}
 }
 
+// The rules in examples/baxter.yaml for the secrets that an agent stored itself.
+func TestOwnStoredSecrets(t *testing.T) {
+	const own = `
+		allow() :- request("secret.redeem", Ref), matches(Ref, "bxref:stored/{agent}/.*").
+		allow() :- request("secret.delete", Ref), matches(Ref, "bxref:stored/{agent}/.*").`
+	if err := Check(own); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		agent, ref string
+		want       bool
+	}{
+		{"brisk-otter", "bxref:stored/brisk-otter/1", true},
+		{"brisk-otter", "bxref:stored/brisk-otter/12", true},
+		{"brisk-otter", "bxref:stored/brisk-otter-2/1", false},
+		{"brisk-otter-2", "bxref:stored/brisk-otter-2/1", true},
+		{"brisk-otter-2", "bxref:stored/brisk-otter/1", false},
+		{"brisk-otter-2", "bxref:stored/brisk-otter/2", false},
+		{"brisk-otter", "bxref:stored/0123456789abcdef0123456789abcdef", false},
+	} {
+		for _, permission := range []string{"token:redeem", "token:delete"} {
+			req := requestinfo.RequestInfo{Permission: permission, Target: tc.ref}
+			if run := Evaluate(t.Context(), own, 1, Facts{Agent: tc.agent}, req); run.Allow != tc.want || run.Error != "" {
+				t.Errorf("%s, %s %s: %+v", tc.agent, permission, tc.ref, run)
+			}
+			// Without the rules, storing a secret gives no access to it.
+			if run := Evaluate(t.Context(), `allow() :- request("read").`, 1, Facts{Agent: tc.agent}, req); run.Allow {
+				t.Errorf("%s %s without a rule", permission, tc.ref)
+			}
+		}
+	}
+	// It is no access to other kinds of secrets.
+	if run := Evaluate(t.Context(), own, 1, Facts{Agent: "brisk-otter"}, requestinfo.RequestInfo{Permission: "token:raw", Target: "brisk-otter"}); run.Allow {
+		t.Error("token:raw")
+	}
+}
+
 func TestNameOfTheAgent(t *testing.T) {
 	const own = `allow() :- request("git.push", _, B), matches(B, "agent/{agent}/.*").`
 	if err := Check(own); err != nil {

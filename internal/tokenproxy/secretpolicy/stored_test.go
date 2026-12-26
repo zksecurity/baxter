@@ -14,6 +14,9 @@ func TestValidateStoredID(t *testing.T) {
 		hex32,
 		strings.Repeat("0", StoredIDHexLen),
 		strings.Repeat("f", StoredIDHexLen),
+		"brisk-otter/1",
+		"brisk-otter-2/10",
+		"brisk-otter/999999999",
 	}
 	for _, id := range valid {
 		if err := ValidateStoredID(id); err != nil {
@@ -32,11 +35,58 @@ func TestValidateStoredID(t *testing.T) {
 		hex32 + "#gr_" + strings.Repeat("a", 64),
 		hex32 + "/extra",
 		"bxref:stored/" + hex32,
+		"brisk-otter",
+		"brisk-otter/",
+		"/1",
+		"brisk-otter/0",
+		"brisk-otter/01",
+		"brisk-otter/+1",
+		"brisk-otter/-1",
+		"brisk-otter/1_0",
+		"brisk-otter/ 1",
+		"brisk-otter/1 ",
+		"brisk-otter/1\n",
+		"brisk-otter/1/",
+		"brisk-otter/1/2",
+		"brisk-otter//1",
+		"brisk-otter/a",
+		"brisk-otter/1000000000",
+		"brisk-otter/4294967297",
+		"brisk-otter/99999999999999999999999",
+		"Brisk-otter/1",
+		"brisk_otter/1",
+		"brisk-otter-/1",
+		"brisk-otter-1/1",  // the first agent has no suffix
+		"brisk-otter-02/1", // no leading zero there either
+		"../1",
+		strings.Repeat("a", 41) + "/1",
 	}
 	for _, id := range invalid {
 		if err := ValidateStoredID(id); !errors.Is(err, ErrInvalidStoredRef) {
 			t.Errorf("ValidateStoredID(%q) = %v, want ErrInvalidStoredRef", id, err)
 		}
+	}
+}
+
+func TestStoredIDParts(t *testing.T) {
+	for id, want := range map[string]struct {
+		agent  string
+		number uint32
+	}{
+		"brisk-otter-2/17":                 {"brisk-otter-2", 17},
+		"0123456789abcdef0123456789abcdef": {},
+	} {
+		agent, number, err := ParseStoredID(id)
+		if err != nil || agent != want.agent || number != want.number {
+			t.Errorf("ParseStoredID(%q) = %q, %d, %v", id, agent, number, err)
+		}
+	}
+	if got := StoredID("brisk-otter", 3); got != "brisk-otter/3" {
+		t.Errorf("StoredID = %q", got)
+	}
+	target, err := ParseStoredTarget(PermTokenRedeem, "bxref:stored/brisk-otter/3")
+	if err != nil || target.Secret != "brisk-otter/3" || target.String() != "bxref:stored/brisk-otter/3" {
+		t.Errorf("target = %+v, %v", target, err)
 	}
 }
 

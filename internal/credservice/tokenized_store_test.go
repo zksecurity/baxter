@@ -180,5 +180,5 @@ func TestTokenizedStoreWriteFailures(t *testing.T) {
 	if len(listStored(t, restored, peer)) != 0 || len(storedGrantTerms(t, restored, reader)) != 0 {
 		t.Fatal("deleted secret or its grant returned")
 	}
-	redeemStoredProblem(t, restored, reader, id, http.StatusNotFound)
+	redeemStoredProblem(t, restored, reader, id, http.StatusForbidden)
 }

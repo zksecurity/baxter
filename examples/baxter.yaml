@@ -96,6 +96,9 @@ clients:
     #   allow() :- request("cloudflare", "dns-read").
     #   # Every agent may push to its own branches.
     #   allow() :- request("git.push", _, Branch), matches(Branch, "agent/{agent}/.*").
+    #   # Every agent may use and delete the secrets that it stored itself.
+    #   allow() :- request("secret.redeem", Ref), matches(Ref, "bxref:stored/{agent}/.*").
+    #   allow() :- request("secret.delete", Ref), matches(Ref, "bxref:stored/{agent}/.*").
     #   # The permission agent decides the rest of acme from the conversation.
     #   auto() :- request(_, Repo), matches(Repo, "acme/.*").
   codex:
@@ -224,10 +227,10 @@ credential-groups:
   logs:
     - "gateway:logs"
   # Sharing secrets agents stored with bx tokenize: redeeming one (bx run)
-  # or deleting one, named by its bxref:stored/<id> reference in the request.
-  # These rules take no target and cover every stored secret. With "none",
-  # bx add grants them at once (never standing access: only a request can
-  # name the reference).
+  # or deleting one, named by its reference in the request, such as
+  # bxref:stored/brisk-otter/1. These rules take no target and cover every
+  # stored secret, so they need approvers: Baxter refuses "none", as agents can
+  # guess the references of others.
   stored-secrets:
     - "token:redeem"
     - "token:delete"

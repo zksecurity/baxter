@@ -1,9 +1,12 @@
 # Stored secrets
 
 `bx tokenize` encrypts a secret you supply on Baxter and returns its
-`bxref:stored/<id>` reference. The reference is the only handle a stored
-secret has: there are no names. Every use of a stored secret goes through a
-grant on its reference, like any other permission:
+`bxref:stored/<id>` reference, such as `bxref:stored/brisk-otter/1`. The id is
+the name of the agent that stored the secret and a number, which counts up for
+each agent and is never used again. Secrets stored before v0.9.0 have 32 hex
+characters instead and keep working. The reference is the only handle a stored
+secret has, and no credential: others can guess it, and every use goes through
+a grant on it, like any other permission:
 
 - `token:redeem=bxref:stored/<id>` delivers the value to a program started
   with `bx run`.
@@ -51,7 +54,7 @@ Each redemption needs a live `token:redeem` grant on the reference and restarts
 its idle timeout. If you hold an approved intent covered by a `decider` rule for
 `token:redeem`, `bx run` can obtain the grant automatically on demand; otherwise,
 without one, `bx run` exits 4 and prints the `bx add` that asks
-for it. Stored secrets share the same pre-launch redemption batch and
+for it. It does the same if no stored secret has the reference. Stored secrets share the same pre-launch redemption batch and
 environment size limits as [raw grants](/gw/v1/docs/raw). Set
 `BX_ALLOW_MISSING=1` to omit variables whose stored secrets are missing or not
 granted.
@@ -60,10 +63,7 @@ granted.
 
 Another agent can redeem a stored secret only by presenting its reference with
 `bx add` (or implicitly via `bx run` under an approved intent when policy allows
-the decider to grant it) and getting a grant on it. Usually a human approves it; a Baxter
-whose policy makes `token:redeem` approval-free grants it at once (`bx caps`
-lists such rules under `instant`; they are never standing access, since only
-a request can name the reference):
+the decider to grant it) and getting a grant on it. For `bx add`, a human approves it:
 
 ```sh
 bx add "token:redeem=$REF"
@@ -71,9 +71,12 @@ bx wait
 DB_PASS="$REF" bx run ./migrate
 ```
 
-Baxter refuses a request for a reference that names no stored secret
-(`stored_missing`) and says nothing else about it. The approval page shows the
-agent that stored the secret and its description. An approved grant has the
+Baxter does not tell an agent whether a secret exists that it has no access
+to. A request for a reference that no stored secret has waits for the human
+like any other. The human sees that there is no such secret and can only
+decline, also if a secret gets the reference later. So check the reference
+before you ask. For a secret that exists, the approval page shows the agent
+that stored it and its description. An approved grant has the
 usual terms: lifetimes from `lifetimes` and the access entry that covers it,
 `--lifetime` and `--refresh`, `bx rm`, revoke and reload.
 
@@ -95,7 +98,8 @@ live grant on it with when it ends. Values are never shown, and other agents'
 grant IDs are left out.
 
 `--delete <ref>` needs a live `token:delete` grant on the reference; without
-one it fails with the `bx add` that asks for it. `--delete --all` deletes every
+one, or if no stored secret has the reference, it fails with the `bx add` that
+asks for it. `--delete --all` deletes every
 secret you hold a `token:delete` grant on. Deleting a secret ends every grant
 on it, for every agent.
 
@@ -119,5 +123,5 @@ Direct API clients authenticate with the workspace client certificate:
 
 - `POST /gw/v1/tokenize` with `{"value":"<utf8-secret>","description":"<text>"}` (description optional) stores a secret and returns `{"ref":"bxref:stored/<id>","redeem_grant":"gr_...","delete_grant":"gr_...","grants_expire_at":"..."}` (`grants_expire_at` is omitted for grants that do not expire).
 - `GET /gw/v1/tokenize` returns `{"secrets":[...]}`, the stored secrets this identity stored or holds a grant on, without values.
-- `DELETE /gw/v1/tokenize/{id}` deletes one stored secret under a `token:delete` grant (HTTP 204; `grant_missing` with the pair to request, or `stored_missing`); `DELETE /gw/v1/tokenize` deletes every secret this identity holds a `token:delete` grant on (HTTP 204).
+- `DELETE /gw/v1/tokenize/{id}` deletes one stored secret under a `token:delete` grant (HTTP 204, or `grant_missing` with the pair to request, also if there is no such secret). An id such as `brisk-otter/1` keeps its slash in the path; `DELETE /gw/v1/tokenize` deletes every secret this identity holds a `token:delete` grant on (HTTP 204).
 - Redeem stored secrets via `POST /gw/v1/raw/redeem` using `{"stored":"<id>","max_value_bytes":N}` items (see [raw secrets](/gw/v1/docs/raw)).

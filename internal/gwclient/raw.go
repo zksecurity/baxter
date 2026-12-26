@@ -27,7 +27,8 @@ const (
 var (
 	ErrRawGrant      = errors.New("raw grant is missing or exhausted")
 	ErrStoredMissing = errors.New("no stored secret matches this reference")
-	ErrStoredGrant   = errors.New("no live token:redeem grant covers this stored secret")
+	ErrStoredGrant   = errors.New("you have no token:redeem grant on this reference, or no stored secret has it")
+	ErrStoredDelete  = errors.New("you have no token:delete grant on this reference, or no stored secret has it")
 	errRawReply      = errors.New("could not confirm raw redemption. Check remaining redemptions with \"bx status\" before trying again")
 	errStoredReply   = errors.New("could not redeem stored secret")
 )
@@ -189,11 +190,10 @@ func (s *GatewaySession) redeemRawForRun(ctx context.Context, in rawRedeemReques
 			if len(remote.Pairs) == 1 {
 				i := remote.Pairs[0].Index
 				if i >= 0 && i < len(refs) {
-					reason := ErrRawGrant
 					if refs[i].item.Stored != "" {
-						reason = ErrStoredGrant
+						return nil, newMissingGrantError(ErrStoredGrant, fmt.Sprintf(" (in %q)", refs[i].name), remote.Need)
 					}
-					return nil, newMissingGrantError(reason, fmt.Sprintf(" for %q", refs[i].name), remote.Need)
+					return nil, newMissingGrantError(ErrRawGrant, fmt.Sprintf(" for %q", refs[i].name), remote.Need)
 				}
 			}
 			return nil, newMissingGrantError(ErrRawGrant, "", remote.Need)

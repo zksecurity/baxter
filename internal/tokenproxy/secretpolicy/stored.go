@@ -3,10 +3,12 @@ package secretpolicy
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/termtext"
 )
@@ -27,10 +29,10 @@ func IsStoredPermission(permission string) bool {
 }
 
 const (
-	// StoredIDBytes is the random byte length of a stored secret's id (128 bits).
-	StoredIDBytes = 16
-	// StoredIDHexLen is the lowercase hex width of a stored secret's id.
-	StoredIDHexLen = StoredIDBytes * 2
+	// StoredIDHexLen is the width of a random id, as given out before v0.9.0.
+	StoredIDHexLen = 32
+	// MaxStoredNumber is the highest number in the id of a stored secret.
+	MaxStoredNumber = 999_999_999
 	// MaxStoredPerIdentity caps the stored secrets one identity has stored
 	// and not yet deleted.
 	MaxStoredPerIdentity = 64
@@ -40,13 +42,41 @@ const (
 	MaxStoredDescriptionBytes = 200
 )
 
-// ErrInvalidStoredRef reports a stored secret reference or id that is not
-// bxref:stored/ followed by 32 lowercase hex characters.
+// ErrInvalidStoredRef reports a stored secret reference or id that Baxter
+// does not give out.
 var ErrInvalidStoredRef = errors.New("invalid stored secret reference")
 
-// ValidateStoredID checks that id is a canonical 32-character lowercase
-// hex id, the part of a reference after bxref:stored/.
+// StoredID returns the id of the secret that agent stored as its number-th.
+func StoredID(agent string, number uint32) string {
+	return agent + "/" + strconv.FormatUint(uint64(number), 10)
+}
+
+// ParseStoredID reads the part of a reference after bxref:stored/. It is
+// <agent>/<number>, or 32 lowercase hex characters for secrets stored before
+// v0.9.0, for which agent and number are zero. There is one way to write each.
+func ParseStoredID(id string) (agent string, number uint32, err error) {
+	agent, digits, ok := strings.Cut(id, "/")
+	if !ok {
+		return "", 0, validateRandomID(id)
+	}
+	n, err := strconv.ParseUint(digits, 10, 32)
+	if err != nil || n == 0 || n > MaxStoredNumber || StoredID(agent, uint32(n)) != id {
+		return "", 0, ErrInvalidStoredRef
+	}
+	if _, _, err := agentpki.ValidateName(agent); err != nil {
+		return "", 0, ErrInvalidStoredRef
+	}
+	return agent, uint32(n), nil
+}
+
+// ValidateStoredID checks that id is the part of a reference after
+// bxref:stored/.
 func ValidateStoredID(id string) error {
+	_, _, err := ParseStoredID(id)
+	return err
+}
+
+func validateRandomID(id string) error {
 	if len(id) != StoredIDHexLen {
 		return ErrInvalidStoredRef
 	}

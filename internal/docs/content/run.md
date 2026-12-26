@@ -104,12 +104,13 @@ To pass a secret stored with [bx tokenize](/gw/v1/docs/tokenize), set the
 variable to its `bxref:stored/<id>` reference:
 
 ```sh
-API_KEY=bxref:stored/0123456789abcdef0123456789abcdef bx run my-tool
+API_KEY=bxref:stored/brisk-otter/1 bx run my-tool
 ```
 
 Stored secret references are redeemed in the same pre-launch batch as raw
 references. Each needs a live `token:redeem` grant on the reference (the agent
 that stored the secret gets one when storing it) and restarts that grant's
-idle timeout; there is no redemption budget. Without a grant, `bx run` exits 4
-and prints the `bx add` that asks for one. Set `BX_ALLOW_MISSING=1` to omit
+idle timeout; there is no redemption budget. Without a grant, or if no
+stored secret has the reference, `bx run` exits 4 and prints the `bx add` that
+asks for one. Set `BX_ALLOW_MISSING=1` to omit
 variables whose stored secrets are missing or not granted.

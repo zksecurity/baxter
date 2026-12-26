@@ -259,6 +259,7 @@ const (
 	ACLMissingDecider        ACLReason = "missing_decider"
 	ACLAutoOptionWithoutAuto ACLReason = "auto_option_without_auto"
 	ACLInvalidAutoFallback   ACLReason = "invalid_auto_fallback"
+	ACLStoredWithoutApprover ACLReason = "stored_without_approver"
 )
 
 // ErrInvalidACL is unwrapped by all *ACLError failures.
@@ -301,6 +302,8 @@ func (e *ACLError) Error() string {
 		return fmt.Sprintf("config: access.%s sets decider-* options without \"decider\" in approvers", e.Group)
 	case ACLInvalidAutoFallback:
 		return fmt.Sprintf("config: access.%s.decider-fallback must be %q or %q", e.Group, AutoFallbackEscalate, AutoFallbackRefuse)
+	case ACLStoredWithoutApprover:
+		return fmt.Sprintf("config: access.%s cannot be \"none\" with token:redeem or token:delete", e.Group)
 	default:
 		return ErrInvalidACL.Error()
 	}
@@ -630,10 +633,8 @@ func ParseCredentialRule(raw string) (CredentialRule, error) {
 		return CredentialRule{Raw: raw, Permission: perm}, nil
 
 	case perm == logpolicy.PermLogs, perm == githubpolicy.PermFull, perm == aws.PermFull, secretpolicy.IsStoredPermission(perm):
-		// Stored secrets are named by random references nobody can know
-		// in advance, so a token:redeem or token:delete rule covers every
-		// stored secret: it says who may approve sharing one, or with
-		// "none" that gw add grants it at once.
+		// A token:redeem or token:delete rule covers every stored secret:
+		// it says who may approve sharing one.
 		if target != "" || len(opts) != 0 {
 			return CredentialRule{}, &CredentialRuleError{Reason: CredentialRuleUnexpectedTarget, Rule: raw, Permission: perm}
 		}
@@ -792,6 +793,7 @@ func (c *Config) validateACL() error {
 	compiled := make(map[string][]CredentialRule, len(c.CredentialGroups))
 	groupHasBuiltin := make(map[string]bool, len(c.CredentialGroups))
 	groupHasRaw := make(map[string]bool, len(c.CredentialGroups))
+	groupHasStored := make(map[string]bool, len(c.CredentialGroups))
 	for name, rawRules := range c.CredentialGroups {
 		if name == BuiltinPermSessions || name == BuiltinPermRevoke {
 			return &ACLError{Reason: ACLRedefinesBuiltin, Group: name}
@@ -820,6 +822,13 @@ func (c *Config) validateACL() error {
 					groupHasRaw[name] = true
 				}
 			}
+			if secretpolicy.IsStoredPermission(rule.Permission) {
+				groupHasStored[name] = true
+			} else if capability, ok := c.capability(rule.Capability); ok && slices.ContainsFunc(capability.Pairs, func(p CapabilityPair) bool {
+				return secretpolicy.IsStoredPermission(p.Permission)
+			}) {
+				groupHasStored[name] = true
+			}
 			rules = append(rules, rule)
 		}
 		compiled[name] = rules
@@ -842,6 +851,9 @@ func (c *Config) validateACL() error {
 		for _, entry := range group.paths() {
 			if err := c.validateAccessMapping(groupName, entry, isBuiltin, groupHasRaw[groupName], groupHasBuiltin[groupName]); err != nil {
 				return err
+			}
+			if entry.None && groupHasStored[groupName] {
+				return &ACLError{Reason: ACLStoredWithoutApprover, Group: groupName}
 			}
 			set := slices.Clone(entry.Clients)
 			slices.Sort(set)

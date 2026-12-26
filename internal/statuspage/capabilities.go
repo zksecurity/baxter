@@ -93,7 +93,9 @@ func pairWarnings(row permissionRow) []permissionWarning {
 	if row.CanApprovePR {
 		out = append(out, permissionWarning{Target: row.Target, Suffix: prApprovalWarning, Class: "warning-text"})
 	}
-	if row.StoredGone {
+	if row.StoredMissing {
+		out = append(out, permissionWarning{Target: row.Target, Suffix: "No stored secret had this reference when the agent asked for it.", Class: "danger-text"})
+	} else if row.StoredGone {
 		out = append(out, permissionWarning{Target: row.Target, Suffix: "This stored secret has been deleted.", Class: "danger-text"})
 	} else if row.Unverified {
 		msg := row.RepoProblem

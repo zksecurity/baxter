@@ -4,8 +4,8 @@ package requestinfo
 import "encoding/json"
 
 // RequestInfo is the minimal structured permission request being evaluated.
-// For stored-secret targets Target is omitted (the stored reference stays
-// internal) and Description carries the credential's description as plain text.
+// For a secret that an agent stored, Target is its reference and Description
+// what that agent wrote about it.
 type RequestInfo struct {
 	Operation   string          `json:"operation,omitempty"`
 	Authority   string          `json:"authority,omitempty"`

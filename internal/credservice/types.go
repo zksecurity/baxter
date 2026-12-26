@@ -425,10 +425,12 @@ type ApprovePairView struct {
 	// StoredBy names the agent that stored the secret a token:redeem or
 	// token:delete pair targets, and StoredDescription is the description
 	// that agent supplied (display-only, unverified). StoredGone is set
-	// when the secret has been deleted since the request was made.
+	// when the secret does not exist, and StoredMissing when it did not when
+	// the request was made.
 	StoredBy          string
 	StoredDescription string
 	StoredGone        bool
+	StoredMissing     bool
 
 	// Capability names the capability the pair was requested through, along
 	// with the description and definition identity recorded at request time.

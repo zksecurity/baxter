@@ -139,7 +139,7 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 		if item.Stored != "" {
 			sec := c.stored[item.Stored]
 			g := c.storedGrantLocked(s, secretpolicy.PermTokenRedeem, item.Stored, now)
-			if sec != nil && g == nil && s != nil {
+			if g == nil && s != nil {
 				if err := gwcompat.Check(ctx); err != nil {
 					return nil, apiProblem{}, 0, err
 				}
@@ -160,19 +160,12 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 				storedValues[i] = sec.value
 				continue
 			}
-			missing, status := storedMissing(), http.StatusNotFound
-			if sec != nil {
-				// Only a grant on the reference lets anyone redeem it,
-				// the agent that stored it included.
-				missing = apiProblem{
-					Code: errcode.GrantMissing, Message: "Redeeming this stored secret needs a token:redeem grant on it.",
-					Need: []GrantNeed{c.needLocked(identity.principal(), pairs[i])},
-				}
-				status = http.StatusForbidden
-			}
+			// Only a grant on the reference lets anyone redeem it, the
+			// agent that stored it included.
+			missing := c.storedNoAccessLocked(identity, secretpolicy.PermTokenRedeem, item.Stored)
 			if !in.AllowMissing {
 				missing.Pairs = []PairIssue{{Index: i, Code: missing.Code, Message: missing.Message}}
-				return nil, missing, status, nil
+				return nil, missing, http.StatusForbidden, nil
 			}
 			result.Error = &missing
 			continue

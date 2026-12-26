@@ -137,19 +137,20 @@ func TestIntentStoredSecretAutoRedeemAndDelete(t *testing.T) {
 	if st.callCount() != 3 {
 		t.Fatalf("decider calls after implicit delete = %d, want 3", st.callCount())
 	}
-	redeemStoredProblem(t, m, pB, ref2, http.StatusNotFound)
 
-	// Verify all three decider requests name no target, ref, storing agent or
+	// Verify all three decider requests name the reference and no
 	// credential, and carry the description as plain text, marked as written
 	// by an agent and not by the operator (rules 148, 148a, 148b).
 	bodyMu.Lock()
 	gotBodies := append([][]byte(nil), bodies...)
 	bodyMu.Unlock()
+	redeemStoredProblem(t, m, pB, ref2, http.StatusForbidden)
 	if len(gotBodies) != 3 {
 		t.Fatalf("captured %d bodies, want 3", len(gotBodies))
 	}
 	wantPerms := []string{secretpolicy.PermTokenRedeem, secretpolicy.PermTokenRedeem, secretpolicy.PermTokenDelete}
 	wantDescs := []string{desc1, desc2, desc2}
+	wantRefs := []string{ref1, ref2, ref2}
 	for i, b := range gotBodies {
 		req := mustParseDeciderRequest(t, b)
 		if !strings.Contains(req.Instructions, "unverified data written by another agent") {
@@ -158,9 +159,11 @@ func TestIntentStoredSecretAutoRedeemAndDelete(t *testing.T) {
 		if req.Intent != "Run staging smoke checks and clean up temporary secrets" {
 			t.Errorf("call %d approved task = %q", i, req.Intent)
 		}
-		// Exactly these fields: no target, ref, storing agent, credential,
-		// lifetime, refresh, redemption budget or source address.
-		assertDetailKeys(t, req, "permission", "agent_description", "agent_id")
+		// Exactly these fields: no credential, lifetime, refresh, redemption budget or source address.
+		assertDetailKeys(t, req, "permission", "reference", "agent_description", "agent_id")
+		if req.Details["reference"] != "bxref:stored/"+wantRefs[i] {
+			t.Errorf("call %d reference = %v, want %q", i, req.Details["reference"], wantRefs[i])
+		}
 		if req.Details["permission"] != wantPerms[i] || req.Operation != wantPerms[i] {
 			t.Errorf("call %d permission = %v, step = %q, want %q", i, req.Details["permission"], req.Operation, wantPerms[i])
 		}
@@ -174,10 +177,7 @@ func TestIntentStoredSecretAutoRedeemAndDelete(t *testing.T) {
 			t.Errorf("call %d has a Baxter check line although the request names nothing to check: %q", i, req.Check)
 		}
 		rawStr := string(b)
-		if strings.Contains(rawStr, ref1) || strings.Contains(rawStr, ref2) {
-			t.Errorf("call %d leaked stored secret ref into decider body: %s", i, rawStr)
-		}
-		if strings.Contains(rawStr, idA.principal().Name()) || strings.Contains(rawStr, idA.ID()) {
+		if strings.Contains(rawStr, idA.ID()) {
 			t.Errorf("call %d leaked storing agent identity into decider body: %s", i, rawStr)
 		}
 		if strings.Contains(rawStr, idB.principal().Client()) {
@@ -618,10 +618,7 @@ func TestIntentImplicitStoredRedeemConcurrentDelete(t *testing.T) {
 	close(releaseDecider)
 
 	rec := <-done
-	prob := controlProblem(t, rec, http.StatusNotFound)
-	if prob.Code != errcode.StoredMissing {
-		t.Fatalf("code = %q, want %q", prob.Code, errcode.StoredMissing)
-	}
+	requireStoredNeed(t, controlProblem(t, rec, http.StatusForbidden), secretpolicy.PermTokenRedeem, ref)
 	if grants := storedGrantTerms(t, m, pB); len(grants) != 0 {
 		t.Fatalf("expected zero grants installed for deleted secret, got %+v", grants)
 	}

@@ -13,8 +13,10 @@ import (
 	"github.com/zksecurity/baxter/internal/errcode"
 )
 
-// v0.6.0 is the first release with the QUIC agent transport.
-const Minimum = "v0.6.0"
+// v0.9.0-rc.1 is the first release that knows references such as
+// bxref:stored/brisk-otter/1. An older bx would store a secret and then
+// refuse its reference.
+const Minimum = "v0.9.0-rc.1"
 
 const MinimumHeader = "X-Min-Gw-Version"
 

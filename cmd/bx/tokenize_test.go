@@ -291,11 +291,11 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 		t.Fatal("bx tokenize printed the secret value")
 	}
 
-	// The --name flag and <name>-<id> references are unknown.
+	// The --name flag and references with a name of one's own are unknown.
 	if _, _, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--name", "db-pass"}, "rejected"); code != exitUsage {
 		t.Fatalf("bx tokenize --name: code=%d, want %d", code, exitUsage)
 	}
-	if _, _, code := runGW(workA, baseEnv(workA, "MY_SECRET=bxref:stored/db-pass-"+storedID),
+	if _, _, code := runGW(workA, baseEnv(workA, "MY_SECRET=bxref:stored/db-pass/"+storedID),
 		[]string{"run", "/bin/sh", "-c", "exit 0"}, ""); code != exitUsage {
 		t.Fatalf("bx run with a named ref: code=%d, want %d", code, exitUsage)
 	}
@@ -375,7 +375,7 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 		t.Fatalf("other identity redeem: code=%d stdout=%q stderr=%q", code, bOut, bErr)
 	}
 	_, bDelErr, code := runGW(workB, baseEnv(workB), []string{"tokenize", "--delete", ref}, "")
-	if code != 1 || !strings.Contains(bDelErr, "grant_missing") || !strings.Contains(bDelErr, "bx add 'token:delete="+ref+"'") {
+	if code != 1 || !strings.Contains(bDelErr, "you have no token:delete grant on this reference, or no stored secret has it") || !strings.Contains(bDelErr, "bx add 'token:delete="+ref+"'") {
 		t.Fatalf("other identity delete: code=%d stderr=%q", code, bDelErr)
 	}
 	// B's --delete --all deletes only what B holds token:delete on: nothing.
@@ -423,7 +423,7 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 	}
 	_, afterDelErr, code := runGW(workA, baseEnv(workA, "MY_SECRET="+ref),
 		[]string{"run", "/bin/sh", "-c", `printf 'should-not-run'`}, "")
-	if code != 1 || !strings.Contains(afterDelErr, `"MY_SECRET"`) || !strings.Contains(afterDelErr, "no stored secret matches this reference") {
+	if code != 4 || !strings.Contains(afterDelErr, `"MY_SECRET"`) || !strings.Contains(afterDelErr, "or no stored secret has it") {
 		t.Fatalf("post-delete bx run: code=%d stderr=%q", code, afterDelErr)
 	}
 	allowOut, allowErr, code := runGW(workA, baseEnv(workA, "MY_SECRET="+ref, gwclient.EnvAllowMissing+"=1"),
@@ -444,10 +444,10 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 	refStay := strings.TrimSpace(refStayOut)
 	missingRef := "bxref:stored/" + strings.Repeat("0", 32)
 	_, multiErr, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--delete", missingRef, refStay}, "")
-	if code != 1 || !strings.Contains(multiErr, "stored_missing") {
+	if code != 1 || !strings.Contains(multiErr, "or no stored secret has it") {
 		t.Fatalf("multi-ref delete with missing first: code=%d stderr=%q", code, multiErr)
 	}
-	if _, _, code := runGW(workA, baseEnv(workA, "S="+refStay), []string{"run", "/bin/sh", "-c", "exit 0"}, ""); code != 1 {
+	if _, _, code := runGW(workA, baseEnv(workA, "S="+refStay), []string{"run", "/bin/sh", "-c", "exit 0"}, ""); code != 4 {
 		t.Fatalf("expected %q to be deleted despite earlier 404, got code=%d", refStay, code)
 	}
 
@@ -464,7 +464,7 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 		t.Fatalf("tokenize --delete --all: code=%d stderr=%q", code, delAllErr)
 	}
 	for _, gone := range []string{strings.TrimSpace(ref1Out), strings.TrimSpace(ref2Out)} {
-		if _, _, code := runGW(workA, baseEnv(workA, "S="+gone), []string{"run", "/bin/sh", "-c", "exit 0"}, ""); code != 1 {
+		if _, _, code := runGW(workA, baseEnv(workA, "S="+gone), []string{"run", "/bin/sh", "-c", "exit 0"}, ""); code != 4 {
 			t.Fatalf("expected ref %q to be deleted by --delete --all, got code=%d", gone, code)
 		}
 	}
