@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -32,7 +33,9 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 		if err != nil {
 			return aws.WriteProxyError(w, service, http.StatusBadRequest, "Unsupported AWS operation, resource or request options. See bx docs aws.")
 		}
-		ctx := r.Context()
+		ctx, cancel := context.WithDeadline(r.Context(), identity.principal().NotAfter())
+		defer cancel()
+		defer holdOpen(ctx, w)()
 		var uses []awsUse
 		defer func() {
 			c.mu.Lock()
@@ -77,6 +80,7 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 			ctx, cancel = use.auth.BindContext(ctx)
 			defer cancel()
 		}
+		defer holdOpen(ctx, w)()
 		if err := c.signAWSCall(ctx, identity, signer, uses, call); err != nil {
 			if ctx.Err() != nil || errors.Is(err, ErrAccessDenied) {
 				return aws.WriteProxyError(w, service, http.StatusForbidden, "Baxter access ended.")
@@ -84,6 +88,26 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 			return aws.WriteProxyError(w, service, http.StatusBadGateway, "Baxter could not obtain scoped credentials for this AWS request.")
 		}
 		return call.Forward(ctx, w, transport)
+	}
+}
+
+// holdOpen lets a transfer take longer than the time that the listener gives a control
+// request. It ends with ctx instead, also while it waits for a slow agent. The caller has to
+// call the returned function.
+func holdOpen(ctx context.Context, w http.ResponseWriter) (stop func()) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+	ended := make(chan struct{})
+	cancel := context.AfterFunc(ctx, func() {
+		defer close(ended)
+		_ = rc.SetReadDeadline(time.Now())
+		_ = rc.SetWriteDeadline(time.Now().Add(2 * time.Second)) // to say why
+	})
+	return func() {
+		if !cancel() {
+			<-ended // w must not be used after the handler
+		}
 	}
 }
 

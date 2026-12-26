@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -132,5 +133,52 @@ func TestAWSRevokeInFlight(t *testing.T) {
 				t.Fatalf("another request after revocation returned HTTP %d", code)
 			}
 		})
+	}
+}
+
+// deadlines records what a handler sets on its connection.
+type deadlines struct {
+	*httptest.ResponseRecorder
+	mu          sync.Mutex
+	read, write time.Time
+	changed     chan struct{}
+}
+
+func (d *deadlines) set(to *time.Time, t time.Time) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	*to = t
+	if !d.read.IsZero() && !d.write.IsZero() {
+		select {
+		case d.changed <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+func (d *deadlines) SetReadDeadline(t time.Time) error  { return d.set(&d.read, t) }
+func (d *deadlines) SetWriteDeadline(t time.Time) error { return d.set(&d.write, t) }
+
+// The listener gives each request 30 seconds. A transfer can take longer, until its access ends.
+func TestAWSTransferOutlivesControlDeadline(t *testing.T) {
+	soon := time.Now().Add(30 * time.Second)
+	w := &deadlines{ResponseRecorder: httptest.NewRecorder(), read: soon, write: soon, changed: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stop := holdOpen(ctx, w)
+	w.mu.Lock()
+	if !w.read.IsZero() || !w.write.IsZero() {
+		t.Errorf("deadlines during the transfer: %s, %s", w.read, w.write)
+	}
+	w.mu.Unlock()
+	cancel()
+	select {
+	case <-w.changed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the end of the access does not interrupt the transfer")
+	}
+	stop()
+	if w.read.After(time.Now()) || w.write.After(time.Now().Add(2*time.Second)) {
+		t.Errorf("deadlines after the end: %s, %s", w.read, w.write)
 	}
 }
