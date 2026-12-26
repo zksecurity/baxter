@@ -21,10 +21,12 @@ import (
 	"filippo.io/age"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/config/cfgval"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/secret"
+	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/testfixture/agekey"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -666,5 +668,57 @@ func TestOnReloadInvokedOnlyWhenConfigPublishes(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("OnReload called %d times after reload, want 1", calls.Load())
+	}
+}
+
+func TestPairReach(t *testing.T) {
+	configure := func(change func(*config.Config)) *config.Config {
+		cfg := testConfig()
+		cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", FullRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1"}
+		cfg.GitHub.Repos = map[string]githubpolicy.RepoPolicy{"acme/app": {AllowedBases: []string{"dev"}}}
+		cfg.Cloudflare = &cloudflare.Config{AccountID: "a", Scopes: map[string]cloudflare.Scope{"dns": {PermissionGroups: []string{"DNS Read"}}}}
+		cfg.Boxes = map[string]sshpolicy.BoxConfig{"web": {Host: "web.internal"}}
+		if change != nil {
+			change(cfg)
+		}
+		return cfg
+	}
+	pairs := map[string]grants.Pair{}
+	for name, p := range map[string][2]string{
+		"pr":  {"github:pull-requests:write", "acme/app"},
+		"dns": {"cloudflare:dns", "acme.dev"},
+		"ssh": {"ssh:web:ops:exec", ""},
+		"s3":  {"aws:s3:GetObject", "us-east-1@arn:aws:s3:::bucket/k"},
+	} {
+		pair, err := grants.ParsePair(p[0], p[1], nil)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		pairs[name] = pair
+	}
+	for name, tc := range map[string]struct {
+		change func(*config.Config)
+		want   string // the pair that reaches something else
+	}{
+		"nothing": {nil, ""},
+		"new keys": {func(c *config.Config) {
+			c.GitHub.Token = secret.New("new")
+			c.AWS.SecretAccessKey = secret.New("new")
+			c.Cloudflare.APIToken = secret.New("new")
+		}, ""},
+		"another branch": {func(c *config.Config) {
+			c.GitHub.Repos["acme/app"] = githubpolicy.RepoPolicy{AllowedBases: []string{"dev", "main"}}
+		}, "pr"},
+		"more of a scope": {func(c *config.Config) {
+			c.Cloudflare.Scopes["dns"] = cloudflare.Scope{PermissionGroups: []string{"DNS Read", "DNS Write"}}
+		}, "dns"},
+		"another host":     {func(c *config.Config) { c.Boxes["web"] = sshpolicy.BoxConfig{Host: "db.internal"} }, "ssh"},
+		"another AWS role": {func(c *config.Config) { c.AWS.RoleARN = "arn:aws:iam::123456789012:role/more" }, "s3"},
+	} {
+		for kind, pair := range pairs {
+			if got := pairReachChanged(pair, configure(nil), configure(tc.change)); got != (kind == tc.want) {
+				t.Errorf("%s, %s: %t", name, kind, got)
+			}
+		}
 	}
 }

@@ -1117,8 +1117,10 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 // autoPolicyForIntentLocked returns the effective auto policy for terms under
 // it, requiring BOTH the approved config snapshot at approval time (so reloads
 // can never widen an approved intent) and the current live config to allow it.
+// That includes what the permission stands for, such as the host of a box, the
+// groups of a Cloudflare scope or the branches that a pull request can go into.
 func (c *memoryCore) autoPolicyForIntentLocked(it *intentState, terms config.ApprovalPair) (config.AutoPolicy, bool) {
-	if it == nil || it.approvedCfg == nil || (terms.Pair.Permission == githubpolicy.PermActionsWrite && pairBackingChanged(terms.Pair, it.approvedCfg, c.cfg)) {
+	if it == nil || it.approvedCfg == nil || pairReachChanged(terms.Pair, it.approvedCfg, c.cfg) {
 		return config.AutoPolicy{}, false
 	}
 	if _, ok := it.approvedCfg.AutoPolicyForApprover(terms, it.approvedBy, it.approverGroups); !ok {

@@ -381,6 +381,34 @@ func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
 	}
 }
 
+// pairReachChanged reports whether a permission stands for something else than when an
+// intent was approved. A new key for the same thing is no such change: it ends the grants,
+// and the intent can lead to new ones.
+func pairReachChanged(pair grants.Pair, old, next *config.Config) bool {
+	if aws.IsPermission(pair.Permission) || pair.Permission == aws.PermFull {
+		return old.AWS.RoleFor(pair.Permission) != next.AWS.RoleFor(pair.Permission) || old.AWS.Region != next.AWS.Region
+	}
+	switch pair.Permission {
+	case githubpolicy.PermActionsWrite:
+		return pairBackingChanged(pair, old, next)
+	case githubpolicy.PermPullRequestsWrite:
+		repo := repoSlug(pair)
+		return !slices.Equal(old.GitHub.Repos[repo].AllowedBases, next.GitHub.Repos[repo].AllowedBases)
+	}
+	switch pair.Target.Kind {
+	case grants.TargetBox:
+		box, _, _, err := sshpolicy.ParsePermission(pair.Permission, nil)
+		before, after := old.Boxes[box], next.Boxes[box]
+		return err != nil || before.DialAddr() != after.DialAddr()
+	case grants.TargetCloudflare:
+		before, after := old.Cloudflare, next.Cloudflare
+		scope := strings.TrimPrefix(pair.Permission, cloudflare.PermissionPrefix)
+		return before == nil || after == nil || before.AccountID != after.AccountID ||
+			!slices.Equal(before.Scopes[scope].PermissionGroups, after.Scopes[scope].PermissionGroups)
+	}
+	return false
+}
+
 func grantStillAllowed(next *config.Config, g *grantState) bool {
 	if g.storedCreator {
 		// gw tokenize gave it to the agent that stored the secret; no
