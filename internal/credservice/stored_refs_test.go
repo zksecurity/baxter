@@ -294,10 +294,12 @@ func TestIntentForMissingStoredSecret(t *testing.T) {
 
 			// Nothing that was decided before holds for the secret.
 			first, _ := storeSecret(t, m, pA, storedCanary, "")
-			if tc.name == "approve" {
-				redeemStored(t, m, pB, first)
-			} else if got := redeemStoredProblem(t, m, pB, first, http.StatusForbidden); got.Message != missing.Message {
-				t.Fatalf("existing: %+v, missing: %+v", got, missing)
+			for range 2 { // also when the decision is remembered
+				if tc.name == "approve" {
+					redeemStored(t, m, pB, first)
+				} else if got := redeemStoredProblem(t, m, pB, first, http.StatusForbidden); got.Message != missing.Message {
+					t.Fatalf("existing: %+v, missing: %+v", got, missing)
+				}
 			}
 			if st.callCount() != 3 {
 				t.Fatalf("calls = %d, want 3", st.callCount())

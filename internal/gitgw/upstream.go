@@ -177,8 +177,9 @@ type upstreamSession struct {
 }
 
 // openUpstreamExec starts cmd at the upstream, but not once the grant behind
-// auth has been revoked. After that, the watcher ends the operation: it can
-// follow another grant for the same repository.
+// auth has been revoked. After that, the watcher ends the operation, as it can
+// follow another grant for the same repository. Until it has run, a fetch can
+// still ask for more on the open connection.
 func (h *Handler) openUpstreamExec(ctx context.Context, auth *credservice.AuthorizationResult, cmd, gitProtocol string) (*upstreamSession, error) {
 	startCtx, cancelStart := auth.BindContext(ctx)
 	defer cancelStart()

@@ -1261,18 +1261,18 @@ func TestRetireExpiredFollowsClockDuringWrite(t *testing.T) {
 		}
 		return writeAll(f, data)
 	}
-	for range 2 {
+	for range 2 { // the first call removes both, the second finds nothing
 		if err := s.RetireExpired(time.Hour, clock); err != nil {
 			t.Fatal(err)
+		}
+		if writes != 2 {
+			t.Fatalf("%d writes, want one for each removal and none without", writes)
 		}
 	}
 	for i, name := range names {
 		if _, ok := s.LookupEnrollment(name); ok != (i == 2) {
 			t.Fatalf("enrollment %d kept = %v", i, ok)
 		}
-	}
-	if writes != 2 {
-		t.Fatalf("%d writes, want one for each removal and none without", writes)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

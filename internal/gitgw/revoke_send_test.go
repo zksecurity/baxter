@@ -1,6 +1,7 @@
 package gitgw
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -8,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
@@ -146,3 +149,25 @@ func TestRevokeBeforeSendStopsGit(t *testing.T) {
 		})
 	}
 }
+
+// A push sends nothing more once its context has ended, although the
+// connection is still open.
+func TestBoundChannelStopsWithContext(t *testing.T) {
+	var sent bytes.Buffer
+	ctx, revoke := context.WithCancel(t.Context())
+	ch := boundChannel{recordingChannel{w: &sent}, ctx}
+	if _, err := ch.Write([]byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	revoke()
+	if _, err := ch.Write([]byte("b")); err == nil || sent.String() != "a" {
+		t.Fatalf("sent %q, %v", &sent, err)
+	}
+}
+
+type recordingChannel struct {
+	ssh.Channel
+	w io.Writer
+}
+
+func (c recordingChannel) Write(p []byte) (int, error) { return c.w.Write(p) }
