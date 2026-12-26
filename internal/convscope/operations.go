@@ -145,7 +145,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 	if perm == aws.PermFull {
 		op = "" // the method and host, for people
 	}
-	if op != "" && req.Permission != "" && (!strings.HasPrefix(req.Permission, "github:") || isRead(op) && strings.HasSuffix(req.Permission, ":write")) {
+	if op != "" && req.Permission != "" && (!strings.HasPrefix(req.Permission, "github:") || !fits(op, req.Permission)) {
 		return call{}, fmt.Errorf("%s is not an operation of %s", op, req.Permission)
 	}
 	c := func(op string, args ...string) (call, error) { return call{op: op, args: args}, nil }
@@ -318,9 +318,21 @@ var readOperations = []string{
 	"run.view", "run.list", "run.jobs", "run.job", "run.annotations", "run.artifacts", "workflow.view", "workflow.list",
 }
 
+// fits reports whether an operation of GitHub can be one of a permission.
+func fits(op, permission string) bool {
+	if isRead(op) {
+		return !strings.HasSuffix(permission, ":write")
+	}
+	service := operationByName[op].Service // callOf refuses an unknown one
+	if service == "" {
+		return true
+	}
+	return !strings.HasSuffix(permission, ":read") && (service == "GitHub" || service == "GitHub Project")
+}
+
 func isRead(op string) bool {
 	switch op {
-	case "git.fetch", "repo.readme", "run.jobs", "run.job", "run.annotations", "run.artifacts":
+	case "read", "git.fetch", "repo.readme", "run.jobs", "run.job", "run.annotations", "run.artifacts":
 		return true
 	}
 	return strings.HasSuffix(op, ".view") || strings.HasSuffix(op, ".list")

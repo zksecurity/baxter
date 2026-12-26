@@ -142,6 +142,9 @@ func TestOperationFitsPermission(t *testing.T) {
 		{Permission: "hcloud:write", Operation: "hcloud.read", Target: "prod", Method: "DELETE", Path: "/v1/servers/7"},
 		{Permission: "ssh:a:b:exec", Operation: "read", Target: "a", Command: "rm"},
 		{Permission: "github:contents:write", Operation: "repo.readme", Target: "a/b"},
+		{Permission: "github:contents:write", Operation: "read", Target: "a/b"},
+		{Permission: "github:contents:read", Operation: "git.push", Target: "a/b", Branch: "main"},
+		{Permission: "github:issues:write", Operation: "sign.commit"},
 	} {
 		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
 			t.Errorf("%s as %s", req.Permission, req.Operation)
