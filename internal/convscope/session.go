@@ -9,9 +9,9 @@ import (
 
 // Verdict is the permission agent's answer to a request that its policy
 // did not allow: a new Policy to widen, or none to refuse this time. A policy can
-// also derive block(): then the permission agent is not asked again until the parent
-// writes. That is for an agent that keeps trying to go beyond its task. Goal is its own summary of
-// what the parent wants now, and its memory. It replaces the intent that the
+// also derive block(): then the permission agent is not asked about any request that
+// matches, until the parent writes. That is for an agent that keeps trying to go
+// beyond its task. Goal is its own summary of what the parent wants now, and its memory. It replaces the intent that the
 // working agent writes today.
 type Verdict struct {
 	Goal   string `json:"goal"`
@@ -63,7 +63,7 @@ type Session struct {
 	Configured map[string][]string
 
 	heard   int             // messages of the parent when Policy was written
-	blocked map[string]int  // request to the number of turns when it was blocked
+	blocked map[string]int  // request to the messages of the parent when it was refused
 	flagged map[string]bool // message to what Screen said
 }
 
@@ -96,10 +96,10 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 		}
 	}
 	id, _ := json.Marshal(req)
-	if at, ok := s.blocked[string(id)]; ok && at == len(turns) {
-		return false // nothing new to consider
+	if at, ok := s.blocked[string(id)]; ok && at == heard {
+		return false // the parent said nothing new
 	}
-	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
+	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, Compact(turns)), len(turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
 	if err != nil {
 		return false // not remembered
 	}
@@ -117,7 +117,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if s.blocked == nil {
 		s.blocked = map[string]int{}
 	}
-	s.blocked[string(id)] = len(turns)
+	s.blocked[string(id)] = heard
 	return false
 }
 
