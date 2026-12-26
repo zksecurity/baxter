@@ -775,11 +775,12 @@ func checkManagedCertificateDNS(ctx context.Context, caps grantCapabilities, res
 	return nil
 }
 
-// verifyCollectedRefs enforces EVERY reference collected by validateAndCollectBody
-// through one generic mechanism (Items 1, 2, 3, 10; F1, F2, F10; Astra 1, 3, 7).
-// actionLeaveNetwork opens nothing, and nobody should be kept in a network.
+// actionLeaveNetwork needs the network in scope like every other reference, but
+// not its other members: leaving opens nothing.
 const actionLeaveNetwork = "detach_from_network"
 
+// verifyCollectedRefs enforces EVERY reference collected by validateAndCollectBody
+// through one generic mechanism (Items 1, 2, 3, 10; F1, F2, F10; Astra 1, 3, 7).
 func verifyCollectedRefs(
 	ctx context.Context,
 	resolver *scopeResolver,

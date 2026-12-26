@@ -663,6 +663,7 @@ func TestScopedWritesCheckAttachedResources(t *testing.T) {
 		{"auto_delete on, foreign server", "PUT", cl + "/primary_ips/1731", `{"auto_delete":true}`, "deny"},
 		{"auto_delete off, foreign server", "PUT", cl + "/primary_ips/1731", `{"name":"n","auto_delete":false}`, "deny"},
 		{"auto_delete, own server", "PUT", cl + "/primary_ips/1732", `{"auto_delete":true}`, "allow"},
+		{"leave a foreign network", "POST", cl + "/servers/10/actions/detach_from_network", `{"network":61}`, "deny"},
 		// These change only the resource itself.
 		{"rename foreign-attached primary ip", "PUT", cl + "/primary_ips/1731", `{"name":"n"}`, "allow"},
 		{"rename foreign-attached volume", "PUT", cl + "/volumes/22", `{"name":"n"}`, "allow"},

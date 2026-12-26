@@ -1354,6 +1354,9 @@ func copyAllowedRequestHeaders(dst, src http.Header, allowRange bool) {
 	}
 }
 
+// maxListTime limits all pages of one list together.
+const maxListTime = time.Minute
+
 func (h *Handler) listResources(
 	ctx context.Context,
 	tr *http.Transport,
@@ -1366,6 +1369,9 @@ func (h *Handler) listResources(
 	var all []map[string]any
 	page := 1
 	visitedPages := make(map[int]struct{})
+	// Each page has its own limit; a change of the project waits for all.
+	ctx, cancelList := context.WithTimeout(ctx, maxListTime)
+	defer cancelList()
 
 	for {
 		if _, seen := visitedPages[page]; seen {
