@@ -246,3 +246,114 @@ func TestRefusedAWSRequestIsNotWidened(t *testing.T) {
 		t.Errorf("another service: HTTP %d, asked %d times", code, asked.Load())
 	}
 }
+
+func TestAWSBodyMemory(t *testing.T) {
+	var b awsBodies
+	reserve := func(agent string, size int64, want bool) func() {
+		t.Helper()
+		release, ok := b.reserve(agent, size)
+		if ok != want {
+			t.Fatalf("reserve %d for %s: %t", size, agent, ok)
+		}
+		return release
+	}
+	var all []func()
+	for i := 0; b.total+maxAgentAWSBodyBytes <= maxAWSBodyBytes; i++ {
+		agent := string(rune('a' + i))
+		all = append(all, reserve(agent, aws.MaxBody, true), reserve(agent, 2*aws.MaxBody, true)) // it is cut off there
+		reserve(agent, 1, false)
+	}
+	for b.total+awsBodyCopies*aws.MaxBody <= maxAWSBodyBytes {
+		all = append(all, reserve("last", aws.MaxBody, true))
+	}
+	reserve("other", aws.MaxBody, false)
+	all[0]()
+	all[0]() // only counts once
+	all = append(all, reserve("other", aws.MaxBody, true))
+	for _, release := range all[1:] {
+		release()
+	}
+	if b.total != 0 || len(b.agents) != 0 {
+		t.Errorf("left over: %d, %v", b.total, b.agents)
+	}
+	if got := awsBodyTime(aws.MaxBody); got < 4*time.Minute || got > 6*time.Minute {
+		t.Errorf("time for the largest body: %s", got)
+	}
+}
+
+// An agent without any access cannot fill the memory with requests that it does not finish. One
+// that is admitted gets the time for a large body, and then for its transfer.
+func TestAWSRequestLimits(t *testing.T) {
+	issuer := stsfake.NewServer(t, time.Now, func(*http.Request, stsfake.Call) bool { return true })
+	cfg := concConfig(t)
+	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/fixture", Region: "us-east-1",
+		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
+	cfg.CredentialGroups["reports"] = []string{"aws:s3:GetObject us-east-1@arn:aws:s3:::example-bucket/*"}
+	cfg.Access["reports"] = &config.AccessEntry{None: true}
+	m := newConcManager(t, cfg)
+	peer, _ := enrollTestPeer(t, m)
+	var w *deadlines
+	provider := awsRoundTrip(func(*http.Request) (*http.Response, error) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if !w.read.IsZero() || !w.write.IsZero() {
+			t.Errorf("deadlines during the transfer: %s, %s", w.read, w.write)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("x"))}, nil
+	})
+	h := m.AgentHandler(map[string]AgentOperation{aws.ProxyRoute: m.AWSOperation(provider)})
+	send := func(method, path string, body io.Reader, size int64) *deadlines {
+		r := httptest.NewRequestWithContext(t.Context(), method, enrolled.Origin+aws.ProxyRoute+path, body)
+		r.ContentLength, r.TLS = size, peer.TLS
+		r.Header.Set("Content-Type", "application/json")
+		soon := time.Now().Add(30 * time.Second)
+		out := &deadlines{ResponseRecorder: httptest.NewRecorder(), read: soon, write: soon, changed: make(chan struct{}, 1)}
+		w = out
+		h.ServeHTTP(out, r)
+		return out
+	}
+	if got := send("GET", "s3/us-east-1/example-bucket/a", nil, 0); got.Code != http.StatusOK {
+		t.Fatalf("HTTP %d", got.Code)
+	}
+	const update = "lambda/us-east-1/2015-03-31/functions/worker/code"
+	// Without a length, only a small body is read.
+	for _, body := range []string{"", strings.Repeat(" ", unknownAWSBodyBytes+1)} {
+		if got := send("PUT", update, strings.NewReader(body), -1); got.Code != http.StatusBadRequest {
+			t.Errorf("%d bytes without a length: HTTP %d", len(body), got.Code)
+		}
+	}
+	const list = "lambda/us-east-1/2015-03-31/functions"
+	for range 4 { // these do not finish, and leave room for others
+		pr, pw := io.Pipe()
+		defer pw.Close()
+		go func() {
+			r := httptest.NewRequestWithContext(t.Context(), "GET", enrolled.Origin+aws.ProxyRoute+list, pr)
+			r.ContentLength, r.TLS = -1, peer.TLS
+			h.ServeHTTP(httptest.NewRecorder(), r)
+		}()
+		_, _ = pw.Write([]byte(" "))
+	}
+	var stuck []*io.PipeWriter
+	done := make(chan *deadlines)
+	for range 2 {
+		pr, pw := io.Pipe()
+		stuck = append(stuck, pw)
+		go func() { done <- send("PUT", update, pr, aws.MaxBody) }()
+		_, _ = pw.Write([]byte("{")) // Baxter has started to read it
+	}
+	if got := send("PUT", update, strings.NewReader("{}"), 2); got.Code != http.StatusServiceUnavailable {
+		t.Errorf("a third body: HTTP %d", got.Code)
+	}
+	for _, pw := range stuck {
+		_ = pw.Close()
+	}
+	for range stuck {
+		got := <-done
+		if got.read.Before(time.Now().Add(4 * time.Minute)) {
+			t.Errorf("a large body only has until %s", got.read)
+		}
+	}
+	if got := send("PUT", update, strings.NewReader("{}"), 2); got.Code == http.StatusServiceUnavailable {
+		t.Error("the memory was not given back")
+	}
+}

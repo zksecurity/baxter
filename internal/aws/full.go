@@ -12,6 +12,10 @@ import (
 	"github.com/aws/smithy-go/encoding/httpbinding"
 )
 
+// MaxBody is the size of the largest request other than an upload to S3: the code of a
+// Lambda function, up to 50 MiB, in base64.
+const MaxBody = 70 << 20
+
 // scopedServices are those that parseScoped reads.
 var scopedServices = map[string]bool{"s3": true, "ec2": true, "sts": true, "sqs": true, "lambda": true}
 
@@ -25,6 +29,9 @@ func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
 		probe := r.Clone(r.Context())
 		var read bytes.Buffer
 		if !strings.HasPrefix(r.URL.Path, ProxyRoute+"s3/") || r.ContentLength < 0 {
+			if r.ContentLength > 0 && r.ContentLength <= MaxBody {
+				read.Grow(int(r.ContentLength)) // growing step by step takes twice as much
+			}
 			probe.Body = io.NopCloser(io.TeeReader(r.Body, &read))
 		}
 		if c, err := cfg.parseScoped(probe); err == nil {
@@ -95,12 +102,11 @@ func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
 		c.hash = "UNSIGNED-PAYLOAD"
 		req.Header.Set("X-Amz-Content-Sha256", c.hash)
 	} else {
-		const maxBody = 70 << 20
-		if r.ContentLength > maxBody {
+		if r.ContentLength > MaxBody {
 			return nil, errRequest
 		}
-		b, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
-		if err != nil || len(b) > maxBody {
+		b, err := io.ReadAll(io.LimitReader(r.Body, MaxBody+1))
+		if err != nil || len(b) > MaxBody {
 			return nil, errRequest
 		}
 		if len(b) > 0 {

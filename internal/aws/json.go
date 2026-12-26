@@ -112,7 +112,7 @@ func (c *Call) jsonAPI(r *http.Request, accountID string) error {
 	limit := int64(8 << 20)
 	switch c.Permission {
 	case "aws:lambda:CreateFunction", "aws:lambda:UpdateFunctionCode":
-		limit = 70 << 20
+		limit = MaxBody
 	case "aws:lambda:InvokeFunction":
 		limit = 6 << 20
 	}
