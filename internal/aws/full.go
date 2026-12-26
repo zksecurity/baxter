@@ -56,6 +56,10 @@ func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
 	default:
 		return nil, errRequest
 	}
+	if ep.signer == "lambda" && strings.HasSuffix(parts[2], "/response-streaming-invocations") {
+		// Baxter does not support event streams. Say so before the function runs.
+		return nil, errRequest
+	}
 	host, region := ep.resolve(parts[1])
 	path := "/" + parts[2]
 	rawPath := httpbinding.EscapePath(path, false)

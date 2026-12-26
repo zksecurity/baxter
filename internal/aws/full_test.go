@@ -62,3 +62,19 @@ func TestFullRoleKeepsEncodedSlashes(t *testing.T) {
 		}
 	}
 }
+
+// Without this, a refused request with x-id would be one for the full role.
+func TestOperationNameInQuery(t *testing.T) {
+	cfg := Config{RoleARN: executionRole, FullRoleARN: "arn:aws:iam::123456789012:role/baxter-full"}
+	c, err := cfg.ParseCall(nativeRequest("GET", "s3/us-east-1/example-bucket/a?x-id=GetObject", ""))
+	if err != nil || c.Permission != "aws:s3:GetObject" || c.request.URL.RawQuery != "" {
+		t.Errorf("%+v, %v", c, err)
+	}
+	// The name decides nothing.
+	if c, err = cfg.ParseCall(nativeRequest("DELETE", "s3/us-east-1/example-bucket/a?x-id=GetObject", "")); err != nil || c.Permission != "aws:s3:DeleteObject" {
+		t.Errorf("%+v, %v", c, err)
+	}
+	if _, err := cfg.ParseCall(nativeRequest("POST", "lambda/us-east-1/2021-11-15/functions/worker/response-streaming-invocations", "")); err == nil {
+		t.Error("a function would run, and its result would be lost")
+	}
+}

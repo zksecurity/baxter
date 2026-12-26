@@ -164,6 +164,7 @@ func (c *Call) s3(r *http.Request) (string, error) {
 			return "", errRequest
 		}
 	}
+	q.Del("x-id") // some SDKs add the name of the operation, which S3 ignores
 	action := s3Action(r.Method, name, key, q)
 	if action == "" {
 		return "", errRequest
