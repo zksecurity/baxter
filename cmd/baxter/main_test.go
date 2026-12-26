@@ -954,14 +954,15 @@ func TestGatewayListenerConnectionCaps(t *testing.T) {
 			}
 			defer c2.Close()
 
-			if c3, err := dial(250 * time.Millisecond); err == nil {
-				_ = c3.Close()
-				t.Fatalf("%s listener accepted 3rd connection past cap=2", tc.name)
-			}
-			_ = c1.Close()
+			// The third takes the place of the first, on which nobody signed in.
 			c3, err := dial(2 * time.Second)
 			if err != nil {
-				t.Fatalf("%s listener did not accept after slot released: %v", tc.name, err)
+				t.Fatalf("%s listener refused a third connection: %v", tc.name, err)
+			}
+			_ = c1.SetReadDeadline(time.Now().Add(2 * time.Second))
+			var netErr net.Error
+			if _, err := c1.Read(make([]byte, 1)); err == nil || errors.As(err, &netErr) && netErr.Timeout() {
+				t.Fatalf("%s listener kept the first connection past cap=2: %v", tc.name, err)
 			}
 			_ = c3.Close()
 		})

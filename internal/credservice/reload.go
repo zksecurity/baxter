@@ -312,7 +312,6 @@ func checkRestartFields(old, next *config.Config) error {
 // owner UI applies on reload; every other status-page field needs a restart.
 func statusPageListener(s config.StatusPageConfig) config.StatusPageConfig {
 	s.Session = config.UISessionConfig{}
-	s.MaxConnectionsPerAddress = new(s.EffectiveMaxConnectionsPerAddress())
 	return s
 }
 

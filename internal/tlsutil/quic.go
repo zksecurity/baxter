@@ -65,7 +65,7 @@ func newConnLimits(limit int) connLimits {
 // admit counts c and returns the function that ends its place, or false when
 // the limit for its kind is reached. leaf is the verified certificate, or nil.
 func (s *AgentQUIC) admit(c *quic.Conn, leaf *x509.Certificate) (func(), bool) {
-	from, enrolled := addressGroup(c.RemoteAddr()), leaf != nil
+	from, enrolled := AddressGroup(c.RemoteAddr()), leaf != nil
 	var agent [32]byte
 	if enrolled {
 		agent = sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
@@ -105,9 +105,9 @@ func (s *AgentQUIC) admit(c *quic.Conn, leaf *x509.Certificate) (func(), bool) {
 	}, true
 }
 
-// addressGroup returns the IPv4 address, or the /64 network of an IPv6
+// AddressGroup returns the IPv4 address, or the /64 network of an IPv6
 // address, as one host usually has all of the latter.
-func addressGroup(a net.Addr) netip.Prefix {
+func AddressGroup(a net.Addr) netip.Prefix {
 	ap, ok := a.(interface{ AddrPort() netip.AddrPort })
 	if !ok {
 		return netip.Prefix{}

@@ -942,15 +942,3 @@ func TestReloadDoesNotReviveExpiredAuthority(t *testing.T) {
 		t.Fatalf("reload revived expired pending approval: %+v, %v (want ErrRequestNotFound)", view, err)
 	}
 }
-
-// Writing down the default of the address limit changes nothing.
-func TestReloadAcceptsExplicitDefaultAddressLimit(t *testing.T) {
-	f := startReloadFixture(t, false)
-	next := string(withUISession("  max-connections-per-address: 64\n")([]byte(f.plaintext)))
-	if next == f.plaintext {
-		t.Fatal("fixture not updated")
-	}
-	if err := f.gateway.svc.Reload(f.encrypted(t, next)); err != nil {
-		t.Fatal(err)
-	}
-}

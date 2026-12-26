@@ -41,7 +41,7 @@ func (h *handshakes) verify(net.Addr) bool {
 // address that is not verified can be forged, so it has no limit of its own:
 // others could use it up.
 func (h *handshakes) start(ctx context.Context, client *quic.ClientInfo) (context.Context, error) {
-	from := addressGroup(client.RemoteAddr)
+	from := AddressGroup(client.RemoteAddr)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.open >= h.limit || client.AddrVerified && h.address[from] >= max(1, h.limit/4) {

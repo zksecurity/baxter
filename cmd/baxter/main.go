@@ -534,24 +534,24 @@ func startGateway(opts gatewayOptions) (*runningGateway, error) {
 		_ = svc.Close()
 		return nil, cfgval.Check("load status page TLS certificate failed", fmt.Errorf("load status page TLS certificate: %w", err))
 	}
-	maxStatusConns := opts.maxStatusConns
-	if maxStatusConns <= 0 {
-		maxStatusConns = config.MaxStatusPageConnections
-	}
 	statusRaw, err := bindTCP("status-page", opts.inherited.status, statusBS.Addr)
 	if err != nil {
 		_ = svc.Close()
 		return nil, inheritedListenerCheck("listen status page failed", fmt.Errorf("listen status page on %s: %w", statusBS.Addr, err))
 	}
-	var lastRefusal time.Time
-	statusRaw = tlsutil.LimitPerAddress(statusRaw, statusBS.MaxConnectionsPerAddress, func(from netip.Prefix) {
+	conns := &statusConns{
+		limit: cmp.Or(opts.maxStatusConns, defaultMaxStatusConnections),
+		idle:  cmp.Or(opts.anonymousStatusIdle, anonymousStatusIdle),
+	}
+	var lastFull time.Time
+	conns.onFull = func(from netip.Prefix) {
 		// At most one line a minute, as anyone can cause it.
-		if time.Since(lastRefusal) >= time.Minute {
-			lastRefusal = time.Now()
-			log.Warn("status_connection_refused", "address", from.String(), "reason", "status-page.max-connections-per-address reached", auditlog.Unauthenticated())
+		if time.Since(lastFull) >= time.Minute {
+			lastFull = time.Now()
+			log.Warn("status_connections_full", "closed_address", from.String(), auditlog.Unauthenticated())
 		}
-	})
-	statusLn, err := tlsutil.WrapWithReloaderLimit(statusRaw, statusReloader, maxStatusConns)
+	}
+	statusLn, err := tlsutil.WrapWithReloader(conns.listen(statusRaw), statusReloader)
 	if err != nil {
 		_ = statusRaw.Close()
 		_ = svc.Close()
@@ -619,7 +619,6 @@ func startGateway(opts gatewayOptions) (*runningGateway, error) {
 		return nil, err
 	}
 
-	conns := newStatusConns(cmp.Or(opts.anonymousStatusIdle, anonymousStatusIdle))
 	ui := statuspage.NewHandler(svc, uiAuth, log, statusBS.Instance,
 		statuspage.WithBaseURL(effectiveBaseURL), statuspage.WithSessionLifetime(statusBS.Session), statuspage.WithOnSignedIn(conns.signedIn))
 	// Unlock and each reload apply the current config's session lifetime.
@@ -823,9 +822,6 @@ func completeBootstrap(statusBS config.BootstrapStatusPage, cfg *config.Config, 
 		}
 		if statusBS.Session == (config.UISessionLifetime{}) {
 			statusBS.Session = cfg.StatusPage.Session.Effective()
-		}
-		if statusBS.MaxConnectionsPerAddress == 0 {
-			statusBS.MaxConnectionsPerAddress = cfg.StatusPage.EffectiveMaxConnectionsPerAddress()
 		}
 		if statusBS.ListenAddr == "" {
 			statusBS.ListenAddr = cfg.Listen.Addr

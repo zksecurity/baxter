@@ -1479,7 +1479,7 @@ var uiExcludedLogEvents = map[string]string{
 	"token_proxy_stream_aborted":          "low-level proxy stream lifecycle diagnostic",
 	"token_proxy_upgrade":                 "low-level proxy upgrade lifecycle diagnostic",
 	"token_proxy_upgrade_closed":          "low-level proxy upgrade lifecycle diagnostic",
-	"status_connection_refused":           "anyone who can reach the owner UI can cause it; written to the output stream",
+	"status_connections_full":             "anyone who can reach the owner UI can cause it; written to the output stream",
 }
 
 // Show only the attributes used to identify each allowlisted event. Provider

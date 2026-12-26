@@ -11,13 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/net/netutil"
 )
-
-// DefaultMaxConnections is the default concurrent connection cap applied to
-// TLS listeners when no explicit cap is provided.
-const DefaultMaxConnections = 256
 
 // IsInlinePEM reports whether s looks like inline PEM material (or multi-line
 // secret text) rather than a filesystem path.
@@ -30,15 +24,6 @@ func requireECDSAKey(cert tls.Certificate) error {
 		return fmt.Errorf("tlsutil: certificate private key must be ECDSA (got %T)", cert.PrivateKey)
 	}
 	return nil
-}
-
-func wrapLimitedTLS(rawLn net.Listener, cfg *tls.Config, maxConns int) net.Listener {
-	if maxConns <= 0 {
-		maxConns = DefaultMaxConnections
-	}
-	// Wrap the raw TCP listener before tls.NewListener so Accept returns
-	// *tls.Conn directly and net/http preserves r.TLS and mTLS verification.
-	return tls.NewListener(netutil.LimitListener(rawLn, maxConns), cfg)
 }
 
 // LoadKeyPairFromFiles loads a TLS certificate and ECDSA private key from PEM files.
@@ -171,16 +156,15 @@ func ServerConfigWithReloader(reloader *CertReloader) (*tls.Config, error) {
 	}, nil
 }
 
-// WrapWithReloaderLimit serves TLS 1.3 + X25519MLKEM768 using reloader on an
+// WrapWithReloader serves TLS 1.3 + X25519MLKEM768 using reloader on an
 // already bound TCP listener (bound by Baxter or inherited from the
-// process that started it), capped at maxConns simultaneous connections
-// (defaulting to DefaultMaxConnections when <= 0).
-func WrapWithReloaderLimit(rawLn net.Listener, reloader *CertReloader, maxConns int) (net.Listener, error) {
+// process that started it). It does not limit the connections.
+func WrapWithReloader(rawLn net.Listener, reloader *CertReloader) (net.Listener, error) {
 	cfg, err := ServerConfigWithReloader(reloader)
 	if err != nil {
 		return nil, err
 	}
-	return wrapLimitedTLS(rawLn, cfg, maxConns), nil
+	return tls.NewListener(rawLn, cfg), nil
 }
 
 // LoadCertFileWithKeyPEM loads a certificate PEM from certPath and pairs it

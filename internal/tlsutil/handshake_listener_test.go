@@ -40,9 +40,9 @@ func (b *syncLogBuffer) String() string {
 // populated.
 func TestWrapHandshakeListenerKeepsTLSNoiseOutOfHTTPServerAndRing(t *testing.T) {
 	certPEM, keyPEM := testLeafCertPEM(t, "handshake.internal")
-	innerLn, err := WrapWithReloaderLimit(tcptest.Listen(t), testReloader(t, certPEM, keyPEM), 32)
+	innerLn, err := WrapWithReloader(tcptest.Listen(t), testReloader(t, certPEM, keyPEM))
 	if err != nil {
-		t.Fatalf("WrapWithReloaderLimit: %v", err)
+		t.Fatalf("WrapWithReloader: %v", err)
 	}
 
 	var logBuf syncLogBuffer

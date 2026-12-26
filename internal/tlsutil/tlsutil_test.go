@@ -11,7 +11,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -182,14 +181,14 @@ func testReloader(t *testing.T, certPEM, keyPEM []byte) *CertReloader {
 	return reloader
 }
 
-func TestWrapLimitsCapConnectionsAndPreserveTLS(t *testing.T) {
+func TestWrapPreservesTLS(t *testing.T) {
 	certPEM, keyPEM := testLeafCertPEM(t, "gw.internal")
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(certPEM) {
 		t.Fatal("append cert")
 	}
 
-	ln, err := WrapWithReloaderLimit(tcptest.Listen(t), testReloader(t, certPEM, keyPEM), 2)
+	ln, err := WrapWithReloader(tcptest.Listen(t), testReloader(t, certPEM, keyPEM))
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -213,37 +212,6 @@ func TestWrapLimitsCapConnectionsAndPreserveTLS(t *testing.T) {
 		<-serveDone
 	})
 
-	// Hold 2 live TLS connections open so the listener cap of 2 is saturated.
-	dialTLS := func(timeout time.Duration) (*tls.Conn, error) {
-		d := &net.Dialer{Timeout: timeout}
-		return tls.DialWithDialer(d, "tcp", ln.Addr().String(), GatewayClientConfig("gw.internal", roots))
-	}
-	c1, err := dialTLS(2 * time.Second)
-	if err != nil {
-		t.Fatalf("dial c1: %v", err)
-	}
-	defer c1.Close()
-	c2, err := dialTLS(2 * time.Second)
-	if err != nil {
-		t.Fatalf("dial c2: %v", err)
-	}
-	defer c2.Close()
-
-	// A 3rd TLS handshake must time out while 2 connections are held.
-	c3Ch := make(chan error, 1)
-	go func() {
-		c3, err := dialTLS(250 * time.Millisecond)
-		if err == nil {
-			_ = c3.Close()
-		}
-		c3Ch <- err
-	}()
-	if err := <-c3Ch; err == nil {
-		t.Fatal("3rd TLS connection succeeded while listener at max=2")
-	}
-
-	// Releasing c1 lets an HTTPS client complete a request and confirms r.TLS is populated.
-	_ = c1.Close()
 	hc := &http.Client{
 		Timeout: 2 * time.Second,
 		Transport: &http.Transport{
@@ -253,7 +221,7 @@ func TestWrapLimitsCapConnectionsAndPreserveTLS(t *testing.T) {
 	defer hc.CloseIdleConnections()
 	resp, err := hc.Get("https://" + ln.Addr().String() + "/")
 	if err != nil {
-		t.Fatalf("GET after releasing slot: %v", err)
+		t.Fatalf("GET: %v", err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !sawTLS.Load() {

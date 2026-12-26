@@ -131,16 +131,11 @@ func TestStatusOverridesWithUnreadableBootstrap(t *testing.T) {
 	cfg.Listen.Addr, cfg.Listen.Cert, cfg.Listen.Key = "127.0.0.1:8443", "listen.crt", secret.New("listen.key")
 	maxLifetime := config.Lifetime(72 * time.Hour)
 	cfg.StatusPage.Session.Max = &maxLifetime
-	perAddress := 7
-	cfg.StatusPage.MaxConnectionsPerAddress = &perAddress
 	got, err := completeBootstrap(bs, &cfg, false)
 	if err != nil {
 		t.Fatalf("unattended startup: %v", err)
 	}
 	if got.ListenAddr != "127.0.0.1:8443" || got.Session != (config.UISessionLifetime{Idle: 24 * time.Hour, Max: 72 * time.Hour}) {
 		t.Fatalf("unattended bootstrap = listen %q session %+v, want the decrypted config's", got.ListenAddr, got.Session)
-	}
-	if got.MaxConnectionsPerAddress != perAddress {
-		t.Fatalf("unattended bootstrap allows %d connections per address, want %d", got.MaxConnectionsPerAddress, perAddress)
 	}
 }

@@ -161,7 +161,7 @@ func TestAddressGroup(t *testing.T) {
 		"[2001:db8:1:2:3::4]:1": "2001:db8:1:2::/64",
 		"[fe80::1%eth0]:1":      "fe80::/64",
 	} {
-		if got := addressGroup(net.UDPAddrFromAddrPort(netip.MustParseAddrPort(in))); got.String() != want {
+		if got := AddressGroup(net.UDPAddrFromAddrPort(netip.MustParseAddrPort(in))); got.String() != want {
 			t.Errorf("%s: %s, want %s", in, got, want)
 		}
 	}

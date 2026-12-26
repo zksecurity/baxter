@@ -429,9 +429,9 @@ secrets:
 	defer proxy.CloseIdleConnections()
 
 	agentCert, agentCA := issueGatewayTLS(t, "gateway.internal")
-	agentLn, err := tlsutil.WrapWithReloaderLimit(tcptest.Listen(t), certReloader(t, agentCert), 0)
+	agentLn, err := tlsutil.WrapWithReloader(tcptest.Listen(t), certReloader(t, agentCert))
 	if err != nil {
-		t.Fatalf("tlsutil.WrapWithReloaderLimit: %v", err)
+		t.Fatalf("tlsutil.WrapWithReloader: %v", err)
 	}
 	muxGW := http.NewServeMux()
 	muxGW.Handle("/fwd/", proxy)

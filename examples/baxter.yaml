@@ -38,9 +38,6 @@ status-page:
   base-url: https://ui.example.internal:8444
   # Optional OIDC client ID override for UI login (defaults to idp.client-id).
   ui-client-id: gateway-main
-  # Most open connections from one IPv4 address or IPv6 /64 network, 1 to 128 (default 64).
-  # Baxter accepts 128 in total. Behind a reverse proxy, all of them share the proxy's address.
-  # max-connections-per-address: 64
   # Optional UI sign-in lifetime, applied on reload. A sign-in ends after idle without use
   # (each request restarts it) or max after sign-in. Defaults shown. Longer sessions keep a
   # stolen session cookie usable longer and delay IdP group changes until the next sign-in.
