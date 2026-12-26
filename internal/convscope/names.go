@@ -19,14 +19,14 @@ type place struct {
 // that a deny() for Acme/Widgets would never match. See lowered for the facts of Baxter.
 func lowerNames(clauses []ast.Clause) error {
 	// Where such names are, and where others are, such as branches.
-	names, others := map[place]bool{}, map[place]bool{}
+	names, others, maybe := map[place]bool{}, map[place]bool{}, map[place]bool{}
 	for changed := true; changed; {
 		changed = false
 		for _, clause := range clauses {
 			for _, kind := range []struct {
 				found  map[place]bool
 				ofFact func(ast.Atom, int) bool
-			}{{names, isName}, {others, isOther}} {
+			}{{names, isName}, {others, isOther}, {maybe, isMaybe}} {
 				vars := map[ast.Variable]bool{}
 				for _, atom := range atomsOf(clause) {
 					for i, arg := range atom.Args {
@@ -55,33 +55,60 @@ func lowerNames(clauses []ast.Clause) error {
 		}
 	}
 	for _, clause := range clauses {
-		vars := map[ast.Variable]bool{}
+		vars, maybeVars := map[ast.Variable]bool{}, map[ast.Variable]bool{}
 		for _, atom := range atomsOf(clause) {
 			for i, arg := range atom.Args {
-				if isName(atom, i) || names[place{atom.Predicate, i}] {
-					if v, ok := arg.(ast.Variable); ok {
+				at := place{atom.Predicate, i}
+				v, isVar := arg.(ast.Variable)
+				switch {
+				case isName(atom, i) || names[at]:
+					if isVar {
 						vars[v] = true
 					} else if !isGiven(atom) {
 						atom.Args[i] = lower(arg)
+					}
+				case isMaybe(atom, i) || maybe[at]:
+					if isVar {
+						maybeVars[v] = true
+					} else {
+						atom.Args[i] = lowerRepository(arg)
 					}
 				}
 			}
 		}
 		is := func(term ast.BaseTerm) bool { v, ok := term.(ast.Variable); return ok && vars[v] }
+		mayBe := func(a, b ast.BaseTerm) bool {
+			v, ok1 := a.(ast.Variable)
+			w, ok2 := b.(ast.Variable)
+			return ok1 && maybeVars[v] || ok2 && maybeVars[w]
+		}
 		for i, premise := range clause.Premises {
 			switch p := premise.(type) {
 			case ast.Eq:
 				if is(p.Left) || is(p.Right) {
 					clause.Premises[i] = ast.Eq{Left: lower(p.Left), Right: lower(p.Right)}
+				} else if mayBe(p.Left, p.Right) {
+					clause.Premises[i] = ast.Eq{Left: lowerRepository(p.Left), Right: lowerRepository(p.Right)}
 				}
 			case ast.Ineq:
 				if is(p.Left) || is(p.Right) {
 					clause.Premises[i] = ast.Ineq{Left: lower(p.Left), Right: lower(p.Right)}
+				} else if mayBe(p.Left, p.Right) {
+					clause.Premises[i] = ast.Ineq{Left: lowerRepository(p.Left), Right: lowerRepository(p.Right)}
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// lowerRepository is for an argument that is a repository in some requests, and in others a
+// host, a method or a secret, which keep their case. Only a repository has a slash.
+func lowerRepository(term ast.BaseTerm) ast.BaseTerm {
+	if text, _ := words(term); strings.Contains(text, "/") {
+		return lower(term)
+	}
+	return term
 }
 
 func lower(term ast.BaseTerm) ast.BaseTerm {
@@ -136,17 +163,23 @@ func isOther(atom ast.Atom, i int) bool {
 
 var lowerCase = map[string]bool{"Repository": true, "Project": true, "Zone": true, "Record": true}
 
+// isMaybe reports whether an argument is a repository in some requests: the first one, if
+// the rule does not name the operation.
+func isMaybe(atom ast.Atom, i int) bool {
+	if atom.Predicate.Symbol != "request" || i != 1 {
+		return false
+	}
+	_, named := words(atom.Args[0])
+	return !named
+}
+
 // argumentOf returns what an argument of a request is, if the rule names the operation.
-// Without that, the first one is taken for a repository.
 func argumentOf(atom ast.Atom, i int) (string, bool) {
 	if atom.Predicate.Symbol != "request" || i == 0 {
 		return "", false
 	}
-	op, named := words(atom.Args[0])
+	op, _ := words(atom.Args[0])
 	args := operationByName[op].Args
-	if !named {
-		args = []string{"Repository"}
-	}
 	if i > len(args) {
 		return "", false
 	}

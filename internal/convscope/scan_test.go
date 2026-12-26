@@ -182,3 +182,29 @@ func TestIntentAtTheSameTime(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// Without a named operation, an argument can be something that keeps its case.
+func TestNamesOfUnnamedOperations(t *testing.T) {
+	merge := requestinfo.RequestInfo{Permission: "github:full", Operation: "PUT api.github.com/repos/acme/widgets/pulls/7/merge"}
+	key := requestinfo.RequestInfo{Permission: "token:raw", Target: "ProdKey"}
+	push := request("git.push", "acme/widgets", "dev", "")
+	for _, tc := range []struct {
+		deny string
+		req  requestinfo.RequestInfo
+	}{
+		{`deny() :- request(Op, M), Op = "github.api", M = "PUT".`, merge},
+		{`deny() :- request(Op, S), Op = "secret.raw", S = "ProdKey".`, key},
+		{`deny() :- request(_, S), S = "ProdKey".`, key},
+		{`bad("ProdKey"). deny() :- request(_, S), bad(S).`, key},
+		{`deny() :- request(_, R), R = "Acme/Widgets".`, push},
+		{`bad("Acme/Widgets"). deny() :- request(_, R), bad(R).`, push},
+		{`deny() :- request(_, "Acme/Widgets").`, push},
+	} {
+		if err := Check(tc.deny); err != nil {
+			t.Errorf("%s: %v", tc.deny, err)
+		}
+		if got := (Policies{General: tc.deny, Client: "allow()."}).Decide(t.Context(), Facts{}, tc.req); !got.Deny || got.Error != "" {
+			t.Errorf("%s: %+v", tc.deny, got)
+		}
+	}
+}

@@ -326,6 +326,8 @@ func lowered(atom ast.Atom) ast.Atom {
 	for i, arg := range atom.Args {
 		if isName(atom, i) {
 			atom.Args[i] = lower(arg)
+		} else if isMaybe(atom, i) {
+			atom.Args[i] = lowerRepository(arg)
 		}
 	}
 	return atom
