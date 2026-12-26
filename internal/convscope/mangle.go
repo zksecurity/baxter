@@ -58,10 +58,16 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 	return decls, nil
 })
 
+// A nil covers means that no model is configured. Then the predicate does not
+// exist, and a program that uses it fails the type check.
 func runDatalog(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo, covers func(string) (bool, error)) (allow, block bool, err error) {
 	decls, err := inputs()
 	if err != nil {
 		return false, false, err
+	}
+	if covers == nil {
+		decls = maps.Clone(decls)
+		delete(decls, coversSym)
 	}
 	unit, err := parse.Unit(strings.NewReader(source))
 	if err != nil {
@@ -79,6 +85,8 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 		return evalDatalog(ctx, info, turns, facts, req, answer)
 	}, covers)
 }
+
+var coversSym = ast.PredicateSym{Symbol: "covers", Arity: 1}
 
 type outcome struct{ allow, block bool }
 
@@ -178,8 +186,11 @@ func evalDatalog(ctx context.Context, info *analysis.ProgramInfo, turns int, fac
 	}
 	add("turns", turns)
 
-	err := engine.EvalProgram(info, store, engine.WithCreatedFactLimit(maxFacts), engine.WithExternalPredicates(
-		map[ast.PredicateSym]engine.ExternalPredicateCallback{{Symbol: "covers", Arity: 1}: coversCallback(answer)}))
+	external := map[ast.PredicateSym]engine.ExternalPredicateCallback{}
+	if decl, ok := info.Decls[coversSym]; ok && decl.IsExternal() {
+		external[coversSym] = coversCallback(answer)
+	}
+	err := engine.EvalProgram(info, store, engine.WithCreatedFactLimit(maxFacts), engine.WithExternalPredicates(external))
 	if ctx.Err() != nil {
 		return outcome{}, errTimeout
 	}
@@ -258,7 +269,7 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 				clause.Premises[i], err = prepareAtom(p, decls)
 			case ast.NegAtom:
 				// Mangle would take this as true, without asking the model.
-				if p.Atom.Predicate.Symbol == "covers" {
+				if _, ok := decls[coversSym]; ok && p.Atom.Predicate == coversSym {
 					return errors.New("covers cannot come after !: define a predicate with it first")
 				}
 				for _, arg := range p.Atom.Args {

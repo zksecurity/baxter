@@ -29,14 +29,16 @@ func runLua(ctx context.Context, source string, turns int, facts Facts, req deci
 	}
 	l.GetGlobal("string").(*lua.LTable).RawSetString("rep", lua.LNil)
 
-	l.SetGlobal("covers", l.NewFunction(func(l *lua.LState) int {
-		holds, err := covers(l.CheckString(1))
-		if err != nil {
-			l.RaiseError("%s", err)
-		}
-		l.Push(lua.LBool(holds))
-		return 1
-	}))
+	if covers != nil {
+		l.SetGlobal("covers", l.NewFunction(func(l *lua.LState) int {
+			holds, err := covers(l.CheckString(1))
+			if err != nil {
+				l.RaiseError("%s", err)
+			}
+			l.Push(lua.LBool(holds))
+			return 1
+		}))
+	}
 	if err := l.DoString(source); err != nil {
 		return false, policyError(err)
 	}

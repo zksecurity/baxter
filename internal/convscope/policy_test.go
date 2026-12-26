@@ -130,7 +130,8 @@ func TestDatalog(t *testing.T) {
 		"allow with value":   {`allow("x").`, false, "allow takes no"},
 		"block with value":   {`block("x").`, false, "block takes no"},
 	} {
-		run := Evaluate(t.Context(), nil, Datalog, tc.source, 1, facts, request("git.push", "acme/widgets", "dev", ""))
+		no := func(context.Context, string, decider.RequestInfo) (bool, error) { return false, nil }
+		run := Evaluate(t.Context(), no, Datalog, tc.source, 1, facts, request("git.push", "acme/widgets", "dev", ""))
 		if run.Allow != tc.allow || !strings.Contains(run.Error, tc.err) || (run.Error == "") != (tc.err == "") {
 			t.Errorf("%s: allow %t, error %q", name, run.Allow, run.Error)
 		}
