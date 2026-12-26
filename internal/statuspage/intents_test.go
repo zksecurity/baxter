@@ -295,7 +295,7 @@ func TestIntentApprovalHidesCeilingAndChecksAuthz(t *testing.T) {
 		"Automatic Rule Ceiling",
 		"ceiling-list",
 		"GitHub PR:Write",
-		"Can approve pull requests.",
+		"Can approve",
 		"GitHub:Full",
 		"github:contents:read acme/*",
 	} {

@@ -315,7 +315,7 @@ dt { color: var(--muted); font-size: .75rem; }
   gap: .25rem .45rem;
   min-height: 1.5rem;
 }
-.branch-name { font-size: .875rem; }
+.branch-name { font-size: .875rem; font-weight: 500; line-height: 1.5; }
 .target { display: block; margin-top: .15rem; }
 .term, .term-inline { font-size: .8125rem; }
 .term { display: block; margin-top: .15rem; }
@@ -630,17 +630,19 @@ th, td { padding: 10px 16px; border-top: 1px solid var(--line); text-align: star
 .agent-summary { display: flex; align-items: baseline; justify-content: flex-start; gap: 4px 12px; flex-wrap: wrap; }
 .agent-summary h2 { margin: 0; font-size: 1.125rem; font-weight: 600; letter-spacing: 0; }
 .agent-summary .identity-name { margin: 0; font-size: 1.125rem; min-width: 0; overflow-wrap: anywhere; }
-.permissions:not(.agent-permissions) .repo-rights.detailed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 0; margin: 12px 0 0; list-style: none; }
-.permissions:not(.agent-permissions) .repo-rights.detailed > li { display: flex; padding: 0; margin: 0; border: 0; min-height: 0; }
-.permissions:not(.agent-permissions) .repo-rights.detailed .repo-right-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.permissions:not(.agent-permissions) .repo-rights.detailed .warning-text { margin: 0; }
-.permissions:not(.agent-permissions) .repo-sublist { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 16px 0 0; padding: 0; border: 0; }
-.permissions:not(.agent-permissions) .repo-sublist-heading { margin: 0; font-size: 0.8125rem; font-weight: 600; opacity: 0.72; text-transform: none; letter-spacing: 0; }
-.permissions:not(.agent-permissions) .repo-branches { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.permissions:not(.agent-permissions) .repo-branch { margin: 0; padding: 0; border: 0; min-height: 0; }
-.permissions:not(.agent-permissions) .branch-name { overflow-wrap: anywhere; }
-.permission-footnote { margin: 14px 0 0; }
-.permission-footnote .warning-text { margin: 0; }
+/* One line per permission: a label, then what it applies to. */
+.permissions:not(.agent-permissions) .permission-group { display: flex; flex-direction: column; gap: 4px; }
+.permissions:not(.agent-permissions) .repo-heading { margin-bottom: 8px; }
+.permissions:not(.agent-permissions) .repo-rights { display: contents; }
+.permissions:not(.agent-permissions) .repo-rights > li { order: 2; margin: 0; }
+.permissions:not(.agent-permissions) .repo-rights > li:has(.right-read) { order: 0; }
+.permissions:not(.agent-permissions) .repo-sublist { order: 1; display: flex; align-items: baseline; gap: 4px 24px; margin: 0; }
+.permissions:not(.agent-permissions) .repo-sublist-heading,
+.permissions:not(.agent-permissions) .repo-rights .right-badge { flex: none; min-width: 14ch; margin: 0; font-size: .875rem; font-weight: 500; line-height: 1.5; }
+.permissions:not(.agent-permissions) .repo-right-line,
+.permissions:not(.agent-permissions) .branch-line { column-gap: 24px; }
+.permissions:not(.agent-permissions) .repo-branches { display: grid; gap: 4px; min-width: 0; }
+.permissions:not(.agent-permissions) .repo-branch { margin: 0; }
 .permissions .intent-quote { margin-top: 12px; }
 .intent-quote { margin: 0; padding: 4px 0; }
 .intent-quote .intent-text { margin: 0; padding: 0; background: none; border: 0; border-radius: 0; font-style: italic; line-height: 1.6; white-space: pre-wrap; }
