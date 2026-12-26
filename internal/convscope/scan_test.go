@@ -154,9 +154,10 @@ func TestOperationFitsPermission(t *testing.T) {
 
 // The policy is written again when something it is based on changes.
 func TestWrittenAgain(t *testing.T) {
-	turns := []Turn{{Author: Child, Text: "I will push to a"}, {Author: Parent, Text: "Yes, while your plan stays the same"}}
+	turns := []Turn{{Author: Child, Text: "I will push to a"}, {Author: Other, Text: "Only staging"}, {Author: Child, Text: "Ready?"}, {Author: Parent, Text: "Yes, while your plan stays the same"}}
+	facts := testFacts
 	calls := 0
-	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Configured: map[string][]string{"hosts": {"a"}},
+	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: func() Facts { return facts }, Configured: map[string][]string{"hosts": {"a"}},
 		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) {
 			calls++
 			return Verdict{Policy: `allow() :- request("git.push").`}, nil
@@ -175,6 +176,10 @@ func TestWrittenAgain(t *testing.T) {
 	try(2, "the agent changes its plan")
 	s.Configured = map[string][]string{"hosts": {"b"}}
 	try(3, "the configuration changes")
+	turns[1].Text = "Only production"
+	try(4, "a message in between changes")
+	facts.Repos = []string{"acme/other"}
+	try(5, "the workspace changes")
 }
 
 // Of two messages at the same time, the one that is not the intent counts as the later.

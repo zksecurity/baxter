@@ -177,8 +177,8 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		return false
 	}
 	facts, heard := s.Facts(), heardFrom(turns)
-	// The policy names what is configured, so it is written again when that changes.
-	if configured, err := json.Marshal(s.Configured); err != nil {
+	// The permission agent read this too, so it writes the policy again when that changes.
+	if configured, err := json.Marshal([]any{s.Configured, facts.Repos, facts.Agent}); err != nil {
 		return false
 	} else {
 		heard += string(configured)

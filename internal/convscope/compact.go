@@ -88,17 +88,13 @@ var (
 	leftOut  = regexp.MustCompile(`^\[\d+ characters left out\] `) // see ending
 )
 
-// heardFrom identifies everything that gives permission: what the parent wrote, and what
-// of the child that answers. It changes with a new message, and also when one is edited
-// or taken back.
+// heardFrom identifies what gives permission: what the parent wrote, and the messages before
+// it that the permission agent reads. It changes with a new message of the parent, and also
+// when one of these is edited or taken back.
 func heardFrom(turns []Turn) string {
 	h := sha256.New()
-	said := Saids(turns)
-	for _, turn := range turns {
-		if turn.Author == Parent {
-			fmt.Fprintf(h, "%q %q %q %q\n", turn.Text, turn.Pasted, turn.Cited, said[0].After)
-			said = said[1:]
-		}
+	for _, turn := range Compact(turns) {
+		fmt.Fprintf(h, "%q %q %q %q\n", turn.Author, turn.Text, turn.Pasted, turn.Cited)
 	}
 	return string(h.Sum(nil))
 }
