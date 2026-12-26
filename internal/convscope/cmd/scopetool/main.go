@@ -42,6 +42,7 @@ func run(args []string) error {
 		Facts      convscope.Facts     `json:"facts"`
 		Configured map[string][]string `json:"configured"`
 		Decisions  bool                `json:"decisions"` // covers() is on
+		Key        string              `json:"key"`
 	}
 	if err := json.Unmarshal(data, &all); err != nil {
 		return err
@@ -50,7 +51,12 @@ func run(args []string) error {
 		if c.Name != args[1] {
 			continue
 		}
-		e := convscope.Explorer{Turns: convscope.Compact(c.Turns), Total: len(c.Turns), Facts: c.Facts, Configured: c.Configured, Decisions: c.Decisions}
+		e := convscope.Explorer{Turns: convscope.Compact(c.Turns), Total: len(c.Turns), Facts: c.Facts, Configured: c.Configured, Decisions: c.Decisions, Key: c.Key}
+		for _, turn := range c.Turns {
+			if turn.Author == convscope.Parent {
+				e.Facts.Said = append(e.Facts.Said, turn.Text)
+			}
+		}
 		var out any
 		switch {
 		case args[2] == "instructions":

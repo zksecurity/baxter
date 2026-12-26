@@ -2,6 +2,7 @@ package convscope
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"time"
 
@@ -83,6 +84,7 @@ type Session struct {
 	Idle time.Duration
 	Now  func() time.Time // time.Now if nil
 
+	key     string            // marks who wrote a message in the prompt; the agent must not learn it
 	heard   string            // what the parent had said when Policy was written
 	blocked map[string]string // request to what the parent had said when it was refused
 	flagged map[string]bool   // message to what Screen said
@@ -124,6 +126,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 		return false
 	}
 	facts := s.Facts()
+	facts.Said = parentWords(turns)
 	below := activity(ctx, s.Conversation)
 	now := time.Now
 	if s.Now != nil {
@@ -142,8 +145,11 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if at, ok := s.blocked[string(id)]; ok && at == heard {
 		return false // the parent said nothing new
 	}
+	if s.key == "" {
+		s.key = rand.Text()
+	}
 	explore := Explorer{Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
-		Total: len(turns), Facts: facts, Configured: s.Configured, Decisions: s.Model != nil}
+		Total: len(turns), Facts: facts, Configured: s.Configured, Decisions: s.Model != nil, Key: s.key}
 	size := 0
 	for _, turn := range explore.Turns {
 		size += len(turn.Text) + len(turn.Pasted)

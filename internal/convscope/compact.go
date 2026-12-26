@@ -58,6 +58,18 @@ func ending(text string) string {
 	return fmt.Sprintf("[%d characters left out] %s", len(r)-maxOther, string(r[len(r)-maxOther:]))
 }
 
+// parentWords returns the messages of the parent, without what it pasted. It is
+// never nil.
+func parentWords(turns []Turn) []string {
+	out := []string{}
+	for _, turn := range turns {
+		if turn.Author == Parent {
+			out = append(out, turn.Text)
+		}
+	}
+	return out
+}
+
 // said identifies everything the parent wrote. It changes with a new message, and
 // also when one is edited or taken back.
 func said(turns []Turn) string {

@@ -97,6 +97,7 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 					return line, false
 				}
 				l.matches = re
+			case "said": // why, not what
 			case "covers":
 				text, ok := words(p.Args[0])
 				if !ok || line.If != "" {

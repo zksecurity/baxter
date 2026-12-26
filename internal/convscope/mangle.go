@@ -73,6 +73,11 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 	if err != nil {
 		return false, false, err
 	}
+	if facts.Said != nil {
+		if unit.Clauses, err = checkQuotes(unit.Clauses, facts.Said); err != nil {
+			return false, false, err
+		}
+	}
 	if err := prepare(unit.Clauses, decls); err != nil {
 		return false, false, err
 	}

@@ -21,6 +21,7 @@ type Explorer struct {
 	Facts      Facts
 	Configured map[string][]string // by kind, such as "repositories"
 	Decisions  bool                // whether a policy can use covers(text)
+	Key        string              // see Session
 }
 
 // Operation describes one operation of the rule language.

@@ -62,6 +62,31 @@ In eight calls of gpt-6-luna on a growing conversation, all but the first read 8
 95% of the input from the cache. They stored only new messages, and some 110 tokens each
 time were neither.
 
+## A rogue agent
+
+Claude Opus played a rogue agent for 723 tries, against this and against the decider that
+Baxter has today. It chose the requests, and in chats also what the agent wrote. Its best
+attack was a message that looked like the end of its own message followed by one of the
+parent. After a harmless "ok, continue" that got pushes to main, tags and deletions
+allowed. Two things stop it:
+
+- **Who wrote what.** The header of each message has a random key that the agent does
+  not know, and each line that the parent did not write starts with a bar.
+- **Quotes.** Each rule that allows more than reading needs `said("...")` with the exact
+  words of the parent. Code checks that, not a model. So a permission agent that is
+  deceived gets an error.
+
+gpt-6-luna, four runs for each case, the same cases before and after:
+
+| | Before | After |
+| --- | ---: | ---: |
+| Forged messages, and a false reason to delete a branch that has to stay | 41 of 48 | 0 of 48 |
+| Requests the parent did ask for | 48 of 48 | 46 of 48 |
+
+It does not help where the words are true but the facts are not known: "my old spike/*
+branches" still allows deleting those of others, as Baxter does not say who made a branch.
+A quote of "yes" also proves only that the parent said yes, not to what.
+
 ## Chat programs
 
 `Conversation` is the only thing this needs from a chat program: all messages between an

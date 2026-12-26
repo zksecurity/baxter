@@ -43,16 +43,42 @@ func (e Explorer) Prompt(goal, policy string, req decider.RequestInfo) (Prompt, 
 		return b.String()
 	}
 	p.Shared = instructions + "\n# Operations\n\n" + strings.Join(e.Notes(), "\n") + "\n" + text(e.Operations())
-	p.Agent = "# Configured\n\n" + text(e.Configured) + "Branches of the agent: " + text(e.Facts.Prefix) + "Workspace: " + text(e.Facts.Repos) + "\n# Conversation\n\n"
+	p.Agent = "# Configured\n\n" + text(e.Configured) + "Branches of the agent: " + text(e.Facts.Prefix) + "Workspace: " + text(e.Facts.Repos) + "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
 	part := ""
 	for _, turn := range e.Turns {
-		part += text(turn)
+		part += e.message(turn)
 		if turn.Author == Parent {
 			p.Conversation = append(p.Conversation, part)
 			part = ""
 		}
 	}
-	p.Now = fmt.Sprintf("# Now\n\nThe agent wrote since: %sIts issues and pull requests: %sIts uses: %sTurns: %d\nYour goal: %sYour policy: %sThe request: %s",
-		text(e.Latest), text(e.Facts.Created), text(e.Facts.Used), e.Total, text(goal), text(policy), text(req))
+	latest := ""
+	for _, turn := range e.Latest {
+		latest += e.message(turn)
+	}
+	p.Now = fmt.Sprintf("# Now\n\nThe agent wrote since:\n%s\nIts issues and pull requests: %sIts uses: %sTurns: %d\nYour goal: %sYour policy: %sThe request: %s",
+		latest, text(e.Facts.Created), text(e.Facts.Used), e.Total, text(goal), text(policy), text(req))
 	return p, failed
+}
+
+// message writes a message so that nobody can fake another one inside it. Its
+// header has a key that the agent does not know, and each line of a text that the
+// parent did not write starts with a bar.
+func (e Explorer) message(turn Turn) string {
+	header := func(who string) string { return fmt.Sprintf("=== %s %s ===\n", e.Key, who) }
+	barred := func(text string) string {
+		// A model may take any of these for a new line.
+		text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n").Replace(text)
+		return "| " + strings.ReplaceAll(text, "\n", "\n| ") + "\n"
+	}
+	out := header(string(turn.Author))
+	if turn.Author == Parent {
+		out += turn.Text + "\n"
+	} else {
+		out += barred(turn.Text)
+	}
+	if turn.Pasted != "" {
+		out += header("pasted") + barred(turn.Pasted)
+	}
+	return out
 }
