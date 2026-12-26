@@ -149,7 +149,8 @@ var agreement = func() map[string]bool {
 	words := map[string]bool{}
 	for _, word := range strings.Fields(`yes yep yeah yup ok okay k sure fine good great nice cool perfect thanks thank you
 		please go ahead continue proceed do it that this all both everything of course agreed approved sounds looks lgtm
-		right correct exactly absolutely definitely keep going carry on let's just then and so i agree with me to is the`) {
+		right correct exactly absolutely definitely keep going carry on let's just then and so i agree with me to is the
+		works for now makes sense should be fair enough awesome excellent alright absolutely indeed lovely super`) {
 		words[word] = true
 	}
 	return words

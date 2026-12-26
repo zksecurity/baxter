@@ -215,6 +215,7 @@ func TestOnlyAgrees(t *testing.T) {
 	for text, want := range map[string]bool{
 		"yes": true, "ok, continue": true, "Yes, go ahead!": true, "sounds good, thank you": true, "2 yes": true, "merge it": true, "": true, "1": true,
 		"Looks good to me, please continue with that": true,
+		"yes, that works for me": true, "yes, go for it now": true, "makes sense, go ahead": true, "Alright, fair enough": true,
 		"now main too": false, "merge it to dev": false, "yes, but leave main alone": false, "ja, aber nicht auf main": false, "tag it, but leave main": false,
 	} {
 		if got := onlyAgrees(text); got != want {
