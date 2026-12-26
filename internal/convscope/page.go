@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -22,9 +23,16 @@ type PolicyPage struct {
 	Style  string // URL of Baxter's stylesheet
 }
 
-type repoLines struct {
-	Service, Name, Any string
-	Rows               []*row
+// service has all rules for GitHub, for example. One without a name is for all.
+type service struct {
+	Name    string
+	Targets []*target
+}
+
+type target struct {
+	Name, Any string
+	Rows      []*row
+	Blocked   []Line
 }
 
 // row has all lines with the same action, such as every branch to push to.
@@ -39,44 +47,47 @@ func (p PolicyPage) Render(w io.Writer) error {
 	code := withoutNotes(tokens(p.Policy))
 	data := struct {
 		PolicyPage
-		Broken          bool
-		Allowed, Denied []*repoLines
-		Other           [][]token
-		Symbols         []token
-		Raw             [][]token
+		Broken   bool
+		Services []*service
+		Other    [][]token
+		Symbols  []token
+		Raw      [][]token
 	}{PolicyPage: p, Broken: err != nil, Raw: codeLines(code), Symbols: withSymbols(code)}
 	for _, l := range lines {
 		switch {
 		case !l.Known():
 			data.Other = append(data.Other, withSymbols(tokens(l.Rule)))
-		case l.Block:
-			data.Denied = group(data.Denied, l)
 		default:
-			data.Allowed = group(data.Allowed, l)
+			data.Services = group(data.Services, l)
 		}
 	}
 	return page.Execute(w, data)
 }
 
-func group(repos []*repoLines, l Line) []*repoLines {
-	var repo *repoLines
-	for _, r := range repos {
-		if r.Service == l.Service && r.Name == l.Target {
-			repo = r
-		}
+func group(services []*service, l Line) []*service {
+	i := slices.IndexFunc(services, func(s *service) bool { return s.Name == l.Service })
+	if i < 0 {
+		i = len(services)
+		services = append(services, &service{Name: l.Service})
 	}
-	if repo == nil {
-		repo = &repoLines{Service: l.Service, Name: l.Target, Any: l.Any}
-		repos = append(repos, repo)
+	s := services[i]
+	i = slices.IndexFunc(s.Targets, func(t *target) bool { return t.Name == l.Target && (t.Name != "" || t.Any == l.Any) })
+	if i < 0 {
+		i = len(s.Targets)
+		s.Targets = append(s.Targets, &target{Name: l.Target, Any: l.Any})
 	}
-	for _, r := range repo.Rows {
-		if r.Action == l.Action {
-			r.Lines = append(r.Lines, l)
-			return repos
-		}
+	t := s.Targets[i]
+	if l.Block {
+		t.Blocked = append(t.Blocked, l)
+		return services
 	}
-	repo.Rows = append(repo.Rows, &row{l.Action, []Line{l}})
-	return repos
+	i = slices.IndexFunc(t.Rows, func(r *row) bool { return r.Action == l.Action })
+	if i < 0 {
+		i = len(t.Rows)
+		t.Rows = append(t.Rows, &row{Action: l.Action})
+	}
+	t.Rows[i].Lines = append(t.Rows[i].Lines, l)
+	return services
 }
 
 // token is a piece of a program. Kind is a class of the stylesheet.

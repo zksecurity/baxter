@@ -40,7 +40,7 @@ func TestDescribe(t *testing.T) {
 		`allow() :- request("git.push", "a/b", "x", "y").`:           "?", // never true
 		`allow() :- request("sign.commit").`:                         "|Sign Commits|",
 		`allow() :- request("git.push").`:                            "|Push|!",
-		`allow() :- request("ssh.exec", "staging", "deploy").`:       "staging|Run Commands|deploy!",
+		`allow() :- request("ssh.exec", "staging", "deploy").`:       "staging|Run|deploy!",
 		`allow() :- request("hcloud.dns", "prod", _, _, "www").`:     "prod|Change DNS|Any Zone / Any Method / www!",
 		`allow() :- request("run.rerun", "a/b", "7", "failed").`:     "a/b|Rerun Workflow|#7 / failed",
 		`allow() :- request("cloudflare", "dns", "acme.dev").`:       "dns|Use Scope|acme.dev!",

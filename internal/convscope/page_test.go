@@ -92,7 +92,7 @@ func TestPolicyPage(t *testing.T) {
 block() :- request("git.push", "acme/widgets", "main").
 allow() :- helper().
 helper().`)
-	for _, want := range []string{"<h2>Allowed</h2>", "<h2>Blocked</h2>", "<h2>Other Rules</h2>", "&lt;script&gt;", `<span class="name">helper</span>().</pre>`, "&lt;b&gt;ivy"} {
+	for _, want := range []string{`>Push</dt>`, `>Blocked</dt><dd class="blocked"><div>Push <bdi>main</bdi>`, "<h2>Other Rules</h2>", "&lt;script&gt;", `<span class="name">helper</span>().</pre>`, "&lt;b&gt;ivy"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page is missing %q", want)
 		}
@@ -102,9 +102,17 @@ helper().`)
 			t.Errorf("page has %q", absent)
 		}
 	}
+	if n := strings.Count(html, "<h3>GitHub</h3>"); n != 1 {
+		t.Errorf("GitHub is there %d times", n)
+	}
+	// A block of everything on a branch belongs to its repository.
+	html = render(`allow() :- request("read", "acme/widgets"). block() :- request(_, "acme/widgets", "main").`)
+	if n := strings.Count(html, "<bdi>acme/widgets</bdi>"); n != 1 || !strings.Contains(html, "Everything on <bdi>main</bdi>") {
+		t.Errorf("acme/widgets is there %d times", n)
+	}
 	// A program that does not parse has no description, and says so.
 	html = render(`allow( :-`)
-	if strings.Contains(html, "<h2>Allowed</h2>") || !strings.Contains(html, `id="words" disabled`) || !strings.Contains(html, `id="raw" checked`) {
+	if strings.Contains(html, `class="service"`) || !strings.Contains(html, `id="words" disabled`) || !strings.Contains(html, `id="raw" checked`) {
 		t.Error("a broken program is shown as described")
 	}
 }

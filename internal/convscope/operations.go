@@ -51,7 +51,7 @@ var operations = []Operation{
 	{"github.api", []string{"Method", "Path"}, "GitHub API", "Request", "One HTTP request with the access of the whole account, such as github.api, PUT, api.github.com/repos/acme/widgets/pulls/7/merge. This merges, approves and changes settings.", true},
 	{"sign.commit", nil, "Signing", "Sign Commits", "Sign a git commit as the owner. It does not say for which repository.", false},
 	{"sign.tag", nil, "Signing", "Sign Tags", "Sign a git tag as the owner. It does not say for which repository.", true},
-	{"ssh.exec", []string{"Host", "Account", "Command"}, "SSH", "Run Commands", "Run the command on the host as this account. A shell has no command, and can run any. Compare a command only as a whole: a pattern such as \"ls .*\" also matches \"ls; rm x\".", true},
+	{"ssh.exec", []string{"Host", "Account", "Command"}, "SSH", "Run", "Run the command on the host as this account. A shell has no command, and can run any. Compare a command only as a whole: a pattern such as \"ls .*\" also matches \"ls; rm x\".", true},
 	{"ssh.sftp", []string{"Host", "Account"}, "SSH", "Transfer Files", "Read and write files on the host as this account.", true},
 	{"aws.assume", []string{"Role", "Resource"}, "AWS", "Use Role", "Use the AWS role. A request rarely has a resource (an ARN). Without one it is for all that the role can do, which is normal: do not ask for a resource unless the parent gave its ARN.", true},
 	{"cloudflare", []string{"Scope", "Zone", "Method", "Path"}, "Cloudflare", "Use Scope", `Use the Cloudflare scope on the zone, or on the whole account if Zone is "account". Method and Path are of the API request.`, true},
