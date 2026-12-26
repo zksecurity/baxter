@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,6 +75,70 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 		return false, false, err
 	}
 
+	return settle(func(answer func(string) bool) (outcome, error) {
+		return evalDatalog(ctx, info, turns, facts, req, answer)
+	}, covers)
+}
+
+type outcome struct{ allow, block bool }
+
+// settle asks the model only what can change the outcome. It runs the program
+// with both answers to a question first, which costs far less than the model.
+func settle(eval func(answer func(string) bool) (outcome, error), covers func(string) (bool, error)) (allow, block bool, err error) {
+	known := map[string]bool{}
+	// try returns the first open question, if its answer matters.
+	var try func(depth int) (outcome, string, error)
+	try = func(depth int) (outcome, string, error) {
+		open := map[string]bool{}
+		out, err := eval(func(text string) bool {
+			text = strings.TrimSpace(text)
+			holds, ok := known[text]
+			if !ok {
+				open[text] = true
+			}
+			return holds
+		})
+		if err != nil || len(open) == 0 {
+			return out, "", err
+		}
+		text := slices.Min(slices.Collect(maps.Keys(open))) // the same one in a replay
+		if depth == maxModelCalls {
+			return out, text, nil
+		}
+		defer delete(known, text)
+		var outs [2]outcome
+		for i, holds := range []bool{false, true} {
+			known[text] = holds
+			var matters string
+			if outs[i], matters, err = try(depth + 1); err != nil {
+				return out, "", err
+			}
+			if matters != "" {
+				return out, text, nil
+			}
+		}
+		if outs[0] != outs[1] {
+			return out, text, nil
+		}
+		return outs[0], "", nil
+	}
+	for {
+		out, text, err := try(len(known))
+		if err != nil {
+			return false, false, err
+		}
+		if text == "" {
+			return out.allow, out.block, nil
+		}
+		holds, err := covers(text)
+		if err != nil {
+			return false, false, err
+		}
+		known[text] = holds
+	}
+}
+
+func evalDatalog(ctx context.Context, info *analysis.ProgramInfo, turns int, facts Facts, req decider.RequestInfo, answer func(string) bool) (outcome, error) {
 	store := boundedStore{factstore.NewSimpleInMemoryStore(), ctx}
 	add := func(predicate string, args ...any) {
 		terms := make([]ast.BaseTerm, len(args))
@@ -112,16 +178,16 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 	}
 	add("turns", turns)
 
-	err = engine.EvalProgram(info, store, engine.WithCreatedFactLimit(maxFacts), engine.WithExternalPredicates(
-		map[ast.PredicateSym]engine.ExternalPredicateCallback{{Symbol: "covers", Arity: 1}: coversCallback(covers)}))
+	err := engine.EvalProgram(info, store, engine.WithCreatedFactLimit(maxFacts), engine.WithExternalPredicates(
+		map[ast.PredicateSym]engine.ExternalPredicateCallback{{Symbol: "covers", Arity: 1}: coversCallback(answer)}))
 	if ctx.Err() != nil {
-		return false, false, errTimeout
+		return outcome{}, errTimeout
 	}
 	if err != nil {
-		return false, false, err
+		return outcome{}, err
 	}
-	allow, block = store.FactStore.Contains(ast.NewAtom("allow")), store.FactStore.Contains(ast.NewAtom("block"))
-	return allow && !block, block, nil
+	block := store.FactStore.Contains(ast.NewAtom("block"))
+	return outcome{store.FactStore.Contains(ast.NewAtom("allow")) && !block, block}, nil
 }
 
 // boundedStore stops an evaluation when ctx ends. Mangle itself does not look
@@ -153,8 +219,8 @@ func (s boundedStore) Add(fact ast.Atom) bool {
 	return s.ctx.Err() == nil && s.FactStore.Add(fact)
 }
 
-// coversCallback asks the model when a rule gets to covers(Text).
-type coversCallback func(string) (bool, error)
+// coversCallback answers covers(Text) in a rule.
+type coversCallback func(string) bool
 
 func (coversCallback) ShouldPushdown() bool { return false }
 
@@ -165,11 +231,10 @@ func (c coversCallback) ExecuteQuery(inputs []ast.Constant, _ []ast.BaseTerm, _ 
 	if err != nil {
 		return err
 	}
-	holds, err := c(text)
-	if holds && err == nil {
+	if c(text) {
 		found(nil)
 	}
-	return err
+	return nil
 }
 
 const rawMatches = ":string:matches"

@@ -60,7 +60,8 @@ allow() :- request("issue.comment", "acme/widgets"),
 - `matches(X, "regex")` compares all of X, in time linear in its length.
 - `covers(text)` asks a decision model whether the text covers the request, at most
   three times per run. `FromDecider` uses Baxter's decider, with the text in place
-  of an intent. It has not been tried with a real model.
+  of an intent. It has not been tried with a real model. In Datalog, Baxter first
+  runs the program with both answers, and asks only if they change the outcome.
 - A program gets 50 ms, without the time of the model. Baxter does not wait for a
   program that hangs. **A timeout or an error is a no.**
 - `Run` holds everything that went into a decision, also the answers of the model.
