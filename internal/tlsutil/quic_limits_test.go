@@ -25,10 +25,10 @@ import (
 // One address and all of them together have separate limits.
 func TestAnonymousConnections(t *testing.T) {
 	t.Run("one address", func(t *testing.T) {
-		testAnonymousConnections(t, connLimits{enrolled: 4, anonymous: 9, perAddress: 2}, 2)
+		testAnonymousConnections(t, connLimits{enrolled: 9, perAgent: 4, anonymous: 9, perAddress: 2}, 2)
 	})
 	t.Run("all addresses", func(t *testing.T) {
-		testAnonymousConnections(t, connLimits{enrolled: 4, anonymous: 3, perAddress: 9}, 3)
+		testAnonymousConnections(t, connLimits{enrolled: 9, perAgent: 4, anonymous: 3, perAddress: 9}, 3)
 	})
 }
 
@@ -42,7 +42,7 @@ func testAnonymousConnections(t *testing.T, limits connLimits, fit int) {
 	}
 	priv, _ := mldsa.GenerateKey(mldsa.MLDSA65())
 	_, cert, err := agentpki.IssueLeaf(ca, agentpki.LeafParams{
-		Name: "agent", PublicKey: priv.PublicKey(), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
+		Name: "agent", PublicKey: priv.PublicKey(), NotBefore: now.Add(-time.Minute), NotAfter: now.Truncate(time.Second).Add(6 * time.Second),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func testAnonymousConnections(t *testing.T, limits connLimits, fit int) {
 			t.Fatalf("connection %d is within the limit and was closed", i)
 		}
 	}
-	for i := range limits.enrolled {
+	for i := range limits.perAgent {
 		client, err := NewPinnedHTTP3Client(origin, pins, PinnedHTTPClientOptions{
 			ClientCert: &tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: priv, Leaf: cert},
 		})
@@ -115,6 +115,14 @@ func testAnonymousConnections(t *testing.T, limits connLimits, fit int) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 	}
+	if client, err := NewPinnedHTTP3Client(origin, pins, PinnedHTTPClientOptions{
+		ClientCert: &tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: priv, Leaf: cert}, RequestTimeout: time.Second,
+	}); err != nil {
+		t.Fatal(err)
+	} else if resp, err := client.Get(origin.Canonical); err == nil {
+		resp.Body.Close()
+		t.Error("one agent got more connections than its limit")
+	}
 	for _, c := range anonymous {
 		select {
 		case <-c.Context().Done():
@@ -122,13 +130,20 @@ func testAnonymousConnections(t *testing.T, limits connLimits, fit int) {
 			t.Fatal("anonymous connection outlived its limit")
 		}
 	}
+	seen := false
 	for {
 		server.mu.Lock()
-		active, left := len(server.active), len(server.anonymous)
+		active, left, agents := len(server.active), len(server.anonymous), len(server.agents)
 		server.mu.Unlock()
-		if left == 0 {
-			if active != limits.enrolled {
-				t.Fatalf("%d connections open, want those of the %d enrolled agents", active, limits.enrolled)
+		if left == 0 && !seen {
+			if active != limits.perAgent {
+				t.Fatalf("%d connections open, want the %d of the enrolled agent", active, limits.perAgent)
+			}
+			seen = true
+		}
+		if active == 0 { // they end with the certificate
+			if time.Now().Before(cert.NotAfter) || agents != 0 {
+				t.Errorf("connections of the agent ended before its certificate, %d counted", agents)
 			}
 			return
 		}
@@ -150,7 +165,7 @@ func TestAddressGroup(t *testing.T) {
 			t.Errorf("%s: %s, want %s", in, got, want)
 		}
 	}
-	if l := newConnLimits(DefaultMaxAgentConnections); l != (connLimits{512, 128, 32}) {
+	if l := newConnLimits(DefaultMaxAgentConnections); l != (connLimits{512, 64, 128, 32}) {
 		t.Errorf("default limits: %+v", l)
 	}
 }

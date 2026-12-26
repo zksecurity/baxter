@@ -2,7 +2,9 @@ package tlsutil
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
@@ -37,6 +39,7 @@ type AgentQUIC struct {
 	mu        sync.Mutex
 	active    map[*quic.Conn]struct{}
 	anonymous map[netip.Prefix]int
+	agents    map[[32]byte]int // connections for each key
 	// anonymousLifetime is anonymousConnLifetime, except in tests.
 	anonymousLifetime time.Duration
 	closeOnce         sync.Once
@@ -45,21 +48,26 @@ type AgentQUIC struct {
 // connLimits keeps connections without a client certificate apart, so that
 // they cannot take the place of enrolled agents.
 type connLimits struct {
-	enrolled, anonymous, perAddress int
+	enrolled, perAgent, anonymous, perAddress int
 }
 
 func newConnLimits(limit int) connLimits {
 	return connLimits{
 		enrolled:   limit,
+		perAgent:   min(limit, max(4, limit/8)),
 		anonymous:  min(limit, max(4, limit/4)),
 		perAddress: min(limit, max(4, limit/16)),
 	}
 }
 
 // admit counts c and returns the function that ends its place, or false when
-// the limit for its kind is reached.
-func (s *AgentQUIC) admit(c *quic.Conn, enrolled bool) (func(), bool) {
-	from := addressGroup(c.RemoteAddr())
+// the limit for its kind is reached. leaf is the verified certificate, or nil.
+func (s *AgentQUIC) admit(c *quic.Conn, leaf *x509.Certificate) (func(), bool) {
+	from, enrolled := addressGroup(c.RemoteAddr()), leaf != nil
+	var agent [32]byte
+	if enrolled {
+		agent = sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.active == nil {
@@ -70,9 +78,10 @@ func (s *AgentQUIC) admit(c *quic.Conn, enrolled bool) (func(), bool) {
 		anonymous += n
 	}
 	if enrolled {
-		if len(s.active)-anonymous >= s.limits.enrolled {
+		if len(s.active)-anonymous >= s.limits.enrolled || s.agents[agent] >= s.limits.perAgent {
 			return nil, false
 		}
+		s.agents[agent]++
 	} else {
 		if anonymous >= s.limits.anonymous || s.anonymous[from] >= s.limits.perAddress {
 			return nil, false
@@ -84,10 +93,12 @@ func (s *AgentQUIC) admit(c *quic.Conn, enrolled bool) (func(), bool) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.active, c)
-		if !enrolled {
-			if s.anonymous[from]--; s.anonymous[from] == 0 {
-				delete(s.anonymous, from)
+		if enrolled {
+			if s.agents[agent]--; s.agents[agent] == 0 {
+				delete(s.agents, agent)
 			}
+		} else if s.anonymous[from]--; s.anonymous[from] == 0 {
+			delete(s.anonymous, from)
 		}
 	}, true
 }
@@ -161,7 +172,7 @@ func ListenQUIC(socket net.PacketConn, cfg *tls.Config, h http.Handler, ssh func
 		}),
 	}
 	return &AgentQUIC{transport: tr, ln: ln, api: api, ssh: ssh, limits: newConnLimits(limit),
-		active: make(map[*quic.Conn]struct{}), anonymous: make(map[netip.Prefix]int), anonymousLifetime: anonymousConnLifetime}, nil
+		active: make(map[*quic.Conn]struct{}), anonymous: make(map[netip.Prefix]int), agents: make(map[[32]byte]int), anonymousLifetime: anonymousConnLifetime}, nil
 }
 
 func (s *AgentQUIC) Addr() net.Addr { return s.ln.Addr() }
@@ -180,7 +191,13 @@ func (s *AgentQUIC) Serve() error {
 		}
 		state := c.ConnectionState().TLS
 		enrolled := len(state.VerifiedChains) > 0
-		leave, ok := s.admit(c, enrolled)
+		var leaf *x509.Certificate
+		lifetime := s.anonymousLifetime
+		if enrolled {
+			leaf = state.PeerCertificates[0]
+			lifetime = time.Until(leaf.NotAfter)
+		}
+		leave, ok := s.admit(c, leaf)
 		if !ok {
 			_ = c.CloseWithError(1, "connection limit")
 			continue
@@ -188,8 +205,10 @@ func (s *AgentQUIC) Serve() error {
 		workers.Go(func() {
 			defer leave()
 			defer c.CloseWithError(0, "")
-			if !enrolled {
-				expire := time.AfterFunc(s.anonymousLifetime, func() { _ = c.CloseWithError(1, "certificate required") })
+			// No request is valid after the certificate, but the connection would keep its
+			// place. An SSH session goes on when the agent renews, and has its own checks.
+			if state.NegotiatedProtocol != SSHProtocol {
+				expire := time.AfterFunc(lifetime, func() { _ = c.CloseWithError(1, "certificate required") })
 				defer expire.Stop()
 			}
 			switch state.NegotiatedProtocol {
