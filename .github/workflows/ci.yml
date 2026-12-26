@@ -143,15 +143,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Run tests with race detector
-        shell: bash
-        run: |
-          log="$RUNNER_TEMP/race-tests.log"
-          go test -race ./... 2>&1 | tee "$log" && exit 0
-          # Name the failures on the page of the run, not only in the log.
-          grep -E '^ *--- FAIL|^FAIL|^panic:|DATA RACE|^ +[a-z0-9_]+_test\.go:[0-9]+:' "$log" |
-            head -n 40 | cut -c1-300 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' |
-            sed 's/^/::error title=Failed tests::/'
-          exit 1
+        run: scripts/name-failures.sh go test -race ./...
 
       - name: Stop target OpenSSH server
         if: always()
@@ -178,7 +170,7 @@ jobs:
       # repeat the concurrency and synctest timing tests. -short keeps each
       # repetition small; the verify job runs them once at full size.
       - name: Run concurrency tests repeatedly with race detector
-        run: go test -race -short -count=20 -run '^Test(Concurrency|Timing)' ./...
+        run: scripts/name-failures.sh go test -race -short -count=20 -run '^Test(Concurrency|Timing)' ./...
 
   e2e:
     if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
@@ -230,7 +222,7 @@ jobs:
           E2E_KEYCLOAK_ADMIN_PASS: e2e-kc-admin-password
           E2E_KEYCLOAK_PROXY_PORT: "18444"
           E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
-        run: go test -v -tags e2e -run '^Test(E2E|TLSProxy)' -timeout 10m ./e2e
+        run: scripts/name-failures.sh go test -v -tags e2e -run '^Test(E2E|TLSProxy)' -timeout 10m ./e2e
 
       - name: Upload Baxter failure logs
         if: failure()
@@ -321,7 +313,7 @@ jobs:
         timeout-minutes: 20
         env:
           E2E_LOG_DIR: ${{ runner.temp }}/integration-logs
-        run: go test -race -v -tags e2e -skip '^Test(E2E|TLSProxy|HCloudOracle$|RunProviderOracle$|CFOracle|RealGitHubE2E$|GitProxyContainment$|IntegrationRun(Forwarding|Raw)$)' -timeout 18m ./e2e
+        run: scripts/name-failures.sh go test -race -v -tags e2e -skip '^Test(E2E|TLSProxy|HCloudOracle$|RunProviderOracle$|CFOracle|RealGitHubE2E$|GitProxyContainment$|IntegrationRun(Forwarding|Raw)$)' -timeout 18m ./e2e
 
       - name: Run git proxy containment e2e in isolated netns
         timeout-minutes: 6
@@ -390,13 +382,13 @@ jobs:
           GW_AWS_ORACLE: ${{ runner.temp }}/gw-oracle-tools/bin/aws
           GW_AWS_PYTHON_ORACLE: ${{ runner.temp }}/gw-aws-python/bin/python
           GW_REQUIRE_AWS_ORACLE: "1"
-        run: go test -race -v -run '^TestAWS' ./cmd/bx
+        run: scripts/name-failures.sh go test -race -v -run '^TestAWS' ./cmd/bx
 
       - name: Run OpenSSH 10.6p2 conformance tests
         env:
           GW_SSH_ORACLE: ${{ runner.temp }}/gw-oracle-tools/bin/ssh
           GW_REQUIRE_SSH_ORACLE: "1"
-        run: go test -race -v -run '^TestSSH' ./cmd/bx
+        run: scripts/name-failures.sh go test -race -v -run '^TestSSH' ./cmd/bx
 
       - name: Run hcloud and Terraform conformance tests
         env:
@@ -404,7 +396,7 @@ jobs:
           GW_TERRAFORM_ORACLE: ${{ runner.temp }}/gw-oracle-tools/bin/terraform
           GW_TERRAFORM_HCLOUD_PROVIDER: ${{ runner.temp }}/gw-oracle-tools/bin/terraform-provider-hcloud_v1.71.0
           GW_REQUIRE_HCLOUD_ORACLE: "1"
-        run: go test -race -v -tags=e2e -run '^TestHCloudOracle$' ./e2e
+        run: scripts/name-failures.sh go test -race -v -tags=e2e -run '^TestHCloudOracle$' ./e2e
 
       - name: Run combined AWS and Hetzner conformance tests
         env:
@@ -414,7 +406,7 @@ jobs:
           GW_TERRAFORM_AWS_PROVIDER: ${{ runner.temp }}/gw-oracle-tools/bin/terraform-provider-aws_v6.75.0
           GW_TERRAFORM_HCLOUD_PROVIDER: ${{ runner.temp }}/gw-oracle-tools/bin/terraform-provider-hcloud_v1.71.0
           GW_REQUIRE_RUN_ORACLE: "1"
-        run: go test -race -v -tags=e2e -run '^Test(IntegrationRun(Forwarding|Raw)|RunProviderOracle)$' ./e2e
+        run: scripts/name-failures.sh go test -race -v -tags=e2e -run '^Test(IntegrationRun(Forwarding|Raw)|RunProviderOracle)$' ./e2e
 
       - name: Run Git 2.56.1 conformance tests
         env:
@@ -422,23 +414,23 @@ jobs:
           GW_REQUIRE_GIT_ORACLE: "1"
           GW_SSH_ORACLE: ${{ runner.temp }}/gw-oracle-tools/bin/ssh
           GW_REQUIRE_SSH_ORACLE: "1"
-        run: go test -race -v -run '^TestGit' ./cmd/bx
+        run: scripts/name-failures.sh go test -race -v -run '^TestGit' ./cmd/bx
 
       - name: Run gh 2.107.0 conformance tests
         env:
           GW_GH_ORACLE: ${{ runner.temp }}/gw-oracle-tools/bin/gh
           GW_REQUIRE_GH_ORACLE: "1"
         run: |
-          go test -race -v -timeout 4m -tags=e2e -run '^TestNativeGitHubProxy$' ./e2e
-          go test -race -v -timeout 4m -tags=e2e -run '^TestNativeGitHub(ReadPolicyParity|ScopedCommands|AgentIsolation|Intent)$' ./e2e
+          scripts/name-failures.sh go test -race -v -timeout 4m -tags=e2e -run '^TestNativeGitHubProxy$' ./e2e
+          scripts/name-failures.sh go test -race -v -timeout 4m -tags=e2e -run '^TestNativeGitHub(ReadPolicyParity|ScopedCommands|AgentIsolation|Intent)$' ./e2e
 
       - name: Run cf 1.1.0 conformance tests
         env:
           GW_CF_ORACLE: ${{ runner.temp }}/gw-oracle-tools/bin/cf
           GW_REQUIRE_CF_ORACLE: "1"
         run: |
-          go test -race -v -tags=e2e -run '^TestCFOracle(UnusableGateway)?$' ./e2e
-          go test -race -v -run '^TestCFExamplesDryRun$' ./cmd/bx
+          scripts/name-failures.sh go test -race -v -tags=e2e -run '^TestCFOracle(UnusableGateway)?$' ./e2e
+          scripts/name-failures.sh go test -race -v -run '^TestCFExamplesDryRun$' ./cmd/bx
 
   # A pull request into main adds no release notes, or exactly one
   # release-notes/vX.Y.Z.md: a valid version above the latest v* tag, with
