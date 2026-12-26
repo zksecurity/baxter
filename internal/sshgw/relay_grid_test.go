@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/testfixture/relaygrid"
@@ -265,7 +266,7 @@ func runBoxGridCase(t *testing.T, c relaygrid.Case) relaygrid.Outcome {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		bc.proxyToUpstream(agent, "", "exec", "build", func(ssh.Channel) error { return nil })
+		bc.proxyToUpstream(agent, &credservice.AuthorizationResult{}, "exec", "build", func(ssh.Channel) error { return nil })
 	}()
 	if startEvents != nil {
 		// Settle SSH's key exchange and stdin writes before stalling any

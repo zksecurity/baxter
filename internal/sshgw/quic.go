@@ -143,7 +143,7 @@ func (bc *boxConn) serveBox(ch *sshwire.ServerChannel, open sshwire.Open) {
 		return
 	}
 	bc.watchGrant(auth, mode)
-	bc.proxyToUpstream(ch, auth.GrantID, open.Operation, open.Command, func(up ssh.Channel) error {
+	bc.proxyToUpstream(ch, auth, open.Operation, open.Command, func(up ssh.Channel) error {
 		if _, err := ch.SendRequest("started", false, nil); err != nil {
 			return err
 		}

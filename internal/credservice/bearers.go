@@ -340,7 +340,7 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 	}
 	b := &derivedBearer{id: id, hash: hash, token: secret.New(token), slot: s, grant: g, audience: aud, origin: origin,
 		peer: bearer.PeerIP(ctx), expiresAt: expires, ceiling: ceiling}
-	b.ctx, b.cancel = context.WithCancel(s.ctx)
+	b.ctx, b.cancel = newGrantContext(s.ctx)
 	if s.bearers == nil {
 		s.bearers = make(map[string]*derivedBearer)
 	}

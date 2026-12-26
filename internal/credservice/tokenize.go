@@ -354,7 +354,7 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 	var expiresAt time.Time
 	for i, perm := range []string{secretpolicy.PermTokenRedeem, secretpolicy.PermTokenDelete} {
 		pair := secretpolicy.StoredPair(perm, id)
-		gCtx, gCancel := context.WithCancel(s.ctx)
+		gCtx, gCancel := newGrantContext(s.ctx)
 		g := &grantState{
 			id: grantIDs[i], branchPrefix: p.BranchPrefix(), agentName: p.Name(),
 			sessionID: s.id, pairs: []grants.Pair{pair}, approvedBy: storedCreatorApprover,

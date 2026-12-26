@@ -59,7 +59,7 @@ func TestLoginRefusedThenClosedIsAuth(t *testing.T) {
 		_, _, _, _ = ssh.NewServerConn(c, cfg)
 	}()
 	bc := &boxConn{ctx: context.Background(), srv: &Server{dialTimeout: 3 * time.Second}}
-	_, err = bc.dialUpstream(&sshpolicy.BoxCredentials{
+	_, err = bc.dialUpstream(t.Context(), &sshpolicy.BoxCredentials{
 		Addr: ln.Addr().String(), Account: "ops", HostKey: hostPub, PrivateKey: secret.New(acctPEM),
 	})
 	if got := AsUpstreamConnectError(err).Stage; got != ConnectStageAuth {

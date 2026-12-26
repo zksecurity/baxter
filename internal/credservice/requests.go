@@ -1315,7 +1315,7 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 	for j, i := range auto {
 		item := specs[i]
 		gid := grantIDs[j]
-		gCtx, gCancel := context.WithCancel(s.ctx)
+		gCtx, gCancel := newGrantContext(s.ctx)
 		g := &grantState{
 			id: gid, repoBindings: bindingsForPairs(bindings, []grants.Pair{item.pair}),
 			branchPrefix:          s.principal.BranchPrefix(),

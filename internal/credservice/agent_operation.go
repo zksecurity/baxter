@@ -197,13 +197,5 @@ func (a *AuthorizationResult) BindRequestCancellation(cancel context.CancelFunc)
 	if g == nil || g.ctx != a.Ctx || !c.isGrantLiveLocked(g, now) {
 		return nil, ErrAccessDenied
 	}
-	if g.requestCancels == nil {
-		g.requestCancels = make(map[*context.CancelFunc]struct{})
-	}
-	g.requestCancels[&cancel] = struct{}{}
-	return func() {
-		c.mu.Lock()
-		delete(g.requestCancels, &cancel)
-		c.mu.Unlock()
-	}, nil
+	return OnGrantEnd(g.ctx, cancel), nil
 }

@@ -678,7 +678,7 @@ func (h *Handler) handleFetch(ctx context.Context, req sshgw.GitExecRequest, par
 		return
 	}
 
-	up, err := h.openUpstreamExec(ctx, parsed.UpstreamExecCommand(), req.GitProtocol)
+	up, err := h.openUpstreamExec(ctx, auth, parsed.UpstreamExecCommand(), req.GitProtocol)
 	if err != nil {
 		h.handleUpstreamConnectFailure(req, parsed, auth, err)
 		return
@@ -721,7 +721,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 		return
 	}
 
-	up, err := h.openUpstreamExec(ctx, parsed.UpstreamExecCommand(), req.GitProtocol)
+	up, err := h.openUpstreamExec(ctx, auth, parsed.UpstreamExecCommand(), req.GitProtocol)
 	if err != nil {
 		h.handleUpstreamConnectFailure(req, parsed, auth, err)
 		return
@@ -955,7 +955,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 
 	// 3. Forward the exact command section (and push options) unchanged and
 	// stream the remaining pack bytes straight through to GitHub.
-	stdin := sshgw.StartUpstreamInput(up.ch, req.Channel, parsedPush.RawBytes, req.ConnectionWorkers)
+	stdin := sshgw.StartUpstreamInput(boundChannel{up.ch, pushCtx}, req.Channel, parsedPush.RawBytes, req.ConnectionWorkers)
 	// Stop forwarding, then close the dedicated upstream on return to
 	// release a write waiting for window. Agent reads end with its channel.
 	defer stdin.Stop()

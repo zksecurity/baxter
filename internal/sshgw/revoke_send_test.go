@@ -1,0 +1,76 @@
+package sshgw_test
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/grants"
+	"github.com/zksecurity/baxter/internal/sshgw"
+	"github.com/zksecurity/baxter/internal/sshwire"
+	"github.com/zksecurity/baxter/internal/testfixture/quictest"
+)
+
+// heldWatchAuth gives out results whose Done channel never closes: the
+// goroutine that watches it does not learn of a revoke.
+type heldWatchAuth struct{ *credservice.Manager }
+
+func (a heldWatchAuth) AuthorizeSession(ctx context.Context, id string, pair grants.Pair) (*credservice.AuthorizationResult, error) {
+	res, err := a.Manager.AuthorizeSession(ctx, id, pair)
+	if err != nil {
+		return nil, err
+	}
+	held := *res
+	held.Done = make(chan struct{})
+	return &held, nil
+}
+
+// The grant is revoked after its last check, while Baxter connects to the box.
+func TestRevokeBeforeSendStopsBoxCommand(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	env := newConcEnv(t)
+	cert, sessionID := allowBox(t, env.svc, "exec")
+	pair := sshPairForTest()
+	pair.Permission = "ssh:" + concBox + ":" + concAccount + ":exec"
+	auth, err := env.svc.AuthorizeSession(ctx, sessionID, pair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay, err := sshgw.NewRelay(sshgw.Config{}, heldWatchAuth{env.svc}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+	dials := make(chan struct{}, 4)
+	relay.SetDialContextForTest(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials <- struct{}{}
+		if err := env.svc.RevokeGrant(t.Context(), sessionID, auth.GrantID, "approver-1", nil); err != nil {
+			t.Errorf("revoke: %v", err)
+		}
+		if ctx.Err() == nil {
+			t.Error("the revoke returned before the connection attempt was cancelled")
+		}
+		// A dialer that has already connected does not look at ctx.
+		return new(net.Dialer).DialContext(context.WithoutCancel(ctx), network, addr)
+	})
+	ch, err := quictest.SSH(t, env.svc.AgentTLSOptions(), relay.ServeQUIC)(ctx, cert, sshwire.Open{
+		Operation: "exec", Box: concBox, Account: concAccount, Command: "cat",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ch.Close()
+	_ = ch.Data.Close()
+	var stderr bytes.Buffer
+	result, err := ch.Receive(nil, &stderr, nil)
+	if len(dials) != 1 || env.target.commands.Load() != 0 {
+		t.Fatalf("%d connections, %d commands on the box; want no command after the revoke", len(dials), env.target.commands.Load())
+	}
+	if err == nil {
+		t.Fatalf("got %v, %q; want the connection to end", result, stderr.String())
+	}
+}

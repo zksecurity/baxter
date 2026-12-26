@@ -85,7 +85,7 @@ func (c *memoryCore) addStandingLocked(s *sessionState, st config.Standing, bind
 		c.queueInfoLocked("standing_access_evicted", "session", s.id, "grant", victim.id, "client", s.client)
 		c.revokeGrantLocked(victim)
 	}
-	gCtx, gCancel := context.WithCancel(s.ctx)
+	gCtx, gCancel := newGrantContext(s.ctx)
 	record := st
 	g := &grantState{
 		id: gid, sessionID: s.id, pairs: []grants.Pair{st.Pair}, standing: &record,
@@ -120,7 +120,7 @@ func (g *grantState) lastActivity() time.Time {
 // delivered under it, or a derived bearer it backs. A project-wide Hetzner
 // bearer is backed by every record for its project.
 func (c *memoryCore) standingInUseLocked(s *sessionState, g *grantState) bool {
-	if g.holds > 0 || len(g.requestCancels) > 0 || len(g.signDeliveries) > 0 || g.cfUse != nil {
+	if g.holds > 0 || hasBoundRequests(g.ctx) || len(g.signDeliveries) > 0 || g.cfUse != nil {
 		return true
 	}
 	for _, b := range s.bearers {

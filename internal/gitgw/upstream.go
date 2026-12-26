@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/sshgw"
 	"github.com/zksecurity/baxter/internal/sshwire"
 )
@@ -175,8 +176,13 @@ type upstreamSession struct {
 	windowFailed atomic.Bool
 }
 
-func (h *Handler) openUpstreamExec(ctx context.Context, cmd, gitProtocol string) (*upstreamSession, error) {
-	client, conn, stage, err := h.dialUpstreamSSH(ctx)
+// openUpstreamExec starts cmd at the upstream, but not once the grant behind
+// auth has been revoked. After that, the watcher ends the operation: it can
+// follow another grant for the same repository.
+func (h *Handler) openUpstreamExec(ctx context.Context, auth *credservice.AuthorizationResult, cmd, gitProtocol string) (*upstreamSession, error) {
+	startCtx, cancelStart := auth.BindContext(ctx)
+	defer cancelStart()
+	client, conn, stage, err := h.dialUpstreamSSH(startCtx)
 	if err != nil {
 		return nil, sshgw.NewUpstreamConnectError(stage, err)
 	}
@@ -206,6 +212,10 @@ func (h *Handler) openUpstreamExec(ctx context.Context, cmd, gitProtocol string)
 		}
 	}
 
+	// The connection is closed by a goroutine that may not have run yet.
+	if err := startCtx.Err(); err != nil {
+		return fail(sshgw.NewUpstreamConnectError(sshgw.ConnectStageOther, err))
+	}
 	execPayload := ssh.Marshal(struct{ Command string }{Command: cmd})
 	ok, err := ch.SendRequest("exec", true, execPayload)
 	if err != nil {
@@ -229,6 +239,20 @@ func (h *Handler) openUpstreamExec(ctx context.Context, cmd, gitProtocol string)
 	s.out = sshgw.UpstreamOutput(ch, onWindowFailure)
 	s.errOut = sshgw.UpstreamOutput(ch.Stderr(), onWindowFailure)
 	return s, nil
+}
+
+// boundChannel accepts no more writes once ctx has ended, also while the
+// goroutine that closes the connection has not run yet.
+type boundChannel struct {
+	ssh.Channel
+	ctx context.Context
+}
+
+func (c boundChannel) Write(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.Channel.Write(p)
 }
 
 type relayResult struct {

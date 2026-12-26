@@ -690,7 +690,7 @@ func (c *memoryCore) ApproveRequest(ctx context.Context, requestID, actorUsernam
 		grantID := grantIDs[i]
 		expiresAt := item.spec.expiry(now)
 
-		gCtx, gCancel := context.WithCancel(s.ctx)
+		gCtx, gCancel := newGrantContext(s.ctx)
 		g := &grantState{
 			id:                    grantID,
 			repoBindings:          bindingsForPairs(pr.repoBindings, []grants.Pair{item.pair}),

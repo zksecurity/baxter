@@ -95,7 +95,7 @@ func TestBoxUpstreamConnectStages(t *testing.T) {
 				},
 			},
 		}
-		_, err := bc.dialUpstream(&sshpolicy.BoxCredentials{
+		_, err := bc.dialUpstream(t.Context(), &sshpolicy.BoxCredentials{
 			Addr:       "127.0.0.1:1",
 			Account:    "ops",
 			HostKey:    hostPubLine,
@@ -109,7 +109,7 @@ func TestBoxUpstreamConnectStages(t *testing.T) {
 	t.Run("hostkey_mismatch", func(t *testing.T) {
 		addr := startMockSSH(t, false, false)
 		bc := &boxConn{ctx: context.Background(), srv: &Server{dialTimeout: 5 * time.Second}}
-		_, err := bc.dialUpstream(&sshpolicy.BoxCredentials{
+		_, err := bc.dialUpstream(t.Context(), &sshpolicy.BoxCredentials{
 			Addr:       addr,
 			Account:    "ops",
 			HostKey:    wrongHostPubLine,
@@ -123,7 +123,7 @@ func TestBoxUpstreamConnectStages(t *testing.T) {
 	t.Run("auth", func(t *testing.T) {
 		addr := startMockSSH(t, true, false)
 		bc := &boxConn{ctx: context.Background(), srv: &Server{dialTimeout: 5 * time.Second}}
-		_, err := bc.dialUpstream(&sshpolicy.BoxCredentials{
+		_, err := bc.dialUpstream(t.Context(), &sshpolicy.BoxCredentials{
 			Addr:       addr,
 			Account:    "ops",
 			HostKey:    hostPubLine,
@@ -137,7 +137,7 @@ func TestBoxUpstreamConnectStages(t *testing.T) {
 	t.Run("open_channel", func(t *testing.T) {
 		addr := startMockSSH(t, false, true)
 		bc := &boxConn{ctx: context.Background(), srv: &Server{dialTimeout: 5 * time.Second}}
-		up, err := bc.dialUpstream(&sshpolicy.BoxCredentials{
+		up, err := bc.dialUpstream(t.Context(), &sshpolicy.BoxCredentials{
 			Addr:       addr,
 			Account:    "ops",
 			HostKey:    hostPubLine,

@@ -1052,7 +1052,7 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 	}
 	s.intentOrder = nil
 
-	itCtx, itCancel := context.WithCancel(s.ctx)
+	itCtx, itCancel := newGrantContext(s.ctx)
 	it := &intentState{
 		id:              pr.intent.intentID,
 		requestID:       pr.id,
@@ -1521,7 +1521,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 			ps.spec = clamped
 		}
 	}
-	gCtx, gCancel := context.WithCancel(s.ctx)
+	gCtx, gCancel := newGrantContext(s.ctx)
 	var confCopy *float64
 	if meta.confidence != nil {
 		v := *meta.confidence

@@ -1,7 +1,6 @@
 package credservice
 
 import (
-	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/sha256"
@@ -183,7 +182,7 @@ func (c *memoryCore) restoreGrantLocked(s *sessionState, v savedGrant, now time.
 	if !g.manual() || !grantStillAllowed(c.cfg, g) || v.Limit > 0 && v.Remaining <= 0 {
 		return
 	}
-	g.ctx, g.cancel = context.WithCancel(s.ctx)
+	g.ctx, g.cancel = newGrantContext(s.ctx)
 	if !c.isGrantLiveLocked(g, now) {
 		g.cancel()
 		return
@@ -206,7 +205,7 @@ func (c *memoryCore) restoreIntentLocked(s *sessionState, v savedIntent, now tim
 	if !v.Used.IsZero() {
 		it.lastUsedAt.record(v.Used)
 	}
-	it.ctx, it.cancel = context.WithCancel(s.ctx)
+	it.ctx, it.cancel = newGrantContext(s.ctx)
 	if !it.isLive(now) {
 		it.cancel()
 		return

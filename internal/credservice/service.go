@@ -310,7 +310,6 @@ type grantState struct {
 	// Active signature deliveries by transport (refcounted), closed when
 	// the grant ends so queued signatures cannot flush after revocation.
 	signDeliveries map[io.Closer]int
-	requestCancels map[*context.CancelFunc]struct{}
 
 	// Cancellation context closed when this grant or its session ends/revokes (§5.4).
 	ctx    context.Context
@@ -1164,10 +1163,6 @@ func (g *grantState) cancelLocked() {
 		_ = transport.Close()
 	}
 	clear(g.signDeliveries)
-	for cancel := range g.requestCancels {
-		(*cancel)()
-	}
-	clear(g.requestCancels)
 }
 
 func (c *memoryCore) revokeGrantLocked(g *grantState) {

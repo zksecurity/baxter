@@ -214,7 +214,7 @@ func (bc *boxConn) watchGrant(grant *credservice.AuthorizationResult, mode strin
 	})
 }
 
-func (bc *boxConn) dialUpstream(creds *sshpolicy.BoxCredentials) (*ssh.Client, error) {
+func (bc *boxConn) dialUpstream(ctx context.Context, creds *sshpolicy.BoxCredentials) (*ssh.Client, error) {
 	pinnedKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(creds.HostKey)))
 	if err != nil {
 		return nil, NewUpstreamConnectError(ConnectStageOther, errors.New("invalid pinned upstream host key"))
@@ -227,10 +227,10 @@ func (bc *boxConn) dialUpstream(creds *sshpolicy.BoxCredentials) (*ssh.Client, e
 
 	var tcpConn net.Conn
 	if bc.srv.dialContext != nil {
-		tcpConn, err = bc.srv.dialContext(bc.ctx, "tcp", creds.Addr)
+		tcpConn, err = bc.srv.dialContext(ctx, "tcp", creds.Addr)
 	} else {
 		dialer := &net.Dialer{Timeout: bc.srv.dialTimeout}
-		tcpConn, err = dialer.DialContext(bc.ctx, "tcp", creds.Addr)
+		tcpConn, err = dialer.DialContext(ctx, "tcp", creds.Addr)
 	}
 	if err != nil {
 		return nil, NewUpstreamConnectError(ConnectStageDial, fmt.Errorf("dial upstream tcp: %w", err))
@@ -262,7 +262,7 @@ func (bc *boxConn) dialUpstream(creds *sshpolicy.BoxCredentials) (*ssh.Client, e
 		Timeout:           bc.srv.dialTimeout,
 	}
 
-	stopDialCancel := context.AfterFunc(bc.ctx, func() { _ = tcpConn.Close() })
+	stopDialCancel := context.AfterFunc(ctx, func() { _ = tcpConn.Close() })
 	_ = tcpConn.SetDeadline(time.Now().Add(bc.srv.dialTimeout))
 	c, chans, reqs, err := ssh.NewClientConn(tcpConn, creds.Addr, clientCfg)
 	stopDialCancel()
@@ -293,8 +293,8 @@ func hostKeyAlgosFor(pub ssh.PublicKey) []string {
 
 // A QUIC session owns its upstream connection. Closing it bounds setup
 // even when the box never acknowledges a channel open, PTY or command.
-func (bc *boxConn) startBoxExec(up *ssh.Client, mode, command string) (ssh.Channel, <-chan *ssh.Request, bool, error) {
-	ctx, cancel := context.WithTimeout(bc.ctx, bc.srv.dialTimeout)
+func (bc *boxConn) startBoxExec(ctx context.Context, up *ssh.Client, mode, command string) (ssh.Channel, <-chan *ssh.Request, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, bc.srv.dialTimeout)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = up.Close() })
 	defer stop()
@@ -366,15 +366,27 @@ func (bc *boxConn) failUpstream(ch ssh.Channel, grantID, mode, command string, c
 	_, _ = sshwire.SendExitStatus(ch, sshwire.ExitTransportError)
 }
 
-func (bc *boxConn) proxyToUpstream(ch ssh.Channel, grantID, mode, command string, started func(ssh.Channel) error) {
+func (bc *boxConn) proxyToUpstream(ch ssh.Channel, auth *credservice.AuthorizationResult, mode, command string, started func(ssh.Channel) error) {
+	grantID := auth.GrantID
+	// Nothing starts on the box once a revoke of the grant has returned. After
+	// the start, watchGrant ends the connection: it closes the agent's side
+	// first, so that the end does not look like the command's own.
+	startCtx, cancelStart := auth.BindContext(bc.ctx)
+	defer cancelStart()
+	fail := func(err error) {
+		if errors.Is(context.Cause(startCtx), credservice.ErrAccessDenied) {
+			bc.closeAll()
+		}
+		bc.failUpstream(ch, grantID, mode, command, AsUpstreamConnectError(err))
+	}
 	creds, err := bc.srv.svc.BoxCredentials(bc.box, bc.account)
 	if err != nil {
-		bc.failUpstream(ch, grantID, mode, command, AsUpstreamConnectError(err))
+		fail(err)
 		return
 	}
-	upClient, err := bc.dialUpstream(creds)
+	upClient, err := bc.dialUpstream(startCtx, creds)
 	if err != nil {
-		bc.failUpstream(ch, grantID, mode, command, AsUpstreamConnectError(err))
+		fail(err)
 		return
 	}
 	resetTransport := sync.OnceFunc(func() { _ = upClient.Close() })
@@ -382,9 +394,9 @@ func (bc *boxConn) proxyToUpstream(ch ssh.Channel, grantID, mode, command string
 	stop := context.AfterFunc(bc.ctx, resetTransport)
 	defer stop()
 
-	upCh, upReqs, accepted, err := bc.startBoxExec(upClient, mode, command)
+	upCh, upReqs, accepted, err := bc.startBoxExec(startCtx, upClient, mode, command)
 	if err != nil {
-		bc.failUpstream(ch, grantID, mode, command, AsUpstreamConnectError(err))
+		fail(err)
 		return
 	}
 	if !accepted {

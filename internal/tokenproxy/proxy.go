@@ -364,6 +364,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The bearer's context ends with its grant. Everything sent upstream uses
+	// sendCtx, so that nothing starts after a revoke has returned. The watcher
+	// below stays on upstreamCtx: it still has to end the agent's side.
+	sendCtx, cancelSend := credservice.BindContext(upstreamCtx, authRes.Ctx)
+	defer cancelSend()
+
 	deny := func(reason auditlog.DenialCode, status int, message string) {
 		prepareEarlyError()
 		h.logWarn(authRes.Client, "token_proxy_denied", "reason", reason, "session", authRes.SessionID, "grant", authRes.GrantID,
@@ -538,7 +544,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		outURL.RawPath = rawUpstreamPath
 	}
 
-	outReq, err := http.NewRequestWithContext(upstreamCtx, r.Method, outURL.String(), outBody)
+	outReq, err := http.NewRequestWithContext(sendCtx, r.Method, outURL.String(), outBody)
 	if err != nil {
 		deny(auditlog.DenialInvalidRequest, http.StatusBadRequest, "invalid upstream request")
 		return
@@ -569,7 +575,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if authRes.LoadSecret != nil {
-		value, onStatus, err := authRes.LoadSecret(upstreamCtx)
+		value, onStatus, err := authRes.LoadSecret(sendCtx)
 		if err != nil {
 			if ended() {
 				deny(auditlog.DenialGrantEnded, http.StatusForbidden, "access denied")
@@ -591,7 +597,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	outReq.Header.Set(injectedHeaderKey, injectedHeaderVal)
 	if authRes.ConfirmUse != nil {
-		end, err := authRes.ConfirmUse(upstreamCtx)
+		end, err := authRes.ConfirmUse(sendCtx)
 		if err != nil {
 			deny(auditlog.DenialConfirmUseDenied, http.StatusForbidden, "access denied")
 			return

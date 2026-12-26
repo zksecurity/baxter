@@ -512,126 +512,67 @@ type AuthorizationResult struct {
 	grantCtxs []context.Context
 }
 
-// BindContext derives a child of parent that is cancelled immediately when any
-// grant backing r ends or is revoked. When r was produced by the credential
-// service, cancellation runs synchronously before the revoking call returns.
-// The returned cancel function releases all watchers and waits for any
-// channel-based fallback watchers to exit. If authorization ends first,
-// context.Cause reports ErrAccessDenied. A canceled parent keeps its own cause.
+// BindContext is BindContext for every grant that backs r. It also checks that
+// they are still live. The returned cancel function releases all watchers and
+// waits for those of results that only have channels.
 func (r *AuthorizationResult) BindContext(parent context.Context) (context.Context, context.CancelFunc) {
-	ctx, cancelCause := context.WithCancelCause(parent)
-	cancel := func() { cancelCause(nil) }
 	if r == nil {
-		return ctx, cancel
+		return context.WithCancel(parent)
 	}
-	cancelGrant := context.CancelFunc(func() { cancelCause(ErrAccessDenied) })
-	if r.core != nil {
-		c := r.core
-		c.mu.Lock()
-		s := c.sessionsByID[r.SessionID]
-		now := c.now().UTC()
-		ids := r.grantIDs
-		ctxs := r.grantCtxs
-		if len(ids) == 0 && r.GrantID != "" {
-			ids = []string{r.GrantID}
-			ctxs = []context.Context{r.Ctx}
-		}
-		live := len(ids) > 0 && s != nil && !now.Before(s.minLeafStart) && !now.Before(c.issuer.NotBefore) && now.Before(s.deadline) && s.peer.CurrentEnrollment()
-		var registered []*grantState
-		if live {
-			for i, gid := range ids {
-				g := s.grants[gid]
-				if g == nil || (i < len(ctxs) && ctxs[i] != nil && g.ctx != ctxs[i]) || !c.isGrantLiveLocked(g, now) {
-					live = false
-					break
-				}
-				if g.requestCancels == nil {
-					g.requestCancels = make(map[*context.CancelFunc]struct{})
-				}
-				g.requestCancels[&cancelGrant] = struct{}{}
-				registered = append(registered, g)
-			}
-		}
-		if !live {
-			for _, g := range registered {
-				delete(g.requestCancels, &cancelGrant)
-			}
-			c.mu.Unlock()
-			cancelGrant()
-			return ctx, cancel
-		}
-		c.mu.Unlock()
-		return ctx, func() {
-			cancel()
-			c.mu.Lock()
-			for _, g := range registered {
-				delete(g.requestCancels, &cancelGrant)
-			}
-			c.mu.Unlock()
-		}
-	}
-	var stops []func() bool
-	bound := make(map[<-chan struct{}]struct{})
-	bindCtx := func(gc context.Context) {
-		if gc == nil {
-			return
-		}
-		if gc.Err() != nil {
-			cancelGrant()
-			return
-		}
-		if ch := gc.Done(); ch != nil {
-			if _, dup := bound[ch]; dup {
-				return
-			}
-			bound[ch] = struct{}{}
-		}
-		stops = append(stops, context.AfterFunc(gc, cancelGrant))
-	}
-	bindCtx(r.Ctx)
-	for _, gc := range r.grantCtxs {
-		bindCtx(gc)
-	}
-	var chans []<-chan struct{}
-	addChan := func(ch <-chan struct{}) {
-		if ch == nil {
-			return
-		}
-		if _, dup := bound[ch]; dup {
-			return
-		}
-		bound[ch] = struct{}{}
-		select {
-		case <-ch:
-			cancelGrant()
-			return
-		default:
-		}
-		chans = append(chans, ch)
-	}
-	addChan(r.Done)
-	for _, ch := range r.GrantDone {
-		addChan(ch)
-	}
+	// The parent of the grants' context, to give the same cause to the other
+	// ways to end.
+	outer, end := context.WithCancelCause(parent)
+	ctx, unbind := BindContext(outer, append([]context.Context{r.Ctx}, r.grantCtxs...)...)
 	var wg sync.WaitGroup
-	for _, ch := range chans {
-		wg.Add(1)
-		go func(done <-chan struct{}) {
-			defer wg.Done()
+	if r.core != nil {
+		if !r.core.stillAuthorized(r) {
+			end(ErrAccessDenied)
+		}
+	} else {
+		for _, done := range append([]<-chan struct{}{r.Done}, r.GrantDone...) {
+			if done == nil {
+				continue
+			}
 			select {
 			case <-done:
-				cancelGrant()
-			case <-ctx.Done():
+				end(ErrAccessDenied)
+				continue
+			default:
 			}
-		}(ch)
+			wg.Go(func() {
+				select {
+				case <-done:
+					end(ErrAccessDenied)
+				case <-ctx.Done():
+				}
+			})
+		}
 	}
 	return ctx, func() {
-		cancel()
-		for _, stop := range stops {
-			stop()
-		}
+		unbind()
+		end(nil)
 		wg.Wait()
 	}
+}
+
+// stillAuthorized reports whether the session and all grants of r are live.
+// The admission of a git push under an intent has no grant yet; its context
+// is that of the intent.
+func (c *memoryCore) stillAuthorized(r *AuthorizationResult) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.sessionsByID[r.SessionID]
+	now := c.now().UTC()
+	if s == nil || now.Before(s.minLeafStart) || now.Before(c.issuer.NotBefore) || !now.Before(s.deadline) || !s.peer.CurrentEnrollment() {
+		return false
+	}
+	for i, id := range r.grantIDs {
+		g := s.grants[id]
+		if g == nil || g.ctx != r.grantCtxs[i] || !c.isGrantLiveLocked(g, now) {
+			return false
+		}
+	}
+	return r.Ctx != nil && r.Ctx.Err() == nil
 }
 
 // StatusSnapshot is the non-secret read-only view displayed on the owner status page (§10b).

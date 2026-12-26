@@ -136,6 +136,10 @@ type Handler struct {
 	bodyReadTime time.Duration
 
 	projectLocks sync.Map // project name -> chan struct{} (capacity 1)
+
+	// beforeGrantEnd, when set by tests, holds back the goroutines that end an
+	// operation after its grant.
+	beforeGrantEnd func()
 }
 
 // lockProject serializes mutations on one project across pre-flight and
@@ -517,6 +521,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		watchWG.Wait()
 	}
 	triggerGrantEnd := sync.OnceFunc(func() {
+		if h.beforeGrantEnd != nil {
+			h.beforeGrantEnd()
+		}
 		onRevokeMu.Lock()
 		grantRevoked.Store(true)
 		fn := onRevokeFn
@@ -606,8 +613,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// so watching only authRes.Ctx would leave pre-flight GETs and the project
 	// lock stuck when the authorizing grant is revoked while another project
 	// grant remains live.
-	preflightWatch := startPreflightGrantWatch(authRes, buildPreflightRequirements(project, matched, nil), triggerGrantEnd)
+	// Pre-flight requests use preflightCtx, which ends before the revoke
+	// returns. upstreamCtx ends later, together with the agent's side.
+	preflightCtx, endPreflight := context.WithCancelCause(upstreamCtx)
+	defer endPreflight(nil)
+	preflightWatch := startPreflightGrantWatch(authRes, buildPreflightRequirements(project, matched, nil), func() {
+		endPreflight(credservice.ErrAccessDenied)
+	}, triggerGrantEnd)
 	defer preflightWatch.stop()
+	preflightCtx, cancelPreflight := credservice.BindContext(preflightCtx, authRes.Ctx)
+	defer cancelPreflight()
 
 	// Read the request body for policy inspection. The agenthttp router applies
 	// http.MaxBytesReader at h.RequestBodyLimit() with the unwrapped
@@ -737,9 +752,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	policyResolver.onZoneResolved = preflightWatch.requireZone
 	policyResolver.onManagedCertDomains = preflightWatch.requireManagedCertDomains
 	policyResolver.onProjectZones = preflightWatch.requireProjectZones
-	forwardBody, pErr := evaluatePolicyWithResolver(upstreamCtx, authRes.Pairs, authRes.ScopeLabelKeys, project, authRes.AgentLabelKeys, matched, rawBody, policyResolver)
+	forwardBody, pErr := evaluatePolicyWithResolver(preflightCtx, authRes.Pairs, authRes.ScopeLabelKeys, project, authRes.AgentLabelKeys, matched, rawBody, policyResolver)
 	if pErr != nil {
-		if grantRevoked.Load() || deadlineExpired.Load() || isGrantCanceled(authRes) {
+		if grantRevoked.Load() || deadlineExpired.Load() || isGrantCanceled(authRes) ||
+			errors.Is(context.Cause(preflightCtx), credservice.ErrAccessDenied) {
 			h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 			writeGrantEnded(w)
 			return
@@ -806,7 +822,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		used := authRes.Pairs
 		if evidence != nil {
 			live := liveAuthPairs(authRes)
-			used = evidence.authorizedPairs(upstreamCtx, live, authRes.ScopeLabelKeys, project, authRes.AgentLabelKeys, matched, rawBody, forwardBody, len(live) != len(authRes.Pairs))
+			used = evidence.authorizedPairs(preflightCtx, live, authRes.ScopeLabelKeys, project, authRes.AgentLabelKeys, matched, rawBody, forwardBody, len(live) != len(authRes.Pairs))
 			evidence = nil
 		}
 		var end time.Time
@@ -874,14 +890,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(forwardBody) > 0 {
 		outReq.Header.Set("Content-Type", "application/json")
 	}
-	// outReq stays on upstreamCtx rather than a fixed context.WithDeadline so
+	// outReq follows upstreamCtx rather than a fixed context.WithDeadline so
 	// FinishUse can extend operationDeadline for refreshable grants while
 	// watchGrant still cancels upstreamCtx promptly at the active deadline or
 	// on revocation.
 	// Never log request headers or credentials injected here.
 	outReq.Header.Set("Authorization", "Bearer "+authRes.TokenValue.Reveal())
+	// The request ends with the bearer and with every grant selected for it.
+	sendCtx, cancelSend := credservice.BindContext(upstreamCtx, append(selected, authRes.Ctx)...)
+	defer cancelSend()
 	// RoundTrip never follows redirects; 3xx responses are returned as-is.
-	resp, err := tr.RoundTrip(outReq)
+	resp, err := tr.RoundTrip(outReq.WithContext(sendCtx))
 	outReq = nil
 	outBodyReader = nil
 	unlockProject()
@@ -1857,14 +1876,16 @@ func canAuthorizePreflight(pairs []grants.Pair, req preflightRequirements) bool 
 type preflightGrantWatch struct {
 	authRes      *hetznerpolicy.HetznerAuthResult
 	req          atomic.Pointer[preflightRequirements]
-	onEnd        func()
+	cancel       func() // ends the pre-flight requests, before a revoke returns
+	onEnd        func() // ends the operation, soon after
 	stopOnce     sync.Once
 	cancelChecks []func()
 }
 
-func startPreflightGrantWatch(authRes *hetznerpolicy.HetznerAuthResult, initial preflightRequirements, onEnd func()) *preflightGrantWatch {
+func startPreflightGrantWatch(authRes *hetznerpolicy.HetznerAuthResult, initial preflightRequirements, cancel, onEnd func()) *preflightGrantWatch {
 	w := &preflightGrantWatch{
 		authRes: authRes,
+		cancel:  cancel,
 		onEnd:   onEnd,
 	}
 	w.req.Store(&initial)
@@ -1886,7 +1907,13 @@ func startPreflightGrantWatch(authRes *hetznerpolicy.HetznerAuthResult, initial 
 				defer close(done)
 				w.check()
 			})
+			unbind := credservice.OnGrantEnd(grantCtx, func() {
+				if w.ended() {
+					w.cancel()
+				}
+			})
 			w.cancelChecks = append(w.cancelChecks, func() {
+				unbind()
 				if !stop() {
 					<-done
 				}
@@ -1987,24 +2014,25 @@ func liveAuthPairs(authRes *hetznerpolicy.HetznerAuthResult) []grants.Pair {
 }
 
 func (w *preflightGrantWatch) check() {
+	if w.ended() {
+		w.onEnd()
+	}
+}
+
+// ended only looks at contexts, as OnGrantEnd requires.
+func (w *preflightGrantWatch) ended() bool {
 	if w == nil || w.authRes == nil || len(w.authRes.PairContexts) == 0 {
-		return
+		return false
 	}
 	cur := w.req.Load()
 	if cur == nil {
-		return
+		return false
 	}
 	req := *cur
 	// Only cancel when the initial authorization could permit the operation
 	// and grant endings have since left no live authorizing set; otherwise let
 	// evaluatePolicy emit its specific denial reason.
-	if !canAuthorizePreflight(w.authRes.Pairs, req) {
-		return
-	}
-	live := liveAuthPairs(w.authRes)
-	if !canAuthorizePreflight(live, req) && w.onEnd != nil {
-		w.onEnd()
-	}
+	return canAuthorizePreflight(w.authRes.Pairs, req) && !canAuthorizePreflight(liveAuthPairs(w.authRes), req)
 }
 
 func (w *preflightGrantWatch) stop() {
