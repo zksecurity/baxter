@@ -40,6 +40,7 @@ type AgentQUIC struct {
 	active    map[*quic.Conn]struct{}
 	anonymous map[netip.Prefix]int
 	agents    map[[32]byte]int // connections for each key
+	now       func() time.Time // the clock that certificates are checked with
 	// anonymousLifetime is anonymousConnLifetime, except in tests.
 	anonymousLifetime time.Duration
 	closeOnce         sync.Once
@@ -171,7 +172,11 @@ func ListenQUIC(socket net.PacketConn, cfg *tls.Config, h http.Handler, ssh func
 			h.ServeHTTP(w, r)
 		}),
 	}
-	return &AgentQUIC{transport: tr, ln: ln, api: api, ssh: ssh, limits: newConnLimits(limit),
+	now := cfg.Time
+	if now == nil {
+		now = time.Now
+	}
+	return &AgentQUIC{now: now, transport: tr, ln: ln, api: api, ssh: ssh, limits: newConnLimits(limit),
 		active: make(map[*quic.Conn]struct{}), anonymous: make(map[netip.Prefix]int), agents: make(map[[32]byte]int), anonymousLifetime: anonymousConnLifetime}, nil
 }
 
@@ -195,7 +200,7 @@ func (s *AgentQUIC) Serve() error {
 		lifetime := s.anonymousLifetime
 		if enrolled {
 			leaf = state.PeerCertificates[0]
-			lifetime = time.Until(leaf.NotAfter)
+			lifetime = leaf.NotAfter.Sub(s.now())
 		}
 		leave, ok := s.admit(c, leaf)
 		if !ok {
