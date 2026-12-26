@@ -1,0 +1,97 @@
+package convscope
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/zksecurity/baxter/internal/decider"
+)
+
+func TestPolicies(t *testing.T) {
+	push := func(branch string) decider.RequestInfo {
+		return decider.RequestInfo{Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: branch}
+	}
+	dns := decider.RequestInfo{Permission: "cloudflare:dns-read", Target: "acme.dev", Method: "GET", Path: "/zones/z/dns_records"}
+	server := func(method string) decider.RequestInfo {
+		req := decider.RequestInfo{Permission: "hcloud:write", Target: "ci"}
+		if method != "" {
+			req.Method, req.Path = method, "/v1/servers"
+		}
+		return req
+	}
+	const (
+		noMain  = `block() :- request("git.push", "acme/widgets", "main").`
+		readDNS = `allow() :- request("cloudflare", "dns-read").`
+		pushAll = `allow() :- request("git.push", "acme/widgets").`
+	)
+	for _, test := range []struct {
+		name     string
+		policies Policies
+		req      decider.RequestInfo
+		want     Decision
+	}{
+		{"nothing", Policies{}, dns, Decision{}},
+		{"client", Policies{General: noMain, Client: readDNS}, dns, Decision{Allow: true, By: "client"}},
+		{"another client", Policies{General: noMain}, dns, Decision{}},
+		{"general", Policies{General: "allow(). " + noMain}, push("dev"), Decision{Allow: true, By: "general"}},
+		{"all but main", Policies{General: "allow(). " + noMain}, push("main"), Decision{Block: true, By: "general"}},
+		{"manual", Policies{General: noMain, Client: readDNS, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
+		{"general block", Policies{General: noMain, Client: pushAll, Manual: pushAll}, push("main"), Decision{Block: true, By: "general"}},
+		{"client block", Policies{Client: noMain, Manual: pushAll}, push("main"), Decision{Block: true, By: "client"}},
+		{"manual block", Policies{Client: pushAll, Manual: noMain}, push("main"), Decision{Block: true, By: "manual"}},
+		{"a block of a part", Policies{General: `block() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Block: true, By: "general"}},
+		{"a block of another part", Policies{General: `block() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server("POST"), Decision{Allow: true, By: "manual"}},
+		// What one policy does not allow is no block for another.
+		{"an exception of allow", Policies{Client: `allow() :- request("hcloud.write", "ci", M, P), !volumes(). volumes() :- request("hcloud.write", "ci", _, "/v1/volumes").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Allow: true, By: "manual"}},
+	} {
+		if got := test.policies.Decide(t.Context(), Facts{}, test.req); got != test.want {
+			t.Errorf("%s: %+v, want %+v", test.name, got, test.want)
+		}
+	}
+	got := Policies{General: "block( :-", Client: readDNS}.Decide(t.Context(), Facts{}, dns)
+	if got.Allow || !got.Block || got.Error == "" {
+		t.Errorf("a broken policy: %+v", got)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	const noPushes = `block() :- request("git.push").`
+	for _, good := range []string{
+		`allow() :- request("cloudflare", "dns-read").`,
+		`# A comment with block( in it.
+block() :- request("git.push", "Acme/Widgets", "main").`,
+		`allow() :- request(Op, "acme/widgets"), Op != "git.push".`,
+		`allow() :- request("git.push", R, B), mine(B), matches(R, "acme/[^/]+\\D*"). mine(B) :- request("git.push", _, B), matches(B, "Release/.*").`,
+		`block() :- request("cloudflare", _, _, M), M != "GET".`,
+		`allow().`,
+	} {
+		if err := Check(good); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	for bad, want := range map[string]string{
+		`allow( :- request("read").`:                                                                 "",
+		"allow().\n\nblock() :- request(\"git.pusj\", \"acme/widgets\").":                            `line 3: there is no operation "git.pusj"`,
+		`block() :- request(Op, "acme/widgets"), Op = "git.pusj".`:                                   `there is no operation "git.pusj"`,
+		`block() :- request("read", "acme/widgets", "main").`:                                        "takes 1 argument",
+		`block() :- request("sign.commit", "acme/widgets").`:                                         "takes 0 arguments",
+		`blok() :- request("git.push", "acme/widgets", "main"). allow().`:                            "blok is never used",
+		`helper() :- request("read").`:                                                               "neither allow() nor block()",
+		`block() :- request("git.push", R), matches(R, "Acme/.*").`:                                  "lower case",
+		`block() :- request("git.push", R), R = "Acme/widgets".`:                                     "lower case",
+		`block() :- request("cloudflare", "dns", _, "delete").`:                                      `"DELETE"`,
+		`block() :- request("cloudflare", "dns", _, M), M = "delete".`:                               `"DELETE"`,
+		`allow() :- requst("read", "acme/widgets").`:                                                 "requst",
+		`allow() :- request("read", R), matches(R, "(").`:                                            "",
+		`n(X) :- request("read", X). n(Y) :- n(X), Y = fn:string:concat(X, "a"). allow() :- n("b").`: "",
+		"":                "empty",
+		"# only comments": "neither allow() nor block()",
+	} {
+		if err := Check(bad); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", bad, err, want)
+		}
+	}
+	if err := (Policies{General: noPushes, Client: `alow().`}).Check(); err == nil || !strings.HasPrefix(err.Error(), "client policy: ") {
+		t.Errorf("policies: %v", err)
+	}
+}

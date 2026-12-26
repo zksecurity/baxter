@@ -56,36 +56,49 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 	return decls, nil
 })
 
-func runDatalog(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo) (allow, block bool, err error) {
+// program is a policy that was read and checked, ready to run.
+type program struct {
+	clauses []ast.Clause
+	info    *analysis.ProgramInfo
+}
+
+func compile(source string) (program, error) {
 	decls, err := inputs()
 	if err != nil {
-		return false, false, err
+		return program{}, err
 	}
 	unit, err := parse.Unit(strings.NewReader(source))
 	if err != nil {
-		return false, false, err
+		return program{}, err
 	}
 	// With the clock, the same inputs would not always give the same answer.
 	for _, clause := range unit.Clauses {
 		if strings.Contains(clause.String(), "fn:time:now") {
-			return false, false, errors.New("a policy cannot use fn:time:now")
+			return program{}, errors.New("a policy cannot use fn:time:now")
 		}
 	}
 	if err := prepare(unit.Clauses, decls); err != nil {
-		return false, false, err
+		return program{}, err
 	}
 	info, err := analysis.AnalyzeAndCheckBounds([]parse.SourceUnit{unit}, decls, analysis.ErrorForBoundsMismatch)
-	if err != nil {
-		return false, false, err
-	}
+	return program{unit.Clauses, info}, err
+}
 
+func runDatalog(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo) (allow, block, blocksSome bool, err error) {
+	policy, err := compile(source)
+	if err != nil {
+		return false, false, false, err
+	}
 	asked, err := callOf(req)
 	if err != nil {
-		return false, false, err
+		return false, false, false, err
 	}
-	return permits(asked, unit.Clauses, func(c call) (allow, block bool, err error) {
-		return evalDatalog(ctx, info, turns, facts, c)
-	})
+	run := func(c call) (allow, block bool, err error) { return evalDatalog(ctx, policy.info, turns, facts, c) }
+	if allow, block, err = permits(asked, policy.clauses, run); err != nil {
+		return false, false, false, err
+	}
+	blocksSome, err = blocksPart(asked, policy.clauses, run)
+	return allow, block, blocksSome, err
 }
 
 // evalDatalog runs a program on one call.

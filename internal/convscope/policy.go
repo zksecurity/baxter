@@ -22,7 +22,10 @@ type Run struct {
 	Turns   int                 `json:"turns"`
 	Allow   bool                `json:"allow"`
 	Block   bool                `json:"block,omitempty"` // refused for good, see Session
-	Error   string              `json:"error,omitempty"`
+	// BlocksSome says that the policy blocks the request or a part of it, such as one
+	// of all branches. Then no other policy can allow it either, see Policies.
+	BlocksSome bool   `json:"blocks_some,omitempty"`
+	Error      string `json:"error,omitempty"`
 }
 
 var errTimeout = errors.New("the policy took too long")
@@ -43,11 +46,11 @@ func Evaluate(ctx context.Context, source string, turns int, facts Facts, req de
 	done := make(chan Run, 1)
 	go func() {
 		own := run
-		allow, block, err := runDatalog(ctx, source, turns, facts, req)
+		allow, block, some, err := runDatalog(ctx, source, turns, facts, req)
 		if err != nil {
 			own.Error = err.Error()
 		} else {
-			own.Allow, own.Block = allow, block
+			own.Allow, own.Block, own.BlocksSome = allow, block, some
 		}
 		done <- own
 	}()
@@ -56,7 +59,7 @@ func Evaluate(ctx context.Context, source string, turns int, facts Facts, req de
 	case <-ctx.Done():
 	}
 	if ctx.Err() != nil {
-		run.Allow, run.Block, run.Error = false, false, errTimeout.Error()
+		run.Allow, run.Block, run.BlocksSome, run.Error = false, false, false, errTimeout.Error()
 	}
 	return run
 }

@@ -19,11 +19,69 @@ import (
 // does not match it, as there is no R, so the wide request would get what a narrow one
 // does not. The same goes for an operation that can do what another one can.
 
+// runCall runs a program on one call.
+type runCall func(call) (allow, block bool, err error)
+
+// blocksPart reports whether a program blocks a call or a part of it, whether or not it
+// would allow it. So a block also counts for what another policy allows.
+func blocksPart(c call, clauses []ast.Clause, run runCall) (bool, error) {
+	for _, part := range append([]call{c}, c.parts()...) {
+		if _, block, err := run(part); err != nil || block || dependsOnPart(clauses, part, blockers(clauses)) {
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+// blockers returns the predicates that block() depends on.
+func blockers(clauses []ast.Clause) map[ast.PredicateSym]bool {
+	found := map[ast.PredicateSym]bool{{Symbol: "block"}: true}
+	for changed := true; changed; {
+		changed = false
+		for _, clause := range clauses {
+			if !found[clause.Head.Predicate] {
+				continue
+			}
+			for _, premise := range clause.Premises {
+				var predicate ast.PredicateSym
+				switch p := premise.(type) {
+				case ast.Atom:
+					predicate = p.Predicate
+				case ast.NegAtom:
+					predicate = p.Atom.Predicate
+				default:
+					continue
+				}
+				if !found[predicate] {
+					found[predicate], changed = true, true
+				}
+			}
+		}
+	}
+	return found
+}
+
+// dependsOnPart reports whether a rule for one of the predicates is about a part of what c
+// asks for.
+func dependsOnPart(clauses []ast.Clause, c call, predicates map[ast.PredicateSym]bool) bool {
+	return slices.ContainsFunc(clauses, func(clause ast.Clause) bool {
+		return predicates[clause.Head.Predicate] && slices.ContainsFunc(clause.Premises, func(premise ast.Term) bool {
+			switch p := premise.(type) {
+			case ast.Atom:
+				return isPart(p, c) && !ruledOut(clause, p, c)
+			case ast.NegAtom:
+				return isPart(p.Atom, c)
+			}
+			return false
+		})
+	})
+}
+
 // permits decides a call with a program, which run runs on one call.
 //
 //   - It is allowed if a rule allows it, or allows a wider call.
 //   - It is not if there is an exception for it, or for a part of it.
-func permits(c call, clauses []ast.Clause, run func(call) (allow, block bool, err error)) (allow, block bool, err error) {
+func permits(c call, clauses []ast.Clause, run runCall) (allow, block bool, err error) {
 	allow, block, err = run(c)
 	if err != nil || block {
 		return false, block, err
@@ -124,15 +182,10 @@ func partExcluded(clauses []ast.Clause, c call) bool {
 			}
 		}
 	}
-	return slices.ContainsFunc(clauses, func(clause ast.Clause) bool {
+	return dependsOnPart(clauses, c, excludes) || slices.ContainsFunc(clauses, func(clause ast.Clause) bool {
 		return slices.ContainsFunc(clause.Premises, func(premise ast.Term) bool {
-			switch p := premise.(type) {
-			case ast.Atom:
-				return excludes[clause.Head.Predicate] && isPart(p, c) && !ruledOut(clause, p, c)
-			case ast.NegAtom:
-				return isPart(p.Atom, c)
-			}
-			return false
+			not, ok := premise.(ast.NegAtom)
+			return ok && isPart(not.Atom, c)
 		})
 	})
 }

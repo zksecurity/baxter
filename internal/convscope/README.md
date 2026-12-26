@@ -137,6 +137,21 @@ tells it to write an intent with what is missing, and the person decides that on
 What the policy leaves open goes to the permission agent, and not to the decider of today,
 which this replaces.
 
+## Policies that people write
+
+`Policies` combines what people wrote, before the permission agent is asked:
+
+- the **general** policy of the configuration, for all agents, such as never pushing to `main`;
+- the policy of the **client**, also in the configuration, such as reading DNS;
+- the **manual** one, which the agent asked for and a person approved.
+
+One that allows is enough. One that blocks a part of the request refuses it, whatever
+another one allows: with a block for `main`, nobody can push to all branches.
+
+`Check` runs when Baxter starts, loads a configuration or gets a manual policy, which
+fails with the first problem. It also refuses what can never match, such as an operation
+that does not exist: a block with a typing error would block nothing.
+
 ## Every operation
 
 `operations.go` has one table with all that Baxter can do, for every service. A policy sees
