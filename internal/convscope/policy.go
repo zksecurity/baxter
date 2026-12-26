@@ -12,7 +12,7 @@ import (
 
 const (
 	maxPolicyBytes = 32 << 10
-	policyTimeout  = 50 * time.Millisecond
+	policyTimeout  = 500 * time.Millisecond // a policy takes about 1 ms, but the machine can be busy
 )
 
 // Run is everything that went into one decision, for the log. Replay gives the

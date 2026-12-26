@@ -250,7 +250,7 @@ allow() :- request("issue.comment", "acme/widgets", "41").
 - No model takes part. The same policy, facts and request always give the same answer. What
   needs judgement is left open by the policy, and goes to the permission agent, which has
   the whole conversation.
-- A program gets 50 ms. Baxter does not wait for a
+- A program gets 500 ms. Baxter does not wait for a
   program that hangs. **A timeout or an error is a no.**
 - `Run` holds everything that went into a decision.
   `Replay` gives the same answer from it, for debugging.
