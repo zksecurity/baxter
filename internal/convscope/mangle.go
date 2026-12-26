@@ -94,8 +94,18 @@ func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts,
 	if err != nil {
 		return false, false, false, err
 	}
+	// Both passes below ask about the same calls.
+	type answer struct{ allow, deny bool }
+	known := map[string]answer{}
 	run := func(c call) (allow, deny bool, err error) {
-		return evalDatalog(ctx, yes, policy.info, turns, facts, c)
+		key := fmt.Sprintf("%q %q", c.op, append([]string{c.exact}, c.args...))
+		if a, ok := known[key]; ok {
+			return a.allow, a.deny, nil
+		}
+		if allow, deny, err = evalDatalog(ctx, yes, policy.info, turns, facts, c); err == nil {
+			known[key] = answer{allow, deny}
+		}
+		return allow, deny, err
 	}
 	if allow, deny, err = permits(asked, policy.clauses, run); err != nil {
 		return false, false, false, err

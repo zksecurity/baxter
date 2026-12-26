@@ -25,8 +25,9 @@ type runCall func(call) (allow, deny bool, err error)
 // deniesPart reports whether a program denies a call or a part of it, whether or not it
 // would allow it. So a deny also counts for what another policy allows.
 func deniesPart(c call, clauses []ast.Clause, run runCall) (bool, error) {
+	predicates := denials(clauses)
 	for _, part := range append([]call{c}, c.parts()...) {
-		if _, deny, err := run(part); err != nil || deny || dependsOnPart(clauses, part, denials(clauses)) {
+		if _, deny, err := run(part); err != nil || deny || dependsOnPart(clauses, part, predicates) {
 			return true, err
 		}
 	}
