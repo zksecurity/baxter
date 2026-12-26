@@ -344,9 +344,10 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 <li class="repo-branch{{if .Aside.HasContent}} has-aside{{end}}"{{if and .Aside.Grant .Aside.Grant.CanRevoke}} data-swipe-revoke="{{.Aside.Grant.RevokeText}}"{{end}}>
   <div class="branch-main">
     <div class="branch-line">
-      <code class="branch-name"><bdi>{{.Row.Target}}</bdi></code>
+      {{$outside := and .Row.OutsideAgentPrefix (not .Row.Dangerous) (or (not .Row.DefaultBranch.IsDefault) .Row.DefaultBranchPattern) -}}
+      <code class="branch-name{{if $outside}} warning-text{{end}}"{{if $outside}} title="Outside agent prefix"{{end}}><bdi>{{.Row.Target}}</bdi></code>{{if $outside}}<span class="sr-only">Outside agent prefix</span>{{end}}
       {{range .Row.Rights}}<span class="right-badge {{.Class}}">{{.Label}}</span>{{end}}
-      {{if and .Row.DefaultBranch.IsDefault (not .Row.DefaultBranchPattern)}}<span class="pill danger">Dangerous: Default Branch</span>{{else if .Row.Dangerous}}<span class="pill danger">Dangerous</span>{{else if .Row.OutsideAgentPrefix}}<span class="pill warning">Outside agent prefix</span>{{end}}
+      {{if and .Row.DefaultBranch.IsDefault (not .Row.DefaultBranchPattern)}}<span class="pill danger">Dangerous: Default Branch</span>{{else if .Row.Dangerous}}<span class="pill danger">Dangerous</span>{{end}}
     </div>
     {{if and .Row.DefaultBranch.IsDefault .Row.DefaultBranchPattern}}<span class="term danger-text">Pattern can match the default branch{{if .Row.DefaultBranchName}} (<code>{{.Row.DefaultBranchName}}</code>){{end}}.</span>{{else if .Row.DefaultBranch.IsUnchecked}}<span class="term warning-text">Default branch: couldn't check</span>{{end}}
     {{if .Row.BranchOwner}}<span class="term danger-text">Branch belongs to agent <code><bdi>{{.Row.BranchOwner}}</bdi></code>.</span>{{end}}
@@ -418,7 +419,6 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 {{- end -}}
 {{- define "permissionList" -}}
 {{$list := .}}
-{{$canApprovePR := false}}
 <ul class="{{.CardClass}}">
   {{range .Capabilities}}{{template "capabilityGroup" .}}{{end}}
   {{range .Entries}}
@@ -442,7 +442,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
       <li{{if $aside.HasContent}} class="has-aside"{{end}}{{if and $aside.Grant $aside.Grant.CanRevoke}} data-swipe-revoke="{{$aside.Grant.RevokeText}}"{{end}}>
         <div class="repo-right-main">
           <div class="repo-right-line">
-            <span class="right-badge {{.Badge.Class}}">{{.Badge.Label}}</span>{{if .Dangerous}} <span class="pill danger">Dangerous</span>{{end}}
+            <span class="right-badge {{.Badge.Class}}">{{.Badge.Label}}</span>{{if .Dangerous}} <span class="pill danger">Dangerous</span>{{end}}{{if .CanApprovePR}} <span class="pill warning">Can approve</span>{{end}}
           </div>
 
           {{if .EscapedTarget}}<span class="term">Escaped Target <code>{{.EscapedTarget}}</code></span>{{end}}
@@ -464,7 +464,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
     {{end}}
     {{if $repo.WriteBranches}}
     <div class="repo-sublist">
-      <h3 class="repo-sublist-heading">Write</h3>
+      <h3 class="repo-sublist-heading">Contents:Write</h3>
       <ul class="repo-branches">
         {{range $repo.WriteBranches}}{{template "repoSubtarget" ($list.Subtarget .)}}{{end}}
       </ul>
@@ -486,7 +486,6 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
       </ul>
     </div>
     {{end}}
-  {{range $repo.RepoRights}}{{if .CanApprovePR}}{{$canApprovePR = true}}{{break}}{{end}}{{end}}
   </li>
   {{else}}
   {{$aside := $list.RowAside .Row.Term .Row.Grant}}
@@ -499,7 +498,6 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
   {{end}}
   {{end}}
 </ul>
-{{if $canApprovePR}}<div class="permission-footnote"><span class="term warning-text">Can approve pull requests.</span></div>{{end}}
 {{- end -}}
 `
 

@@ -174,7 +174,7 @@ func TestReviewRendersIdentityTermsAndDecisionStates(t *testing.T) {
 	expectPage(t, page, http.StatusOK, []string{
 		"<h1>Access Request</h1>", `<span hidden data-remaining-seconds`, `>1 min</time>`, `data-remaining-seconds="60"`, "<bdi title=\"approver-1\">approver-1",
 		identity.Name,
-		"Requested Permissions", "<strong>GitHub</strong> <code><bdi>Example/Changes</bdi></code>", `<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>` + branch + `</bdi></code>`,
+		"Requested Permissions", "<strong>GitHub</strong> <code><bdi>Example/Changes</bdi></code>", `<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>` + branch + `</bdi></code>`,
 		"12h Idle", "Extends existing grant", `Hetzner Cloud:Dangerous</strong> <span class="pill danger">Dangerous</span>`, "prod[env=staging]",
 		"No Expiry", "Ends on revocation, restart, or loss of enrollment access.", "Dangerous",
 		`type="submit">Approve</button>`, "Decline", "approval_terms",
@@ -662,8 +662,8 @@ func TestReviewNonAgentWriteDangerousPill(t *testing.T) {
 	withoutDefault := credservice.WithGitHubRepoResolver(githubrepo.Resolve)
 
 	t.Run("default branch shows Dangerous pill and default branch note on approval only", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>main</bdi></code>`, `<span class="pill danger">Dangerous: Default Branch</span>`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>main</bdi></code>`, `<span class="pill warning">Outside agent prefix</span>`}
+		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>main</bdi></code>`, `<span class="pill danger">Dangerous: Default Branch</span>`}
+		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>main</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
 		run(t, withDefaultMain, func(string) string { return "acme/widgets@main" },
 			approveWant,
 			[]string{`Default branch: couldn't check`, `Not the default branch`},
@@ -672,8 +672,8 @@ func TestReviewNonAgentWriteDangerousPill(t *testing.T) {
 		)
 	})
 	t.Run("ordinary branch outside the agent prefix explains the warning", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>release/v1</bdi></code>`, `<span class="pill warning">Outside agent prefix</span>`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>release/v1</bdi></code>`, `<span class="pill warning">Outside agent prefix</span>`}
+		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>release/v1</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
+		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>release/v1</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
 		run(t, withDefaultMain, func(string) string { return "acme/widgets@release/v1" },
 			approveWant,
 			[]string{`Default branch of this repository.`, `Default Branch`, `Default branch: couldn't check`},
@@ -682,8 +682,8 @@ func TestReviewNonAgentWriteDangerousPill(t *testing.T) {
 		)
 	})
 	t.Run("repo ID without default branch shows unchecked note on approval only", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>main</bdi></code>`, `<span class="pill warning">Outside agent prefix</span>`, `Default branch: couldn't check`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>main</bdi></code>`, `<span class="pill warning">Outside agent prefix</span>`}
+		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>main</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`, `Default branch: couldn't check`}
+		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>main</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
 		run(t, withoutDefault, func(string) string { return "acme/widgets@main" },
 			approveWant,
 			[]string{`Default branch of this repository.`, `Default Branch`, `Not the default branch`},
@@ -692,7 +692,7 @@ func TestReviewNonAgentWriteDangerousPill(t *testing.T) {
 		)
 	})
 	t.Run("own agent prefix branch shows neither pill nor default note", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>agent/`}
+		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>agent/`}
 		absent := []string{`<span class="pill danger">Dangerous`, `Default branch of this repository.`, `Default branch: couldn't check`, `Not the default branch`, `class="right-badge right-write"`}
 		run(t, withDefaultMain, func(prefix string) string { return "acme/widgets@" + prefix + "work" },
 			want, absent, want, absent)
@@ -713,13 +713,13 @@ func TestReviewNonAgentWriteDangerousPill(t *testing.T) {
 		)
 	})
 	t.Run("bare write shows explicit @*, Dangerous pill, and default branch warning", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch (<code>main</code>).`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch.`}
+		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch (<code>main</code>).`}
+		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch.`}
 		run(t, withDefaultMain, func(string) string { return "acme/widgets" },
 			approveWant, nil, sessionsWant, nil)
 	})
 	t.Run("bare write without known default branch still flags default branch", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch.`}
+		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch.`}
 		run(t, withoutDefault, func(string) string { return "acme/widgets" },
 			want, nil, want, nil)
 	})
@@ -751,7 +751,7 @@ func TestReviewNonAgentWriteDangerousPill(t *testing.T) {
 		request := renderTestUI(t, svc, nil)
 		page := request(http.MethodGet, "/approve/"+req.RequestID, nil)
 		expectPage(t, page, http.StatusOK,
-			[]string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>release/v1</bdi></code>`, `<span class="pill warning">Outside agent prefix</span>`, `Default branch: couldn't check`},
+			[]string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>release/v1</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`, `Default branch: couldn't check`},
 			[]string{`Default branch of this repository.`, `Default Branch`, `Not the default branch`},
 		)
 		form := statusform.Approval(t, page.Body.String())
@@ -1123,7 +1123,7 @@ func TestApprovalTermsChangeRerendersWithWarning(t *testing.T) {
 	expectPage(t, conflict, http.StatusConflict, []string{
 		approvalTermsChanged,
 		"acme/terms-repo",
-		`<h3 class="repo-sublist-heading">Write</h3>`,
+		`<h3 class="repo-sublist-heading">Contents:Write</h3>`,
 		`type="submit">Approve</button>`,
 	}, nil)
 
@@ -1180,7 +1180,7 @@ func TestReviewGroupsRepoPermissionsAndSharedLifetime(t *testing.T) {
 		`<strong>GitHub</strong> <code><bdi>acme/gateway</bdi></code>`,
 		`<ul class="repo-rights compact">`,
 		`<span class="right-badge right-read">Contents:Read</span>`, `<span class="right-badge right-pr">PR:Read</span>`,
-		`<h3 class="repo-sublist-heading">Write</h3>`,
+		`<h3 class="repo-sublist-heading">Contents:Write</h3>`,
 		`data-icon="sign"`,
 		`<strong>Signing:Commit</strong>`,
 		`<div class="shared-lifetime">`, `12h Idle`,
@@ -1227,11 +1227,11 @@ func TestReviewWriteAndBranchScopedPermissionsLayout(t *testing.T) {
 	page := request(http.MethodGet, "/approve/deadbeef", nil)
 	body := page.Body.String()
 	expectPage(t, page, http.StatusOK, []string{
-		`<h3 class="repo-sublist-heading">Write</h3>`,
+		`<h3 class="repo-sublist-heading">Contents:Write</h3>`,
 		`<code class="branch-name"><bdi>main</bdi></code>`,
 		`<span class="pill danger">Dangerous: Default Branch</span>`,
-		`<code class="branch-name"><bdi>release/* delete</bdi></code>`,
-		`<code class="branch-name"><bdi>tag:v* update</bdi></code>`,
+		`<code class="branch-name warning-text" title="Outside agent prefix"><bdi>release/* delete</bdi></code>`,
+		`<code class="branch-name warning-text" title="Outside agent prefix"><bdi>tag:v* update</bdi></code>`,
 	}, []string{`class="right-badge right-write"`})
 	if strings.Count(body, `<code class="branch-name"><bdi>main</bdi></code>`) != 1 {
 		t.Errorf("main branch should appear once in Write, got:\n%s", body)
@@ -1591,7 +1591,7 @@ func TestSessionsPageCollapsedGroupedAndRevokeForms(t *testing.T) {
 		`class="revoke-x"`,
 		`title="Revoke GitHub Contents:Read acme/gateway for worker-01"`,
 		`title="Revoke Signing:Commit for worker-01"`,
-		`<h3 class="repo-sublist-heading">Write</h3>`,
+		`<h3 class="repo-sublist-heading">Contents:Write</h3>`,
 		// Safety signals
 		`<span class="pill danger">Dangerous: Default Branch</span>`,
 		`tabindex="0" aria-describedby="unsafe-tip-1-4">Unsafe</span>`,
@@ -1994,7 +1994,7 @@ func TestReviewGitHubPermissionWarningsAndOptions(t *testing.T) {
 	}
 
 	t.Run("PR write warns about approval capability", func(t *testing.T) {
-		want := []string{`<span class="right-badge right-pr">PR:Write</span>`, `Can approve pull requests.</span>`}
+		want := []string{`<span class="right-badge right-pr">PR:Write</span> <span class="pill warning">Can approve</span>`}
 		absent := []string{`<span class="pill danger">Dangerous</span>`, `Pull Requests Write`, `as Baxter's GitHub account`}
 		runCase(t,
 			[]credservice.PairInput{{Permission: "github:pull-requests:write", Target: "acme/widgets"}},
@@ -2007,8 +2007,8 @@ func TestReviewGitHubPermissionWarningsAndOptions(t *testing.T) {
 	})
 
 	t.Run("wildcard reaching default branch names default branch", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>m*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch (<code>main</code>).`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>m*</bdi></code>`, `<span class="pill warning">Outside agent prefix</span>`}
+		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>m*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch (<code>main</code>).`}
+		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>m*</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
 		absent := []string{`Default branch of this repository.`}
 		runCase(t,
 			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@m*"}},
@@ -2017,7 +2017,7 @@ func TestReviewGitHubPermissionWarningsAndOptions(t *testing.T) {
 	})
 
 	t.Run("foreign agent branch names owning agent", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<span class="pill danger">Dangerous</span>`, `Branch belongs to agent <code><bdi>other-2</bdi></code>.`}
+		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<span class="pill danger">Dangerous</span>`, `Branch belongs to agent <code><bdi>other-2</bdi></code>.`}
 		runCase(t,
 			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@agent/other-2/*"}},
 			want, nil, want, nil,
@@ -2025,7 +2025,7 @@ func TestReviewGitHubPermissionWarningsAndOptions(t *testing.T) {
 	})
 
 	t.Run("branch delete option shows delete warning", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<span class="pill danger">Dangerous</span>`, `Allows deleting matching branches.`}
+		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<span class="pill danger">Dangerous</span>`, `Allows deleting matching branches.`}
 		absent := []string{`Allows overwriting existing tags.`}
 		runCase(t,
 			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@release/* delete"}},
@@ -2034,7 +2034,7 @@ func TestReviewGitHubPermissionWarningsAndOptions(t *testing.T) {
 	})
 
 	t.Run("tag write shows delete and update options", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<span class="pill danger">Dangerous</span>`, `<code class="branch-name"><bdi>tag:v* delete update</bdi></code>`, `Allows deleting matching tags.`, `Allows overwriting existing tags.`}
+		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<span class="pill danger">Dangerous</span>`, `<code class="branch-name"><bdi>tag:v* delete update</bdi></code>`, `Allows deleting matching tags.`, `Allows overwriting existing tags.`}
 		absent := []string{`Default branch of this repository.`}
 		runCase(t,
 			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@tag:v* delete update"}},
@@ -2043,7 +2043,7 @@ func TestReviewGitHubPermissionWarningsAndOptions(t *testing.T) {
 	})
 
 	t.Run("immutable tag create shows neither Dangerous pill nor delete/update warnings", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Write</h3>`, `<code class="branch-name"><bdi>tag:v*</bdi></code>`}
+		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>tag:v*</bdi></code>`}
 		absent := []string{`<span class="pill danger">Dangerous</span>`, `Allows deleting matching tags.`, `Allows overwriting existing tags.`}
 		runCase(t,
 			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@tag:v*"}},
@@ -2060,7 +2060,7 @@ func TestReviewGitHubPermissionWarningsAndOptions(t *testing.T) {
 			`Issues:Read`,
 			`PR:Read`,
 		}
-		absent := []string{`Can approve pull requests`, `<span class="pill danger">Dangerous</span>`}
+		absent := []string{`Can approve`, `<span class="pill danger">Dangerous</span>`}
 		runCase(t,
 			[]credservice.PairInput{{Permission: "github-read", Target: "acme/widgets"}},
 			want, absent, want, absent,
@@ -2159,7 +2159,7 @@ func TestReviewAgentsProjects(t *testing.T) {
 	expectPage(t, page, http.StatusOK, []string{"GitHub Projects:Read", "GitHub Projects:Write", "acme/1", "acme/2", "Revoke GitHub Projects:Read acme/1", "Revoke GitHub Projects:Write acme/2"}, nil)
 }
 
-func TestPRApprovalWarningOncePerList(t *testing.T) {
+func TestPRApprovalWarningPerGrant(t *testing.T) {
 	list := permissionListView{}
 	for _, repo := range []string{"acme/widgets", "acme/tools"} {
 		right := repoRightItem{CanApprovePR: true, Badge: rightBadge{Label: "PR:Write"}}
@@ -2171,8 +2171,8 @@ func TestPRApprovalWarningOncePerList(t *testing.T) {
 	if err := sessionsTemplate.ExecuteTemplate(&out, "permissionList", list); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Count(out.String(), prApprovalWarning); got != 1 {
-		t.Fatalf("got %d warnings for two repositories, want 1", got)
+	if got := strings.Count(out.String(), "Can approve"); got != 4 {
+		t.Fatalf("got %d warnings, want 4", got)
 	}
 	if got := strings.Count(out.String(), "PR:Write"); got != 4 {
 		t.Fatalf("got %d visible grants, want 4", got)
