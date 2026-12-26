@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" class="theme-auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Policy of {{.Agent}} · Baxter</title>
+<link rel="stylesheet" href="{{.Style}}">
+<style>
+.policy { max-width: 800px; margin: 28px auto; padding: 0 1rem; }
+.policy h1 { margin-bottom: 20px; }
+.policy h2 { margin: 28px 0 10px; font-size: 1.125rem; font-weight: 600; }
+.policy .goal { margin: 12px 0 0; }
+.views { display: flex; margin: 20px 0 0; padding: 0; border: 1px solid var(--line); width: fit-content; }
+.views label { padding: 6px 14px; cursor: pointer; color: var(--muted); font-size: .875rem; font-weight: 500; }
+.views label + label { border-left: 1px solid var(--line); }
+.views label:has(:checked) { background: var(--soft); color: var(--accent); }
+.views label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.view { display: none; }
+.policy:has(#words:checked) .in-words, .policy:has(#symbols:checked) .in-symbols, .policy:has(#raw:checked) .in-raw { display: block; }
+.rules { display: grid; grid-template-columns: minmax(14ch, max-content) minmax(0, 1fr); gap: 6px 24px; margin: 8px 0 20px; font-size: .875rem; font-weight: 500; line-height: 1.5; }
+.rules dt, .rules dd { margin: 0; padding: 0; font: inherit; color: var(--fg); }
+.rules .risky { color: var(--warning); }
+.denied .rules dd, .denied .rules dt, .denied .rules .risky { color: var(--danger); }
+.rules .if { color: var(--muted); }
+.policy pre { margin: 20px 0 0; padding: 0; font: .875rem/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.code .comment { color: var(--muted); font-style: italic; }
+.code .string { color: light-dark(#175fa4, #91c6ff); }
+.code .number { color: light-dark(#7a3ea8, #d3b0f0); }
+.code .variable { color: var(--warning); }
+.code .operator { color: var(--muted); }
+.code .allow { color: var(--success); font-weight: 600; }
+.code .block { color: var(--danger); font-weight: 600; }
+@media (max-width: 520px) { .rules { column-gap: 16px; } .views label { padding: 8px 12px; } }
+</style>
+</head>
+<body>
+<main class="policy">
+<h1>Policy</h1>
+<p>Agent: <strong><bdi>{{.Agent}}</bdi></strong></p>
+{{with .Goal}}<p class="goal"><bdi>{{.}}</bdi></p>{{end}}
+<fieldset class="views" aria-label="View">
+<label><input class="sr-only" type="radio" name="view" id="words"{{if not .Broken}} checked{{else}} disabled{{end}}>Description</label>
+<label><input class="sr-only" type="radio" name="view" id="symbols">Symbols</label>
+<label><input class="sr-only" type="radio" name="view" id="raw"{{if .Broken}} checked{{end}}>Datalog</label>
+</fieldset>
+<div class="view in-words">
+{{with .Allowed}}<section><h2>Allowed</h2>{{template "repos" .}}</section>{{end}}
+{{with .Denied}}<section class="denied"><h2>Blocked</h2>{{template "repos" .}}</section>{{end}}
+{{with .Other}}<section><h2>Other rules</h2><p class="muted">Baxter cannot put these into words.</p>{{range .}}<pre class="code">{{template "code" .}}</pre>{{end}}</section>{{end}}
+<h2>Everything else</h2>
+<p class="muted">The permission agent decides from the conversation.</p>
+</div>
+<pre class="view code in-symbols">{{template "code" .Symbols}}</pre>
+<pre class="view code in-raw">{{template "code" .Raw}}</pre>
+</main>
+</body>
+</html>
+{{define "code"}}{{range .}}{{if .Kind}}<span class="{{.Kind}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+{{define "repos"}}{{range .}}
+<div><strong>{{if .Name}}GitHub</strong> <code><bdi>{{.Name}}</bdi></code>{{else}}Any repository</strong>{{end}}</div>
+<dl class="rules">{{range .Rows}}
+<dt>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if .Risky}}any{{end}}{{with .If}} <span class="if">if the model agrees: <bdi>{{.}}</bdi></span>{{end}}</div>{{end}}</dd>{{end}}
+</dl>{{end}}{{end}}

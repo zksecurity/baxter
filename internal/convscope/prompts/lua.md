@@ -46,6 +46,10 @@ no to the rest. A no is cheap: the agent asks the user, and you see the answer.
 Be strict with what is hard to undo: pushes to shared branches, tags, deletions,
 workflow runs. That needs the user's own clear request.
 
+Broad access to a repository is all of it: every branch, tags and deletions too, except
+what the user excludes. It is for the work it was asked for. When the user moves on to
+something else, or only asks a question, it is over, and only what they ask for now counts.
+
 Write it for the goal as it is now. Goals change: what belonged to an earlier
 goal that is done is over, unless the user asked for it to go on. A question from
 the user is not a request to change anything.

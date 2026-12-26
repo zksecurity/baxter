@@ -1,0 +1,97 @@
+package convscope
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestDescribe(t *testing.T) {
+	const push = `allow() :- request("git.push", "acme/widgets", B)`
+	for rule, want := range map[string]string{
+		`allow() :- request("read", "acme/widgets").`:                               "acme/widgets|Read|",
+		`allow() :- request("read", R).`:                                            "|Read|",
+		`allow() :- request("git.push", "acme/widgets", "dev").`:                    "acme/widgets|Push|dev!",
+		`allow() :- request("git.push", "acme/widgets").`:                           "acme/widgets|Push|!",
+		push + `, matches(B, "agent/ivy/.*").`:                                      "acme/widgets|Push|agent/ivy/*",
+		push + `, matches(B, "main|dev").`:                                          "acme/widgets|Push|dev or main!",
+		push + `, matches(B, "(main|dev)").`:                                        "acme/widgets|Push|dev or main!",
+		push + `, matches(B, "v1\\.[0-9]+").`:                                       `acme/widgets|Push|/v1\.[0-9]+/!`,
+		push + `, matches(B, "v1\\.x").`:                                            "acme/widgets|Push|v1.x!",
+		push + `, matches(B, "v1.x").`:                                              "acme/widgets|Push|/v1.x/!",
+		push + `, matches(B, "(?i)dev").`:                                           "acme/widgets|Push|/(?i)dev/!",
+		push + `, B != "main", !matches(B, "release/.*").`:                          "acme/widgets|Push|all except main and release/*!",
+		push + `, B = "dev".`:                                                       "acme/widgets|Push|dev!",
+		push + `, "dev" = B.`:                                                       "acme/widgets|Push|dev!",
+		push + `, covers("Fix the relay").`:                                         "acme/widgets|Push|! if Fix the relay",
+		`allow() :- request("pr.create", "acme/widgets", _, "dev").`:                "acme/widgets|Open PR|any branch → dev",
+		`allow() :- request_number("issue.comment", "acme/widgets", 41).`:           "acme/widgets|Comment on issue|#41",
+		`allow() :- request_number("pr.edit", R, N), created(R, N, "dev").`:         "|Edit PR|its own into dev",
+		`allow() :- request_number("pr.edit", "a/b", N), created("a/b", N, _).`:     "a/b|Edit PR|its own",
+		`allow() :- request_number("pr.edit", "a/b", N), created("a/b", N, "dev").`: "a/b|Edit PR|its own into dev",
+		`allow() :- request_number("pr.edit", "a/b", N), created("a/c", N, _).`:     "?",
+		`allow() :- request_number("pr.edit", "a/b", 7), created("a/b", 7, _).`:     "?",
+		`allow() :- request_number("pr.edit", "a/b", N), N > 5.`:                    "?",
+		`allow().`:                     "|Everything|!",
+		`allow() :- workspace("a/b").`: "?",
+		`allow() :- request("pr.create", "a/b", B, B).`:              "?", // equal branches
+		`allow() :- request("pr.create", "a/b", B).`:                 "?", // never true
+		`allow() :- request(Op, "a/b").`:                             "?",
+		`allow() :- request("hcloud.delete", "a/b").`:                "?",
+		`allow() :- request("read", "a/b"), !helper().`:              "?",
+		`allow() :- request("read", "a/b"), matches(X, "dev").`:      "?",
+		`allow() :- request("read", "a/b"), request("read", "a/c").`: "?",
+	} {
+		lines, err := Describe(rule, "agent/ivy/")
+		if err != nil || len(lines) != 1 {
+			t.Errorf("%s: %v, %v", rule, lines, err)
+			continue
+		}
+		l, got := lines[0], "?"
+		if l.Known() {
+			got = l.Repo + "|" + l.Action + "|" + l.Object
+			if l.Risky {
+				got += "!"
+			}
+			if l.If != "" {
+				got += " if " + l.If
+			}
+		}
+		if got != want || l.Rule == "" {
+			t.Errorf("%s:\n got %s\nwant %s", rule, got, want)
+		}
+	}
+	lines, err := Describe(`x() :- request("read", "a/b"). block() :- x(). allow().`, "")
+	if err != nil || len(lines) != 2 || !lines[0].Block || lines[0].Known() || lines[1].Block {
+		t.Errorf("%+v, %v", lines, err)
+	}
+}
+
+// How many rules of real models have words.
+func TestDescribeRecorded(t *testing.T) {
+	files, _ := filepath.Glob("testdata/policies/*-datalog/*/*.dl")
+	var known, all int
+	for _, file := range files {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := Describe(string(source), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range lines {
+			all++
+			if l.Known() {
+				known++
+			} else {
+				t.Logf("%s: %s", strings.TrimPrefix(file, "testdata/policies/"), l.Rule)
+			}
+		}
+	}
+	t.Logf("%d of %d rules in %d policies", known, all, len(files))
+	if known*10 < all*9 {
+		t.Error("too few rules have words")
+	}
+}
