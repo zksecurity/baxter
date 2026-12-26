@@ -222,3 +222,16 @@ func TestReadIncludesItsOperations(t *testing.T) {
 		}
 	}
 }
+
+// A count can take a permission away without deny() or "!".
+func TestCountIsAnException(t *testing.T) {
+	const policy = `bad("sentinel"). bad(R) :- request("aws", "s3", "GetObject", "eu-west-1", R), matches(R, ".*secret.*").
+		n(C) :- bad(_) |> do fn:group_by(), let C = fn:count().
+		allow() :- request("aws", "s3", "GetObject", "eu-west-1"), n(1).`
+	for resource, want := range map[string]bool{"": false, "arn:aws:s3:::secret": false, "arn:aws:s3:::logs": true} {
+		req := requestinfo.RequestInfo{Permission: "aws:s3:GetObject", AWSRegion: "eu-west-1", AWSResource: resource}
+		if run := Evaluate(t.Context(), policy, 1, Facts{}, req); run.Allow != want || run.Error != "" {
+			t.Errorf("%q: %+v", resource, run)
+		}
+	}
+}

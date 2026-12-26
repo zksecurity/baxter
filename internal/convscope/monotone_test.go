@@ -63,11 +63,12 @@ func TestAskingForLess(t *testing.T) {
 				body = append(body, pick([]string{v + " != " + pick(values), v + " = " + pick(values), "matches(" + v + `, "a|b|/a")`, "!matches(" + v + `, "b|GET|c")`, "!matches(" + v + `, "POST")`}))
 			}
 			if head != "p(1)" && head != "q(1)" {
-				body = append(body, pick([]string{"!p(1)", "!q(1)", "p(1)", "q(1)", "1 = 1", "1 = 1"}))
+				body = append(body, pick([]string{"!p(1)", "!q(1)", "p(1)", "q(1)", "n(1)", "n(2)", "1 = 1", "1 = 1"}))
 			}
 			fmt.Fprintf(&out, "%s :- %s.\n", head, strings.Join(body, ", "))
 		}
-		return out.String() + `p(1) :- request("none"). q(1) :- request("none").`
+		return out.String() + `p(1) :- request("none"). q(1) :- request("none").
+			c(1). c(2) :- p(1). c(3) :- q(1). n(C) :- c(_) |> do fn:group_by(), let C = fn:count().`
 	}
 	allowed, tried := 0, 0
 	for range 4000 {
