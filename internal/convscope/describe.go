@@ -19,7 +19,6 @@ type Line struct {
 	Repo   string // empty for any repository
 	Action string // such as "Push"
 	Object string // what it applies to, such as a branch; empty for all
-	If     string // what the model has to agree to
 	Risky  bool   // hard to undo, and not only on the agent's own branches
 	Rule   string
 	Quotes []Quote // what the parent wrote, as the policy gives it
@@ -103,12 +102,6 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 					return line, false
 				}
 				l.matches = re
-			case "covers":
-				text, ok := words(p.Args[0])
-				if !ok || line.If != "" {
-					return line, false
-				}
-				line.If = text
 			case "created":
 				made = append(made, p)
 			default:

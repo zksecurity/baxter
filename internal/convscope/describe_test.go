@@ -24,7 +24,7 @@ func TestDescribe(t *testing.T) {
 		push + `, B != "main", !matches(B, "release/.*").`:                          "acme/widgets|Push|All Except main and release/*!",
 		push + `, B = "dev".`:                                                       "acme/widgets|Push|dev!",
 		push + `, "dev" = B.`:                                                       "acme/widgets|Push|dev!",
-		push + `, covers("Fix the relay").`:                                         "acme/widgets|Push|! if Fix the relay",
+		push + `, helper(B).`:                                                       "?",
 		`allow() :- request("pr.create", "acme/widgets", _, "dev").`:                "acme/widgets|Open PR|Any Branch → dev",
 		`allow() :- request_number("issue.comment", "acme/widgets", 41).`:           "acme/widgets|Comment on Issue|#41",
 		`allow() :- request_number("pr.edit", R, N), created(R, N, "dev").`:         "|Edit PR|Its Own → dev",
@@ -56,9 +56,6 @@ func TestDescribe(t *testing.T) {
 			got = l.Repo + "|" + l.Action + "|" + l.Object
 			if l.Risky {
 				got += "!"
-			}
-			if l.If != "" {
-				got += " if " + l.If
 			}
 		}
 		if got != want || l.Rule == "" {

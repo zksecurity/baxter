@@ -28,10 +28,6 @@ type Prompt struct {
 // Prompt puts together the question about one request.
 func (e Explorer) Prompt(goal, policy string, req decider.RequestInfo) (Prompt, error) {
 	var p Prompt
-	instructions, err := e.Instructions()
-	if err != nil {
-		return p, err
-	}
 	var failed error
 	text := func(v any) string { // maps are sorted by key, so it is the same each time
 		var b strings.Builder
@@ -42,7 +38,7 @@ func (e Explorer) Prompt(goal, policy string, req decider.RequestInfo) (Prompt, 
 		}
 		return b.String()
 	}
-	p.Shared = instructions + "\n# Operations\n\n" + strings.Join(e.Notes(), "\n") + "\n" + text(e.Operations())
+	p.Shared = e.Instructions() + "\n# Operations\n\n" + strings.Join(e.Notes(), "\n") + "\n" + text(e.Operations())
 	p.Agent = "# Configured\n\n" + text(e.Configured) + "Branches of the agent: " + text(e.Facts.Prefix) + "Workspace: " + text(e.Facts.Repos) + "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
 	part := ""
 	for _, turn := range e.Turns {

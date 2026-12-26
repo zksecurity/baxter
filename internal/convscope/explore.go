@@ -4,8 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"slices"
-	"strings"
-	"text/template"
 
 	"github.com/zksecurity/baxter/internal/decider"
 )
@@ -20,7 +18,6 @@ type Explorer struct {
 	Total      int    // turns in the whole conversation
 	Facts      Facts
 	Configured map[string][]string // by kind, such as "repositories"
-	Decisions  bool                // whether a policy can use covers(text)
 	Key        string              // see Session
 	Problem    string              // what was wrong with the last answer, if this is a second try
 }
@@ -54,22 +51,11 @@ func (e Explorer) Operations() []Operation { return slices.Clone(effects) }
 //go:embed prompt.md
 var prompt string
 
-var instructions = template.Must(template.New("prompt").Parse(prompt))
-
 // Instructions are the prompt of the permission agent.
-func (e Explorer) Instructions() (string, error) {
-	var out strings.Builder
-	err := instructions.Execute(&out, e)
-	return out.String(), err
-}
+func (e Explorer) Instructions() string { return prompt }
 
 // Notes explain how a policy runs.
-func (e Explorer) Notes() []string {
-	if e.Decisions {
-		return append(slices.Clone(notes), coversNote)
-	}
-	return slices.Clone(notes)
-}
+func (e Explorer) Notes() []string { return slices.Clone(notes) }
 
 var notes = []string{
 	"A policy starts afresh for each request, runs for at most 50 ms and sees nothing but the facts below. An error counts as no.",
@@ -79,10 +65,8 @@ var notes = []string{
 	"created lists the working agent's own issues and pull requests, with the base branch. used lists operations it has performed, with the number of turns there were by then. Turns count from 0.",
 }
 
-const coversNote = "covers(text) asks a small model whether text, a task you describe, covers the request. It sees the text and the request, not the conversation. Use it where a rule cannot decide, at most 3 times per run. It is slower and can err: do not use it alone for what is hard to undo."
-
 // Check runs a policy on a request, as Baxter would. The permission agent can
 // correct its program this way.
-func (e Explorer) Check(ctx context.Context, model Model, policy string, req decider.RequestInfo) Run {
-	return Evaluate(ctx, model, policy, e.Total, e.Facts, req)
+func (e Explorer) Check(ctx context.Context, policy string, req decider.RequestInfo) Run {
+	return Evaluate(ctx, policy, e.Total, e.Facts, req)
 }

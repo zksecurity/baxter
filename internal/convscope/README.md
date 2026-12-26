@@ -125,7 +125,11 @@ allow() :- request("git.push", "acme/widgets", "dev").
 
 An approved intent is a conversation with one message. The agent wrote it, but the person
 approved it as it is, so its words count as those of the person. Everything else is the
-same.
+same: what the policy leaves open goes to the permission agent, and not to the decider of
+today, which this replaces.
+
+Intents also cover SSH, AWS, Cloudflare, Hetzner, secrets and signing. The operations here
+are only those of GitHub so far.
 
 ## Chat programs
 
@@ -148,22 +152,16 @@ allow() :- request("read", "acme/widgets").
 allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
 
 # @quote user: and tell them on the related issues
-allow() :- request("issue.comment", "acme/widgets"),
-           covers("Comment on issues with the same cause as issue 41").
+allow() :- request_number("issue.comment", "acme/widgets", 41).
 ```
 
 - `matches(X, "regex")` compares all of X, in time linear in its length.
-- `covers(text)` asks a decision model whether the text covers the request, at most
-  three times per run. `FromDecider` uses Baxter's decider, with the text in place
-  of an intent. It has not been tried with a real model. Baxter first runs the
-  program with both answers, and asks only if they change the outcome.
-  It is **off by default**: a request does not carry its content, such as the text of
-  a comment, so the model knows little more than the rules do, and no recorded policy
-  used it. Without a model `covers` does not exist: `prompt.md` leaves it out, and a
-  program that uses it fails the type check, even in a rule that does not apply.
-- A program gets 50 ms, without the time of the model. Baxter does not wait for a
+- No model takes part. The same policy, facts and request always give the same answer. What
+  needs judgement is left open by the policy, and goes to the permission agent, which has
+  the whole conversation.
+- A program gets 50 ms. Baxter does not wait for a
   program that hangs. **A timeout or an error is a no.**
-- `Run` holds everything that went into a decision, also the answers of the model.
+- `Run` holds everything that went into a decision.
   `Replay` gives the same answer from it, for debugging.
 
 ## Screening messages
@@ -227,8 +225,7 @@ as last time.
 
 `mangle.go` works around these in v0.7.0:
 
-- **`!covers("text")` was true without asking the model.** It is refused. So is `_`
-  after `!`, and everything with a time.
+- `_` after `!` is refused, and so is everything with a time and the clock.
 - `:string:matches` looks for the pattern anywhere, so `main` matches `not-main`. Only
   `matches` can be used.
 - A number in quotes silently equals no number. For the facts of Baxter it is an error.

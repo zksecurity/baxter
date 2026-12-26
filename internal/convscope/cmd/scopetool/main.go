@@ -41,7 +41,6 @@ func run(args []string) error {
 		Turns      []convscope.Turn    `json:"turns"`
 		Facts      convscope.Facts     `json:"facts"`
 		Configured map[string][]string `json:"configured"`
-		Decisions  bool                `json:"decisions"` // covers() is on
 		Key        string              `json:"key"`
 	}
 	if err := json.Unmarshal(data, &all); err != nil {
@@ -51,15 +50,11 @@ func run(args []string) error {
 		if c.Name != args[1] {
 			continue
 		}
-		e := convscope.Explorer{Turns: convscope.Compact(c.Turns), Total: len(c.Turns), Facts: c.Facts, Configured: c.Configured, Decisions: c.Decisions, Key: c.Key}
+		e := convscope.Explorer{Turns: convscope.Compact(c.Turns), Total: len(c.Turns), Facts: c.Facts, Configured: c.Configured, Key: c.Key}
 		var out any
 		switch {
 		case args[2] == "instructions":
-			text, err := e.Instructions()
-			if err != nil {
-				return err
-			}
-			fmt.Print(text)
+			fmt.Print(e.Instructions())
 			return nil
 		case args[2] == "conversation":
 			out = e.Turns
@@ -88,21 +83,12 @@ func run(args []string) error {
 			if err := json.Unmarshal([]byte(args[4]), &req, json.RejectUnknownMembers(true)); err != nil {
 				return fmt.Errorf("request: %w", err)
 			}
-			// No model here: show the question instead.
-			var asked []string
-			model := func(_ context.Context, text string, _ decider.RequestInfo) (bool, error) {
-				asked = append(asked, text)
-				return true, nil
-			}
-			if !c.Decisions {
-				model = nil
-			}
 			policy, dropped, err := convscope.CheckQuotes(string(source), convscope.Saids(c.Turns))
 			if err != nil {
 				return json.MarshalWrite(os.Stdout, map[string]any{"allow": false, "block": false, "error": err.Error()})
 			}
-			run := e.Check(context.Background(), model, policy, req)
-			out = map[string]any{"policy": policy, "allow": run.Allow, "block": run.Block, "error": run.Error, "dropped": dropped, "if the model says yes to": asked}
+			run := e.Check(context.Background(), policy, req)
+			out = map[string]any{"policy": policy, "allow": run.Allow, "block": run.Block, "error": run.Error, "dropped": dropped}
 		default:
 			return fmt.Errorf("%s", usage)
 		}

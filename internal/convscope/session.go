@@ -34,7 +34,7 @@ type Person struct {
 }
 
 func (p Person) Authorize(ctx context.Context, req decider.RequestInfo) bool {
-	run := Evaluate(ctx, nil, p.Policy, 0, Facts{}, req)
+	run := Evaluate(ctx, p.Policy, 0, Facts{}, req)
 	if p.Log != nil {
 		p.Log(run)
 	}
@@ -58,9 +58,6 @@ type Session struct {
 	Facts func() Facts
 
 	Agent PermissionAgent
-	// Model is for covers() in a policy. It is off by default: without it covers()
-	// does not exist. A model sees no more of a request than the rules do.
-	Model Model
 	// Screen is optional. What it flags does not reach Agent.
 	Screen Screen
 	Log    func(Run) // gets the inputs of every run
@@ -141,7 +138,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 		s.key = rand.Text()
 	}
 	explore := Explorer{Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
-		Total: len(turns), Facts: facts, Configured: s.Configured, Decisions: s.Model != nil, Key: s.key}
+		Total: len(turns), Facts: facts, Configured: s.Configured, Key: s.key}
 	size := 0
 	for _, turn := range explore.Turns {
 		size += len(turn.Text) + len(turn.Pasted)
@@ -191,7 +188,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 }
 
 func (s *Session) run(ctx context.Context, policy string, turns []Turn, facts Facts, req decider.RequestInfo) Run {
-	run := Evaluate(ctx, s.Model, policy, len(turns), facts, req)
+	run := Evaluate(ctx, policy, len(turns), facts, req)
 	if s.Log != nil {
 		s.Log(run)
 	}

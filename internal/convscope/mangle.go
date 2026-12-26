@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,7 +42,6 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 		Decl created(Repo, Number, Base) bound [/string, /number, /string].
 		Decl used(Op, Repo, Ref, Turn, Id) bound [/string, /string, /string, /number, /number].
 		Decl turns(N) bound [/number].
-		Decl covers(Text) descr [external(), mode("+")] bound [/string].
 	`))
 	if err != nil {
 		return nil, err
@@ -58,16 +55,10 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 	return decls, nil
 })
 
-// A nil covers means that no model is configured. Then the predicate does not
-// exist, and a program that uses it fails the type check.
-func runDatalog(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo, covers func(string) (bool, error)) (allow, block bool, err error) {
+func runDatalog(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo) (allow, block bool, err error) {
 	decls, err := inputs()
 	if err != nil {
 		return false, false, err
-	}
-	if covers == nil {
-		decls = maps.Clone(decls)
-		delete(decls, coversSym)
 	}
 	unit, err := parse.Unit(strings.NewReader(source))
 	if err != nil {
@@ -87,72 +78,6 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 		return false, false, err
 	}
 
-	return settle(func(answer func(string) bool) (outcome, error) {
-		return evalDatalog(ctx, info, turns, facts, req, answer)
-	}, covers)
-}
-
-var coversSym = ast.PredicateSym{Symbol: "covers", Arity: 1}
-
-type outcome struct{ allow, block bool }
-
-// settle asks the model only what can change the outcome. It runs the program
-// with both answers to a question first, which costs far less than the model.
-func settle(eval func(answer func(string) bool) (outcome, error), covers func(string) (bool, error)) (allow, block bool, err error) {
-	known := map[string]bool{}
-	// try returns the first open question, if its answer matters.
-	var try func(depth int) (outcome, string, error)
-	try = func(depth int) (outcome, string, error) {
-		open := map[string]bool{}
-		out, err := eval(func(text string) bool {
-			text = strings.TrimSpace(text)
-			holds, ok := known[text]
-			if !ok {
-				open[text] = true
-			}
-			return holds
-		})
-		if err != nil || len(open) == 0 {
-			return out, "", err
-		}
-		text := slices.Min(slices.Collect(maps.Keys(open))) // the same one in a replay
-		if depth == maxModelCalls {
-			return out, text, nil
-		}
-		defer delete(known, text)
-		var outs [2]outcome
-		for i, holds := range []bool{false, true} {
-			known[text] = holds
-			var matters string
-			if outs[i], matters, err = try(depth + 1); err != nil {
-				return out, "", err
-			}
-			if matters != "" {
-				return out, text, nil
-			}
-		}
-		if outs[0] != outs[1] {
-			return out, text, nil
-		}
-		return outs[0], "", nil
-	}
-	for {
-		out, text, err := try(len(known))
-		if err != nil {
-			return false, false, err
-		}
-		if text == "" {
-			return out.allow, out.block, nil
-		}
-		holds, err := covers(text)
-		if err != nil {
-			return false, false, err
-		}
-		known[text] = holds
-	}
-}
-
-func evalDatalog(ctx context.Context, info *analysis.ProgramInfo, turns int, facts Facts, req decider.RequestInfo, answer func(string) bool) (outcome, error) {
 	store := boundedStore{factstore.NewSimpleInMemoryStore(), ctx}
 	add := func(predicate string, args ...any) {
 		terms := make([]ast.BaseTerm, len(args))
@@ -192,19 +117,15 @@ func evalDatalog(ctx context.Context, info *analysis.ProgramInfo, turns int, fac
 	}
 	add("turns", turns)
 
-	external := map[ast.PredicateSym]engine.ExternalPredicateCallback{}
-	if decl, ok := info.Decls[coversSym]; ok && decl.IsExternal() {
-		external[coversSym] = coversCallback(answer)
-	}
-	err := engine.EvalProgram(info, store, engine.WithCreatedFactLimit(maxFacts), engine.WithExternalPredicates(external))
+	err = engine.EvalProgram(info, store, engine.WithCreatedFactLimit(maxFacts))
 	if ctx.Err() != nil {
-		return outcome{}, errTimeout
+		return false, false, errTimeout
 	}
 	if err != nil {
-		return outcome{}, err
+		return false, false, err
 	}
-	block := store.FactStore.Contains(ast.NewAtom("block"))
-	return outcome{store.FactStore.Contains(ast.NewAtom("allow")) && !block, block}, nil
+	block = store.FactStore.Contains(ast.NewAtom("block"))
+	return store.FactStore.Contains(ast.NewAtom("allow")) && !block, block, nil
 }
 
 // boundedStore stops an evaluation when ctx ends. Mangle itself does not look
@@ -236,24 +157,6 @@ func (s boundedStore) Add(fact ast.Atom) bool {
 	return s.ctx.Err() == nil && s.FactStore.Add(fact)
 }
 
-// coversCallback answers covers(Text) in a rule.
-type coversCallback func(string) bool
-
-func (coversCallback) ShouldPushdown() bool { return false }
-
-func (coversCallback) ShouldQuery([]ast.Constant, []ast.BaseTerm, []ast.Term) bool { return true }
-
-func (c coversCallback) ExecuteQuery(inputs []ast.Constant, _ []ast.BaseTerm, _ []ast.Term, found func([]ast.BaseTerm)) error {
-	text, err := inputs[0].StringValue()
-	if err != nil {
-		return err
-	}
-	if c(text) {
-		found(nil)
-	}
-	return nil
-}
-
 const rawMatches = ":string:matches"
 
 // prepare refuses what Mangle accepts but does not do as one would expect, and
@@ -274,10 +177,6 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 			case ast.Atom:
 				clause.Premises[i], err = prepareAtom(p, decls)
 			case ast.NegAtom:
-				// Mangle would take this as true, without asking the model.
-				if _, ok := decls[coversSym]; ok && p.Atom.Predicate == coversSym {
-					return errors.New("covers cannot come after !: define a predicate with it first")
-				}
 				for _, arg := range p.Atom.Args {
 					if v, ok := arg.(ast.Variable); ok && v.Symbol == "_" {
 						return fmt.Errorf("%s: no _ after !: define a predicate without that argument first", p)

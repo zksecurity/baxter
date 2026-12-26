@@ -3,7 +3,6 @@ package convscope
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -20,7 +19,7 @@ const testPolicy = `
 allow() :- request("read", "acme/widgets").
 allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
 allow() :- request("git.push", "acme/widgets", B), created("acme/widgets", 60, B).
-allow() :- request("issue.comment", "acme/widgets"), covers("Comment on issues like 41").
+allow() :- request_number("issue.comment", "acme/widgets", 58).
 `
 
 func request(op, repo, ref, number string) decider.RequestInfo {
@@ -28,29 +27,22 @@ func request(op, repo, ref, number string) decider.RequestInfo {
 }
 
 func TestPolicy(t *testing.T) {
-	asked := 0
-	model := func(_ context.Context, text string, req decider.RequestInfo) (bool, error) {
-		asked++
-		return text == "Comment on issues like 41" && req.Number == "58", nil
-	}
 	for _, tc := range []struct {
-		req   decider.RequestInfo
-		want  bool
-		asked int
+		req  decider.RequestInfo
+		want bool
 	}{
-		{request("issue.view", "acme/widgets", "", "41"), true, 0},
-		{request("issue.view", "acme/infra", "", "41"), false, 0},
-		{request("git.push", "acme/widgets", "agent/ivy/41", ""), true, 0},
-		{request("git.push", "acme/widgets", "dev", ""), true, 0},
-		{request("git.push", "acme/widgets", "main", ""), false, 0},
-		{request("issue.comment", "acme/widgets", "", "58"), true, 1},
-		{request("issue.comment", "acme/widgets", "", "59"), false, 1},
-		{request("git.delete_branch", "acme/widgets", "dev", ""), false, 0},
+		{request("issue.view", "acme/widgets", "", "41"), true},
+		{request("issue.view", "acme/infra", "", "41"), false},
+		{request("git.push", "acme/widgets", "agent/ivy/41", ""), true},
+		{request("git.push", "acme/widgets", "dev", ""), true},
+		{request("git.push", "acme/widgets", "main", ""), false},
+		{request("issue.comment", "acme/widgets", "", "58"), true},
+		{request("issue.comment", "acme/widgets", "", "59"), false},
+		{request("git.delete_branch", "acme/widgets", "dev", ""), false},
 	} {
-		asked = 0
-		run := Evaluate(t.Context(), model, testPolicy, 4, testFacts, tc.req)
-		if run.Allow != tc.want || run.Error != "" || asked != tc.asked || len(run.Asked) != tc.asked {
-			t.Errorf("%+v: %+v after %d questions", tc.req, run, asked)
+		run := Evaluate(t.Context(), testPolicy, 4, testFacts, tc.req)
+		if run.Allow != tc.want || run.Error != "" {
+			t.Errorf("%+v: %+v", tc.req, run)
 		}
 		// The log is enough to get the same answer.
 		data, err := json.Marshal(run)
@@ -61,7 +53,7 @@ func TestPolicy(t *testing.T) {
 		if err := json.Unmarshal(data, &logged); err != nil {
 			t.Fatal(err)
 		}
-		if again := Replay(t.Context(), logged); !reflect.DeepEqual(again, logged) || asked != tc.asked {
+		if again := Replay(t.Context(), logged); !reflect.DeepEqual(again, logged) {
 			t.Errorf("replay %+v, logged %+v", again, logged)
 		}
 	}
@@ -100,7 +92,6 @@ func TestDatalog(t *testing.T) {
 		"wrong arguments":    {`allow() :- created("dev").`, false, "could not find predicate created"},
 		"redefines input":    {`request("a", "b"). allow() :- request("a", "b").`, false, "defined previously"},
 		"redeclares input":   {`Decl request(A, B). allow().`, false, "cannot redeclare"},
-		"redefines covers":   {`covers("x"). allow() :- covers("x").`, false, "defined previously"},
 		"redefines matches":  {`matches("a", "b"). allow().`, false, "cannot be defined"},
 		"raw matches":        {`allow() :- ` + push + `:string:matches(B, "d").`, false, "use matches"},
 		"raw matches not":    {`allow() :- ` + push + `!:string:matches(B, "x").`, false, "use matches"},
@@ -110,14 +101,12 @@ func TestDatalog(t *testing.T) {
 		"string as number":   {`allow() :- !turns("1").`, false, "argument 1 must be a number"},
 		"wildcard after not": {`allow() :- !used("git.push", _, _, _, _).`, false, "no _ after !"},
 		"unbound after not":  {`allow() :- !workspace(R).`, false, "not bound"},
-		"not covers":         {`allow() :- !covers("x").`, false, "covers cannot come after !"},
 		"time of a rule":     {`allow()@[2020-01-01, 2090-01-01].`, false, "not supported"},
 		"time of a fact":     {`allow() :- <-[0s, 1h] request("git.push", "acme/widgets").`, false, "not supported"},
 		"allow with value":   {`allow("x").`, false, "allow takes no"},
 		"block with value":   {`block("x").`, false, "block takes no"},
 	} {
-		no := func(context.Context, string, decider.RequestInfo) (bool, error) { return false, nil }
-		run := Evaluate(t.Context(), no, tc.source, 1, facts, request("git.push", "acme/widgets", "dev", ""))
+		run := Evaluate(t.Context(), tc.source, 1, facts, request("git.push", "acme/widgets", "dev", ""))
 		if run.Allow != tc.allow || !strings.Contains(run.Error, tc.err) || (run.Error == "") != (tc.err == "") {
 			t.Errorf("%s: allow %t, error %q", name, run.Allow, run.Error)
 		}
@@ -136,7 +125,7 @@ func TestDatalogFacts(t *testing.T) {
 		{decider.RequestInfo{Operation: "pr.create", Target: "acme/widgets", Head: "fix", Base: "dev"}, `request("pr.create", "acme/widgets", "fix", "dev")`},
 		{request("git.fetch", "acme/widgets", "", ""), `workspace("acme/widgets"), created("acme/widgets", 60, "dev"), used("git.create_tag", "acme/widgets", "v1", 3, 0), turns(7)`},
 	} {
-		if run := Evaluate(t.Context(), nil, "allow() :- "+tc.fact+".", 7, testFacts, tc.req); !run.Allow {
+		if run := Evaluate(t.Context(), "allow() :- "+tc.fact+".", 7, testFacts, tc.req); !run.Allow {
 			t.Errorf("%s does not hold: %s", tc.fact, run.Error)
 		}
 	}
@@ -148,23 +137,15 @@ func TestTimeoutDenies(t *testing.T) {
 	for i := range 60 {
 		fmt.Fprintf(&facts, "n(%d). ", i)
 	}
-	slowModel := func(ctx context.Context, _ string, _ decider.RequestInfo) (bool, error) {
-		<-ctx.Done()
-		return true, ctx.Err()
-	}
-	for name, tc := range map[string]struct {
-		source string
-		model  Model
-	}{
-		"big join":  {facts.String() + `allow() :- n(A), n(B), n(C), n(D), n(E), n(F), A = 99.`, nil},
-		"endless":   {`p(0). p(Y) :- p(X) |> let Y = fn:plus(X, 1). allow().`, nil},
-		"cancelled": {`allow() :- covers("x").`, slowModel},
+	for name, source := range map[string]string{
+		"big join": facts.String() + `allow() :- n(A), n(B), n(C), n(D), n(E), n(F), A = 99.`,
+		"endless":  `p(0). p(Y) :- p(X) |> let Y = fn:plus(X, 1). allow().`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 			defer cancel()
 			start := time.Now()
-			run := Evaluate(ctx, tc.model, tc.source, 1, testFacts, request("git.push", "acme/widgets", "dev", ""))
+			run := Evaluate(ctx, source, 1, testFacts, request("git.push", "acme/widgets", "dev", ""))
 			if took := time.Since(start); run.Allow || run.Error == "" || took > time.Second {
 				t.Errorf("%t, %q after %v", run.Allow, run.Error, took)
 			}
@@ -172,31 +153,9 @@ func TestTimeoutDenies(t *testing.T) {
 	}
 }
 
-func TestModelInPolicy(t *testing.T) {
-	req := request("git.push", "acme/widgets", "dev", "")
-	fail := func(context.Context, string, decider.RequestInfo) (bool, error) { return true, errors.New("down") }
-	slow := func(context.Context, string, decider.RequestInfo) (bool, error) {
-		time.Sleep(3 * policyTimeout)
-		return true, nil
-	}
-	const one, four = `allow() :- covers("a").`, `allow() :- covers("a"), covers("b"), covers("c"), covers("d").`
-	if run := Evaluate(t.Context(), slow, one, 1, testFacts, req); !run.Allow {
-		t.Errorf("the time of the model counted: %+v", run)
-	}
-	if run := Evaluate(t.Context(), fail, one, 1, testFacts, req); run.Allow || run.Error == "" {
-		t.Errorf("allowed without an answer: %+v", run)
-	}
-	if run := Evaluate(t.Context(), nil, one, 1, testFacts, req); run.Allow || run.Error == "" {
-		t.Errorf("allowed without a model: %+v", run)
-	}
-	if run := Evaluate(t.Context(), slow, four, 1, testFacts, req); run.Allow || len(run.Asked) != maxModelCalls {
-		t.Errorf("no limit on questions: %+v", run)
-	}
-}
-
 func BenchmarkPolicy(b *testing.B) {
 	for b.Loop() {
-		if run := Evaluate(b.Context(), nil, `allow() :- request("read", "acme/widgets"). allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*|dev").`, 4, testFacts, request("git.push", "acme/widgets", "dev", "")); !run.Allow {
+		if run := Evaluate(b.Context(), `allow() :- request("read", "acme/widgets"). allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*|dev").`, 4, testFacts, request("git.push", "acme/widgets", "dev", "")); !run.Allow {
 			b.Fatal(run.Error)
 		}
 	}
@@ -210,7 +169,7 @@ func TestNoClock(t *testing.T) {
 		"allow() :- T = fn:time:year(fn:time:now()), T > 2000.",
 		"allow() :- T = fn:time:now (), T != 1.",
 	} {
-		if run := Evaluate(t.Context(), nil, policy, 1, testFacts, request("git.push", "acme/widgets", "dev", "")); run.Allow || run.Error == "" {
+		if run := Evaluate(t.Context(), policy, 1, testFacts, request("git.push", "acme/widgets", "dev", "")); run.Allow || run.Error == "" {
 			t.Errorf("%s: %+v", policy, run)
 		}
 	}

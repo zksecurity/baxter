@@ -21,7 +21,7 @@
 .rules dt, .rules dd { margin: 0; padding: 0; font: inherit; color: var(--fg); }
 .rules .risky { color: var(--warning); }
 .denied .rules dd, .denied .rules dt, .denied .rules .risky { color: var(--danger); }
-.rules .if, .rules .why { color: var(--muted); }
+.rules .why { color: var(--muted); }
 .rules .why { display: block; font-weight: 400; font-style: italic; }
 .policy pre { margin: 20px 0 0; padding: 0; font: .875rem/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .code .comment { color: var(--muted); font-style: italic; }
@@ -60,5 +60,5 @@
 {{define "repos"}}{{range .}}
 <div><strong>{{if .Name}}GitHub</strong> <code><bdi>{{.Name}}</bdi></code>{{else}}Any Repository</strong>{{end}}</div>
 <dl class="rules">{{range .Rows}}
-<dt{{if eq .Action "Everything"}} class="risky"{{end}}>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if and .Risky (ne .Action "Everything")}}Any{{end}}{{with .If}} <span class="if">If Model Agrees: <bdi>{{.}}</bdi></span>{{end}}{{range .Quotes}}<div class="why">{{if .Agent}}Agent: {{end}}<q><bdi>{{.Text}}</bdi></q></div>{{end}}</div>{{end}}</dd>{{end}}
+<dt{{if eq .Action "Everything"}} class="risky"{{end}}>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if and .Risky (ne .Action "Everything")}}Any{{end}}{{range .Quotes}}<div class="why">{{if .Agent}}Agent: {{end}}<q><bdi>{{.Text}}</bdi></q></div>{{end}}</div>{{end}}</dd>{{end}}
 </dl>{{end}}{{end}}

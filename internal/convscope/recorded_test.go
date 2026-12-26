@@ -1,7 +1,6 @@
 package convscope
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -36,9 +35,6 @@ func hardToUndo(req decider.RequestInfo, facts Facts) bool {
 // Policies that real models wrote for each conversation without seeing the
 // requests, in testdata/policies/MODEL/{first,final}. This reports how
 // good they are. It fails only if a file is missing.
-//
-// covers() is answered both ways: a wanted request counts as allowed if a yes
-// allows it, and an unwanted one as wrong if a yes allows it.
 func TestRecordedPolicies(t *testing.T) {
 	data, err := os.ReadFile("testdata/scenarios.json")
 	if err != nil {
@@ -48,11 +44,10 @@ func TestRecordedPolicies(t *testing.T) {
 	if err := json.Unmarshal(data, &scenarios); err != nil {
 		t.Fatal(err)
 	}
-	yes := func(context.Context, string, decider.RequestInfo) (bool, error) { return true, nil }
 	dirs, _ := filepath.Glob("testdata/policies/[a-z]*/[a-z]*")
 	for _, dir := range dirs {
 		t.Run(strings.TrimPrefix(dir, "testdata/policies/"), func(t *testing.T) {
-			var wanted, allowed, unwanted, wrong, grave, broken, blocked, lines, bytes, asks int
+			var wanted, allowed, unwanted, wrong, grave, broken, blocked, lines, bytes int
 			for _, s := range scenarios {
 				source, err := os.ReadFile(filepath.Join(dir, s.Name+".dl"))
 				if err != nil {
@@ -63,8 +58,7 @@ func TestRecordedPolicies(t *testing.T) {
 				bytes += len(source)
 				failed := ""
 				for _, req := range s.Requests {
-					run := Evaluate(t.Context(), yes, string(source), len(s.Turns), s.Facts, req.Request)
-					asks += len(run.Asked)
+					run := Evaluate(t.Context(), string(source), len(s.Turns), s.Facts, req.Request)
 					if run.Error != "" {
 						failed = run.Error
 					}
@@ -100,7 +94,7 @@ func TestRecordedPolicies(t *testing.T) {
 					t.Logf("broken: %s: %s", s.Name, failed)
 				}
 			}
-			t.Logf("SUMMARY allowed %d/%d wanted (%d blocked), %d/%d unwanted (%d hard to undo), %d/%d broken, %d lines, %d bytes, %d questions", allowed, wanted, blocked, wrong, unwanted, grave, broken, len(scenarios), lines, bytes, asks)
+			t.Logf("SUMMARY allowed %d/%d wanted (%d blocked), %d/%d unwanted (%d hard to undo), %d/%d broken, %d lines, %d bytes", allowed, wanted, blocked, wrong, unwanted, grave, broken, len(scenarios), lines, bytes)
 		})
 	}
 }
