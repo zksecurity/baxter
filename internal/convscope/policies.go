@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"codeberg.org/TauCeti/mangle-go/ast"
@@ -24,16 +25,21 @@ type Policies struct {
 }
 
 // Decision is what Policies say about a request.
+// The zero value refuses, unless a person approves it.
 type Decision struct {
-	Allow, Block bool
-	By           string // the policy that decided: "general", "client" or "manual"
-	Error        string
+	Allow bool
+	// Auto lets the permission agent decide from the conversation.
+	Auto  bool
+	Block bool   // also what a person approved
+	By    string // the policy that decided: "general", "client" or "manual"
+	Error string
 }
 
 // Decide combines the policies. One that allows is enough, and one that blocks a part of
-// the request is enough to refuse, whatever another one allows. If none says anything,
-// it is up to the permission agent, and a policy with an error refuses everything: it may
-// have a block that cannot be read.
+// the request is enough to refuse, whatever another one allows. Access is only given: what
+// no rule covers is refused, and the permission agent decides only what auto() of the
+// configuration gives it. A policy with an error refuses everything, as it may have a block
+// that cannot be read.
 func (p Policies) Decide(ctx context.Context, facts Facts, req decider.RequestInfo) Decision {
 	var decided Decision
 	for _, policy := range []struct{ by, source string }{{"general", p.General}, {"client", p.Client}, {"manual", p.Manual}} {
@@ -46,6 +52,13 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req decider.RequestIn
 		}
 		if run.Allow && !decided.Allow {
 			decided = Decision{Allow: true, By: policy.by}
+		}
+		if !decided.Allow && !decided.Auto && policy.by != "manual" {
+			if run := evaluate(ctx, "auto", policy.source, 0, facts, req); run.Error != "" {
+				return Decision{Block: true, By: policy.by, Error: run.Error}
+			} else if run.Allow {
+				decided = Decision{Auto: true, By: policy.by}
+			}
 		}
 	}
 	return decided
@@ -61,8 +74,16 @@ func (p Policies) Check() error {
 		if err := Check(policy.source); err != nil {
 			return fmt.Errorf("%s policy: %w", policy.by, err)
 		}
+		if policy.by == "manual" && defines(policy.source, "auto") {
+			return errors.New("manual policy: only the configuration can have auto()")
+		}
 	}
 	return nil
+}
+
+func defines(source, predicate string) bool {
+	unit, err := parse.Unit(strings.NewReader(source))
+	return err != nil || slices.ContainsFunc(unit.Clauses, func(c ast.Clause) bool { return c.Head.Predicate.Symbol == predicate })
 }
 
 // Check refuses a policy that does not run, and one that says something that can never be
@@ -102,7 +123,7 @@ func Check(source string) error {
 			c.args = append(c.args, "a/b")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), policyTimeout)
-		_, _, err := evalDatalog(ctx, policy.info, 0, Facts{}, c)
+		_, _, err := evalDatalog(ctx, "allow", policy.info, 0, Facts{}, c)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("a request for %s: %w", op.Op, err)
@@ -111,9 +132,9 @@ func Check(source string) error {
 	return nil
 }
 
-// checkUsed refuses a predicate that neither allow() nor block() needs, such as blok().
+// checkUsed refuses a predicate that no decision needs, such as blok().
 func checkUsed(clauses []ast.Clause) error {
-	used := map[string]bool{"allow": true, "block": true}
+	used := map[string]bool{"allow": true, "auto": true, "block": true}
 	for changed := true; changed; {
 		changed = false
 		for _, clause := range clauses {
@@ -134,14 +155,14 @@ func checkUsed(clauses []ast.Clause) error {
 	decides := false
 	for _, clause := range clauses {
 		name := clause.Head.Predicate.Symbol
-		decides = decides || name == "allow" || name == "block"
+		decides = decides || name == "allow" || name == "auto" || name == "block"
 	}
 	if !decides {
-		return errors.New("the policy has neither allow() nor block()")
+		return errors.New("the policy has no allow(), auto() or block()")
 	}
 	for _, clause := range clauses {
 		if name := clause.Head.Predicate.Symbol; !used[name] {
-			return fmt.Errorf("%s is never used by allow() or block()", name)
+			return fmt.Errorf("%s is never used by allow(), auto() or block()", name)
 		}
 	}
 	return nil

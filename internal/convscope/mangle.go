@@ -84,7 +84,7 @@ func compile(source string) (program, error) {
 	return program{unit.Clauses, info}, err
 }
 
-func runDatalog(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo) (allow, block, blocksSome bool, err error) {
+func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts, req decider.RequestInfo) (allow, block, blocksSome bool, err error) {
 	policy, err := compile(source)
 	if err != nil {
 		return false, false, false, err
@@ -93,7 +93,9 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 	if err != nil {
 		return false, false, false, err
 	}
-	run := func(c call) (allow, block bool, err error) { return evalDatalog(ctx, policy.info, turns, facts, c) }
+	run := func(c call) (allow, block bool, err error) {
+		return evalDatalog(ctx, yes, policy.info, turns, facts, c)
+	}
 	if allow, block, err = permits(asked, policy.clauses, run); err != nil {
 		return false, false, false, err
 	}
@@ -101,8 +103,8 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 	return allow, block, blocksSome, err
 }
 
-// evalDatalog runs a program on one call.
-func evalDatalog(ctx context.Context, info *analysis.ProgramInfo, turns int, facts Facts, asked call) (allow, block bool, err error) {
+// evalDatalog runs a program on one call. yes is the predicate that allows it.
+func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, turns int, facts Facts, asked call) (allow, block bool, err error) {
 	store := boundedStore{factstore.NewSimpleInMemoryStore(), ctx}
 	add := func(predicate string, args ...any) {
 		terms := make([]ast.BaseTerm, len(args))
@@ -142,7 +144,7 @@ func evalDatalog(ctx context.Context, info *analysis.ProgramInfo, turns int, fac
 	if err != nil {
 		return false, false, err
 	}
-	return store.FactStore.Contains(ast.NewAtom("allow")), store.FactStore.Contains(ast.NewAtom("block")), nil
+	return store.FactStore.Contains(ast.NewAtom(yes)), store.FactStore.Contains(ast.NewAtom("block")), nil
 }
 
 // boundedStore stops an evaluation when ctx ends. Mangle itself does not look
@@ -185,7 +187,7 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 			return fmt.Errorf("%s: rules with a time are not supported", clause)
 		case head.Symbol == "matches":
 			return errors.New("matches is given by Baxter and cannot be defined")
-		case (head.Symbol == "allow" || head.Symbol == "block") && head.Arity != 0:
+		case (head.Symbol == "allow" || head.Symbol == "auto" || head.Symbol == "block") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
 		}
 		for i, premise := range clause.Premises {

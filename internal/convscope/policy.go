@@ -33,6 +33,11 @@ var errTimeout = errors.New("the policy took too long")
 // Evaluate runs a policy on one request. It starts afresh each time. Its only
 // inputs are the request and the facts. An error does not allow.
 func Evaluate(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo) Run {
+	return evaluate(ctx, "allow", source, turns, facts, req)
+}
+
+// evaluate is Evaluate for another predicate than allow(), such as auto().
+func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, req decider.RequestInfo) Run {
 	run := Run{Policy: source, Request: req, Facts: facts, Turns: turns}
 	if len(source) > maxPolicyBytes {
 		run.Error = "the policy is too long"
@@ -46,7 +51,7 @@ func Evaluate(ctx context.Context, source string, turns int, facts Facts, req de
 	done := make(chan Run, 1)
 	go func() {
 		own := run
-		allow, block, some, err := runDatalog(ctx, source, turns, facts, req)
+		allow, block, some, err := runDatalog(ctx, yes, source, turns, facts, req)
 		if err != nil {
 			own.Error = err.Error()
 		} else {

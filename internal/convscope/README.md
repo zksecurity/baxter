@@ -145,6 +145,11 @@ which this replaces.
 - the policy of the **client**, also in the configuration, such as reading DNS;
 - the **manual** one, which the agent asked for and a person approved.
 
+A policy of the configuration has three kinds of rules: `allow()` gives access without
+looking at the conversation, `auto()` lets the permission agent decide from the
+conversation, and `block()` refuses, also what a person approved. Access is only given: what
+no rule covers needs a person.
+
 One that allows is enough. One that blocks a part of the request refuses it, whatever
 another one allows: with a block for `main`, nobody can push to all branches.
 

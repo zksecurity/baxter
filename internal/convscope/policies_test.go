@@ -20,9 +20,10 @@ func TestPolicies(t *testing.T) {
 		return req
 	}
 	const (
-		noMain  = `block() :- request("git.push", "acme/widgets", "main").`
-		readDNS = `allow() :- request("cloudflare", "dns-read").`
-		pushAll = `allow() :- request("git.push", "acme/widgets").`
+		noMain   = `block() :- request("git.push", "acme/widgets", "main").`
+		readDNS  = `allow() :- request("cloudflare", "dns-read").`
+		autoAcme = `auto() :- request(_, Repo), matches(Repo, "acme/.*").`
+		pushAll  = `allow() :- request("git.push", "acme/widgets").`
 	)
 	for _, test := range []struct {
 		name     string
@@ -32,6 +33,14 @@ func TestPolicies(t *testing.T) {
 	}{
 		{"nothing", Policies{}, dns, Decision{}},
 		{"client", Policies{General: noMain, Client: readDNS}, dns, Decision{Allow: true, By: "client"}},
+		{"auto", Policies{Client: autoAcme}, push("dev"), Decision{Auto: true, By: "client"}},
+		{"nothing is auto by default", Policies{Client: autoAcme}, dns, Decision{}},
+		{"allow over auto", Policies{General: autoAcme, Client: pushAll}, push("dev"), Decision{Allow: true, By: "client"}},
+		{"manual over auto", Policies{Client: autoAcme, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
+		{"block over auto", Policies{General: noMain, Client: autoAcme}, push("main"), Decision{Block: true, By: "general"}},
+		{"auto of a manual policy", Policies{Manual: autoAcme}, push("dev"), Decision{}},
+		{"an exception of auto", Policies{Client: `auto() :- request("hcloud.write", "ci"), !gone(). gone() :- request("hcloud.write", "ci", "DELETE").`}, server(""), Decision{}},
+		{"an exception of auto that does not apply", Policies{Client: `auto() :- request("hcloud.write", "ci"), !gone(). gone() :- request("hcloud.write", "ci", "DELETE").`}, server("POST"), Decision{Auto: true, By: "client"}},
 		{"another client", Policies{General: noMain}, dns, Decision{}},
 		{"general", Policies{General: "allow(). " + noMain}, push("dev"), Decision{Allow: true, By: "general"}},
 		{"all but main", Policies{General: "allow(). " + noMain}, push("main"), Decision{Block: true, By: "general"}},
@@ -55,6 +64,12 @@ func TestPolicies(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
+	if err := (Policies{Client: `auto() :- request("read").`}).Check(); err != nil {
+		t.Error(err)
+	}
+	if err := (Policies{Manual: `auto() :- request("read").`}).Check(); err == nil {
+		t.Error("a manual policy can have auto()")
+	}
 	const noPushes = `block() :- request("git.push").`
 	for _, good := range []string{
 		`allow() :- request("cloudflare", "dns-read").`,
@@ -76,7 +91,7 @@ block() :- request("git.push", "Acme/Widgets", "main").`,
 		`block() :- request("read", "acme/widgets", "main").`:                                        "takes 1 argument",
 		`block() :- request("sign.commit", "acme/widgets").`:                                         "takes 0 arguments",
 		`blok() :- request("git.push", "acme/widgets", "main"). allow().`:                            "blok is never used",
-		`helper() :- request("read").`:                                                               "neither allow() nor block()",
+		`helper() :- request("read").`:                                                               "no allow(), auto() or block()",
 		`block() :- request("git.push", R), matches(R, "Acme/.*").`:                                  "lower case",
 		`block() :- request("git.push", R), R = "Acme/widgets".`:                                     "lower case",
 		`block() :- request("cloudflare", "dns", _, "delete").`:                                      `"DELETE"`,
@@ -85,7 +100,7 @@ block() :- request("git.push", "Acme/Widgets", "main").`,
 		`allow() :- request("read", R), matches(R, "(").`:                                            "",
 		`n(X) :- request("read", X). n(Y) :- n(X), Y = fn:string:concat(X, "a"). allow() :- n("b").`: "",
 		"":                "empty",
-		"# only comments": "neither allow() nor block()",
+		"# only comments": "no allow(), auto() or block()",
 	} {
 		if err := Check(bad); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", bad, err, want)
