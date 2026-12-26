@@ -77,9 +77,9 @@ type Session struct {
 	// Configured is what the working agent may see of the configuration.
 	Configured map[string][]string
 
-	// Idle is how long the conversation may be silent before everything the agent
-	// may do ends. Messages of its subagents count too. A message of the parent starts it again, with a new look of the
-	// permission agent. 0 is no limit.
+	// Idle is how long the conversation may be silent before the policy is
+	// suspended. Messages of subagents count too. A message of the parent resumes
+	// it. 0 is no limit.
 	Idle time.Duration
 	Now  func() time.Time // time.Now if nil
 	// Subagents returns the sessions that have this one as their parent.
@@ -146,7 +146,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if at, ok := s.blocked[string(id)]; ok && at == heard {
 		return false // the parent said nothing new
 	}
-	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, Compact(turns, s.Idle, below...)), len(turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
+	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, Compact(turns)), len(turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
 	if err != nil {
 		return false // not remembered
 	}

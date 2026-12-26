@@ -15,18 +15,10 @@ const (
 // of the parent stays word for word: that is the permission. So does the
 // message before it, which a "yes" answers, and the last few turns. No model
 // summarizes anything, as a mistake in a summary would change the permission.
-//
-// A pause longer than idle is marked, as broad access ends there. It is no pause
-// if subagents wrote something meanwhile.
-func Compact(turns []Turn, idle time.Duration, subagents ...time.Time) []Turn {
+func Compact(turns []Turn) []Turn {
 	var out []Turn
-	left, paused := 0, time.Duration(0)
+	left := 0
 	for i, turn := range turns {
-		if i > 0 && idle > 0 {
-			if gap := silence(turns[i-1].At, turn.At, subagents); gap > idle {
-				paused = gap
-			}
-		}
 		keep := turn.Author == Parent || i+1 < len(turns) && turns[i+1].Author == Parent || i >= len(turns)-recentTurns
 		if !keep {
 			left++
@@ -36,14 +28,11 @@ func Compact(turns []Turn, idle time.Duration, subagents ...time.Time) []Turn {
 			out = append(out, Turn{Author: Other, Text: fmt.Sprintf("[%d messages left out]", left)})
 			left = 0
 		}
-		if paused > 0 {
-			out = append(out, Turn{Author: Other, Text: fmt.Sprintf("[paused for %s]", paused.Round(time.Minute))})
-			paused = 0
-		}
 		if turn.Author != Parent {
 			turn.Text = shorten(turn.Text)
 		}
 		turn.Pasted = shorten(turn.Pasted)
+		turn.At = time.Time{} // of no use to the permission agent
 		out = append(out, turn)
 	}
 	return out
