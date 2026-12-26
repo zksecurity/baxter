@@ -1,54 +1,121 @@
 package convscope
 
 import (
-	"fmt"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/zksecurity/baxter/internal/decider"
 )
 
 func TestCompact(t *testing.T) {
-	long := strings.Repeat("é", 5000)
-	turns := []Turn{{Author: Parent, Text: long, Pasted: long}}
-	for i := range 30 {
-		turns = append(turns, Turn{Author: Child, Text: fmt.Sprint("step ", i)})
-	}
-	turns = append(turns, Turn{Author: Child, Text: "start" + long + "Shall I merge?"}, Turn{Author: Parent, Text: "yes"}, Turn{Author: Parent, Text: "and tag it"})
-	for i := range 40 {
-		turns = append(turns, Turn{Author: Child, Text: fmt.Sprint("later ", i)})
+	long := strings.Repeat("é", 12000)
+	turns := []Turn{
+		{Author: Child, Text: "ready"},
+		{Author: Parent, Text: long, Pasted: long + "end", At: time.Unix(9, 0)},
+		{Author: Child, Text: "step 1"},
+		{Author: Child, Text: "step 2"},
+		{Author: Child, Text: long + "Shall I merge?"},
+		{Author: Other, Text: "a tool"},
+		{Author: Parent, Text: "yes"},
+		{Author: Parent, Text: "and tag it"},
+		{Author: Child, Text: "later"},
+		{Author: Child, Text: "last"},
 	}
 	original := slices.Clone(turns)
 	got := Compact(turns)
 	if !slices.Equal(turns, original) {
 		t.Error("the conversation itself was changed")
 	}
-	said := func(turns []Turn) (out []string) {
-		for _, turn := range turns {
-			if turn.Author == Parent {
-				out = append(out, turn.Text)
+	cut := "[4003 characters left out] "
+	want := []Turn{
+		{Author: Child, Text: "ready"},
+		{Author: Parent, Text: long, Pasted: cut + long[:2*(maxOther-3)] + "end"},
+		{Author: Child, Text: "step 2"},
+		{Author: Child, Text: "[4014 characters left out] " + long[:2*(maxOther-14)] + "Shall I merge?"},
+		{Author: Other, Text: "a tool"},
+		{Author: Parent, Text: "yes"},
+		{Author: Parent, Text: "and tag it"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %d turns: %.400v", len(got), got)
+	}
+	if l := latest(turns); !slices.Equal(l, turns[8:]) || latest(turns[:8]) != nil || latest(nil) != nil {
+		t.Errorf("latest %+v", l)
+	}
+}
+
+// The start of the prompt stays the same byte for byte, whatever happens.
+func TestPromptIsCacheable(t *testing.T) {
+	var turns []Turn
+	var before Prompt
+	facts := testFacts
+	facts.Prefix = "agent/zebra/"
+	for i, turn := range []Turn{
+		{Author: Parent, Text: "Fix <41> & test"},
+		{Author: Child, Text: "working"},
+		{Author: Other, Text: "tool"},
+		{Author: Child, Text: strings.Repeat("x", 3000) + " Shall I merge?"},
+		{Author: Parent, Text: "yes", At: time.Unix(5, 0)},
+		{Author: Parent, Text: "and tag it"},
+		{Author: Child, Text: "done"},
+		{Author: Parent, Text: "thanks"},
+	} {
+		turns = append(turns, turn)
+		facts.Used = append(slices.Clone(facts.Used), Use{"git.push", "acme/widgets", "dev", i})
+		e := Explorer{Turns: Compact(turns), Latest: latest(turns), Total: len(turns), Facts: facts,
+			Configured: map[string][]string{"b": {"1"}, "a": {"2"}, "c": {"3"}, "d": {"4"}}}
+		p, err := e.Prompt("goal "+turn.Text, "policy", request("git.push", "acme/widgets", "dev", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 {
+			if p.Shared != before.Shared || p.Agent != before.Agent || !strings.HasPrefix(p.Conversation, before.Conversation) {
+				t.Errorf("step %d: the start of the prompt changed", i)
+			}
+			if grew := p.Conversation != before.Conversation; grew != (turn.Author == Parent) {
+				t.Errorf("step %d: the conversation grew: %t", i, grew)
+			}
+			if p.Now == before.Now {
+				t.Errorf("step %d: the end is the same", i)
 			}
 		}
-		return out
+		before = p
 	}
-	if !slices.Equal(said(got), said(turns)) {
-		t.Error("the words of the parent were changed")
+	if !strings.Contains(before.Conversation, "Fix <41> & test") || strings.Contains(before.Shared, "zebra") {
+		t.Errorf("%.3000v", before)
 	}
-	// parent, gap, question, yes, tag, gap, 10 recent
-	if len(got) != 6+recentTurns || got[1] != (Turn{Author: Other, Text: "[30 messages left out]"}) || got[5] != (Turn{Author: Other, Text: "[30 messages left out]"}) {
-		t.Fatalf("%d turns: %.300v", len(got), got[1:])
+}
+
+// A message that was edited or taken back counts as news, and a conversation that
+// cannot be read whole allows nothing.
+func TestConversationChanges(t *testing.T) {
+	turns := []Turn{{Author: Parent, Text: "Merge to dev"}, {Author: Child, Text: "ok"}}
+	var failed error
+	calls := 0
+	s := Session{Parent: anything, Conversation: func() ([]Turn, Facts, error) { return turns, testFacts, failed },
+		Agent: judgeFunc(func(e Explorer, _ decider.RequestInfo) (Verdict, error) {
+			calls++
+			if e.Turns[len(e.Turns)-1].Text == "Merge to dev" {
+				return Verdict{Policy: Everything}, nil
+			}
+			return Verdict{}, nil
+		})}
+	try := func(step string, want bool, wantCalls int) {
+		t.Helper()
+		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != want || calls != wantCalls {
+			t.Errorf("%s: %t after %d calls, want %t after %d", step, got, calls, want, wantCalls)
+		}
 	}
-	question := got[2].Text
-	if !strings.HasPrefix(question, "start") || !strings.HasSuffix(question, "Shall I merge?") || len([]rune(question)) > maxOther+50 {
-		t.Errorf("the question became %d characters", len([]rune(question)))
-	}
-	if n := len([]rune(got[0].Pasted)); n > maxOther+50 {
-		t.Errorf("%d characters of pasted text", n)
-	}
-	if last := got[len(got)-1].Text; last != "later 39" {
-		t.Errorf("the last turn is %q", last)
-	}
-	short := turns[31:40]
-	if short = slices.Clone(short); len(Compact(short)) != len(short) || Compact(nil) != nil {
-		t.Error("a short conversation was changed")
-	}
+	try("asked for", true, 1)
+	failed = errors.New("page 2 is missing")
+	try("not read", false, 1)
+	failed = nil
+	try("read again", true, 1)
+	turns = []Turn{{Author: Parent, Text: "Only look"}} // the same number of messages
+	try("taken back and replaced", false, 2)
+	turns = []Turn{{Author: Parent, Text: strings.Repeat("x", maxConversation)}, {Author: Parent, Text: "Merge to dev"}}
+	try("too long", false, 2)
 }

@@ -63,7 +63,8 @@ type Session struct {
 
 	// Conversation returns the messages between the agent and its parent, and
 	// what Baxter knows about the agent.
-	Conversation func() ([]Turn, Facts)
+	// It returns all messages or an error, and an error refuses the request.
+	Conversation func() ([]Turn, Facts, error)
 
 	Agent PermissionAgent
 	// Model is for covers() in a policy. It is off by default: without it covers()
@@ -85,9 +86,9 @@ type Session struct {
 	// Subagents returns the sessions that have this one as their parent.
 	Subagents func() []*Session
 
-	heard   int             // messages of the parent when Policy was written
-	blocked map[string]int  // request to the messages of the parent when it was refused
-	flagged map[string]bool // message to what Screen said
+	heard   string            // what the parent had said when Policy was written
+	blocked map[string]string // request to what the parent had said when it was refused
+	flagged map[string]bool   // message to what Screen said
 }
 
 // Authorize decides a request. Both the agent's own conversation and its parent
@@ -107,7 +108,10 @@ func (s *Session) below() []time.Time {
 	}
 	var times []time.Time
 	for _, sub := range s.Subagents() {
-		turns, _ := sub.Conversation()
+		turns, _, err := sub.Conversation()
+		if err != nil {
+			continue
+		}
 		for _, turn := range turns {
 			times = append(times, turn.At)
 		}
@@ -122,7 +126,10 @@ func (s *Session) below() []time.Time {
 // policy was made, the permission agent looks again before the policy is used,
 // so that what belonged to an earlier goal ends.
 func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
-	turns, facts := s.Conversation()
+	turns, facts, err := s.Conversation()
+	if err != nil {
+		return false
+	}
 	below := s.below()
 	now := time.Now
 	if s.Now != nil {
@@ -131,12 +138,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if expired(turns, below, s.Idle, now()) {
 		return false
 	}
-	heard := 0
-	for _, turn := range turns {
-		if turn.Author == Parent {
-			heard++
-		}
-	}
+	heard := said(turns)
 	if s.Policy != "" && s.heard == heard {
 		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Block {
 			return run.Allow
@@ -146,7 +148,16 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if at, ok := s.blocked[string(id)]; ok && at == heard {
 		return false // the parent said nothing new
 	}
-	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, Compact(turns)), len(turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
+	explore := Explorer{Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
+		Total: len(turns), Facts: facts, Configured: s.Configured, Decisions: s.Model != nil}
+	size := 0
+	for _, turn := range explore.Turns {
+		size += len(turn.Text) + len(turn.Pasted)
+	}
+	if size > maxConversation {
+		return false // leaving out words of the parent could widen the permission
+	}
+	verdict, err := s.Agent.Judge(ctx, explore, s.Goal, s.Policy, req)
 	if err != nil {
 		return false // not remembered
 	}
@@ -162,7 +173,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 		}
 	}
 	if s.blocked == nil {
-		s.blocked = map[string]int{}
+		s.blocked = map[string]string{}
 	}
 	s.blocked[string(id)] = heard
 	return false
