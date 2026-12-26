@@ -283,10 +283,10 @@ func hetznerArgs(kind string, req requestinfo.RequestInfo) []string {
 }
 
 // plainPath reports whether a path is written in the usual way. An API may take another
-// way for the same path, which a rule would not know.
+// way for the same path, which a rule would not know. So whoever wires this in has to give
+// the decoded path, without a query.
 func plainPath(route string) bool {
-	lower := strings.ToLower(route)
-	return path.Clean(route) == route && !strings.Contains(lower, "%2e") && !strings.Contains(lower, "%2f")
+	return path.Clean(route) == route && !strings.ContainsAny(route, "%?#\\")
 }
 
 func isRead(op string) bool {

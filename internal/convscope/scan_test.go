@@ -235,3 +235,16 @@ func TestCountIsAnException(t *testing.T) {
 		}
 	}
 }
+
+func TestPathInAnotherWay(t *testing.T) {
+	for _, path := range []string{"/v1/%73ervers/7", "/v1/servers/7?x=1", "/v1/servers/7#x", "/v1/servers\\7", "/v1/servers/%37", "/v1//servers/7", "/v1/x/../servers/7"} {
+		req := requestinfo.RequestInfo{Permission: "hcloud:write", Target: "prod", Method: "DELETE", Path: path}
+		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+			t.Errorf("%s: %+v", path, run)
+		}
+		req = requestinfo.RequestInfo{Permission: "github:full", Operation: "DELETE api.github.com" + path}
+		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+			t.Errorf("GitHub %s: %+v", path, run)
+		}
+	}
+}
