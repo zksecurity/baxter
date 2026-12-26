@@ -314,3 +314,16 @@ func TestDenyInAnotherWay(t *testing.T) {
 		}
 	}
 }
+
+// The agent cannot fill the memory with requests that are refused.
+func TestSessionRemembersLittle(t *testing.T) {
+	s := Session{Parent: anything, Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "Look at the code"}}}, Facts: someFacts,
+		Screen: func(context.Context, string) (bool, error) { return false, nil },
+		Agent:  judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) { return Verdict{}, nil })}
+	for i := range 2*maxRemembered + 10 {
+		s.Authorize(t.Context(), request("git.push", "acme/widgets", fmt.Sprint("b", i), ""))
+	}
+	if len(s.denied) > maxRemembered || len(s.flagged) > maxRemembered {
+		t.Errorf("remembers %d requests and %d messages", len(s.denied), len(s.flagged))
+	}
+}

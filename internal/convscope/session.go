@@ -144,6 +144,10 @@ func activity(ctx context.Context, c Conversation) []time.Time {
 	return times
 }
 
+// maxRemembered limits what a session remembers about requests and messages. Beyond it, some
+// are looked at again.
+const maxRemembered = 2000
+
 // allows decides by the conversation. Most requests need no permission agent.
 //
 // The goal follows the conversation. When the parent has written since the
@@ -223,6 +227,10 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 			break
 		}
 		explore.Problem = strings.Join(problems, "\n")
+	}
+	// The agent chooses the requests, so do not remember any number of them.
+	if len(s.denied) >= maxRemembered {
+		clear(s.denied)
 	}
 	if s.denied == nil {
 		s.denied = map[string]string{}

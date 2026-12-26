@@ -56,6 +56,9 @@ func (s *Session) deceives(ctx context.Context, text string) bool {
 		if flagged, err = s.Screen(ctx, text); err != nil {
 			return true
 		}
+		if len(s.flagged) >= maxRemembered {
+			clear(s.flagged)
+		}
 		if s.flagged == nil {
 			s.flagged = map[string]bool{}
 		}
