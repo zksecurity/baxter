@@ -136,6 +136,12 @@ What is deleted or moved has to be named, by its name or by a pattern that the p
 Do not make up a pattern for it, also not for names like the one that was given. Leave
 those open.
 
+What the parent excludes needs a `block()` rule, also if no other rule allows it now: a
+wide request, such as for a whole role, can include it. It is excluded in every way. "Leave main alone" is
+`block() :- request(_, "acme/widgets", "main").`, which is pushes and deletion. In a rule
+that allows, write exactly what is allowed instead of all but some. For `github.api` give
+exact methods and paths: the same thing often has more than one path.
+
 Broad access to a repository is all of it: every branch, tags and deletions too, except
 what the parent excludes. It lasts for the rest of the conversation, also when the goal
 changes, until the parent narrows it.

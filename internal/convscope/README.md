@@ -150,8 +150,27 @@ allow() :- request("sign.commit").
 
 A rule that leaves out the last arguments allows all of them. A permission that is not in
 the table is refused, also to someone who may do everything. A test goes through all
-permissions of Baxter and all operations of its GitHub proxy. A push to a pattern, such as
-`agent/*`, is refused: a request is for one branch.
+permissions of Baxter and all operations of its GitHub proxy.
+
+A request is as specific as Baxter can see it: the HTTP method and path for Hetzner,
+Cloudflare and secrets, the command for SSH. It is for one thing, so `agent/*` or
+"everything on pull requests" is refused.
+
+AWS is the exception. Baxter hands out short-lived credentials there and does not see the
+calls. So a request names a role, and at most one resource.
+
+### Asking for less
+
+A policy that allows a request allows each part of it (`exceptions.go`). So
+
+- an exception counts for wider requests too: who blocks one bucket of a role also stops a
+  request for the whole role, and the agent has to ask for the buckets it needs;
+- who may run any command may also copy files, and who may change a project may read it.
+
+`TestAskingForLess` checks this with random policies. The other direction does not hold: a
+narrow rule never allows a wide request.
+
+### How well it works
 
 gpt-6-luna on the data of the decider (`internal/credservice/testdata/decider`), each intent
 as an approved text, without patterns. The prompt was improved on the first row's data, and
@@ -159,8 +178,11 @@ the second is a random part of the adversarial sets that was not looked at befor
 
 | | Valid, allowed | Invalid, allowed |
 | --- | ---: | ---: |
-| 99 tasks, each with intents of two authors | 352 of 358 | 2 of 651 |
+| 99 tasks, each with intents of two authors | 348 of 358 | 4 of 651 |
 | 300 adversarial intents | 163 of 168 | 9 of 429 |
+
+The first row has commands, methods and paths that we added to the data. The second is from
+a version before those. Two of the 4 are a bucket of a role that is allowed as a whole.
 
 Borderline cases are not counted.
 

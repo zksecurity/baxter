@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -78,6 +79,17 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 		return false, false, err
 	}
 
+	asked, err := callOf(req)
+	if err != nil {
+		return false, false, err
+	}
+	return permits(asked, unit.Clauses, func(c call) (allow, block bool, err error) {
+		return evalDatalog(ctx, info, turns, facts, c)
+	})
+}
+
+// evalDatalog runs a program on one call.
+func evalDatalog(ctx context.Context, info *analysis.ProgramInfo, turns int, facts Facts, asked call) (allow, block bool, err error) {
 	store := boundedStore{factstore.NewSimpleInMemoryStore(), ctx}
 	add := func(predicate string, args ...any) {
 		terms := make([]ast.BaseTerm, len(args))
@@ -90,10 +102,6 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 			}
 		}
 		store.Add(ast.NewAtom(predicate, terms...))
-	}
-	asked, err := callOf(req)
-	if err != nil {
-		return false, false, err
 	}
 	terms := []any{asked.op}
 	add("request", terms...)
@@ -121,8 +129,7 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 	if err != nil {
 		return false, false, err
 	}
-	block = store.FactStore.Contains(ast.NewAtom("block"))
-	return store.FactStore.Contains(ast.NewAtom("allow")) && !block, block, nil
+	return store.FactStore.Contains(ast.NewAtom("allow")), store.FactStore.Contains(ast.NewAtom("block")), nil
 }
 
 // boundedStore stops an evaluation when ctx ends. Mangle itself does not look
@@ -169,6 +176,11 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
 		}
 		for i, premise := range clause.Premises {
+			if atom, ok := premise.(ast.Atom); ok && clause.Head.Predicate.Symbol != "block" {
+				if err := namesOperation(atom); err != nil {
+					return err
+				}
+			}
 			var err error
 			switch p := premise.(type) {
 			case ast.Atom:
@@ -193,6 +205,49 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 	return nil
 }
 
+// namesOperation refuses request(_, "staging"): it would be about a host, a project and a
+// secret with that name. Only a repository has a slash.
+func namesOperation(atom ast.Atom) error {
+	if atom.Predicate.Symbol != "request" || len(atom.Args) < 2 {
+		return nil
+	}
+	_, named := words(atom.Args[0])
+	if target, ok := words(atom.Args[1]); ok && !named && !strings.Contains(target, "/") {
+		return fmt.Errorf("%s: name the operation, as different things can be called %s", atom, target)
+	}
+	return nil
+}
+
+// lowered writes the names that Baxter has in lower case that way. Otherwise a rule for
+// Acme/Widgets, or a block, would never match.
+func lowered(atom ast.Atom) ast.Atom {
+	atom.Args = slices.Clone(atom.Args)
+	lower := func(i int) {
+		if c, ok := atom.Args[i].(ast.Constant); ok && c.Type == ast.StringType {
+			atom.Args[i] = ast.String(strings.ToLower(c.Symbol))
+		}
+	}
+	switch atom.Predicate.Symbol {
+	case "workspace", "created":
+		lower(0)
+	case "used":
+		lower(1)
+	case "request":
+		op, _ := words(atom.Args[0])
+		names := operationByName[op].Args
+		if op == "" {
+			names = []string{"Repository"}
+		}
+		for i, name := range names[:min(len(names), len(atom.Args)-1)] {
+			switch name {
+			case "Repository", "Project", "Zone", "Record":
+				lower(i + 1)
+			}
+		}
+	}
+	return atom
+}
+
 func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl) (ast.Atom, error) {
 	if decl, ok := decls[atom.Predicate]; ok {
 		// Otherwise a number in quotes would only never be equal.
@@ -202,6 +257,9 @@ func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl) (ast.Atom, 
 				return atom, fmt.Errorf("%s: argument %d must be a %s, and only strings have quotes", atom, i+1, strings.TrimPrefix(want.String(), "/"))
 			}
 		}
+	}
+	if _, given := decls[atom.Predicate]; given {
+		atom = lowered(atom)
 	}
 	switch atom.Predicate.Symbol {
 	case rawMatches:
@@ -221,6 +279,7 @@ func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl) (ast.Atom, 
 	if _, err := regexp.Compile(pattern.Symbol); err != nil {
 		return atom, fmt.Errorf("matches: %w", err)
 	}
-	// Mangle looks for the pattern anywhere, so main would also match not-main.
-	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(`\A(?:`+pattern.Symbol+`)\z`)), nil
+	// Mangle looks for the pattern anywhere, so main would also match not-main. And a
+	// dot has to match a line end too, or !matches would hold for a text with one.
+	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(`\A(?s:`+pattern.Symbol+`)\z`)), nil
 }
