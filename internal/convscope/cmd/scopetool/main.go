@@ -52,7 +52,6 @@ func run(args []string) error {
 			continue
 		}
 		e := convscope.Explorer{Turns: convscope.Compact(c.Turns), Total: len(c.Turns), Facts: c.Facts, Configured: c.Configured, Decisions: c.Decisions, Key: c.Key}
-		e.Facts.Said = convscope.Saids(c.Turns)
 		var out any
 		switch {
 		case args[2] == "instructions":
@@ -98,8 +97,12 @@ func run(args []string) error {
 			if !c.Decisions {
 				model = nil
 			}
-			run := e.Check(context.Background(), model, string(source), req)
-			out = map[string]any{"allow": run.Allow, "block": run.Block, "error": run.Error, "dropped": run.Dropped, "if the model says yes to": asked}
+			policy, dropped, err := convscope.CheckQuotes(string(source), convscope.Saids(c.Turns))
+			if err != nil {
+				return json.MarshalWrite(os.Stdout, map[string]any{"allow": false, "block": false, "error": err.Error()})
+			}
+			run := e.Check(context.Background(), model, policy, req)
+			out = map[string]any{"policy": policy, "allow": run.Allow, "block": run.Block, "error": run.Error, "dropped": dropped, "if the model says yes to": asked}
 		default:
 			return fmt.Errorf("%s", usage)
 		}

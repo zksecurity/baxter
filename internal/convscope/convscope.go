@@ -58,15 +58,13 @@ type Facts struct {
 	Created map[string]string `json:"created,omitempty"`
 	// Used are the operations the agent has performed that are hard to undo.
 	Used []Use `json:"used,omitempty"`
-	// Said is every message of the parent. If it is set, a rule that allows more
-	// than reading has to quote one of them as its reason. See withReasons.
-	Said []Said `json:"said,omitempty"`
 }
 
-// Said is a message of the parent, and what the child wrote right before it.
+// Said is a message of the parent, and what the child wrote right before it. See
+// CheckQuotes.
 type Said struct {
-	Text  string   `json:"text"`
-	After []string `json:"after,omitempty"`
+	Text  string
+	After []string
 }
 
 // Use is one performed operation and the number of turns there were by then.

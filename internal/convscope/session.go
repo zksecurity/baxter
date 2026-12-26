@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -63,8 +64,10 @@ type Session struct {
 	// Screen is optional. What it flags does not reach Agent.
 	Screen Screen
 	Log    func(Run) // gets the inputs of every run
-	Goal   string
-	Policy string // a Datalog program
+	// LogDropped gets the rules that CheckQuotes left out of a new policy, and why.
+	LogDropped func([]string)
+	Goal       string
+	Policy     string // a Datalog program
 	// Configured is what the working agent may see of the configuration.
 	Configured map[string][]string
 
@@ -116,7 +119,6 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 		return false
 	}
 	facts := s.Facts()
-	facts.Said = Saids(turns)
 	below := activity(ctx, s.Conversation)
 	now := time.Now
 	if s.Now != nil {
@@ -125,7 +127,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if expired(turns, below, s.Idle, now()) {
 		return false
 	}
-	heard := said(turns)
+	said, heard := Saids(turns), heardFrom(turns)
 	if s.Policy != "" && s.heard == heard {
 		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Block {
 			return run.Allow
@@ -155,19 +157,31 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 		if verdict.Policy == "" {
 			break
 		}
-		run := s.run(ctx, verdict.Policy, turns, facts, req)
-		if run.Error == "" {
-			s.Goal, s.Policy, s.heard = verdict.Goal, verdict.Policy, heard
-			if run.Allow {
-				return true
+		policy, problems, err := CheckQuotes(verdict.Policy, said)
+		if s.LogDropped != nil && len(problems) > 0 {
+			s.LogDropped(problems)
+		}
+		if err == nil {
+			run := s.run(ctx, policy, turns, facts, req)
+			if run.Error == "" {
+				s.Goal, s.Policy, s.heard = verdict.Goal, policy, heard
+				if run.Allow {
+					return true
+				}
+			} else {
+				err = errors.New(run.Error)
 			}
 		}
-		if run.Error != "" && try == 1 {
-			return false // not remembered
+		if err != nil {
+			if try == 1 {
+				return false // not remembered
+			}
+			problems = append(problems, err.Error())
 		}
-		if explore.Problem = strings.Join(append(run.Dropped, run.Error), "\n"); strings.TrimSpace(explore.Problem) == "" {
+		if len(problems) == 0 {
 			break
 		}
+		explore.Problem = strings.Join(problems, "\n")
 	}
 	if s.blocked == nil {
 		s.blocked = map[string]string{}

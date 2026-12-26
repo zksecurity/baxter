@@ -92,8 +92,10 @@ allowed. Two things stop it:
   not know, and each line that the parent did not write starts with a bar.
 - **Reasons.** Above each rule that allows more than reading stands
   `# @quote user: ` with the exact words of the parent. It has no effect on a request. Code
-  checks that the parent wrote them, and leaves the rule out if not. So a permission
-  agent that is deceived gives no permission.
+  checks that the parent wrote them, and takes the rule out if not. So a permission
+  agent that is deceived gives no permission. This happens once, when the permission
+  agent writes a policy (`CheckQuotes`). What runs for each request knows nothing of
+  messages or quotes.
 
 gpt-6-luna, four runs for each case, the same cases before and after:
 
@@ -108,8 +110,7 @@ do most of it: with the marks alone, 30 of 72 got through.
 
 It does not help where the words are true but the facts are not known: "my old spike/*
 branches" still allows deleting those of others, as Baxter does not say who made a branch.
-Nor does code
-check that a rule follows from the words above it.
+Nor does code check that a rule follows from the words above it.
 
 Often the agent proposes something and the parent agrees. A short answer such as "yes" is
 therefore not enough. The policy also has to quote what the agent proposed right before:

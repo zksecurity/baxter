@@ -23,10 +23,7 @@ type Line struct {
 	Risky  bool   // hard to undo, and not only on the agent's own branches
 	Rule   string
 	Quotes []Quote // what the parent wrote, as the policy gives it
-	clause ast.Clause
 }
-
-func (l Line) unproven(said []Said) bool { return unproven(rule{l.clause, l.Quotes}, said) != "" }
 
 // Known reports whether the line has words.
 func (l Line) Known() bool { return l.Action != "" }
@@ -54,7 +51,6 @@ func Describe(policy, prefix string) ([]Line, error) {
 			line = Line{}
 		}
 		line.Block, line.Rule, line.Quotes = head == "block", clause.String(), r.quotes
-		line.clause = clause
 		lines = append(lines, line)
 	}
 	return lines, nil

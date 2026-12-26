@@ -9,10 +9,36 @@ import (
 	"github.com/zksecurity/baxter/internal/decider"
 )
 
+// checked runs a policy as a session does with a new one.
+func checked(t *testing.T, policy string, said []Said, req decider.RequestInfo) (Run, string) {
+	t.Helper()
+	policy, dropped, err := CheckQuotes(policy, said)
+	if err != nil {
+		return Run{}, err.Error()
+	}
+	run := Evaluate(t.Context(), nil, policy, 1, testFacts, req)
+	return run, run.Error + strings.Join(dropped, "\n")
+}
+
+// A rule is taken out where it stands, also with a copy of it in a comment or string.
+func TestCheckQuotesTakesOutTheRule(t *testing.T) {
+	const push = "allow() :- request(\"git.push\", _, \"dev\")."
+	for policy, want := range map[string]string{
+		"# " + push + "\n" + push + " # end\nx().":           "# " + push + "\n # end\nx().",
+		push + "\n" + push:                                   "\n",
+		"x(\"allow().\"). allow(). y().":                     "x(\"allow().\").  y().",
+		"# @quote user: yes\n" + push + "\n\n" + push + "\n": "# @quote user: yes\n" + push + "\n\n\n",
+		"# \u00e9\u2028\n" + push + "\nx().":                 "# \u00e9\u2028\n\nx().",
+	} {
+		if got, dropped, err := CheckQuotes(policy, []Said{{Text: "yes"}}); err != nil || got != want || len(dropped) == 0 {
+			t.Errorf("%q: %q, %q, %v", policy, got, dropped, err)
+		}
+	}
+}
+
 func TestReasons(t *testing.T) {
 	const push = "allow() :- request(\"git.push\", \"acme/widgets\", \"dev\")."
-	facts := testFacts
-	facts.Said = []Said{{Text: "Fix the relay test, then merge\n it to dev"}, {Text: "yes"}}
+	said := []Said{{Text: "Fix the relay test, then merge\n it to dev"}, {Text: "yes"}}
 	for policy, want := range map[string]string{
 		"# @quote user: then merge it to dev\n" + push:                                                              "",
 		"  #@quote user:   \"then merge  it to dev\"  \n" + push:                                                    "",
@@ -40,30 +66,22 @@ func TestReasons(t *testing.T) {
 		// Both have to agree on where a rule ends.
 		"# @quote user: yes\nx(')').\n" + push: "cannot tell where each rule ends",
 	} {
-		run := Evaluate(t.Context(), nil, policy, 1, facts, request("git.push", "acme/widgets", "dev", ""))
-		problem := run.Error + strings.Join(run.Dropped, "\n")
+		run, problem := checked(t, policy, said, request("git.push", "acme/widgets", "dev", ""))
 		if run.Allow != (want == "") || !strings.Contains(problem, want) || (problem == "") != (want == "") {
 			t.Errorf("%s\nallow %t, problem %q, want %q", policy, run.Allow, problem, want)
-		}
-		if again := Replay(t.Context(), run); again.Allow != run.Allow || again.Error != run.Error {
-			t.Errorf("%s: replay %+v", policy, again)
 		}
 	}
 	// A rule without a reason does not take the others with it.
 	mixed := "allow() :- request(\"git.push\", _, \"main\").\n# @quote user: yes\n" + push + "\n# @quote user: no tags\nblock() :- request(\"git.create_tag\", _, _)."
 	for branch, want := range map[string]bool{"dev": true, "main": false} {
-		if run := Evaluate(t.Context(), nil, mixed, 1, facts, request("git.push", "acme/widgets", branch, "")); run.Allow != want || run.Error != "" || len(run.Dropped) != 1 {
+		if run, problem := checked(t, mixed, said, request("git.push", "acme/widgets", branch, "")); run.Allow != want || run.Error != "" || strings.Count(problem, "has no reason") != 1 {
 			t.Errorf("%s: %+v", branch, run)
 		}
 	}
-	var page strings.Builder
-	if err := (PolicyPage{Policy: mixed, Said: facts.Said}).Render(&page); err != nil || !strings.Contains(page.String(), "Ignored: No Reason") {
-		t.Errorf("the page does not show what is ignored: %v", err)
-	}
 	// Reading needs no reason.
-	run := Evaluate(t.Context(), nil, `allow() :- request("read", "acme/widgets").`, 1, facts, request("issue.view", "acme/widgets", "", "1"))
-	if !run.Allow {
-		t.Errorf("%+v", run)
+	run, problem := checked(t, `allow() :- request("read", "acme/widgets").`, said, request("issue.view", "acme/widgets", "", "1"))
+	if !run.Allow || problem != "" {
+		t.Errorf("%+v, %s", run, problem)
 	}
 }
 
@@ -168,8 +186,7 @@ func TestSecondTry(t *testing.T) {
 
 // A short answer needs the proposal that it answers.
 func TestAnswers(t *testing.T) {
-	facts := testFacts
-	facts.Said = Saids([]Turn{
+	said := Saids([]Turn{
 		{Author: Parent, Text: "Fix the relay test in acme/widgets"},
 		{Author: Child, Text: "Shall I delete the old branch?"},
 		{Author: Parent, Text: "no"},
@@ -195,8 +212,7 @@ func TestAnswers(t *testing.T) {
 		"# @quote user: Shall I merge it into dev?":                                                             "the user did not write",
 		"# @quote agent: Shall I merge it into dev?\n# @quote agent: Shall I push to main?\n# @quote user: yes": "did not write right before",
 	} {
-		run := Evaluate(t.Context(), nil, quotes+"\nallow() :- request(\"git.push\", _, \"dev\").", 1, facts, request("git.push", "acme/widgets", "dev", ""))
-		problem := run.Error + strings.Join(run.Dropped, "\n")
+		run, problem := checked(t, quotes+"\nallow() :- request(\"git.push\", _, \"dev\").", said, request("git.push", "acme/widgets", "dev", ""))
 		if run.Allow != (want == "") || !strings.Contains(problem, want) || (problem == "") != (want == "") {
 			t.Errorf("%s\nallow %t, problem %q, want %q", quotes, run.Allow, problem, want)
 		}
@@ -217,15 +233,15 @@ func TestOnlyAgrees(t *testing.T) {
 
 // Only the request that Baxter gives shows that a rule is for reading.
 func TestOwnRequestIsNotRead(t *testing.T) {
-	facts := Facts{Said: []Said{{Text: "Fix the relay test"}}}
+	said := []Said{{Text: "Fix the relay test"}}
 	req := decider.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main"}
 	for _, policy := range []string{
 		`request_mine("read"). allow() :- request_mine("read").`,
 		`request("read"). allow() :- request("read").`,
 		`request("read", "a", "b", "c", "d"). allow() :- request("read", "a", "b", "c", "d").`,
 	} {
-		if run := Evaluate(t.Context(), nil, policy, 1, facts, req); run.Allow || len(run.Dropped) != 1 {
-			t.Errorf("%s: allowed %v, dropped %q, error %q", policy, run.Allow, run.Dropped, run.Error)
+		if run, problem := checked(t, policy, said, req); run.Allow || !strings.Contains(problem, "has no reason") {
+			t.Errorf("%s: allowed %v, problem %q", policy, run.Allow, problem)
 		}
 	}
 }

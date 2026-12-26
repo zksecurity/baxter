@@ -48,7 +48,6 @@
 {{with .Allowed}}<section><h2>Allowed</h2>{{template "repos" .}}</section>{{end}}
 {{with .Denied}}<section class="denied"><h2>Blocked</h2>{{template "repos" .}}</section>{{end}}
 {{with .Other}}<section><h2>Other Rules</h2>{{range .}}<pre class="code">{{template "code" .}}</pre>{{end}}</section>{{end}}
-{{with .Ignored}}<section><h2>Ignored: No Reason</h2>{{range .}}<pre class="code">{{template "code" .}}</pre>{{end}}</section>{{end}}
 <h2>Everything Else</h2>
 <p>Ask Permission Agent</p>
 </div>

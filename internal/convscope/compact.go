@@ -79,9 +79,9 @@ func Saids(turns []Turn) []Said {
 	return out
 }
 
-// said identifies everything the parent wrote. It changes with a new message, and
+// heardFrom identifies everything the parent wrote. It changes with a new message, and
 // also when one is edited or taken back.
-func said(turns []Turn) string {
+func heardFrom(turns []Turn) string {
 	h := sha256.New()
 	for _, turn := range turns {
 		if turn.Author == Parent {

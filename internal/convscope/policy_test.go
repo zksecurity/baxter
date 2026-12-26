@@ -201,3 +201,17 @@ func BenchmarkPolicy(b *testing.B) {
 		}
 	}
 }
+
+func TestNoClock(t *testing.T) {
+	for _, policy := range []string{
+		"allow() :- T = fn:time:now(), Y = fn:time:year(T), Y > 2000.",
+		"p(T) :- T = fn:time:now(). allow() :- p(_).",
+		"p(T) :- operation(_) |> let T = fn:time:now(). allow() :- p(_).",
+		"allow() :- T = fn:time:year(fn:time:now()), T > 2000.",
+		"allow() :- T = fn:time:now (), T != 1.",
+	} {
+		if run := Evaluate(t.Context(), nil, policy, 1, testFacts, request("git.push", "acme/widgets", "dev", "")); run.Allow || run.Error == "" {
+			t.Errorf("%s: %+v", policy, run)
+		}
+	}
+}
