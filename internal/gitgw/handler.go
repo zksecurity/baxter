@@ -539,9 +539,9 @@ func (h *Handler) watchAuthorization(
 	current := initial
 	ticker := time.NewTicker(h.recheckInterval)
 	defer ticker.Stop()
-	follow := func(next *credservice.AuthorizationResult) {
-		current = next
-	}
+	// The operation already confirmed the repository. A check that asked GitHub
+	// again would keep this loop from noticing that the grant or session ended.
+	checkCtx := credservice.WithKnownRepo(credservice.WithoutGrantActivity(ctx), pair.Target.String(), initial.RepoID)
 
 	for {
 		var expC <-chan time.Time
@@ -568,38 +568,32 @@ func (h *Handler) watchAuthorization(
 			endOp()
 			return
 		case <-current.Done:
-			stopExpiry()
+			// An expired grant also ends, maybe before expC fires: only then
+			// can the operation go on under another grant.
+			if current.ExpiresAt.IsZero() || h.now().Before(current.ExpiresAt) {
+				stopExpiry()
+				endOp()
+				return
+			}
+		case <-expC:
+		case <-ticker.C:
+		}
+		stopExpiry()
+		next, err := h.authorizeExec(checkCtx, sessionID, pair)
+		if err != nil || next.RepoID != initial.RepoID {
 			endOp()
 			return
-		case <-expC:
-			checkCtx, cancelCheck := context.WithTimeout(ctx, h.dialTimeout)
-			next, err := h.authorizeExec(credservice.WithoutGrantActivity(checkCtx), sessionID, pair)
-			cancelCheck()
-			if err != nil || next.RepoID != initial.RepoID {
-				endOp()
-				return
-			}
-			if !next.ExpiresAt.IsZero() && !next.ExpiresAt.After(current.ExpiresAt) {
-				select {
-				case <-done:
-					return
-				case <-ctx.Done():
-					return
-				case <-time.After(10 * time.Millisecond):
-				}
-			}
-			follow(next)
-		case <-ticker.C:
-			stopExpiry()
-			checkCtx, cancelCheck := context.WithTimeout(ctx, h.dialTimeout)
-			next, err := h.authorizeExec(credservice.WithoutGrantActivity(checkCtx), sessionID, pair)
-			cancelCheck()
-			if err != nil || next.RepoID != initial.RepoID {
-				endOp()
-				return
-			}
-			follow(next)
 		}
+		if !next.ExpiresAt.IsZero() && !next.ExpiresAt.After(h.now()) {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		current = next
 	}
 }
 
