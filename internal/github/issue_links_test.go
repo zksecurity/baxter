@@ -46,13 +46,18 @@ func TestIssueViewKeepsOnlyReadableLinkedIssues(t *testing.T) {
 		item := resp["data"].(map[string]any)["repository"].(map[string]any)["item"].(map[string]any)
 		item["issueType"] = map[string]any{"name": "Bug"}
 		item["parent"] = linkedIssueNode("acme/secret-project", 3)
+		closedIssue := func(repo string, number int) map[string]any {
+			node := linkedIssueNode(repo, number)
+			node["closed"] = true
+			return node
+		}
 		item["subIssues"] = map[string]any{"nodes": []any{
 			linkedIssueNode("acme/widgets", 8),
 			nil,
-			linkedIssueNode("acme/secret-project", 4),
-			linkedIssueNode("acme/docs", 9),
+			closedIssue("acme/secret-project", 4),
+			closedIssue("acme/docs", 9),
 		}}
-		item["subIssuesSummary"] = map[string]any{"total": 3, "completed": 1}
+		item["subIssuesSummary"] = map[string]any{"total": 4, "completed": 3}
 		item["blockedBy"] = map[string]any{"nodes": []any{linkedIssueNode("other/private", 1)}}
 		item["blocking"] = map[string]any{"nodes": []any{linkedIssueNode("Acme/Docs", 10), linkedIssueNode("ACME/WIDGETS", 11)}}
 		_ = json.NewEncoder(w).Encode(resp)
@@ -79,6 +84,9 @@ func TestIssueViewKeepsOnlyReadableLinkedIssues(t *testing.T) {
 	}
 	if want := []api.LinkedIssue{link("acme/widgets", 8), link("acme/docs", 9)}; !slices.Equal(got.SubIssues, want) {
 		t.Errorf("subIssues = %+v, want %+v", got.SubIssues, want)
+	}
+	if want := (api.SubIssuesSummary{Total: 2, Completed: 1}); got.SubIssuesSummary != want {
+		t.Errorf("subIssuesSummary = %+v, want %+v, without hidden ones", got.SubIssuesSummary, want)
 	}
 	if got.BlockedBy != nil {
 		t.Errorf("blockedBy = %+v, want none", got.BlockedBy)

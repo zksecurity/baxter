@@ -178,16 +178,18 @@ func (s *Service) readList(ctx context.Context, identity credservice.Identity, s
 	if err != nil {
 		return nil, 0, err
 	}
-	if fields.fields["projectItems"] {
-		reader := s.newProjectReader(ctx, identity)
-		for _, row := range rows {
-			if row.ProjectItems, err = reader.keepReadableProjects(row.ProjectItems); err != nil {
-				return nil, 0, err
-			}
-		}
-		if err := reader.checkLive(tool, auth); err != nil {
+	reader := s.newProjectReader(ctx, identity)
+	authorize := reader.relatedReads(auth, slug)
+	for _, row := range rows {
+		if row.ProjectItems, err = reader.keepReadableProjects(row.ProjectItems); err != nil {
 			return nil, 0, err
 		}
+		if err := row.keepReadableHead(slug, auth.RepoID, authorize); err != nil {
+			return nil, 0, err
+		}
+	}
+	if err := reader.checkLive(tool, auth); err != nil {
+		return nil, 0, err
 	}
 	return rows, total, nil
 }
@@ -245,7 +247,7 @@ func listSelection(requested []string, pr bool) (listFields, error) {
 		for _, field := range []string{"headRefName", "baseRefName", "isDraft"} {
 			selections[field] = ""
 		}
-		selections["headRepository"] = "headRepository { id name nameWithOwner }"
+		selections["headRepository"] = "headRepository { databaseId: fullDatabaseId id name nameWithOwner }"
 		selections["headRepositoryOwner"] = "headRepositoryOwner { __typename id login ... on User { name } }"
 		selections["mergeCommit"] = "mergeCommit { oid }"
 		selections["potentialMergeCommit"] = "potentialMergeCommit { oid }"

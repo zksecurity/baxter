@@ -1,8 +1,8 @@
 package github
 
 import (
-	"context"
 	"errors"
+	"strings"
 
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/ghproxy/policy"
@@ -49,27 +49,47 @@ func hideRunTitle(title, name *string, event string, headReadable bool, slug str
 	return nil
 }
 
+// mayReadHead reports whether the caller of an operation on repository slug
+// may see the head repository of a run or pull request. A fork takes
+// github:contents:read on the fork.
+func mayReadHead(head *ghRunRepo, slug string, id int64, authorize policy.RelatedAuthorizer) (bool, error) {
+	if matchesRunRepo(head, id, slug) {
+		return true, nil
+	}
+	if head == nil || head.ID <= 0 || authorize == nil {
+		return false, nil
+	}
+	target, err := githubpolicy.ParseRepoTarget(head.FullName)
+	if err != nil || strings.EqualFold(target.String(), slug) {
+		return false, nil
+	}
+	return authorize(grants.Pair{Permission: githubpolicy.PermContentsRead, Target: target}, head.ID)
+}
+
 // relatedReads reports what else the caller of an operation on root may read.
 // It never triggers a grant.
-func (s *Service) relatedReads(ctx context.Context, identity credservice.Identity, root *credservice.AuthorizationResult, slug string) policy.RelatedAuthorizer {
+func (r *projectReader) relatedReads(root *credservice.AuthorizationResult, slug string) policy.RelatedAuthorizer {
 	type read struct {
 		pair grants.Pair
 		id   int64
 	}
-	ctx = credservice.WithoutAutoDecide(credservice.WithKnownRepo(ctx, slug, root.RepoID))
+	ctx := credservice.WithoutAutoDecide(credservice.WithKnownRepo(r.ctx, slug, root.RepoID))
 	checked := make(map[read]bool)
 	return func(pair grants.Pair, repoID int64) (bool, error) {
 		key := read{pair, repoID}
 		if allowed, ok := checked[key]; ok {
 			return allowed, nil
 		}
-		auth, err := s.auth.Authorize(ctx, identity, pair)
+		auth, err := r.service.auth.Authorize(ctx, r.identity, pair)
 		var missing *credservice.MissingGrantError
 		var repoErr *credservice.RepositoryError
 		if err != nil && !errors.As(err, &missing) && !errors.As(err, &repoErr) {
 			return false, err
 		}
 		checked[key] = err == nil && auth.RepoID == repoID && auth.SessionID == root.SessionID
+		if checked[key] {
+			r.auths = append(r.auths, auth)
+		}
 		return checked[key], nil
 	}
 }

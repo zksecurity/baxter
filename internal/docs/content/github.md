@@ -204,6 +204,8 @@ partial data; `commentsCount` is authoritative even when `include_comments` is
 false).
 
 - `pr-list` and `issue-list` default to `open` and `limit` 30 (max 100). `search` accepts plain keywords only (qualifiers, Boolean operators, parentheses, and `@me` are rejected). Responses return `pull_requests` or `issues` (plus `total_count` under a repository grant) and accept `fields` from the view field sets (plus `commits`, `files`, and `latestReviews` on `pr-list`).
+- `issue-view` leaves out linked issues in repositories where you do not hold `github:issues:read`; `subIssuesSummary` does not count them. `headRepository` in `pr-view` and `pr-list` is `null` for a fork unless you hold `github:contents:read` on it.
+- `ci-runs` shows a fork's run without its branch, commit and commit message unless you hold `github:contents:read` on the fork, and leaves it out with `commit`. With `branch` it leaves out all runs of forks. `pull_request` in the details of `ci-run-view` needs `github:pull-requests:read`.
 - `pr-diff` returns `diff` (or `diff_base64` for non-UTF-8 bytes), or `files` when `name_only` is true, capped at 1 MiB.
 - `repo-view` returns repository metadata and optionally `readme` (`include_readme`, optional `branch`).
 - `ci-runs` defaults to 20 results (max 100). `ci-run-view` returns one run and its jobs/steps by `run_id` or `job_id` (optional `attempt`, `metadata_only`, `include_details`, `exclude_artifacts`). The `/gw/v1/github/ci-log` HTTP endpoint returns a bounded 16 KiB raw job excerpt, or up to a 256 KiB `<job>\t<step>\t<line>` tail excerpt when `step_logs` is true, setting `truncated` when capped. `ci-rerun` reruns a whole workflow or `failed_only` jobs for the given run ID.

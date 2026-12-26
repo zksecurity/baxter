@@ -53,7 +53,13 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 		return nil, fmt.Errorf("%w: %w", ErrInvalidInput, err)
 	}
 	target := grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: repo}
-	filters := url.Values{"per_page": {strconv.Itoa(limit)}, "exclude_pull_requests": {"true"}}
+	// These filters leave out runs of forks below. With full pages, many of
+	// those do not use up the page limit before a short list is filled.
+	pageSize := limit
+	if in.Branch != "" || in.Commit != "" {
+		pageSize = collectionPageSize
+	}
+	filters := url.Values{"per_page": {strconv.Itoa(pageSize)}, "exclude_pull_requests": {"true"}}
 	for k, v := range map[string]string{"branch": in.Branch, "actor": in.Actor, "status": in.Status, "event": in.Event, "created": in.Created, "head_sha": in.Commit} {
 		if v != "" {
 			filters.Set(k, v)
@@ -82,7 +88,9 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 
 	out := &api.CIRunsResult{Runs: make([]api.CIRunItem, 0, limit)}
 	seen := make(map[int64]bool)
-	ownHead := make(map[int64]bool)
+	headReadable := make(map[int64]bool)
+	reader := s.newProjectReader(ctx, in.Identity)
+	authorize := reader.relatedReads(auth, slug)
 	for page := 1; page <= maxCollectionPages; page++ {
 		filters.Set("page", strconv.Itoa(page))
 		var raw ghWorkflowRunsResp
@@ -91,7 +99,7 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 		if err != nil {
 			return nil, err
 		}
-		if raw.WorkflowRuns == nil || raw.TotalCount < 0 || len(raw.WorkflowRuns) > limit || more && len(raw.WorkflowRuns) == 0 {
+		if raw.WorkflowRuns == nil || raw.TotalCount < 0 || len(raw.WorkflowRuns) > pageSize || more && len(raw.WorkflowRuns) == 0 {
 			return nil, ErrUpstream
 		}
 		if page == 1 {
@@ -115,8 +123,19 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 				(r.HeadBranch != in.Branch || !matchesRunRepo(r.HeadRepository, auth.RepoID, slug)) {
 				continue
 			}
-			ownHead[r.ID] = matchesRunRepo(r.HeadRepository, auth.RepoID, slug)
-			out.Runs = append(out.Runs, r.item())
+			readable, err := mayReadHead(r.HeadRepository, slug, auth.RepoID, authorize)
+			if err != nil {
+				return nil, err
+			}
+			item := r.item()
+			if !readable {
+				if in.Commit != "" {
+					continue // the filter would tell its commit
+				}
+				item.HeadBranch, item.HeadSHA, item.HeadCommitMessage = "", "", ""
+			}
+			headReadable[r.ID] = readable
+			out.Runs = append(out.Runs, item)
 		}
 		if len(out.Runs) == limit || !more {
 			break
@@ -125,7 +144,7 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 			return nil, errResultLimit
 		}
 	}
-	if in.Branch != "" {
+	if in.Branch != "" || in.Commit != "" {
 		out.TotalCount = len(out.Runs)
 	}
 	if len(out.Runs) != 0 && len(names) == 0 {
@@ -137,11 +156,9 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 			names[wf.ID] = wf.Name
 		}
 	}
-	// After the last request, so that a grant that ended meanwhile does not count.
-	authorize := s.relatedReads(ctx, in.Identity, auth, slug)
 	for i := range out.Runs {
 		run := &out.Runs[i]
-		if err := hideRunTitle(&run.DisplayTitle, &run.Name, run.Event, ownHead[run.ID], slug, auth.RepoID, authorize); err != nil {
+		if err := hideRunTitle(&run.DisplayTitle, &run.Name, run.Event, headReadable[run.ID], slug, auth.RepoID, authorize); err != nil {
 			return nil, err
 		}
 		if name, ok := names[run.WorkflowID]; ok {
@@ -155,8 +172,8 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 		// use the name retained on the run, including for deleted workflows.
 		run.WorkflowName = run.Name
 	}
-	if isAuthEnded(auth) {
-		return nil, credservice.ErrAccessDenied
+	if err := reader.checkLive("ci_runs", auth); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

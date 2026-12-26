@@ -314,15 +314,15 @@ func (v *gqlFieldValue) value() api.ProjectFieldValue {
 	return out
 }
 
-// projectReader authorizes reads of the repositories behind project items,
-// once per repository and permission. Call checkLive before returning what it
-// let through.
+// projectReader authorizes reads of what a result shows besides what the
+// agent named, such as project items, linked issues and forks. It asks once per
+// repository and permission. Call checkLive before returning what it let through.
 type projectReader struct {
 	service  *Service
 	ctx      context.Context
 	identity credservice.Identity
 	readable map[string]bool
-	auths    []*credservice.AuthorizationResult // behind each true in readable
+	auths    []*credservice.AuthorizationResult // behind everything let through
 }
 
 func (s *Service) newProjectReader(ctx context.Context, identity credservice.Identity) *projectReader {

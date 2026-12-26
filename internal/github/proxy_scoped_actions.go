@@ -11,8 +11,6 @@ import (
 	"github.com/zksecurity/baxter/internal/ghproxy/policy"
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
 	api "github.com/zksecurity/baxter/internal/github/githubapi"
-	"github.com/zksecurity/baxter/internal/github/githubpolicy"
-	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/strictjson"
 )
 
@@ -303,14 +301,11 @@ func (r *scopedRun) project(slug string, id int64, authorize policy.RelatedAutho
 		return policy.ErrUpstreamResponse
 	}
 	head := r.HeadRepository
-	headReadable := head != nil && matchesRunRepo(&head.ghRunRepo, id, slug)
-	if !headReadable && head != nil && head.ID > 0 && authorize != nil {
-		target, err := githubpolicy.ParseRepoTarget(head.FullName)
-		if err == nil && !strings.EqualFold(target.String(), slug) {
-			headReadable, err = authorize(grants.Pair{Permission: githubpolicy.PermContentsRead, Target: target}, head.ID)
-			if err != nil {
-				return err
-			}
+	headReadable := false
+	if head != nil {
+		var err error
+		if headReadable, err = mayReadHead(&head.ghRunRepo, slug, id, authorize); err != nil {
+			return err
 		}
 	}
 	if !headReadable {

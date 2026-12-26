@@ -13,19 +13,8 @@ import (
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 )
 
-func (r *viewReader) runDetails(identity credservice.Identity, runPath []string, run ghWorkflowRun, jobs []api.CIJob, includeArtifacts bool) (*api.CIRunDetails, error) {
-	out := &api.CIRunDetails{Artifacts: []api.CIArtifact{}, Annotations: []api.CIAnnotation{}}
-	for _, pr := range run.PullRequests {
-		if validNumber(pr.Number) && pr.Head.Ref == run.HeadBranch &&
-			pr.Head.Repo != nil && pr.Head.Repo.ID == r.auth.RepoID &&
-			pr.Base.Repo != nil && pr.Base.Repo.ID == r.auth.RepoID {
-			out.PullRequest = max(out.PullRequest, pr.Number)
-		}
-	}
-	// Push runs can have an empty pull_requests array even for an open PR.
-	if out.PullRequest == 0 && run.HeadBranch != "" {
-		out.PullRequest = r.relatedRunPR(identity, run.HeadBranch)
-	}
+func (r *viewReader) runDetails(reader *projectReader, runPath []string, run ghWorkflowRun, jobs []api.CIJob, includeArtifacts bool) (*api.CIRunDetails, error) {
+	out := &api.CIRunDetails{Artifacts: []api.CIArtifact{}, Annotations: []api.CIAnnotation{}, PullRequest: r.runPullRequest(reader, run)}
 	// A display query may read many check runs. Cap their aggregate page
 	// work in addition to the per-collection and combined byte bounds.
 	budget := collectionPageSize + maxCollectionPages
@@ -111,14 +100,40 @@ func (r *viewReader) runDetailPage(path []string, page int, budget *int, out any
 	return more, err
 }
 
-// Like gh, show the newest PR for the branch only if its head belongs
-// to this repository. Optional display data must never trigger a grant.
-func (r *viewReader) relatedRunPR(identity credservice.Identity, branch string) int {
+// runPullRequest returns the number of the run's pull request, or 0 if there
+// is none or the caller may not read pull requests. Optional display data must
+// never trigger a grant.
+func (r *viewReader) runPullRequest(reader *projectReader, run ghWorkflowRun) int {
+	if run.HeadBranch == "" {
+		return 0
+	}
 	slug := r.owner + "/" + r.repo
-	pr, err := r.service.authorizeRepositoryRead(credservice.WithoutAutoDecide(r.ctx), identity, githubpolicy.PermPullRequestsRead, r.tool, slug, 0)
+	ctx := credservice.WithoutAutoDecide(credservice.WithKnownRepo(r.ctx, slug, r.auth.RepoID))
+	pr, err := r.service.authorizeRepositoryRead(ctx, reader.identity, githubpolicy.PermPullRequestsRead, r.tool, slug, 0)
 	if err != nil || pr.auth.RepoID != r.auth.RepoID || pr.auth.SessionID != r.auth.SessionID {
 		return 0
 	}
+	number := 0
+	for _, p := range run.PullRequests {
+		if validNumber(p.Number) && p.Head.Ref == run.HeadBranch &&
+			p.Head.Repo != nil && p.Head.Repo.ID == r.auth.RepoID &&
+			p.Base.Repo != nil && p.Base.Repo.ID == r.auth.RepoID {
+			number = max(number, p.Number)
+		}
+	}
+	// Push runs can have an empty pull_requests array even for an open PR.
+	if number == 0 {
+		number = pr.newestBranchPR(run.HeadBranch)
+	}
+	if number != 0 {
+		reader.auths = append(reader.auths, pr.auth)
+	}
+	return number
+}
+
+// Like gh, show the newest PR for the branch only if its head belongs
+// to this repository.
+func (r *viewReader) newestBranchPR(branch string) int {
 	const query = `query PullRequestForRun($owner:String!, $repo:String!, $headRefName:String!) {
 		repository(owner:$owner, name:$repo) { databaseId: fullDatabaseId nameWithOwner
 			pullRequests(headRefName:$headRefName, first:1, orderBy:{field:CREATED_AT,direction:DESC}) {
@@ -142,11 +157,11 @@ func (r *viewReader) relatedRunPR(identity credservice.Identity, branch string) 
 		} `json:"repository"`
 	}
 	vars := map[string]any{"owner": r.owner, "repo": r.repo, "headRefName": branch}
-	if err := pr.graph(query, vars, &result); err != nil || isAuthEnded(pr.auth) {
+	if err := r.graph(query, vars, &result); err != nil || isAuthEnded(r.auth) {
 		return 0
 	}
 	repo := result.Repository
-	if !repoIDEquals(repo.DatabaseID, r.auth.RepoID) || !strings.EqualFold(repo.NameWithOwner, slug) || len(repo.PullRequests.Nodes) != 1 {
+	if !repoIDEquals(repo.DatabaseID, r.auth.RepoID) || !strings.EqualFold(repo.NameWithOwner, r.owner+"/"+r.repo) || len(repo.PullRequests.Nodes) != 1 {
 		return 0
 	}
 	node := repo.PullRequests.Nodes[0]

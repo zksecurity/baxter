@@ -69,6 +69,27 @@ func redactionGitHub(t *testing.T, r *http.Request, body []byte) *http.Response 
 		Query     string
 		Variables map[string]any
 	}
+	repo := func(name string) any { return map[string]any{"id": 1001, "full_name": name} }
+	run := map[string]any{"id": 43, "name": "CI", "workflow_id": 45, "run_number": 1, "run_attempt": 1, "event": "push", "status": "completed",
+		"head_branch": "feature", "head_sha": strings.Repeat("a", 40), "html_url": "https://github.com/acme/widgets/actions/runs/43",
+		"created_at": fixtureDate, "updated_at": fixtureDate, "repository": repo("acme/widgets"), "head_repository": repo("acme/widgets")}
+	switch path := r.URL.Path; {
+	case strings.HasSuffix(path, "/actions/runs"):
+		run["head_repository"] = repo("hidden/fork")
+		return jsonResponse(r, http.StatusOK, map[string]any{"total_count": 1, "workflow_runs": []any{run}})
+	case strings.HasSuffix(path, "/actions/runs/43"):
+		run["pull_requests"] = []any{map[string]any{"number": 12, "head": map[string]any{"ref": "feature", "repo": repo("acme/widgets")},
+			"base": map[string]any{"ref": "main", "repo": repo("acme/widgets")}}}
+		return jsonResponse(r, http.StatusOK, run)
+	case strings.HasSuffix(path, "/actions/workflows"):
+		return jsonResponse(r, http.StatusOK, map[string]any{"total_count": 0, "workflows": []any{}})
+	case strings.HasSuffix(path, "/actions/workflows/45"):
+		return jsonResponse(r, http.StatusOK, map[string]any{"id": 45, "name": "CI"})
+	case strings.HasSuffix(path, "/jobs"):
+		return jsonResponse(r, http.StatusOK, map[string]any{"total_count": 0, "jobs": []any{}})
+	case strings.HasSuffix(path, "/artifacts"):
+		return jsonResponse(r, http.StatusOK, map[string]any{"artifacts": []any{}})
+	}
 	if r.Method == http.MethodGet {
 		return jsonResponse(r, http.StatusOK, []any{}) // review comments
 	}
@@ -111,6 +132,7 @@ func redactionGitHub(t *testing.T, r *http.Request, body []byte) *http.Response 
 		resp := graphViewResponse(view, 1001)
 		item := resp["data"].(map[string]any)["repository"].(map[string]any)["item"].(map[string]any)
 		if view.Variables.Cursor == "" {
+			item["headRepository"] = map[string]any{"databaseId": 1001, "id": "R_2", "name": "fork", "nameWithOwner": "hidden/fork"}
 			item["parent"] = linkedIssueNode("acme/docs", 3)
 			item["projectPage"] = graphPage(1, "", project(1))
 		}
@@ -157,6 +179,21 @@ func TestRedactedReadRefusedAfterRevoke(t *testing.T) {
 			request: 3, shown: "Roadmap 1",
 			read: func(ctx context.Context, s *Service, id credservice.Identity) (any, error) {
 				return s.PRView(ctx, view(id))
+			}},
+		{name: "pull request view head", root: [2]string{githubpolicy.PermPullRequestsRead, "acme/widgets"}, other: [2]string{githubpolicy.PermContentsRead, "hidden/fork"},
+			request: 3, shown: "hidden/fork",
+			read: func(ctx context.Context, s *Service, id credservice.Identity) (any, error) {
+				return s.PRView(ctx, view(id))
+			}},
+		{name: "run list of a fork", root: [2]string{githubpolicy.PermActionsRead, "acme/widgets"}, other: [2]string{githubpolicy.PermContentsRead, "hidden/fork"},
+			request: 2, shown: "feature",
+			read: func(ctx context.Context, s *Service, id credservice.Identity) (any, error) {
+				return s.CIRuns(ctx, CIRunsInput{Identity: id, Repo: "acme/widgets"})
+			}},
+		{name: "run pull request", root: [2]string{githubpolicy.PermActionsRead, "acme/widgets"}, other: [2]string{githubpolicy.PermPullRequestsRead, "acme/widgets"},
+			request: 4, shown: `"pull_request":12`,
+			read: func(ctx context.Context, s *Service, id credservice.Identity) (any, error) {
+				return s.CIRunView(ctx, id, api.CIRunViewInput{Repo: "acme/widgets", RunID: 43, IncludeDetails: true})
 			}},
 		{name: "issue list projects", root: [2]string{githubpolicy.PermIssuesRead, "acme/widgets"}, other: [2]string{githubpolicy.PermProjectsRead, "acme/1"},
 			also: [2]string{githubpolicy.PermProjectsRead, "acme/2"}, last: "github:projects:read acme/2", shown: "Roadmap 1",

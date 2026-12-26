@@ -81,14 +81,17 @@ func (s *Service) CIRunView(ctx context.Context, identity credservice.Identity, 
 		return nil, err
 	}
 	nameFromRun := err != nil
-	// After the last request, so that a grant that ended meanwhile does not count.
+	reader := s.newProjectReader(ctx, identity)
 	finish := func() (*api.CIRunViewResult, error) {
 		run := &out.Run
-		if err := hideRunTitle(&run.DisplayTitle, &run.Name, run.Event, true, in.Repo, r.auth.RepoID, s.relatedReads(ctx, identity, r.auth, in.Repo)); err != nil {
+		if err := hideRunTitle(&run.DisplayTitle, &run.Name, run.Event, true, in.Repo, r.auth.RepoID, reader.relatedReads(r.auth, in.Repo)); err != nil {
 			return nil, err
 		}
 		if nameFromRun {
 			run.WorkflowName = run.Name
+		}
+		if err := reader.checkLive(r.tool, r.auth); err != nil {
+			return nil, err
 		}
 		return out, nil
 	}
@@ -99,7 +102,7 @@ func (s *Service) CIRunView(ctx context.Context, identity credservice.Identity, 
 
 	if selectedJob != nil && in.IncludeDetails {
 		out.Jobs = []api.CIJob{*selectedJob}
-		out.Details, err = r.runDetails(identity, base, raw, out.Jobs, false)
+		out.Details, err = r.runDetails(reader, base, raw, out.Jobs, false)
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +117,7 @@ func (s *Service) CIRunView(ctx context.Context, identity credservice.Identity, 
 		return nil, err
 	}
 	if in.IncludeDetails {
-		out.Details, err = r.runDetails(identity, base, raw, out.Jobs, !in.ExcludeArtifacts)
+		out.Details, err = r.runDetails(reader, base, raw, out.Jobs, !in.ExcludeArtifacts)
 		if err != nil {
 			return nil, err
 		}

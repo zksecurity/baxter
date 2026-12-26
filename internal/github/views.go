@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/ghproxy/policy"
 	api "github.com/zksecurity/baxter/internal/github/githubapi"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -28,7 +29,7 @@ const (
 		author { ` + actorFields + ` } milestone { number title description dueOn } ` + reactionFields
 	itemFields = itemBaseFields + " body"
 	prFields   = `additions deletions changedFiles isDraft merged mergedAt mergedBy { ` + actorFields + ` }
-		baseRefName baseRefOid headRefName headRefOid headRepository { id name nameWithOwner }
+		baseRefName baseRefOid headRefName headRefOid headRepository { databaseId: fullDatabaseId id name nameWithOwner }
 		headRepositoryOwner { __typename id login ... on User { name } }
 		isCrossRepository maintainerCanModify mergeable mergeStateStatus reviewDecision
 		mergeCommit { oid } potentialMergeCommit { oid }
@@ -63,8 +64,17 @@ type graphRepo[T any] struct {
 	Item       *T          `json:"item"`
 }
 
+type linkedIssue struct {
+	api.LinkedIssue
+	Closed bool `json:"closed"` // selected for sub-issues only
+}
+
 type viewQuery struct {
 	api.PRViewResult
+	Head *struct {
+		api.Repository
+		DatabaseID json.Number `json:"databaseId"`
+	} `json:"headRepository"` // shown by keepReadableHead
 	Body                *string                                  `json:"body"`
 	Closed              *bool                                    `json:"closed"`
 	Additions           *int                                     `json:"additions"`
@@ -79,10 +89,10 @@ type viewQuery struct {
 	StateReason         *string                                  `json:"stateReason"`
 	IssueType           *api.IssueType                           `json:"issueType"`
 	Parent              *api.LinkedIssue                         `json:"parent"`
-	SubIssuePage        *graphNodes[api.LinkedIssue]             `json:"subIssues"`
+	SubIssuePage        *graphNodes[linkedIssue]                 `json:"subIssues"`
 	SubIssuesSummary    *api.SubIssuesSummary                    `json:"subIssuesSummary"`
-	BlockedByPage       *graphNodes[api.LinkedIssue]             `json:"blockedBy"`
-	BlockingPage        *graphNodes[api.LinkedIssue]             `json:"blocking"`
+	BlockedByPage       *graphNodes[linkedIssue]                 `json:"blockedBy"`
+	BlockingPage        *graphNodes[linkedIssue]                 `json:"blocking"`
 	AssigneePage        graphConnection[api.Actor]               `json:"assigneePage"`
 	LabelPage           graphConnection[api.Label]               `json:"labelPage"`
 	ProjectPage         graphConnection[api.ProjectItem]         `json:"projectPage"`
@@ -190,7 +200,7 @@ func (s *Service) graphQLWith(client, session, grant, tool, query string, vars m
 // requests for `issue view` (issueType, parent, subIssues, subIssuesSummary,
 // blockedBy, blocking), limited to the fields gh prints.
 const issueRelationshipFields = `issueType { name } parent { number repository { nameWithOwner } }
-	subIssues(first:100) { nodes { number repository { nameWithOwner } } } subIssuesSummary { total completed }
+	subIssues(first:100) { nodes { number closed repository { nameWithOwner } } } subIssuesSummary { total completed }
 	blockedBy(first:50) { nodes { number repository { nameWithOwner } } }
 	blocking(first:50) { nodes { number repository { nameWithOwner } } }`
 
@@ -511,10 +521,13 @@ func (s *Service) readView(ctx context.Context, identity credservice.Identity, i
 		return nil, err
 	}
 	reader := s.newProjectReader(ctx, identity)
-	if !pr {
-		if err := reader.keepReadableLinks(owner, repo, out); err != nil {
-			return nil, err
-		}
+	if pr {
+		err = out.keepReadableHead(owner+"/"+repo, auth.RepoID, reader.relatedReads(auth, owner+"/"+repo))
+	} else {
+		err = reader.keepReadableLinks(owner, repo, out)
+	}
+	if err != nil {
+		return nil, err
 	}
 	r.itemID = out.ID
 	var itemResult any = &out.PRViewResult
@@ -580,14 +593,14 @@ func (out *viewQuery) issueResult() *api.IssueViewResult {
 }
 
 // linkedNodes returns the non-null nodes of a relationship, nil when none.
-func linkedNodes(page *graphNodes[api.LinkedIssue]) []api.LinkedIssue {
+func linkedNodes(page *graphNodes[linkedIssue]) []api.LinkedIssue {
 	if page == nil {
 		return nil
 	}
 	var out []api.LinkedIssue
 	for _, n := range page.Nodes {
 		if n != nil {
-			out = append(out, *n)
+			out = append(out, n.LinkedIssue)
 		}
 	}
 	return out
@@ -597,7 +610,8 @@ func linkedNodes(page *graphNodes[api.LinkedIssue]) []api.LinkedIssue {
 // may not read issues in. A link can name any repository Baxter's
 // token sees, so the viewed repository's grant says nothing about it: each
 // other repository is checked with the same authorization as a direct
-// `issue view` there. Null nodes are dropped too.
+// `issue view` there. Null nodes are dropped too, and the summary counts only
+// the sub-issues that are left.
 func (r *projectReader) keepReadableLinks(owner, repo string, out *viewQuery) error {
 	viewed := owner + "/" + repo
 	var authErr error
@@ -615,12 +629,41 @@ func (r *projectReader) keepReadableLinks(owner, repo string, out *viewQuery) er
 	if !allowed(out.Parent) {
 		out.Parent = nil
 	}
-	for _, page := range []*graphNodes[api.LinkedIssue]{out.SubIssuePage, out.BlockedByPage, out.BlockingPage} {
+	for _, page := range []*graphNodes[linkedIssue]{out.SubIssuePage, out.BlockedByPage, out.BlockingPage} {
 		if page != nil {
-			page.Nodes = slices.DeleteFunc(page.Nodes, func(n *api.LinkedIssue) bool { return !allowed(n) })
+			page.Nodes = slices.DeleteFunc(page.Nodes, func(n *linkedIssue) bool { return n == nil || !allowed(&n.LinkedIssue) })
+		}
+	}
+	if sum := out.SubIssuesSummary; sum != nil {
+		var shown []*linkedIssue
+		if out.SubIssuePage != nil {
+			shown = out.SubIssuePage.Nodes
+		}
+		if sum.Total != len(shown) {
+			*sum = api.SubIssuesSummary{Total: len(shown)}
+			for _, n := range shown {
+				if n.Closed {
+					sum.Completed++
+				}
+			}
 		}
 	}
 	return authErr
+}
+
+// keepReadableHead shows the head repository of a pull request if the caller
+// may read it. authorize answers for an operation on repository slug.
+func (out *viewQuery) keepReadableHead(slug string, id int64, authorize policy.RelatedAuthorizer) error {
+	head := out.Head
+	if head == nil {
+		return nil
+	}
+	headID, _ := head.DatabaseID.Int64()
+	ok, err := mayReadHead(&ghRunRepo{ID: headID, FullName: head.NameWithOwner}, slug, id, authorize)
+	if ok {
+		out.HeadRepository = &head.Repository
+	}
+	return err
 }
 
 func (r *viewReader) completeCollections(out *viewQuery, fields map[string]bool) error {
