@@ -1803,6 +1803,11 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			releaseFlight()
 			return nil, ErrInvalidSession
 		}
+		// A key that was retired meanwhile must not leave a grant to its successor.
+		if err := c.checkStreamStartLocked(ctx, now); err != nil {
+			releaseFlight()
+			return nil, err
+		}
 		itNow := s.intents[intentID]
 		if !itNow.isLive(now) || itNow.cacheGen != cacheGenBefore {
 			releaseFlight()
@@ -1842,6 +1847,14 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			return nil, nil
 		}
 		if isStored && stored == nil {
+			// Remembered like a refusal: otherwise the rate limit would tell
+			// the agent that there is no such secret.
+			itNow.putDenyCacheLocked(key, cachedDenial{
+				fingerprint:     fp,
+				reason:          AutoDecisionDeny,
+				decisionDetails: details,
+				expiresAt:       cacheExpiry(pol.DenialCache, now),
+			}, now)
 			releaseFlight()
 			return nil, nil
 		}

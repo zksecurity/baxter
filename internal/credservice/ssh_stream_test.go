@@ -182,4 +182,9 @@ func TestSSHStreamKeyRetiredDuringDecision(t *testing.T) {
 	if err := <-result; !errors.Is(err, ErrInvalidSession) {
 		t.Fatalf("operation start after the key was retired: %v", err)
 	}
+	m.core.mu.Lock()
+	defer m.core.mu.Unlock()
+	if s := m.core.sessionsByID[stream.SessionID]; s == nil || s.grantCount() != 0 {
+		t.Error("the refused operation left a grant")
+	}
 }

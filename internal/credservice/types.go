@@ -578,7 +578,7 @@ func (c *memoryCore) stillAuthorized(r *AuthorizationResult) bool {
 			return false
 		}
 	}
-	return r.Ctx != nil && r.Ctx.Err() == nil
+	return r.Ctx != nil && r.Ctx.Err() == nil && (r.ExpiresAt.IsZero() || now.Before(r.ExpiresAt))
 }
 
 // StatusSnapshot is the non-secret read-only view displayed on the owner status page (§10b).

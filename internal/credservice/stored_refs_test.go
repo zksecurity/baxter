@@ -338,3 +338,43 @@ func TestStoredRequestForPolicy(t *testing.T) {
 		}
 	}
 }
+
+// The decider approves a reference it knows nothing about, and refuses the one
+// whose description looks bad to it.
+func TestStoredProbeByRateLimit(t *testing.T) {
+	srv, st := newFakeDeciderServer(t, func(_ *http.Request, body []byte) (int, string) {
+		if strings.Contains(string(body), "production root key") {
+			return http.StatusOK, openAIDenyAtJSON("gpt-6-luna", 0.95)
+		}
+		return http.StatusOK, openAIApproveAtJSON("gpt-6-luna", 0.95)
+	})
+	cfg := storedConfig()
+	cfg.Decider = &config.DeciderConfig{FastCheck: &config.DeciderFastCheck{Endpoint: srv.URL + "/v1/decisions", Model: "gpt-6-luna"}, APIKey: secret.New("k")}
+	cfg.Access["stored"].Auto = true
+	m, err := newTestManager(t, enrolled.Config(t, cfg, time.Now()), nil, WithDeciderHTTPClient(srv.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	pA, _ := enrollTestPeer(t, m)
+	exists, _ := storeSecret(t, m, pA, storedCanary, "production root key")
+	missing := strings.TrimSuffix(exists, "/1") + "/2"
+	probe := func(id string) string {
+		pB, idB := enrollTestPeer(t, m)
+		created, err := m.CreateIntent(t.Context(), idB, CreateIntentInput{Text: "Use the staging key that the other agent stored"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		approveIntentForTest(t, m, created.RequestID, concApprover)
+		before := st.callCount()
+		codes := map[int]int{}
+		for range 25 {
+			r := control(m, t.Context(), pB, http.MethodPost, routeRawRedeem, fmt.Sprintf(`{"items":[%s],"available_value_bytes":65536}`, storedItem(id)))
+			codes[r.Code]++
+		}
+		return fmt.Sprintf("answers=%v decider calls=%d", codes, st.callCount()-before)
+	}
+	if a, b := probe(exists), probe(missing); a != b {
+		t.Errorf("the agent can tell them apart: exists %s, missing %s", a, b)
+	}
+}
