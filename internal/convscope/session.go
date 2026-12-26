@@ -3,6 +3,7 @@ package convscope
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/zksecurity/baxter/internal/decider"
 )
@@ -37,6 +38,9 @@ type Person struct {
 
 func (p Person) Authorize(_ context.Context, req decider.RequestInfo) bool { return p.Rules(req) }
 
+// DefaultIdle is a suggestion for Session.Idle.
+const DefaultIdle = 6 * time.Hour
+
 // Session is the living scope of one agent. It is not safe for concurrent use.
 type Session struct {
 	// Parent is who the agent works for. It is required.
@@ -62,6 +66,12 @@ type Session struct {
 	// Configured is what the working agent may see of the configuration.
 	Configured map[string][]string
 
+	// Idle is how long the conversation may be silent before everything the agent
+	// may do ends. A message of the parent starts it again, with a new look of the
+	// permission agent. 0 is no limit.
+	Idle time.Duration
+	Now  func() time.Time // time.Now if nil
+
 	heard   int             // messages of the parent when Policy was written
 	blocked map[string]int  // request to the messages of the parent when it was refused
 	flagged map[string]bool // message to what Screen said
@@ -84,6 +94,13 @@ func (s *Session) Authorize(ctx context.Context, req decider.RequestInfo) bool {
 // so that what belonged to an earlier goal ends.
 func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	turns, facts := s.Conversation()
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	if expired(turns, s.Idle, now()) {
+		return false
+	}
 	heard := 0
 	for _, turn := range turns {
 		if turn.Author == Parent {
@@ -99,7 +116,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if at, ok := s.blocked[string(id)]; ok && at == heard {
 		return false // the parent said nothing new
 	}
-	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, Compact(turns)), len(turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
+	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, Compact(turns, s.Idle)), len(turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
 	if err != nil {
 		return false // not remembered
 	}

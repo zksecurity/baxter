@@ -7,7 +7,10 @@
 // which widens the policy or blocks. See README.md. Nothing here is wired into Baxter.
 package convscope
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // Author is who wrote a turn, as recorded by the chat server. It must never
 // come from the agent or from the model provider's transcript: harnesses put
@@ -41,6 +44,8 @@ type Turn struct {
 	Author Author `json:"author"`
 	Text   string `json:"text"`
 	Pasted string `json:"pasted,omitempty"`
+	// At is when the chat server got the message.
+	At time.Time `json:"at,omitzero"`
 }
 
 // Facts are what Baxter knows without the conversation. The gateway fills
