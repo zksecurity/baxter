@@ -213,7 +213,8 @@ func TestRunProcess(t *testing.T) {
 			t.Run(signal.String(), func(t *testing.T) {
 				want := runSignaledProcess(t, root, baseEnv, "/bin/sh", nil, signal, false)
 				got := runSignaledProcess(t, root, baseEnv, gw, []string{"run", "/bin/sh"}, signal, false)
-				if want.Signal() != signal || got != want {
+				// Only the signal: bx never dumps core, as its memory can hold secrets.
+				if want.Signal() != signal || got.Signal() != signal || got.CoreDump() {
 					t.Fatalf("wait status = %v, direct = %v", got, want)
 				}
 			})
