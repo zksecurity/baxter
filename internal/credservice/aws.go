@@ -17,7 +17,7 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 	if m != nil && m.opts.awsProxyTransport != nil {
 		transport = m.opts.awsProxyTransport
 	}
-	bodies := &awsBodies{}
+	bodies := newAWSBodies()
 	return func(w http.ResponseWriter, r *http.Request, identity Identity) (status int) {
 		if gwcompat.Check(r.Context()) != nil {
 			return gwcompat.Reject(w)
@@ -37,11 +37,11 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 				size = unknownAWSBodyBytes
 				r.Body = http.MaxBytesReader(w, r.Body, size)
 			}
-			release, ok := bodies.reserve(identity.ID(), size)
-			if !ok {
+			memory := bodies.For(identity.ID())
+			defer memory.Release()
+			if err := memory.Grow(awsBodyCopies * min(size, aws.MaxBody)); err != nil { // it is refused beyond that
 				return aws.WriteProxyError(w, service, http.StatusServiceUnavailable, "Too many large AWS requests at once. Try again later.")
 			}
-			defer release()
 			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(awsBodyTime(size)))
 		}
 		call, err := cfg.ParseCall(r)

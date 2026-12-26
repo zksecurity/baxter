@@ -1,10 +1,10 @@
 package credservice
 
 import (
-	"sync"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/membudget"
 )
 
 const (
@@ -22,35 +22,8 @@ const (
 	awsBodyRate = 256 << 10
 )
 
-// awsBodies counts the memory of request bodies, for each agent and in total.
-type awsBodies struct {
-	mu     sync.Mutex
-	total  int64
-	agents map[string]int64
-}
-
-// reserve counts a body of size bytes. The caller has to call release when it is done with the
-// request. Without room it returns false.
-func (b *awsBodies) reserve(agent string, size int64) (release func(), ok bool) {
-	size = min(size, aws.MaxBody) * awsBodyCopies // it is refused beyond that
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.total+size > maxAWSBodyBytes || b.agents[agent]+size > maxAgentAWSBodyBytes {
-		return nil, false
-	}
-	if b.agents == nil {
-		b.agents = map[string]int64{}
-	}
-	b.total += size
-	b.agents[agent] += size
-	return sync.OnceFunc(func() {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		b.total -= size
-		if b.agents[agent] -= size; b.agents[agent] == 0 {
-			delete(b.agents, agent)
-		}
-	}), true
+func newAWSBodies() *membudget.Budget {
+	return &membudget.Budget{Total: maxAWSBodyBytes, PerAgent: maxAgentAWSBodyBytes}
 }
 
 // awsBodyTime is how long an agent may take to send a body of size bytes.

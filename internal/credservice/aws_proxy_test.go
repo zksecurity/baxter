@@ -247,35 +247,7 @@ func TestRefusedAWSRequestIsNotWidened(t *testing.T) {
 	}
 }
 
-func TestAWSBodyMemory(t *testing.T) {
-	var b awsBodies
-	reserve := func(agent string, size int64, want bool) func() {
-		t.Helper()
-		release, ok := b.reserve(agent, size)
-		if ok != want {
-			t.Fatalf("reserve %d for %s: %t", size, agent, ok)
-		}
-		return release
-	}
-	var all []func()
-	for i := 0; b.total+maxAgentAWSBodyBytes <= maxAWSBodyBytes; i++ {
-		agent := string(rune('a' + i))
-		all = append(all, reserve(agent, aws.MaxBody, true), reserve(agent, 2*aws.MaxBody, true)) // it is cut off there
-		reserve(agent, 1, false)
-	}
-	for b.total+awsBodyCopies*aws.MaxBody <= maxAWSBodyBytes {
-		all = append(all, reserve("last", aws.MaxBody, true))
-	}
-	reserve("other", aws.MaxBody, false)
-	all[0]()
-	all[0]() // only counts once
-	all = append(all, reserve("other", aws.MaxBody, true))
-	for _, release := range all[1:] {
-		release()
-	}
-	if b.total != 0 || len(b.agents) != 0 {
-		t.Errorf("left over: %d, %v", b.total, b.agents)
-	}
+func TestAWSBodyTime(t *testing.T) {
 	if got := awsBodyTime(aws.MaxBody); got < 4*time.Minute || got > 6*time.Minute {
 		t.Errorf("time for the largest body: %s", got)
 	}
