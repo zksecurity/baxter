@@ -62,6 +62,7 @@ type Handler struct {
 	dialTimeout         time.Duration
 	recheckInterval     time.Duration
 	maxPushCommandBytes int
+	pushCommandTimeout  time.Duration
 
 	// dialContext, when set by tests, replaces dialing the upstream.
 	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -91,6 +92,8 @@ type handlerState struct {
 	opMu    sync.Mutex
 	closing bool
 	wg      sync.WaitGroup
+
+	pushMemory pushMemory
 }
 
 // New constructs a stateless git-over-SSH relay handler using in-memory
@@ -133,20 +136,21 @@ func New(cfg Config, auth Authorizer, log *auditlog.Logger) (*Handler, error) {
 	baseCtx, cancel := context.WithCancel(context.Background())
 
 	return &Handler{
-		auth:            auth,
-		liveConfig:      cfg.LiveConfig,
-		log:             log,
-		now:             nowFn,
-		dialTimeout:     dialTimeout,
-		recheckInterval: recheckInterval,
-		ownerSigner:     ownerSigner,
-		upstreamAddr:    upstreamAddr,
-		upstreamUser:    upstreamUser,
-		hostKeys:        hostKeys,
-		hostKeyAlgos:    hostKeyAlgos,
-		baseCtx:         baseCtx,
-		cancelBase:      cancel,
-		handlerState:    &handlerState{},
+		auth:               auth,
+		liveConfig:         cfg.LiveConfig,
+		log:                log,
+		now:                nowFn,
+		dialTimeout:        dialTimeout,
+		recheckInterval:    recheckInterval,
+		pushCommandTimeout: defaultPushCommandTimeout,
+		ownerSigner:        ownerSigner,
+		upstreamAddr:       upstreamAddr,
+		upstreamUser:       upstreamUser,
+		hostKeys:           hostKeys,
+		hostKeyAlgos:       hostKeyAlgos,
+		baseCtx:            baseCtx,
+		cancelBase:         cancel,
+		handlerState:       &handlerState{},
 	}, nil
 }
 
@@ -754,7 +758,14 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 		return
 	}
 
-	parsedPush, parseErr := parsePushCommandsWithLimit(req.Channel, h.pushCommandLimit())
+	// The commands stay in memory until the push has been logged.
+	memory := h.pushMemory.forSession(req.SessionID)
+	defer memory.release()
+	commands := &pushCommandReader{r: req.Channel, timeout: h.pushCommandTimeout, expire: closeAgent}
+	parsedPush, parseErr := parsePushCommandsWithLimit(commands, h.pushCommandLimit(), memory.reserve)
+	if commands.finish() {
+		parseErr = ErrPushCommandListTimeout
+	}
 
 	dropAgent := func() {
 		if !agentDropped.Load() {
@@ -845,7 +856,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 
 	if parseErr != nil {
 		reason, msg := classifyPushParseError(parseErr)
-		refusePush(repoSlug, "rejected", reason, 0, pushCapabilities{}, nil, msg, !errors.Is(parseErr, ErrPushCommandListTooLarge))
+		refusePush(repoSlug, "rejected", reason, 0, pushCapabilities{}, nil, msg, !errors.Is(parseErr, ErrPushCommandListTooLarge) && !errors.Is(parseErr, ErrPushMemoryBusy))
 		return
 	}
 
@@ -1247,6 +1258,10 @@ func classifyPushParseError(err error) (reason auditlog.DenialCode, msg string) 
 	switch {
 	case errors.Is(err, ErrPushCommandListTooLarge):
 		return PushReasonCommandListTooLarge, "Baxter: " + err.Error()
+	case errors.Is(err, ErrPushMemoryBusy):
+		return auditlog.DenialLimitReached, "Baxter: " + err.Error()
+	case errors.Is(err, ErrPushCommandListTimeout):
+		return auditlog.DenialPushCommandListTimeout, "Baxter: " + err.Error()
 	case errors.Is(err, ErrPushUnsupportedSection):
 		return auditlog.DenialUnsupportedPushSection, "Baxter: " + err.Error()
 	default:

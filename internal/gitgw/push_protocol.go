@@ -64,6 +64,12 @@ var (
 	// ErrPushCommandListTooLarge indicates the receive-pack command list and
 	// push options exceed Baxter's 64 MiB buffering cap.
 	ErrPushCommandListTooLarge = errors.New("push command list exceeds size limit")
+	// ErrPushMemoryBusy indicates that other pushes hold the memory that
+	// large command lists share.
+	ErrPushMemoryBusy = errors.New("too many large pushes at once; try again later")
+	// ErrPushCommandListTimeout indicates that the agent started to send its
+	// command list and did not finish in time.
+	ErrPushCommandListTimeout = errors.New("push command list was not received in time")
 )
 
 type pushCapabilities struct {
@@ -237,10 +243,12 @@ func isZeroOIDBytes(b []byte) bool {
 // unbounded after this section; GitHub's own ref count, command-list, and pack
 // size limits still apply.
 func parsePushCommands(r io.Reader) (*pushCommandList, error) {
-	return parsePushCommandsWithLimit(r, pushCommandByteLimit)
+	return parsePushCommandsWithLimit(r, pushCommandByteLimit, nil)
 }
 
-func parsePushCommandsWithLimit(r io.Reader, limit int) (*pushCommandList, error) {
+// parsePushCommandsWithLimit calls reserve, when set, with the size of each
+// buffer before allocating it. An error from reserve ends the parse.
+func parsePushCommandsWithLimit(r io.Reader, limit int, reserve func(size int) error) (*pushCommandList, error) {
 	if limit <= 0 {
 		limit = maxPushCommandBytes
 	}
@@ -260,10 +268,10 @@ func parsePushCommandsWithLimit(r io.Reader, limit int) (*pushCommandList, error
 		lenBuf       [4]byte
 	)
 
-	growRaw := func(need int) {
+	growRaw := func(need int) error {
 		target := len(raw) + need
 		if cap(raw) >= target {
-			return
+			return nil
 		}
 		newCap := max(cap(raw)+cap(raw)/4, 256)
 		if newCap < target {
@@ -272,9 +280,15 @@ func parsePushCommandsWithLimit(r io.Reader, limit int) (*pushCommandList, error
 		if newCap > limit {
 			newCap = limit
 		}
+		if reserve != nil {
+			if err := reserve(newCap); err != nil {
+				return err
+			}
+		}
 		next := make([]byte, len(raw), newCap)
 		copy(next, raw)
 		raw = next
+		return nil
 	}
 
 	readPacket := func(allowInitialEOF bool) (payloadStart, payloadEnd int, isFlush, initialEOF bool, err error) {
@@ -308,14 +322,18 @@ func parsePushCommandsWithLimit(r io.Reader, limit int) (*pushCommandList, error
 			return 0, 0, false, false, fmt.Errorf("%w: unexpected packet %04x", ErrPushUnsupportedSection, pktLen)
 		}
 		if pktLen == 0 {
-			growRaw(4)
+			if err := growRaw(4); err != nil {
+				return 0, 0, false, false, err
+			}
 			raw = append(raw, lenBuf[:]...)
 			return 0, 0, true, false, nil
 		}
 		if len(raw)+pktLen > limit {
 			return 0, 0, false, false, fmt.Errorf("%w: exceeds %d bytes", ErrPushCommandListTooLarge, limit)
 		}
-		growRaw(pktLen)
+		if err := growRaw(pktLen); err != nil {
+			return 0, 0, false, false, err
+		}
 		pktStart := len(raw)
 		raw = append(raw, lenBuf[:]...)
 		payloadStart = len(raw)
