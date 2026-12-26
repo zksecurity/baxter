@@ -27,7 +27,7 @@ func TestCalls(t *testing.T) {
 		`sign.tag`:                          {Permission: "sign:tag", Operation: "sign:tag"},
 		`ssh.exec staging deploy`:           {Permission: "ssh:staging:deploy:exec", Target: "staging"},
 		`ssh.sftp staging deploy`:           {Permission: "ssh:staging:deploy:sftp", Target: "staging"},
-		`aws`:                               {Permission: "aws:full", Operation: "aws:full", Target: "123456789012"},
+		`aws`:                               {Permission: "aws:full", Operation: "POST ec2.us-east-1.amazonaws.com", Target: "arn:aws:iam::123456789012:role/all"},
 		`aws s3 ListAllMyBuckets us-east-1`: {Permission: "aws:s3:ListAllMyBuckets", Operation: "aws:s3:ListAllMyBuckets", AWSRegion: "us-east-1"},
 		`aws lambda CreateEventSourceMapping eu-west-1 arn:q arn:f`: {Permission: "aws:lambda:CreateEventSourceMapping", AWSRegion: "eu-west-1", AWSResource: "arn:q", AWSFunctionARN: "arn:f"},
 		`aws s3 GetObject eu-west-1 arn:aws:s3:::a/b`:               {Permission: "aws:s3:GetObject", AWSRegion: "eu-west-1", AWSResource: "arn:aws:s3:::a/b"},

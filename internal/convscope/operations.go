@@ -140,6 +140,9 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return call{}, errPath
 	}
 	// Both come from Baxter. If they do not fit, one is wrong.
+	if perm == aws.PermFull {
+		op = "" // the method and host, for people
+	}
 	if op != "" && req.Permission != "" && (!strings.HasPrefix(req.Permission, "github:") || isRead(op) && strings.HasSuffix(req.Permission, ":write")) {
 		return call{}, fmt.Errorf("%s is not an operation of %s", op, req.Permission)
 	}
