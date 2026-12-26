@@ -348,3 +348,28 @@ func TestFactsInAnotherCase(t *testing.T) {
 		t.Error("a pattern for a branch matches another case")
 	}
 }
+
+func TestLongerIdleDoesNotResume(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := start
+	turns := []Turn{{Author: Parent, Text: "Push to any branch", At: start}}
+	s := Session{Parent: anything, Idle: 10 * time.Minute, Now: func() time.Time { return now }, Conversation: chat{turns: &turns}, Facts: someFacts,
+		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) {
+			return Verdict{Policy: `allow() :- request("git.push").`}, nil
+		})}
+	try := func(want bool, when string) {
+		t.Helper()
+		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != want {
+			t.Errorf("%s: %t", when, got)
+		}
+	}
+	try(true, "at first")
+	now = start.Add(15 * time.Minute)
+	try(false, "after a silence")
+	s.Idle = time.Hour
+	try(false, "with a longer limit")
+	turns = append(turns, Turn{Author: Child, Text: "May I go on?", At: now})
+	try(false, "after a message of the agent")
+	turns = append(turns, Turn{Author: Parent, Text: "Go on with the pushes", At: now})
+	try(true, "after a message of the parent")
+}

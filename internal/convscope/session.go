@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -82,6 +83,8 @@ type Session struct {
 	heard   string            // what the parent had said when Policy was written
 	denied  map[string]string // request to what the parent had said when it was refused
 	flagged map[string]bool   // message to what Screen said
+	// suspended is the last message of the parent when the session was suspended.
+	suspended *string
 }
 
 // Authorize decides a request. Both the agent's own conversation and its parent
@@ -123,9 +126,21 @@ func (s *Session) turns(ctx context.Context) ([]Turn, error) {
 	if s.Now != nil {
 		now = s.Now
 	}
-	if expired(turns, below, s.Idle, now()) {
+	// A longer limit does not resume what was suspended. Only the parent does.
+	last := ""
+	for i, turn := range turns {
+		if turn.Author == Parent {
+			last = fmt.Sprintf("%d %q %s", i, turn.Text, turn.At)
+		}
+	}
+	if s.suspended != nil && *s.suspended == last {
 		return nil, errSuspended
 	}
+	if expired(turns, below, s.Idle, now()) {
+		s.suspended = &last
+		return nil, errSuspended
+	}
+	s.suspended = nil
 	return turns, nil
 }
 
