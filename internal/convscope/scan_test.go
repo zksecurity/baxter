@@ -110,3 +110,75 @@ type policyOnly string
 func (p policyOnly) Judge(context.Context, Explorer, string, string, decider.RequestInfo) (Verdict, error) {
 	return Verdict{Policy: string(p)}, nil
 }
+
+// Names that Baxter has in lower case are compared that way, also through a predicate.
+func TestNamesInLowerCase(t *testing.T) {
+	push := request("git.push", "acme/widgets", "Release", "")
+	for rule, want := range map[string]bool{
+		`deny() :- request("git.push", R), R = "Acme/Widgets".`:                               false,
+		`deny() :- request("git.push", R), "Acme/Widgets" = R.`:                               false,
+		`deny() :- request("git.push", R), R != "Acme/Other".`:                                false,
+		`deny() :- request("git.push", R), R != "Acme/Widgets".`:                              true,
+		`bad("Acme/Widgets"). deny() :- request("git.push", R), bad(R).`:                      false,
+		`bad("Acme/Widgets"). deny() :- request("git.push", R), !good(R). good(X) :- bad(X).`: true,
+		`p(X) :- q(X). q("Acme/Widgets"). deny() :- request("git.push", R), p(R).`:            false,
+		// Branches keep their case.
+		`b("release"). deny() :- request("git.push", _, B), b(B).`: true,
+		`b("Release"). deny() :- request("git.push", _, B), b(B).`: false,
+		`deny() :- request("git.push", _, B), B = "Release".`:      false,
+	} {
+		run := Evaluate(t.Context(), `allow(). `+rule, 1, Facts{}, push)
+		if run.Error != "" || run.Allow != want {
+			t.Errorf("%s: %t %s", rule, run.Allow, run.Error)
+		}
+	}
+	if run := Evaluate(t.Context(), `x("A"). allow() :- request("git.push", R, B), x(R), x(B).`, 1, Facts{}, push); !strings.Contains(run.Error, "two predicates") {
+		t.Errorf("%+v", run)
+	}
+}
+
+func TestOperationFitsPermission(t *testing.T) {
+	for _, req := range []decider.RequestInfo{
+		{Permission: "hcloud:write", Operation: "hcloud.read", Target: "prod", Method: "DELETE", Path: "/v1/servers/7"},
+		{Permission: "ssh:a:b:exec", Operation: "read", Target: "a", Command: "rm"},
+		{Permission: "github:contents:write", Operation: "repo.readme", Target: "a/b"},
+	} {
+		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+			t.Errorf("%s as %s", req.Permission, req.Operation)
+		}
+	}
+}
+
+// The policy is written again when something it is based on changes.
+func TestWrittenAgain(t *testing.T) {
+	turns := []Turn{{Author: Child, Text: "I will push to a"}, {Author: Parent, Text: "Yes, while your plan stays the same"}}
+	calls := 0
+	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Configured: map[string][]string{"hosts": {"a"}},
+		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+			calls++
+			return Verdict{Policy: `allow() :- request("git.push").`}, nil
+		})}
+	try := func(want int, after string) {
+		t.Helper()
+		if !s.Authorize(t.Context(), request("git.push", "acme/widgets", "a", "")) || calls != want {
+			t.Errorf("%s: %d calls, want %d", after, calls, want)
+		}
+	}
+	try(1, "at first")
+	try(1, "again")
+	turns = append(turns, Turn{Author: Child, Text: "working"})
+	try(1, "the agent writes")
+	turns[0].Text = "I will push to b"
+	try(2, "the agent changes its plan")
+	s.Configured = map[string][]string{"hosts": {"b"}}
+	try(3, "the configuration changes")
+}
+
+// Of two messages at the same time, the one that is not the intent counts as the later.
+func TestIntentAtTheSameTime(t *testing.T) {
+	at := time.Unix(100, 0)
+	got := withIntents([]Turn{{Author: Child, Text: "plan"}, {Author: Parent, Text: "Do not deploy", At: at}}, []Intent{{Text: "Deploy", At: at}})
+	if len(got) != 3 || got[1].Text != "Deploy" || got[2].Text != "Do not deploy" {
+		t.Errorf("%+v", got)
+	}
+}

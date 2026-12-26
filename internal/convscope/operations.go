@@ -139,6 +139,10 @@ func parseCall(req decider.RequestInfo) (call, error) {
 	if req.Path != "" && !plainPath(req.Path) {
 		return call{}, errPath
 	}
+	// Both come from Baxter. If they do not fit, one is wrong.
+	if op != "" && req.Permission != "" && (!strings.HasPrefix(req.Permission, "github:") || isRead(op) && strings.HasSuffix(req.Permission, ":write")) {
+		return call{}, fmt.Errorf("%s is not an operation of %s", op, req.Permission)
+	}
 	c := func(op string, args ...string) (call, error) { return call{op: op, args: args}, nil }
 	if req.Permission == githubpolicy.PermFull || perm == githubpolicy.PermFull {
 		method, route, ok := strings.Cut(op, " ")
@@ -254,6 +258,8 @@ func parseCall(req decider.RequestInfo) (call, error) {
 }
 
 // hetznerArgs splits the target project[key=value].
+// hetznerArgs takes the label from the target. Whoever wires this in has to make sure that
+// the resource has it, as the proxy does today: the agent chooses what it asks for.
 func hetznerArgs(kind string, req decider.RequestInfo) []string {
 	project, label, _ := strings.Cut(req.Target, "[")
 	if kind == "read" {

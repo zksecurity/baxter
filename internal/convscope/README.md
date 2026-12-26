@@ -334,6 +334,15 @@ it is. That is 12 of the 298 recorded rules.
 
 ## Open
 
+What the program that uses this has to make sure of:
+
+- **Quotes in T3 Code.** The comment on a quote is inside the text of the message, so a
+  person who pastes such a block gives the agent words it did not write. T3 Code has to give
+  the comments apart from the text.
+- **Labels.** That a resource has the label that a request claims.
+- **Output of commands** is not part of the conversation. A "yes" is for what the agent wrote,
+  also if a command printed something after it.
+
 1. **Bind an agent to its conversation.** The chat server has to vouch for "this key belongs to
    this thread" and for which thread is the parent. Otherwise an agent could point
    at a conversation that allows more.

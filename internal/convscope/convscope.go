@@ -58,12 +58,12 @@ type Intent struct {
 
 // withIntents puts each intent in the conversation where it was approved, as a message of
 // the parent: by approving it, the parent said it. What the parent writes later can change
-// what it allowed.
+// what it allowed, and so can what it writes at the same moment.
 func withIntents(turns []Turn, intents []Intent) []Turn {
 	out := slices.Clone(turns)
 	for _, intent := range intents {
 		i := len(out)
-		for i > 0 && out[i-1].At.After(intent.At) {
+		for i > 0 && !out[i-1].At.Before(intent.At) {
 			i--
 		}
 		out = slices.Insert(out, i, Turn{Author: Parent, Text: intent.Text, At: intent.At})

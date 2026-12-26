@@ -273,7 +273,7 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 			}
 		}
 	}
-	return nil
+	return lowerNames(clauses)
 }
 
 // anyLast leaves out each _ at the end of a request: any label is the same as no label.
@@ -309,27 +309,9 @@ func namesOperation(atom ast.Atom) error {
 // Acme/Widgets, or a deny, would never match.
 func lowered(atom ast.Atom) ast.Atom {
 	atom.Args = slices.Clone(atom.Args)
-	lower := func(i int) {
-		if c, ok := atom.Args[i].(ast.Constant); ok && c.Type == ast.StringType {
-			atom.Args[i] = ast.String(strings.ToLower(c.Symbol))
-		}
-	}
-	switch atom.Predicate.Symbol {
-	case "workspace", "created":
-		lower(0)
-	case "used":
-		lower(1)
-	case "request":
-		op, _ := words(atom.Args[0])
-		names := operationByName[op].Args
-		if op == "" {
-			names = []string{"Repository"}
-		}
-		for i, name := range names[:min(len(names), len(atom.Args)-1)] {
-			switch name {
-			case "Repository", "Project", "Zone", "Record":
-				lower(i + 1)
-			}
+	for i, arg := range atom.Args {
+		if isName(atom, i) {
+			atom.Args[i] = lower(arg)
 		}
 	}
 	return atom

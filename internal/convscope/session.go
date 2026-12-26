@@ -158,6 +158,12 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 		return false
 	}
 	facts, heard := s.Facts(), heardFrom(turns)
+	// The policy names what is configured, so it is written again when that changes.
+	if configured, err := json.Marshal(s.Configured); err != nil {
+		return false
+	} else {
+		heard += string(configured)
+	}
 	if s.Policy != "" && s.heard == heard {
 		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Deny {
 			return run.Allow
