@@ -55,7 +55,12 @@ refused. If the messages cannot all be read, or are too many, the answer is no.
 the start: the instructions (the same for all agents), the settings of the agent, the
 conversation, and last what differs each time, such as the request. The conversation only
 grows at its end, and only when the parent writes. So a second look at a request reads
-everything but the last part from the cache.
+everything but the last part from the cache. Providers only match at the end of a marked
+block, so each message of the parent is a block.
+
+In eight calls of gpt-6-luna on a growing conversation, all but the first read 84% to
+95% of the input from the cache. They stored only new messages, and some 110 tokens each
+time were neither.
 
 ## A policy
 
