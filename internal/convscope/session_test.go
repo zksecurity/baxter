@@ -3,7 +3,6 @@ package convscope
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -35,12 +34,10 @@ type judgeFunc func(Explorer, decider.RequestInfo) (Verdict, error)
 
 func (f judgeFunc) Judge(_ context.Context, e Explorer, _, _ string, req decider.RequestInfo) (Verdict, error) {
 	v, err := f(e, req)
-	// These tests are not about quotes, so quote the first message everywhere.
+	// These tests are not about reasons, so give the first message everywhere.
 	for _, turn := range e.Turns {
 		if turn.Author == Parent {
-			quote := fmt.Sprintf("allow() :- said(%q)", turn.Text)
-			v.Policy = strings.ReplaceAll(v.Policy, "allow() :- ", quote+", ")
-			v.Policy = strings.ReplaceAll(v.Policy, "allow().", quote+".")
+			v.Policy = strings.ReplaceAll(v.Policy, "allow()", "\n# because: "+turn.Text+"\nallow()")
 			break
 		}
 	}

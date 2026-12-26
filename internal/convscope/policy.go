@@ -39,6 +39,8 @@ type Run struct {
 	Allow   bool                `json:"allow"`
 	Block   bool                `json:"block,omitempty"` // refused for good, see Session
 	Error   string              `json:"error,omitempty"`
+	// Dropped are rules without a proper reason. They do not count.
+	Dropped []string `json:"dropped,omitempty"`
 }
 
 // Asked is one question to the model and its answer.
@@ -143,7 +145,7 @@ func (run *Run) execute(ctx context.Context, cancel context.CancelFunc, model Mo
 	if model == nil {
 		covers = nil
 	}
-	return runDatalog(ctx, run.Policy, run.Turns, run.Facts, run.Request, covers)
+	return runDatalog(ctx, run.Policy, run.Turns, run.Facts, run.Request, covers, &run.Dropped)
 }
 
 func ruleOp(req decider.RequestInfo) string {

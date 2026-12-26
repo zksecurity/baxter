@@ -18,8 +18,9 @@ var page = template.Must(template.New("page").Parse(pageHTML))
 type PolicyPage struct {
 	Agent, Goal string
 	Policy      string
-	Prefix      string // the agent's own branches
-	Style       string // URL of Baxter's stylesheet
+	Prefix      string   // the agent's own branches
+	Said        []string // as in Facts; the rules that do not count are shown apart
+	Style       string   // URL of Baxter's stylesheet
 }
 
 type repoLines struct {
@@ -40,11 +41,13 @@ func (p PolicyPage) Render(w io.Writer) error {
 		PolicyPage
 		Broken          bool
 		Allowed, Denied []*repoLines
-		Other           [][]token
+		Other, Ignored  [][]token
 		Symbols, Raw    []token
 	}{PolicyPage: p, Broken: err != nil, Raw: tokens(p.Policy), Symbols: withSymbols(tokens(p.Policy))}
 	for _, l := range lines {
 		switch {
+		case p.Said != nil && l.unproven(p.Said):
+			data.Ignored = append(data.Ignored, withSymbols(tokens(l.Rule)))
 		case !l.Known():
 			data.Other = append(data.Other, withSymbols(tokens(l.Rule)))
 		case l.Block:

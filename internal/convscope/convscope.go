@@ -59,7 +59,7 @@ type Facts struct {
 	// Used are the operations the agent has performed that are hard to undo.
 	Used []Use `json:"used,omitempty"`
 	// Said is every message of the parent. If it is set, a rule that allows more
-	// than reading has to quote one of them. See checkQuotes.
+	// than reading has to quote one of them as its reason. See withReasons.
 	Said []string `json:"said,omitempty"`
 }
 

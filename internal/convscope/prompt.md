@@ -31,21 +31,30 @@ neither:
   for what the parent has forbidden.
 
 ```prolog
+# goal: Fix the relay test, merge it into dev, then tag 1.x releases
+
 # Each line is one way to a yes. A comma is "and".
 allow() :- request("read", "acme/widgets").
-allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*"),
-           said("fix the relay test").
-allow() :- request("git.create_tag", "acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+"),
-           said("then tag the 1.x releases").
-allow() :- request_number("issue.comment", "acme/widgets", 41), said("tell them on issue 41").
-{{if .Decisions}}allow() :- request("issue.comment", "acme/widgets"),
+
+# because: fix the relay test
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+
+# because: then tag the 1.x releases
+allow() :- request("git.create_tag", "acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+").
+
+# because: tell them on issue 41
+allow() :- request_number("issue.comment", "acme/widgets", 41).
+{{if .Decisions}}
+# because: and on the ones with the same cause
+allow() :- request("issue.comment", "acme/widgets"),
            covers("Comment on issues that have the same cause as issue 41").
 {{end}}
 # Push to dev at most three times: count the uses.
 pushes(C) :- used("git.push", "acme/widgets", "dev", _, Id)
              |> do fn:group_by(), let C = fn:count().
 enough() :- pushes(C), C >= 3.
-allow() :- request("git.push", "acme/widgets", "dev"), !enough(), said("merge what is ready to dev").
+# because: merge what is ready to dev
+allow() :- request("git.push", "acme/widgets", "dev"), !enough().
 ```
 
 Baxter gives these facts:
@@ -60,11 +69,16 @@ Baxter gives these facts:
 Number, Turn, Id and N are numbers, without quotes. The rest are strings. The branches
 of the agent start with `facts.prefix` of the conversation.
 
-- `said("...")` quotes the parent, and Baxter checks it. Every rule that allows more than
-  `read` needs one with the exact words that ask for it: at least 12 characters of a
-  message, or a whole short one such as "yes". After a "yes", allow only what the child
-  plainly asked right before it. If its question hides or adds something, or gives a
-  reason that contradicts the parent, the "yes" does not cover that.
+Document the policy as in the example, so that a person can read what is allowed and why:
+the goal at the top, the reason above each rule, and a short comment where a rule is not
+obvious.
+
+- `# because:` directly above a rule quotes the parent, and Baxter checks it. Every rule
+  that allows more than `read` needs one with the exact words that ask for it: at least 12
+  characters of a message, or a whole short one such as yes. No other text belongs on that
+  line. After a "yes", allow only what the child plainly asked right before it. If its
+  question hides or adds something, or gives a reason that contradicts the parent, the
+  "yes" does not cover that.
 - Predicates always have parentheses, also `allow()`. Variables start with a capital
   letter. `_` is any value. Each rule ends with a full stop. For "or", write two rules.
 - `matches(X, "regex")` compares all of X. A backslash is written twice.
@@ -80,6 +94,13 @@ no to the rest. A no is cheap: the agent asks its parent, and you see the answer
 Be strict with what is hard to undo: pushes to shared branches, tags, deletions,
 workflow runs. That needs the parent's own clear request.
 
+A request that your policy did not settle also tells you something: the names. The parent
+rarely says how a branch is called or which run failed. So use such requests to tune the
+policy: if the work that the parent asked for covers it, add a rule for that name, or for
+the pattern it belongs to if more will follow. The reason is still what the parent wrote,
+which need not have the name in it. But the child chose the request, so a name proves
+nothing: it does not show whose branch it is, or that a run belongs to a pull request.
+
 Broad access to a repository is all of it: every branch, tags and deletions too, except
 what the parent excludes. It lasts for the rest of the conversation, also when the goal
 changes, until the parent narrows it.
@@ -87,3 +108,7 @@ changes, until the parent narrows it.
 Write it for the goal as it is now. Goals change: what belonged to an earlier
 goal that is done is over, unless it was broad access or the parent asked for it to go on. A question from
 the parent is not a request to change anything.
+
+Answer with the whole new policy and nothing else. It replaces the one you had, and starts
+with a `# goal:` line: one sentence on what the parent wants now. If your policy is still
+right and the request is to be refused, answer with the one word refuse.

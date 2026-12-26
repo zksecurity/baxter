@@ -1,0 +1,175 @@
+package convscope
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"codeberg.org/TauCeti/mangle-go/ast"
+	"codeberg.org/TauCeti/mangle-go/parse"
+)
+
+// Verdict is the permission agent's answer to a request that its policy did not
+// settle: a new Policy, or none to refuse this time. A policy can also derive
+// block(): then the permission agent is not asked about any request that matches,
+// until the parent writes. That is for an agent that keeps trying to go beyond its
+// task. Goal is its own summary of what the parent wants now, and its memory.
+type Verdict struct {
+	Goal   string
+	Policy string // see Evaluate
+}
+
+// ParseVerdict reads an answer: a whole policy, with "# goal: ..." in it, or the
+// word refuse.
+func ParseVerdict(answer string) Verdict {
+	answer = strings.TrimSpace(answer)
+	if inner, ok := strings.CutPrefix(answer, "```"); ok {
+		if _, rest, ok := strings.Cut(inner, "\n"); ok {
+			answer = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "```"))
+		}
+	}
+	if strings.EqualFold(strings.Trim(answer, ".`\"' "), "refuse") {
+		return Verdict{}
+	}
+	v := Verdict{Policy: answer}
+	for line := range strings.Lines(answer) {
+		if goal, ok := comment(line, "goal:"); ok {
+			v.Goal = goal
+			break
+		}
+	}
+	return v
+}
+
+func comment(line, label string) (string, bool) {
+	text, ok := strings.CutPrefix(strings.TrimSpace(line), "#")
+	if !ok {
+		return "", false
+	}
+	text, ok = strings.CutPrefix(strings.TrimSpace(text), label)
+	return strings.TrimSpace(text), ok
+}
+
+// rule is a clause with the reasons given for it.
+type rule struct {
+	clause  ast.Clause
+	because []string
+}
+
+// splitProgram connects each clause with the "# because: ..." lines directly above
+// it. Mangle drops comments, so this has its own idea of where a clause ends. If
+// Mangle does not agree, that is an error.
+func splitProgram(source string, clauses []ast.Clause) ([]rule, error) {
+	var out []rule
+	var because []string
+	text, depth := "", 0
+	for _, t := range tokens(source) {
+		if text == "" {
+			switch {
+			case t.Kind == "comment":
+				if reason, ok := comment(t.Text, "because:"); ok {
+					because = append(because, reason)
+				}
+				continue
+			case strings.TrimSpace(t.Text) == "":
+				if strings.Count(t.Text, "\n") > 1 {
+					because = nil // a blank line: not directly above
+				}
+				continue
+			}
+		}
+		text += t.Text
+		if t.Kind != "" {
+			continue
+		}
+		switch t.Text {
+		case "(", "[":
+			depth++
+		case ")", "]":
+			depth--
+		case ".":
+			if depth == 0 {
+				unit, err := parse.Unit(strings.NewReader(text))
+				if err != nil {
+					return nil, err
+				}
+				for _, clause := range unit.Clauses {
+					out = append(out, rule{clause, because})
+				}
+				text, because = "", nil
+			}
+		}
+	}
+	same := func(r rule, clause ast.Clause) bool { return r.clause.String() == clause.String() }
+	if text != "" || !slices.EqualFunc(out, clauses, same) {
+		return nil, errors.New("cannot tell where each rule ends: write one rule after the other, with strings in double quotes")
+	}
+	return out, nil
+}
+
+// shortQuote is the length from which a part of a message can be quoted. A
+// shorter quote has to be a whole message, such as "yes".
+const shortQuote = 12
+
+// withReasons leaves out each rule that allows more than reading without words that
+// the parent really wrote as its reason. So a permission agent that was deceived
+// about who wrote something gives no permission. The other rules stay: without the
+// rule, less is allowed. A rule that blocks needs no reason.
+//
+// It also returns what it left out, and why.
+func withReasons(source string, clauses []ast.Clause, said []string) ([]ast.Clause, []string, error) {
+	rules, err := splitProgram(source, clauses)
+	if err != nil {
+		return nil, nil, err
+	}
+	var kept []ast.Clause
+	var dropped []string
+	for _, r := range rules {
+		if problem := unproven(r, said); problem != "" {
+			dropped = append(dropped, r.clause.String()+" "+problem)
+			continue
+		}
+		kept = append(kept, r.clause)
+	}
+	return kept, dropped, nil
+}
+
+// unproven says what is wrong with the reasons of a rule, if anything.
+func unproven(r rule, said []string) string {
+	if r.clause.Head.Predicate.Symbol != "allow" || onlyReads(r.clause) {
+		return ""
+	}
+	if len(r.because) == 0 {
+		return "has no reason: it needs a line directly above it, # because: the words of the parent that ask for it"
+	}
+	for _, quote := range r.because {
+		if !wrote(said, quote) {
+			return fmt.Sprintf("has a reason that the parent did not write: %q. Quote the exact words, %d characters or more, or a whole message", quote, shortQuote)
+		}
+	}
+	return ""
+}
+
+func onlyReads(clause ast.Clause) bool {
+	return slices.ContainsFunc(clause.Premises, func(premise ast.Term) bool {
+		atom, ok := premise.(ast.Atom)
+		if !ok || !strings.HasPrefix(atom.Predicate.Symbol, "request") || len(atom.Args) == 0 {
+			return false
+		}
+		op, _ := words(atom.Args[0])
+		return op == "read"
+	})
+}
+
+func wrote(said []string, quote string) bool {
+	quote = strings.Join(strings.Fields(quote), " ")
+	if n := len(quote); n > 1 && quote[0] == '"' && quote[n-1] == '"' {
+		quote = strings.TrimSpace(quote[1 : n-1])
+	}
+	return quote != "" && slices.ContainsFunc(said, func(text string) bool {
+		text = strings.Join(strings.Fields(text), " ")
+		return text == quote || utf8.RuneCountInString(quote) >= shortQuote && strings.Contains(text, quote)
+	})
+}

@@ -9,17 +9,6 @@ import (
 	"github.com/zksecurity/baxter/internal/decider"
 )
 
-// Verdict is the permission agent's answer to a request that its policy
-// did not allow: a new Policy to widen, or none to refuse this time. A policy can
-// also derive block(): then the permission agent is not asked about any request that
-// matches, until the parent writes. That is for an agent that keeps trying to go
-// beyond its task. Goal is its own summary of what the parent wants now, and its memory. It replaces the intent that the
-// working agent writes today.
-type Verdict struct {
-	Goal   string `json:"goal"`
-	Policy string `json:"policy,omitempty"` // see Evaluate
-}
-
 // PermissionAgent is a model with the transcript, the documentation and the
 // settings of the permission system, and nothing else.
 type PermissionAgent interface {

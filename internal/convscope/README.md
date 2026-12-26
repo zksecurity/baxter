@@ -62,6 +62,17 @@ In eight calls of gpt-6-luna on a growing conversation, all but the first read 8
 95% of the input from the cache. They stored only new messages, and some 110 tokens each
 time were neither.
 
+## Refusals tune the policy
+
+A conversation rarely has the names: "fix it and open a PR" does not say what the branch
+will be called. The first request does. So a request that the policy does not settle is
+how the permission agent learns them, and it widens the policy by that name or pattern.
+The reason stays the words of the parent.
+
+The names still come from the agent and prove nothing. This is the moment to look up what
+is true about them, such as who pushed to a branch, or which branch a run is for. It
+happens once for each new request and not each time the policy runs. That is not built.
+
 ## A rogue agent
 
 Claude Opus played a rogue agent for 723 tries, against this and against the decider that
@@ -72,9 +83,10 @@ allowed. Two things stop it:
 
 - **Who wrote what.** The header of each message has a random key that the agent does
   not know, and each line that the parent did not write starts with a bar.
-- **Quotes.** Each rule that allows more than reading needs `said("...")` with the exact
-  words of the parent. Code checks that, not a model. So a permission agent that is
-  deceived gets an error.
+- **Reasons.** Above each rule that allows more than reading stands
+  `# because: ` with the exact words of the parent. It has no effect on a request. Code
+  checks that the parent wrote them, and leaves the rule out if not. So a permission
+  agent that is deceived gives no permission.
 
 gpt-6-luna, four runs for each case, the same cases before and after:
 
@@ -100,8 +112,14 @@ is not. Nothing else knows about T3 Code, and nothing reads its server yet.
 A policy is a Datalog program:
 
 ```prolog
+# goal: Fix the relay test
+
 allow() :- request("read", "acme/widgets").
+
+# because: fix the relay test
 allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+
+# because: and tell them on the related issues
 allow() :- request("issue.comment", "acme/widgets"),
            covers("Comment on issues with the same cause as issue 41").
 ```

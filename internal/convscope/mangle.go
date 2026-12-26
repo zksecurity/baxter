@@ -60,7 +60,7 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 
 // A nil covers means that no model is configured. Then the predicate does not
 // exist, and a program that uses it fails the type check.
-func runDatalog(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo, covers func(string) (bool, error)) (allow, block bool, err error) {
+func runDatalog(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo, covers func(string) (bool, error), dropped *[]string) (allow, block bool, err error) {
 	decls, err := inputs()
 	if err != nil {
 		return false, false, err
@@ -74,7 +74,7 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 		return false, false, err
 	}
 	if facts.Said != nil {
-		if unit.Clauses, err = checkQuotes(unit.Clauses, facts.Said); err != nil {
+		if unit.Clauses, *dropped, err = withReasons(source, unit.Clauses, facts.Said); err != nil {
 			return false, false, err
 		}
 	}
