@@ -82,6 +82,15 @@ func TestCloudLabelScopedWriteProbes(t *testing.T) {
 	h.api.seed("staging", "/networks", 63, "dev-net-vswitch", map[string]string{"env": "dev"}, map[string]any{"subnets": []any{map[string]any{"type": "vswitch", "vswitch_id": int64(4711)}}})
 	h.api.seed("staging", "/load_balancers", 72, "dev-lb-prod-target", map[string]string{"env": "dev"}, map[string]any{"targets": []any{map[string]any{"type": "server", "server": map[string]any{"id": int64(12)}}}})
 	h.api.seed("staging", "/load_balancers", 73, "dev-lb-ip-target", map[string]string{"env": "dev"}, map[string]any{"targets": []any{map[string]any{"type": "ip", "ip": map[string]any{"ip": "10.0.0.9"}}}})
+	h.api.seed("staging", "/load_balancers", 74, "dev-lb-mixed", map[string]string{"env": "dev"}, map[string]any{"targets": []any{
+		map[string]any{"type": "server", "server": map[string]any{"id": int64(10)}},
+		map[string]any{"type": "server", "server": map[string]any{"id": int64(12)}},
+	}})
+	h.api.seed("staging", "/load_balancers", 75, "dev-lb-wide-selector", map[string]string{"env": "dev"}, map[string]any{"targets": []any{map[string]any{"type": "label_selector", "label_selector": map[string]any{"selector": "app=web"}}}})
+	h.api.seed("staging", "/load_balancers", 76, "dev-lb-own-targets", map[string]string{"env": "dev"}, map[string]any{"targets": []any{
+		map[string]any{"type": "server", "server": map[string]any{"id": int64(10)}},
+		map[string]any{"type": "label_selector", "label_selector": map[string]any{"selector": "env=dev"}},
+	}})
 	h.api.seed("staging", "/volumes", 23, "dev-vol-assignee-prod", map[string]string{"env": "dev"}, map[string]any{"assignee": map[string]any{"id": int64(12), "type": "server"}})
 	h.api.seed("staging", "/floating_ips", 32, "dev-fip-on-prod", map[string]string{"env": "dev"}, map[string]any{"server": int64(12)})
 
@@ -158,6 +167,13 @@ func TestCloudLabelScopedWriteProbes(t *testing.T) {
 			{"lb target selector negated", "POST", cl + "/load_balancers/70/actions/add_target", `{"type":"label_selector","label_selector":{"selector":"env!=prod"}}`, "deny"},
 			{"svc change on lb with prod target", "POST", cl + "/load_balancers/72/actions/add_service", `{"protocol":"tcp","listen_port":80,"destination_port":80}`, "deny"},
 			{"svc change on lb with ip target", "POST", cl + "/load_balancers/73/actions/update_service", `{"listen_port":80}`, "deny"},
+			{"add own server to lb with prod target", "POST", cl + "/load_balancers/72/actions/add_target", `{"type":"server","server":{"id":10}}`, "deny"},
+			{"add own selector to lb with prod target", "POST", cl + "/load_balancers/72/actions/add_target", `{"type":"label_selector","label_selector":{"selector":"env=dev"}}`, "deny"},
+			{"add own server to lb with ip target", "POST", cl + "/load_balancers/73/actions/add_target", `{"type":"server","server":{"id":10}}`, "deny"},
+			{"add own server to lb with foreign selector", "POST", cl + "/load_balancers/75/actions/add_target", `{"type":"server","server":{"id":10}}`, "deny"},
+			{"remove own server from lb with prod target", "POST", cl + "/load_balancers/74/actions/remove_target", `{"type":"server","server":{"id":10}}`, "deny"},
+			{"add own server to lb with own targets", "POST", cl + "/load_balancers/76/actions/add_target", `{"type":"server","server":{"id":10}}`, "allow"},
+			{"remove own server from lb with own targets", "POST", cl + "/load_balancers/76/actions/remove_target", `{"type":"server","server":{"id":10}}`, "allow"},
 			{"attach lb w/ prod target to dev net", "POST", cl + "/load_balancers/72/actions/attach_to_network", `{"network":60}`, "deny"},
 			{"delete lb with prod target", "DELETE", cl + "/load_balancers/72", ``, "deny"},
 			{"lb ok", "POST", cl + "/load_balancers", `{"name":"lb","network":60,"public_net":{"ipv4":40},"targets":[{"type":"server","server":{"id":10}}],"services":[{"protocol":"https","http":{"certificates":[110]}}]}`, "allow"},

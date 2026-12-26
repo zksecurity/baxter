@@ -1066,7 +1066,9 @@ func checkActionScope(
 			if pErr := requireBody(); pErr != nil {
 				return pErr
 			}
-			// Target validated by generic verifyCollectedRefs above.
+			// The named target is verified above. Adding or removing one also
+			// changes how much traffic the other targets get.
+			return checkExistingAttachments(ctx, "load_balancer", fetched, granted, resolver, false)
 		case "add_service", "update_service", "delete_service",
 			"change_algorithm", "change_type", "change_dns_ptr",
 			"disable_public_interface", "enable_public_interface":
