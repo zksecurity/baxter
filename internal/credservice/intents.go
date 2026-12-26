@@ -815,6 +815,8 @@ func (c *memoryCore) DeleteIntent(ctx context.Context, identity Identity, intent
 	}
 	if it, ok := s.intents[intentID]; ok && it.isLive(now) {
 		c.revokeIntentLocked(s, it)
+		// Otherwise nobody could end them together with the intent any more.
+		c.revokeIntentGrantsLocked(s, it)
 		c.pruneSessionLocked(s, now)
 		c.queueInfoLocked("intent_released", "principal_id", s.principal.ID(), "intent", intentID, "client", s.client)
 		return &DeleteIntentResult{ID: intentID, Status: IntentDeleteRevoked}, nil

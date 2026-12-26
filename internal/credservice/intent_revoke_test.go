@@ -76,4 +76,17 @@ func TestRevokeIntentEndsItsGrants(t *testing.T) {
 	if _, err := authorizeTool(t, mgr, id, "github:actions:read", "acme/app"); err == nil {
 		t.Fatal("agent can still use the access of the revoked intent")
 	}
+
+	// The same holds when the agent removes its intent. It could otherwise keep the access
+	// and leave nothing to revoke.
+	third := approve("Look at the pull requests of acme/app")
+	if ended = use("github:actions:read"); len(live()) != 2 {
+		t.Fatalf("live grants of the third intent: %v", live())
+	}
+	if _, err := mgr.DeleteIntent(t.Context(), id, third.IntentID); err != nil {
+		t.Fatal(err)
+	}
+	if got := live(); len(got) != 1 || got[0] != kept {
+		t.Fatalf("live grants after removing it: %v, want only %s", got, kept)
+	}
 }

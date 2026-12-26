@@ -664,14 +664,13 @@ func TestIntentLifecycleCeilingCacheAndAudit(t *testing.T) {
 	}
 
 	// 8. Intent revocation stops further auto-decisions (and clears cache),
-	//    while already-issued grants remain live until revoked/expired.
+	//    and ends the grants it issued.
 	delRes, err := mgr.DeleteIntent(t.Context(), id, created.IntentID)
 	if err != nil || delRes.Status != "revoked" {
 		t.Fatalf("DeleteIntent = (%+v, %v)", delRes, err)
 	}
-	// Already-issued grant is still authorized!
-	if _, err := mgr.Authorize(t.Context(), id, writePair); err != nil {
-		t.Fatalf("already-issued auto grant should remain live after intent revoke: %v", err)
+	if _, err := mgr.Authorize(t.Context(), id, writePair); err == nil {
+		t.Fatal("an auto grant outlived its intent")
 	}
 	// New auto-only request now fails with PermissionDenied (no active intent).
 	if _, err := mgr.RequestAccess(t.Context(), RequestAccessInput{
