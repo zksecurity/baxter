@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -18,6 +19,10 @@ import (
 // DefaultMaxAgentConnections limits concurrent connections on the UDP listener.
 const DefaultMaxAgentConnections = 512
 
+// anonymousConnLifetime limits a connection without a client certificate.
+// Only enrollment uses one, for a single request.
+const anonymousConnLifetime = time.Minute
+
 // SSHProtocol identifies one Baxter SSH session over QUIC.
 const SSHProtocol = "baxter-ssh/1"
 
@@ -28,10 +33,79 @@ type AgentQUIC struct {
 	ln        *quic.Listener
 	api       *http3.Server
 	ssh       func(*quic.Conn)
-	limit     int
+	limits    connLimits
 	mu        sync.Mutex
 	active    map[*quic.Conn]struct{}
-	closeOnce sync.Once
+	anonymous map[netip.Prefix]int
+	// anonymousLifetime is anonymousConnLifetime, except in tests.
+	anonymousLifetime time.Duration
+	closeOnce         sync.Once
+}
+
+// connLimits keeps connections without a client certificate apart, so that
+// they cannot take the place of enrolled agents.
+type connLimits struct {
+	enrolled, anonymous, perAddress int
+}
+
+func newConnLimits(limit int) connLimits {
+	return connLimits{
+		enrolled:   limit,
+		anonymous:  min(limit, max(4, limit/4)),
+		perAddress: min(limit, max(4, limit/16)),
+	}
+}
+
+// admit counts c and returns the function that ends its place, or false when
+// the limit for its kind is reached.
+func (s *AgentQUIC) admit(c *quic.Conn, enrolled bool) (func(), bool) {
+	from := addressGroup(c.RemoteAddr())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil {
+		return nil, false
+	}
+	anonymous := 0
+	for _, n := range s.anonymous {
+		anonymous += n
+	}
+	if enrolled {
+		if len(s.active)-anonymous >= s.limits.enrolled {
+			return nil, false
+		}
+	} else {
+		if anonymous >= s.limits.anonymous || s.anonymous[from] >= s.limits.perAddress {
+			return nil, false
+		}
+		s.anonymous[from]++
+	}
+	s.active[c] = struct{}{}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.active, c)
+		if !enrolled {
+			if s.anonymous[from]--; s.anonymous[from] == 0 {
+				delete(s.anonymous, from)
+			}
+		}
+	}, true
+}
+
+// addressGroup returns the IPv4 address, or the /64 network of an IPv6
+// address, as one host usually has all of the latter.
+func addressGroup(a net.Addr) netip.Prefix {
+	udp, ok := a.(*net.UDPAddr)
+	if !ok {
+		return netip.Prefix{}
+	}
+	ip := udp.AddrPort().Addr().Unmap().WithZone("")
+	bits := ip.BitLen()
+	if ip.Is6() {
+		bits = 64
+	}
+	p, _ := ip.Prefix(bits)
+	return p
 }
 
 // ListenQUIC takes ownership of the socket on success. The caller supplies
@@ -86,7 +160,8 @@ func ListenQUIC(socket net.PacketConn, cfg *tls.Config, h http.Handler, ssh func
 			h.ServeHTTP(w, r)
 		}),
 	}
-	return &AgentQUIC{transport: tr, ln: ln, api: api, ssh: ssh, limit: limit, active: make(map[*quic.Conn]struct{})}, nil
+	return &AgentQUIC{transport: tr, ln: ln, api: api, ssh: ssh, limits: newConnLimits(limit),
+		active: make(map[*quic.Conn]struct{}), anonymous: make(map[netip.Prefix]int), anonymousLifetime: anonymousConnLifetime}, nil
 }
 
 func (s *AgentQUIC) Addr() net.Addr { return s.ln.Addr() }
@@ -103,27 +178,25 @@ func (s *AgentQUIC) Serve() error {
 			}
 			return err
 		}
-		s.mu.Lock()
-		if s.active == nil || len(s.active) >= s.limit {
-			s.mu.Unlock()
+		state := c.ConnectionState().TLS
+		enrolled := len(state.VerifiedChains) > 0
+		leave, ok := s.admit(c, enrolled)
+		if !ok {
 			_ = c.CloseWithError(1, "connection limit")
 			continue
 		}
-		s.active[c] = struct{}{}
-		s.mu.Unlock()
 		workers.Go(func() {
-			defer func() {
-				s.mu.Lock()
-				delete(s.active, c)
-				s.mu.Unlock()
-			}()
+			defer leave()
 			defer c.CloseWithError(0, "")
-			state := c.ConnectionState().TLS
+			if !enrolled {
+				expire := time.AfterFunc(s.anonymousLifetime, func() { _ = c.CloseWithError(1, "certificate required") })
+				defer expire.Stop()
+			}
 			switch state.NegotiatedProtocol {
 			case http3.NextProtoH3:
 				_ = s.api.ServeQUICConn(c)
 			case SSHProtocol:
-				if s.ssh != nil && len(state.VerifiedChains) > 0 {
+				if s.ssh != nil && enrolled {
 					s.ssh(c)
 				} else {
 					_ = c.CloseWithError(1, "SSH unavailable")
