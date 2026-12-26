@@ -56,6 +56,29 @@ func TestSymbolsForPatterns(t *testing.T) {
 	}
 }
 
+func TestLongRules(t *testing.T) {
+	long := `request("git.create_tag", "acme/widgets", T)`
+	for source, want := range map[string]string{
+		// Short rules keep their line.
+		`allow() :- a(), b().`: `allow() ⇐ a() ∧ b().`,
+		"# c\nallow() :- " + long + `, matches(T, "v0.*"), !enough(). x(1).`: "# c\nallow() ⇐ " + long + "\n        ∧ T ∼ v0*\n        ∧ ¬enough(). x(1).",
+		// Lines of the author are aligned.
+		"allow() :- a(),\n   b().": "allow() ⇐ a()\n        ∧ b().",
+		// A comment inside would swallow what follows.
+		"allow() :- a(), # why\n  b().":             "allow() ⇐ a() ∧ # why\n  b().",
+		`p("` + strings.Repeat("x", 100) + `", 1).`: `p("` + strings.Repeat("x", 100) + `", 1).`,
+		`allow() :- a("x","y").`:                    `allow() ⇐ a("x", "y").`,
+	} {
+		var b strings.Builder
+		for _, tok := range withSymbols(tokens(source)) {
+			b.WriteString(tok.Text)
+		}
+		if b.String() != want {
+			t.Errorf("got\n%s\nwant\n%s", b.String(), want)
+		}
+	}
+}
+
 func TestPolicyPage(t *testing.T) {
 	render := func(policy string) string {
 		var b strings.Builder

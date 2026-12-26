@@ -6,6 +6,7 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 //go:embed page.html
@@ -45,7 +46,7 @@ func (p PolicyPage) Render(w io.Writer) error {
 	for _, l := range lines {
 		switch {
 		case !l.Known():
-			data.Other = append(data.Other, tokens(l.Rule))
+			data.Other = append(data.Other, withSymbols(tokens(l.Rule)))
 		case l.Block:
 			data.Denied = group(data.Denied, l)
 		default:
@@ -109,7 +110,7 @@ func withSymbols(in []token) []token {
 	in = withPatterns(in)
 	var out []token
 	depth, transform := 0, false // after |> a comma is not "and"
-	for _, t := range in {
+	for i, t := range in {
 		if t.Kind == "" {
 			switch t.Text {
 			case "(", "[":
@@ -118,7 +119,9 @@ func withSymbols(in []token) []token {
 				depth--
 			case ",":
 				if depth == 0 && !transform {
-					t = token{"operator", " ∧"}
+					t = token{"operator", and}
+				} else if i+1 < len(in) && strings.TrimSpace(in[i+1].Text) != "" {
+					t.Text = ", "
 				}
 			case ".":
 				transform = false
@@ -130,6 +133,72 @@ func withSymbols(in []token) []token {
 		if t.Kind == "string" {
 			// As matches takes it: without quotes a pattern could be misread.
 			t.Text = strings.ReplaceAll(t.Text, `\\`, `\`)
+		}
+		out = append(out, t)
+	}
+	return splitRules(out)
+}
+
+const (
+	and     = " ∧"
+	maxRule = 76 // characters on one line
+)
+
+// splitRules puts each condition of a long rule on its own line, with ∧ below ⇐.
+func splitRules(in []token) []token {
+	var out []token
+	for len(in) > 0 {
+		// One rule: up to the full stop outside parentheses.
+		end, depth := 0, 0
+		for end < len(in) {
+			t := in[end]
+			end++
+			if t.Kind != "" {
+				continue
+			}
+			switch t.Text {
+			case "(", "[":
+				depth++
+			case ")", "]":
+				depth--
+			}
+			if t.Text == "." && depth == 0 {
+				break
+			}
+		}
+		start := 0
+		for start < end && (in[start].Kind == "comment" || strings.TrimSpace(in[start].Text) == "") {
+			start++
+		}
+		out = append(out, in[:start]...)
+		out = append(out, splitRule(in[start:end])...)
+		in = in[end:]
+	}
+	return out
+}
+
+func splitRule(rule []token) []token {
+	width, column, broken := 0, -1, false
+	for i, t := range rule {
+		if t.Kind == "comment" {
+			return rule
+		}
+		if t.Text == symbol[":-"] && column < 0 {
+			column = width
+		}
+		broken = broken || t.Text == and && i+1 < len(rule) && strings.Contains(rule[i+1].Text, "\n")
+		width += utf8.RuneCountInString(t.Text)
+	}
+	if column < 0 || width <= maxRule && !broken {
+		return rule
+	}
+	var out []token
+	for i, t := range rule {
+		switch {
+		case t.Text == and && t.Kind == "operator":
+			t.Text = "\n" + strings.Repeat(" ", column) + "∧ "
+		case i > 0 && rule[i-1].Text == and && strings.TrimSpace(t.Text) == "":
+			continue
 		}
 		out = append(out, t)
 	}
