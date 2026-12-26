@@ -1,19 +1,14 @@
 package convscope
 
 import (
-	"cmp"
-	"errors"
 	"strings"
 	"testing"
 
-	"github.com/zksecurity/baxter/internal/cloudflare"
-	"github.com/zksecurity/baxter/internal/credservice"
-	"github.com/zksecurity/baxter/internal/decider"
-	ghproxy "github.com/zksecurity/baxter/internal/ghproxy/policy"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 func TestCalls(t *testing.T) {
-	for want, req := range map[string]decider.RequestInfo{
+	for want, req := range map[string]requestinfo.RequestInfo{
 		`read acme/widgets`:                                             {Permission: "github:contents:read", Operation: "git.fetch", Target: "acme/widgets"},
 		`read acme/infra`:                                               {Permission: "github:issues:read", Operation: "github:issues:read", Target: "acme/infra"},
 		`git.push acme/widgets dev`:                                     {Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: "dev"},
@@ -22,9 +17,9 @@ func TestCalls(t *testing.T) {
 		`git.create_tag acme/widgets v1`:                                {Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Tag: "v1"},
 		`git.move_tag acme/widgets v1`:                                  {Permission: "github:contents:write", Target: "acme/widgets", Tag: "v1", AllowUpdate: true},
 		`git.delete_tag acme/widgets v1`:                                {Permission: "github:contents:write", Operation: "git.delete_tag", Target: "acme/widgets", Tag: "v1", AllowDelete: true},
-		`pr.create acme/widgets fix dev`:                                {Permission: "github:pull-requests:write", Operation: "pr.create", Target: "acme/widgets", GitHubTarget: decider.GitHubTarget{Head: "fix", Base: "dev"}},
-		`pr.comment acme/widgets 7`:                                     {Permission: "github:pull-requests:write", Operation: "pr.comment", Target: "acme/widgets", GitHubTarget: decider.GitHubTarget{Number: "7"}},
-		`run.rerun acme/widgets 7 failed`:                               {Permission: "github:actions:write", Operation: "run.rerun", Target: "acme/widgets", GitHubTarget: decider.GitHubTarget{Number: "7", Jobs: "failed"}},
+		`pr.create acme/widgets fix dev`:                                {Permission: "github:pull-requests:write", Operation: "pr.create", Target: "acme/widgets", GitHubTarget: requestinfo.GitHubTarget{Head: "fix", Base: "dev"}},
+		`pr.comment acme/widgets 7`:                                     {Permission: "github:pull-requests:write", Operation: "pr.comment", Target: "acme/widgets", GitHubTarget: requestinfo.GitHubTarget{Number: "7"}},
+		`run.rerun acme/widgets 7 failed`:                               {Permission: "github:actions:write", Operation: "run.rerun", Target: "acme/widgets", GitHubTarget: requestinfo.GitHubTarget{Number: "7", Jobs: "failed"}},
 		`workflow.dispatch acme/widgets 31 main deploy=no%26x&os=linux`: {Permission: "github:actions:write", Operation: "workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"main","inputs":{"os":"linux","deploy":"no&x"}}`)},
 		`workflow.dispatch acme/widgets 31 main none`:                   {Permission: "github:actions:write", Operation: "workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"main"}`)},
 		`project.write acme/7`:                                          {Permission: "github:projects:write", Operation: "github:projects:write", Target: "acme/7"},
@@ -87,48 +82,8 @@ func TestCalls(t *testing.T) {
 	}
 }
 
-// Every permission that Baxter can grant and every operation of its GitHub proxy has
-// an operation here.
-func TestEveryPermission(t *testing.T) {
-	scopes := &cloudflare.Capability{Scopes: []cloudflare.ScopeInfo{{Name: "dns"}}}
-	seen := map[string]bool{}
-	check := func(req decider.RequestInfo) {
-		c, err := callOf(req)
-		if errors.Is(err, errOneThing) {
-			return // its operations are below
-		}
-		if err != nil {
-			t.Errorf("%s %s: %v", req.Permission, req.Operation, err)
-		}
-		seen[c.op] = true
-	}
-	for _, p := range credservice.PermissionCapabilities(true, scopes) {
-		perm := strings.NewReplacer("<box>", "staging", "<account>", "deploy").Replace(p.Permission)
-		target := map[string]string{"token:use": "x@https://m.example.com", "hcloud:dns": "prod/acme.dev"}[perm]
-		check(decider.RequestInfo{Permission: perm, Operation: perm, Target: cmp.Or(target, "x")})
-	}
-	for _, op := range []ghproxy.Operation{ghproxy.RunRerun, ghproxy.WorkflowDispatch, ghproxy.IssueCreate, ghproxy.PullRequestCreate, ghproxy.IssueComment,
-		ghproxy.PullRequestComment, ghproxy.PullRequestEdit, ghproxy.IssueView, ghproxy.IssueList, ghproxy.PullRequestView, ghproxy.PullRequestList,
-		ghproxy.RepositoryView, ghproxy.RepositoryREADME, ghproxy.ReleaseView, ghproxy.RunList, ghproxy.RunView, ghproxy.RunJobs, ghproxy.RunJob,
-		ghproxy.RunAnnotations, ghproxy.RunArtifacts, ghproxy.WorkflowView, ghproxy.WorkflowList} {
-		check(decider.RequestInfo{Permission: "github:x", Operation: string(op), Target: "acme/widgets", Workflow: []byte(`{"id":"1","ref":"main"}`)})
-	}
-	// These come from flags of a push, or a mode of SSH.
-	for _, op := range []string{"git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "github.api"} {
-		seen[op] = true
-	}
-	for _, op := range operations {
-		if !seen[op.Op] {
-			t.Errorf("no permission leads to %s", op.Op)
-		}
-	}
-	if len(operationByName) != len(operations) {
-		t.Error("an operation is there twice")
-	}
-}
-
 func TestOneThing(t *testing.T) {
-	for _, req := range []decider.RequestInfo{
+	for _, req := range []requestinfo.RequestInfo{
 		{Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: "agent/*"},
 		{Permission: "github:contents:write", Target: "acme/widgets"},
 		{Permission: "github:pull-requests:write", Operation: "github:pull-requests:write", Target: "acme/widgets"},

@@ -17,7 +17,7 @@ import (
 	"codeberg.org/TauCeti/mangle-go/parse"
 	"codeberg.org/TauCeti/mangle-go/symbols"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 // Datalog policies run on Mangle, https://codeberg.org/TauCeti/mangle-go. The
@@ -63,7 +63,8 @@ type program struct {
 	info    *analysis.ProgramInfo
 }
 
-func compile(source string) (program, error) {
+// compile reads a policy for an agent. A pattern can have {agent} for its name.
+func compile(source, agent string) (program, error) {
 	decls, err := inputs()
 	if err != nil {
 		return program{}, err
@@ -77,15 +78,15 @@ func compile(source string) (program, error) {
 			return program{}, err
 		}
 	}
-	if err := prepare(unit.Clauses, decls); err != nil {
+	if err := prepare(unit.Clauses, decls, agent); err != nil {
 		return program{}, err
 	}
 	info, err := analysis.AnalyzeAndCheckBounds([]parse.SourceUnit{unit}, decls, analysis.ErrorForBoundsMismatch)
 	return program{unit.Clauses, info}, err
 }
 
-func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts, req decider.RequestInfo) (allow, deny, deniesSome bool, err error) {
-	policy, err := compile(source)
+func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts, req requestinfo.RequestInfo) (allow, deny, deniesSome bool, err error) {
+	policy, err := compile(source, facts.Agent)
 	if err != nil {
 		return false, false, false, err
 	}
@@ -228,13 +229,16 @@ func (s boundedStore) Add(fact ast.Atom) bool {
 	return s.ctx.Err() == nil && s.FactStore.Add(fact)
 }
 
+// agentName stands for the name of the agent, as in the access rules of Baxter.
+const agentName = "{agent}"
+
 const rawMatches = ":string:matches"
 
 var comparisons = map[string]bool{":lt": true, ":le": true, ":gt": true, ":ge": true}
 
 // prepare refuses what Mangle accepts but does not do as one would expect, and
 // turns matches(X, "regex") into Mangle's own predicate.
-func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
+func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent string) error {
 	for _, clause := range clauses {
 		switch head := clause.Head.Predicate; {
 		case clause.HeadTime != nil:
@@ -255,14 +259,14 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 			var err error
 			switch p := premise.(type) {
 			case ast.Atom:
-				clause.Premises[i], err = prepareAtom(anyLast(p), decls)
+				clause.Premises[i], err = prepareAtom(anyLast(p), decls, agent)
 			case ast.NegAtom:
 				for _, arg := range p.Atom.Args {
 					if v, ok := arg.(ast.Variable); ok && v.Symbol == "_" {
 						return fmt.Errorf("%s: no _ after !: define a predicate without that argument first", p)
 					}
 				}
-				p.Atom, err = prepareAtom(p.Atom, decls)
+				p.Atom, err = prepareAtom(p.Atom, decls, agent)
 				clause.Premises[i] = p
 			case ast.Eq, ast.Ineq:
 			default:
@@ -317,7 +321,14 @@ func lowered(atom ast.Atom) ast.Atom {
 	return atom
 }
 
-func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl) (ast.Atom, error) {
+func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl, agent string) (ast.Atom, error) {
+	if atom.Predicate.Symbol != "matches" {
+		for _, arg := range atom.Args {
+			if text, _ := words(arg); strings.Contains(text, agentName) {
+				return atom, fmt.Errorf("%s: %s is only for matches", atom, agentName)
+			}
+		}
+	}
 	if decl, ok := decls[atom.Predicate]; ok {
 		// Otherwise a number in quotes would only never be equal.
 		for i, arg := range atom.Args {
@@ -346,6 +357,12 @@ func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl) (ast.Atom, 
 	pattern, ok := atom.Args[1].(ast.Constant)
 	if !ok || pattern.Type != ast.StringType {
 		return atom, errors.New("the regular expression of matches must be a string")
+	}
+	if strings.Contains(pattern.Symbol, agentName) {
+		if agent == "" {
+			return atom, fmt.Errorf("%s: the agent has no name", atom)
+		}
+		pattern.Symbol = strings.ReplaceAll(pattern.Symbol, agentName, regexp.QuoteMeta(agent))
 	}
 	// Alone first: a)|(b would escape from the group.
 	if _, err := regexp.Compile(pattern.Symbol); err != nil {

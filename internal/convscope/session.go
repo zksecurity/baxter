@@ -8,18 +8,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 // PermissionAgent is a model with the transcript, the documentation and the
 // settings of the permission system, and nothing else.
 type PermissionAgent interface {
-	Judge(ctx context.Context, explore Explorer, goal, policy string, req decider.RequestInfo) (Verdict, error)
+	Judge(ctx context.Context, explore Explorer, goal, policy string, req requestinfo.RequestInfo) (Verdict, error)
 }
 
 // Principal is someone an agent can work for.
 type Principal interface {
-	Authorize(ctx context.Context, req decider.RequestInfo) bool
+	Authorize(ctx context.Context, req requestinfo.RequestInfo) bool
 }
 
 // Everything is the policy of a person without limits.
@@ -33,7 +33,7 @@ type Person struct {
 	Log    func(Run)
 }
 
-func (p Person) Authorize(ctx context.Context, req decider.RequestInfo) bool {
+func (p Person) Authorize(ctx context.Context, req requestinfo.RequestInfo) bool {
 	run := Evaluate(ctx, p.Policy, 0, Facts{}, req)
 	if p.Log != nil {
 		p.Log(run)
@@ -87,7 +87,7 @@ type Session struct {
 // Authorize decides a request. Both the agent's own conversation and its parent
 // must allow it, and so on up to the person. So a parent that is itself an
 // agent can narrow what a subagent may do, but not widen it.
-func (s *Session) Authorize(ctx context.Context, req decider.RequestInfo) bool {
+func (s *Session) Authorize(ctx context.Context, req requestinfo.RequestInfo) bool {
 	if s.Parent == nil {
 		return false
 	}
@@ -149,7 +149,7 @@ func activity(ctx context.Context, c Conversation) []time.Time {
 // The goal follows the conversation. When the parent has written since the
 // policy was made, the permission agent looks again before the policy is used,
 // so that what belonged to an earlier goal ends.
-func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
+func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool {
 	if _, err := callOf(req); err != nil {
 		return false // no policy can say yes
 	}
@@ -231,7 +231,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	return false
 }
 
-func (s *Session) run(ctx context.Context, policy string, turns []Turn, facts Facts, req decider.RequestInfo) Run {
+func (s *Session) run(ctx context.Context, policy string, turns []Turn, facts Facts, req requestinfo.RequestInfo) Run {
 	run := Evaluate(ctx, policy, len(turns), facts, req)
 	if s.Log != nil {
 		s.Log(run)

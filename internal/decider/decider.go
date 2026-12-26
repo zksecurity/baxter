@@ -19,7 +19,6 @@ package decider
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -29,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/secret"
 )
@@ -81,49 +81,13 @@ type Input struct {
 	Known Known `json:"-"`
 }
 
-// RequestInfo is the minimal structured permission request being evaluated.
-// For stored-secret targets Target is omitted (the stored reference stays
-// internal) and Description carries the credential's description as plain text.
-type RequestInfo struct {
-	Operation   string          `json:"operation,omitempty"`
-	Authority   string          `json:"authority,omitempty"`
-	Workflow    json.RawMessage `json:"workflow,omitempty"`
-	Permission  string          `json:"permission"`
-	Target      string          `json:"target,omitempty"`
-	Branch      string          `json:"branch,omitempty"`
-	Tag         string          `json:"tag,omitempty"`
-	AllowDelete bool            `json:"allow_delete,omitempty"`
-	AllowUpdate bool            `json:"allow_update,omitempty"`
-	GitHubTarget
-	Description        string `json:"description,omitempty"`
-	AgentID            string `json:"agent_id"`
-	HetznerScope       string `json:"hetzner_scope,omitempty"`
-	CloudflareResource string `json:"cloudflare_resource,omitempty"`
-	AWSResource        string `json:"aws_resource,omitempty"`
-	AWSFunctionARN     string `json:"aws_function_arn,omitempty"`
-	AWSRegion          string `json:"aws_region,omitempty"`
-	// Method and Path are of the HTTP request that Baxter forwards to an API, and
-	// Command is what an SSH client runs. Only internal/convscope uses them.
-	Method  string `json:"method,omitempty"`
-	Path    string `json:"path,omitempty"`
-	Command string `json:"command,omitempty"`
-}
-
-// GitHubTarget qualifies a write with the validated branches of a new PR,
-// the issue or PR receiving a comment or edit, or the Actions run being rerun.
-type GitHubTarget struct {
-	Head   string `json:"head,omitempty"`
-	Base   string `json:"base,omitempty"`
-	Number string `json:"number,omitempty"`
-	Jobs   string `json:"jobs,omitempty"`
-}
-
-// Workflow describes an operator-validated dispatch.
-type Workflow struct {
-	ID     string            `json:"id"`
-	Ref    string            `json:"ref"`
-	Inputs map[string]string `json:"inputs"`
-}
+// RequestInfo, GitHubTarget and Workflow describe a request. They have their own package,
+// as the configuration needs them to check its policies.
+type (
+	RequestInfo  = requestinfo.RequestInfo
+	GitHubTarget = requestinfo.GitHubTarget
+	Workflow     = requestinfo.Workflow
+)
 
 // Known lists the names the operator configured that a request's names can
 // be confused with. Baxter only issues credentials for configured names, so

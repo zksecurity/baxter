@@ -1,0 +1,55 @@
+package convscope_test
+
+import (
+	"cmp"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/zksecurity/baxter/internal/cloudflare"
+	"github.com/zksecurity/baxter/internal/convscope"
+	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
+	ghproxy "github.com/zksecurity/baxter/internal/ghproxy/policy"
+)
+
+// Every permission that Baxter can grant and every operation of its GitHub proxy has
+// an operation here.
+func TestEveryPermission(t *testing.T) {
+	scopes := &cloudflare.Capability{Scopes: []cloudflare.ScopeInfo{{Name: "dns"}}}
+	seen := map[string]bool{}
+	check := func(req requestinfo.RequestInfo) {
+		op, err := convscope.OperationOf(req)
+		if errors.Is(err, convscope.ErrOneThing) {
+			return // its operations are below
+		}
+		if err != nil {
+			t.Errorf("%s %s: %v", req.Permission, req.Operation, err)
+		}
+		seen[op] = true
+	}
+	for _, p := range credservice.PermissionCapabilities(true, scopes) {
+		perm := strings.NewReplacer("<box>", "staging", "<account>", "deploy").Replace(p.Permission)
+		target := map[string]string{"token:use": "x@https://m.example.com", "hcloud:dns": "prod/acme.dev"}[perm]
+		check(requestinfo.RequestInfo{Permission: perm, Operation: perm, Target: cmp.Or(target, "x")})
+	}
+	for _, op := range []ghproxy.Operation{ghproxy.RunRerun, ghproxy.WorkflowDispatch, ghproxy.IssueCreate, ghproxy.PullRequestCreate, ghproxy.IssueComment,
+		ghproxy.PullRequestComment, ghproxy.PullRequestEdit, ghproxy.IssueView, ghproxy.IssueList, ghproxy.PullRequestView, ghproxy.PullRequestList,
+		ghproxy.RepositoryView, ghproxy.RepositoryREADME, ghproxy.ReleaseView, ghproxy.RunList, ghproxy.RunView, ghproxy.RunJobs, ghproxy.RunJob,
+		ghproxy.RunAnnotations, ghproxy.RunArtifacts, ghproxy.WorkflowView, ghproxy.WorkflowList} {
+		check(requestinfo.RequestInfo{Permission: "github:x", Operation: string(op), Target: "acme/widgets", Workflow: []byte(`{"id":"1","ref":"main"}`)})
+	}
+	// These come from flags of a push, or a mode of SSH.
+	for _, op := range []string{"git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "github.api"} {
+		seen[op] = true
+	}
+	for i, op := range convscope.OperationNames {
+		if !seen[op] {
+			t.Errorf("no permission leads to %s", op)
+		}
+		if slices.Contains(convscope.OperationNames[:i], op) {
+			t.Errorf("%s is there twice", op)
+		}
+	}
+}

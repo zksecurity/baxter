@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 // Prompt is what a permission agent reads, ordered for the cache of the
@@ -26,7 +26,7 @@ type Prompt struct {
 }
 
 // Prompt puts together the question about one request.
-func (e Explorer) Prompt(goal, policy string, req decider.RequestInfo) (Prompt, error) {
+func (e Explorer) Prompt(goal, policy string, req requestinfo.RequestInfo) (Prompt, error) {
 	var p Prompt
 	var failed error
 	text := func(v any) string { // maps are sorted by key, so it is the same each time
@@ -39,7 +39,7 @@ func (e Explorer) Prompt(goal, policy string, req decider.RequestInfo) (Prompt, 
 		return b.String()
 	}
 	p.Shared = e.Instructions() + "\n# Operations\n\n" + strings.Join(e.Notes(), "\n") + "\n\n" + e.Operations()
-	p.Agent = "# Configured\n\n" + text(e.Configured) + "Branches of the agent: " + text(e.Facts.Prefix) + "Workspace: " + text(e.Facts.Repos) + "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
+	p.Agent = "# Configured\n\n" + text(e.Configured) + "Workspace: " + text(e.Facts.Repos) + "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
 	part := ""
 	for _, turn := range e.Turns {
 		part += e.message(turn)
@@ -91,7 +91,7 @@ func (e Explorer) message(turn Turn) string {
 
 // describeRequest writes a request as the facts that a policy gets, with what the
 // operator says about its target.
-func describeRequest(req decider.RequestInfo) (string, error) {
+func describeRequest(req requestinfo.RequestInfo) (string, error) {
 	c, err := callOf(req)
 	if err != nil {
 		return "", err

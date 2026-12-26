@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 // Explorer lets the permission agent learn how permissions work and what is
@@ -54,6 +54,6 @@ var notes = []string{
 
 // Check runs a policy on a request, as Baxter would. The permission agent can
 // correct its program this way.
-func (e Explorer) Check(ctx context.Context, policy string, req decider.RequestInfo) Run {
+func (e Explorer) Check(ctx context.Context, policy string, req requestinfo.RequestInfo) Run {
 	return Evaluate(ctx, policy, e.Total, e.Facts, req)
 }

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
-var testFacts = Facts{Repos: []string{"acme/widgets"}, Prefix: "agent/ivy/", Created: map[string]string{"acme/widgets#60": "dev"},
+var testFacts = Facts{Repos: []string{"acme/widgets"}, Agent: "ivy", Created: map[string]string{"acme/widgets#60": "dev"},
 	Used: []Use{{"git.create_tag", "acme/widgets", "v1", 3}}}
 
 const testPolicy = `
@@ -22,13 +22,13 @@ allow() :- request("git.push", "acme/widgets", B), created("acme/widgets", "60",
 allow() :- request("issue.comment", "acme/widgets", "58").
 `
 
-func request(op, repo, ref, number string) decider.RequestInfo {
-	return decider.RequestInfo{Operation: op, Target: repo, Branch: ref, GitHubTarget: decider.GitHubTarget{Number: number}}
+func request(op, repo, ref, number string) requestinfo.RequestInfo {
+	return requestinfo.RequestInfo{Operation: op, Target: repo, Branch: ref, GitHubTarget: requestinfo.GitHubTarget{Number: number}}
 }
 
 func TestPolicy(t *testing.T) {
 	for _, tc := range []struct {
-		req  decider.RequestInfo
+		req  requestinfo.RequestInfo
 		want bool
 	}{
 		{request("issue.view", "acme/widgets", "", "41"), true},
@@ -117,13 +117,13 @@ func TestDatalog(t *testing.T) {
 // The facts are what the documentation of the permission agent says.
 func TestDatalogFacts(t *testing.T) {
 	for _, tc := range []struct {
-		req  decider.RequestInfo
+		req  requestinfo.RequestInfo
 		fact string
 	}{
 		{request("issue.view", "acme/widgets", "", "41"), `request("read", "acme/widgets"), operation("issue.view"), request("read")`},
 		{request("issue.comment", "acme/widgets", "", "41"), `request("issue.comment", "acme/widgets", "41")`},
-		{decider.RequestInfo{Operation: "git.create_tag", Target: "acme/widgets", Tag: "v1.2.0"}, `request("git.create_tag", "acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+")`},
-		{decider.RequestInfo{Operation: "pr.create", Target: "acme/widgets", Head: "fix", Base: "dev"}, `request("pr.create", "acme/widgets", "fix", "dev")`},
+		{requestinfo.RequestInfo{Operation: "git.create_tag", Target: "acme/widgets", Tag: "v1.2.0"}, `request("git.create_tag", "acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+")`},
+		{requestinfo.RequestInfo{Operation: "pr.create", Target: "acme/widgets", Head: "fix", Base: "dev"}, `request("pr.create", "acme/widgets", "fix", "dev")`},
 		{request("git.fetch", "acme/widgets", "", ""), `workspace("acme/widgets"), created("acme/widgets", "60", "dev"), used("git.create_tag", "acme/widgets", "v1", 3, 0), turns(7)`},
 	} {
 		if run := Evaluate(t.Context(), "allow() :- "+tc.fact+".", 7, testFacts, tc.req); !run.Allow {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 func TestCompact(t *testing.T) {
@@ -52,7 +52,7 @@ func TestPromptIsCacheable(t *testing.T) {
 	var turns []Turn
 	var before Prompt
 	facts := testFacts
-	facts.Prefix = "agent/zebra/"
+	facts.Repos = []string{"acme/zebra"}
 	for i, turn := range []Turn{
 		{Author: Parent, Text: "Fix <41> & test"},
 		{Author: Child, Text: "working"},
@@ -96,7 +96,7 @@ func TestConversationChanges(t *testing.T) {
 	var failed error
 	calls := 0
 	s := Session{Parent: anything, Conversation: chat{turns: &turns, err: &failed}, Facts: someFacts,
-		Agent: judgeFunc(func(e Explorer, _ decider.RequestInfo) (Verdict, error) {
+		Agent: judgeFunc(func(e Explorer, _ requestinfo.RequestInfo) (Verdict, error) {
 			calls++
 			if e.Turns[len(e.Turns)-1].Text == "Merge to dev" {
 				return Verdict{Policy: Everything}, nil

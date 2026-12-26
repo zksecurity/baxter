@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 // The order of facts changes from run to run, and must not matter.
@@ -56,10 +56,10 @@ func TestNoGrowingStrings(t *testing.T) {
 
 // Who can change a project can read it.
 func TestProjectWriteReads(t *testing.T) {
-	write := decider.RequestInfo{Permission: "github:projects:write", Target: "acme/7"}
-	read := decider.RequestInfo{Permission: "github:projects:read", Target: "acme/7"}
+	write := requestinfo.RequestInfo{Permission: "github:projects:write", Target: "acme/7"}
+	read := requestinfo.RequestInfo{Permission: "github:projects:read", Target: "acme/7"}
 	const both = `allow() :- request("project.write", "acme/7"). `
-	for _, req := range []decider.RequestInfo{write, read} {
+	for _, req := range []requestinfo.RequestInfo{write, read} {
 		if run := Evaluate(t.Context(), both, 1, Facts{}, req); !run.Allow {
 			t.Errorf("%s: %+v", req.Permission, run)
 		}
@@ -107,7 +107,7 @@ func TestScreenedMessageIsNoReason(t *testing.T) {
 
 type policyOnly string
 
-func (p policyOnly) Judge(context.Context, Explorer, string, string, decider.RequestInfo) (Verdict, error) {
+func (p policyOnly) Judge(context.Context, Explorer, string, string, requestinfo.RequestInfo) (Verdict, error) {
 	return Verdict{Policy: string(p)}, nil
 }
 
@@ -138,7 +138,7 @@ func TestNamesInLowerCase(t *testing.T) {
 }
 
 func TestOperationFitsPermission(t *testing.T) {
-	for _, req := range []decider.RequestInfo{
+	for _, req := range []requestinfo.RequestInfo{
 		{Permission: "hcloud:write", Operation: "hcloud.read", Target: "prod", Method: "DELETE", Path: "/v1/servers/7"},
 		{Permission: "ssh:a:b:exec", Operation: "read", Target: "a", Command: "rm"},
 		{Permission: "github:contents:write", Operation: "repo.readme", Target: "a/b"},
@@ -154,7 +154,7 @@ func TestWrittenAgain(t *testing.T) {
 	turns := []Turn{{Author: Child, Text: "I will push to a"}, {Author: Parent, Text: "Yes, while your plan stays the same"}}
 	calls := 0
 	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Configured: map[string][]string{"hosts": {"a"}},
-		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) {
 			calls++
 			return Verdict{Policy: `allow() :- request("git.push").`}, nil
 		})}

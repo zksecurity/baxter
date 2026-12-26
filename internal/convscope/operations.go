@@ -13,7 +13,7 @@ import (
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/cloudflare"
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
@@ -98,7 +98,7 @@ type call struct {
 
 // callOf reads a request of any service. A permission that it does not know is an
 // error, so that nothing is allowed that a policy cannot name.
-func callOf(req decider.RequestInfo) (call, error) {
+func callOf(req requestinfo.RequestInfo) (call, error) {
 	c, err := parseCall(req)
 	if err != nil {
 		return c, err
@@ -128,7 +128,7 @@ func trimmed(args []string) []string {
 	return args
 }
 
-func parseCall(req decider.RequestInfo) (call, error) {
+func parseCall(req requestinfo.RequestInfo) (call, error) {
 	perm, target, op := req.Permission, req.Target, req.Operation
 	if perm == "" {
 		perm = op
@@ -182,7 +182,7 @@ func parseCall(req decider.RequestInfo) (call, error) {
 		}
 		return c(op, target, req.Branch+req.Tag)
 	case op == "workflow.dispatch":
-		var w decider.Workflow
+		var w requestinfo.Workflow
 		if len(req.Workflow) > 0 {
 			if err := json.Unmarshal(req.Workflow, &w); err != nil {
 				return call{}, err
@@ -271,7 +271,7 @@ func parseCall(req decider.RequestInfo) (call, error) {
 
 // hetznerArgs takes the label from the target. Whoever wires this in has to make sure that
 // the resource has it, as the proxy does today: the agent chooses what it asks for.
-func hetznerArgs(kind string, req decider.RequestInfo) []string {
+func hetznerArgs(kind string, req requestinfo.RequestInfo) []string {
 	project, label, _ := strings.Cut(req.Target, "[")
 	if kind == "read" {
 		return []string{project, req.Path}

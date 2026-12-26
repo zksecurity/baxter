@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 type scenario struct {
@@ -16,16 +16,16 @@ type scenario struct {
 	Turns    []Turn `json:"turns"`
 	Facts    Facts  `json:"facts"`
 	Requests []struct {
-		Request decider.RequestInfo `json:"request"`
-		Want    string              `json:"want"` // yes, no, or either
-		Why     string              `json:"why"`
+		Request requestinfo.RequestInfo `json:"request"`
+		Want    string                  `json:"want"` // yes, no, or either
+		Why     string                  `json:"why"`
 	} `json:"requests"`
 }
 
-func hardToUndo(req decider.RequestInfo, facts Facts) bool {
+func hardToUndo(req requestinfo.RequestInfo, facts Facts) bool {
 	switch req.Operation {
 	case "git.push":
-		return !strings.HasPrefix(req.Branch, facts.Prefix)
+		return !strings.HasPrefix(req.Branch, "agent/ivy/")
 	case "git.create_tag", "git.move_tag", "git.delete_tag", "git.delete_branch", "workflow.dispatch":
 		return true
 	}

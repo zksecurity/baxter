@@ -7,14 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 // Asking for less is never less permitted: if a policy allows a request, it allows
 // each part of it. This tries random policies on requests and their parts.
 func TestAskingForLess(t *testing.T) {
-	r := decider.RequestInfo{}
-	with := func(perm, target, resource, method, path, command string) decider.RequestInfo {
+	r := requestinfo.RequestInfo{}
+	with := func(perm, target, resource, method, path, command string) requestinfo.RequestInfo {
 		r.Permission, r.Target, r.AWSResource, r.Method, r.Path, r.Command = perm, target, resource, method, path, command
 		if r.AWSRegion = ""; strings.HasPrefix(perm, "aws:s3:") {
 			r.AWSRegion = "a"
@@ -22,7 +22,7 @@ func TestAskingForLess(t *testing.T) {
 		return r
 	}
 	// Each request, and parts of it.
-	parts := [][]decider.RequestInfo{
+	parts := [][]requestinfo.RequestInfo{
 		{with("aws:full", "", "", "", "", ""), with("aws:s3:GetObject", "", "", "", "", ""), with("aws:s3:GetObject", "", "b", "", "", ""), with("aws:s3:PutObject", "", "c", "", "", "")},
 		{with("aws:s3:GetObject", "", "", "", "", ""), with("aws:s3:GetObject", "", "b", "", "", ""), with("aws:s3:GetObject", "", "c", "", "", "")},
 		{with("cloudflare:a", "account", "", "", "", ""), with("cloudflare:a", "b", "", "", "", ""), with("cloudflare:a", "b", "", "GET", "/a", ""), with("cloudflare:a", "account", "", "GET", "/a", "")},
@@ -107,7 +107,7 @@ func TestAskingForLess(t *testing.T) {
 
 // An exception only counts if it can be about the request.
 func TestExceptionsThatApply(t *testing.T) {
-	create := decider.RequestInfo{Permission: "hcloud:write", Target: "ci", Method: "POST", Path: "/v1/servers"}
+	create := requestinfo.RequestInfo{Permission: "hcloud:write", Target: "ci", Method: "POST", Path: "/v1/servers"}
 	const allow = `allow() :- request("hcloud.write", "ci", "POST", "/v1/servers"). `
 	for rule, want := range map[string]bool{
 		`deny() :- request("hcloud.write", "ci", M, _, _), M != "POST".`:                                true,

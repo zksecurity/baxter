@@ -11,7 +11,7 @@ import (
 	"codeberg.org/TauCeti/mangle-go/ast"
 	"codeberg.org/TauCeti/mangle-go/parse"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 // Policies are all that people wrote about an agent. The policy of the permission agent
@@ -40,7 +40,7 @@ type Decision struct {
 // no rule covers is refused, and the permission agent decides only what auto() of the
 // configuration gives it. A policy with an error refuses everything, as it may have a deny
 // that cannot be read.
-func (p Policies) Decide(ctx context.Context, facts Facts, req decider.RequestInfo) Decision {
+func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.RequestInfo) Decision {
 	var decided Decision
 	for _, policy := range []struct{ by, source string }{{"general", p.General}, {"client", p.Client}, {"manual", p.Manual}} {
 		if policy.source == "" {
@@ -109,7 +109,7 @@ func Check(source string) error {
 			return fmt.Errorf("line %d: %w", strings.Count(source[:r.start], "\n")+1, err)
 		}
 	}
-	policy, err := compile(source)
+	policy, err := compile(source, "agent")
 	if err != nil {
 		return err
 	}

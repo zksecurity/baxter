@@ -85,9 +85,24 @@ clients:
     token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000001"
     # Optional maximum active enrollments for this client (default 128).
     # max-sessions: 128
+    # What agents of this client may do, in Datalog (see docs/design.md). Baxter checks it, and
+    # does not start if a rule cannot work. In this pre-release it has no effect yet: the
+    # rules under access: decide.
+    # policy: |
+    #   # DNS is not secret.
+    #   allow() :- request("cloudflare", "dns-read").
+    #   # Every agent may push to its own branches.
+    #   allow() :- request("git.push", _, Branch), matches(Branch, "agent/{agent}/.*").
+    #   # The permission agent decides the rest of acme from the conversation.
+    #   auto() :- request(_, Repo), matches(Repo, "acme/.*").
   codex:
     # Unique SHA-256 digest for a second client. Each enrollment stays bound to its client.
     token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000002"
+
+# The same for all clients. What it denies, no other policy and no person can allow.
+# policy: |
+#   # Merges into main go through a release.
+#   deny() :- request("git.push", "acme/widgets", "main").
 
 # Unencrypted principals ("user:<name>" or "idp:<group>") allowed to open /unlock while locked.
 # baxter-bootstrap

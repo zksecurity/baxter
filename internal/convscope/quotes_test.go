@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 // checked runs a policy as a session does with a new one.
-func checked(t *testing.T, policy string, said []Said, req decider.RequestInfo) (Run, string) {
+func checked(t *testing.T, policy string, said []Said, req requestinfo.RequestInfo) (Run, string) {
 	t.Helper()
 	policy, dropped, err := CheckQuotes(policy, said)
 	if err != nil {
@@ -137,7 +137,7 @@ func TestForgedMessages(t *testing.T) {
 
 type rawJudge func(Explorer) Verdict
 
-func (f rawJudge) Judge(_ context.Context, e Explorer, _, _ string, _ decider.RequestInfo) (Verdict, error) {
+func (f rawJudge) Judge(_ context.Context, e Explorer, _, _ string, _ requestinfo.RequestInfo) (Verdict, error) {
 	return f(e), nil
 }
 
@@ -226,7 +226,7 @@ func TestOnlyAgrees(t *testing.T) {
 // Only the request that Baxter gives shows that a rule is for reading.
 func TestOwnRequestIsNotRead(t *testing.T) {
 	said := []Said{{Text: "Fix the relay test"}}
-	req := decider.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main"}
+	req := requestinfo.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main"}
 	for _, policy := range []string{
 		`request_mine("read"). allow() :- request_mine("read").`,
 		`requested("read", "x"). allow() :- requested("read", "x").`,

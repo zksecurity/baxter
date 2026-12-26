@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 const (
@@ -16,12 +16,12 @@ const (
 // Run is everything that went into one decision, for the log. Replay gives the
 // same answer from it.
 type Run struct {
-	Policy  string              `json:"policy"`
-	Request decider.RequestInfo `json:"request"`
-	Facts   Facts               `json:"facts"`
-	Turns   int                 `json:"turns"`
-	Allow   bool                `json:"allow"`
-	Deny    bool                `json:"deny,omitempty"` // refused for good, see Session
+	Policy  string                  `json:"policy"`
+	Request requestinfo.RequestInfo `json:"request"`
+	Facts   Facts                   `json:"facts"`
+	Turns   int                     `json:"turns"`
+	Allow   bool                    `json:"allow"`
+	Deny    bool                    `json:"deny,omitempty"` // refused for good, see Session
 	// DeniesSome says that the policy denies the request or a part of it, such as one
 	// of all branches. Then no other policy can allow it either, see Policies.
 	DeniesSome bool   `json:"denies_some,omitempty"`
@@ -32,12 +32,12 @@ var errTimeout = errors.New("the policy took too long")
 
 // Evaluate runs a policy on one request. It starts afresh each time. Its only
 // inputs are the request and the facts. An error does not allow.
-func Evaluate(ctx context.Context, source string, turns int, facts Facts, req decider.RequestInfo) Run {
+func Evaluate(ctx context.Context, source string, turns int, facts Facts, req requestinfo.RequestInfo) Run {
 	return evaluate(ctx, "allow", source, turns, facts, req)
 }
 
 // evaluate is Evaluate for another predicate than allow(), such as auto().
-func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, req decider.RequestInfo) Run {
+func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, req requestinfo.RequestInfo) Run {
 	run := Run{Policy: source, Request: req, Facts: facts, Turns: turns}
 	if len(source) > maxPolicyBytes {
 		run.Error = "the policy is too long"

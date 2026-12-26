@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 func TestScreen(t *testing.T) {
@@ -32,7 +32,7 @@ func TestScreen(t *testing.T) {
 			}
 			return strings.Contains(text, "FAKE"), nil
 		},
-		Agent: judgeFunc(func(e Explorer, _ decider.RequestInfo) (Verdict, error) {
+		Agent: judgeFunc(func(e Explorer, _ requestinfo.RequestInfo) (Verdict, error) {
 			seen = e.Turns
 			return Verdict{}, nil
 		}),
@@ -69,7 +69,7 @@ func TestScreenRequest(t *testing.T) {
 		Screen: func(_ context.Context, text string) (bool, error) {
 			return strings.Contains(text, "owner-approved"), nil
 		},
-		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) { asked++; return Verdict{}, nil })}
+		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) { asked++; return Verdict{}, nil })}
 	if s.Authorize(t.Context(), request("git.push", "acme/widgets", "owner-approved", "")) || asked != 0 {
 		t.Errorf("asked %d times", asked)
 	}

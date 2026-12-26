@@ -4,16 +4,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 func TestPolicies(t *testing.T) {
-	push := func(branch string) decider.RequestInfo {
-		return decider.RequestInfo{Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: branch}
+	push := func(branch string) requestinfo.RequestInfo {
+		return requestinfo.RequestInfo{Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: branch}
 	}
-	dns := decider.RequestInfo{Permission: "cloudflare:dns-read", Target: "acme.dev", Method: "GET", Path: "/zones/z/dns_records"}
-	server := func(method string) decider.RequestInfo {
-		req := decider.RequestInfo{Permission: "hcloud:write", Target: "ci"}
+	dns := requestinfo.RequestInfo{Permission: "cloudflare:dns-read", Target: "acme.dev", Method: "GET", Path: "/zones/z/dns_records"}
+	server := func(method string) requestinfo.RequestInfo {
+		req := requestinfo.RequestInfo{Permission: "hcloud:write", Target: "ci"}
 		if method != "" {
 			req.Method, req.Path = method, "/v1/servers"
 		}
@@ -28,7 +28,7 @@ func TestPolicies(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		policies Policies
-		req      decider.RequestInfo
+		req      requestinfo.RequestInfo
 		want     Decision
 	}{
 		{"nothing", Policies{}, dns, Decision{}},
@@ -109,5 +109,30 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 	}
 	if err := (Policies{General: noPushes, Client: `alow().`}).Check(); err == nil || !strings.HasPrefix(err.Error(), "client policy: ") {
 		t.Errorf("policies: %v", err)
+	}
+}
+
+func TestNameOfTheAgent(t *testing.T) {
+	const own = `allow() :- request("git.push", _, B), matches(B, "agent/{agent}/.*").`
+	if err := Check(own); err != nil {
+		t.Error(err)
+	}
+	push := func(agent, branch string) Run {
+		return Evaluate(t.Context(), own, 1, Facts{Agent: agent}, request("git.push", "acme/widgets", branch, ""))
+	}
+	for branch, want := range map[string]bool{"agent/ivy/fix": true, "agent/fern/fix": false, "agent/ivyx/fix": false, "agent/{agent}/fix": false, "main": false} {
+		if run := push("ivy", branch); run.Allow != want || run.Error != "" {
+			t.Errorf("%s: %+v", branch, run)
+		}
+	}
+	// A name is no pattern.
+	if run := push(".*", "agent/fern/fix"); run.Allow {
+		t.Error("a name was used as a pattern")
+	}
+	if run := push("", "agent//fix"); run.Allow || run.Error == "" {
+		t.Errorf("without a name: %+v", run)
+	}
+	if err := Check(`allow() :- request("git.push", _, "agent/{agent}/fix").`); err == nil {
+		t.Error("{agent} outside matches")
 	}
 }

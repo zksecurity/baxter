@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 var anything = Person{Policy: Everything}
@@ -30,9 +30,9 @@ func (c chat) Subagents(context.Context) ([]Conversation, error) { return c.belo
 
 func someFacts() Facts { return testFacts }
 
-type judgeFunc func(Explorer, decider.RequestInfo) (Verdict, error)
+type judgeFunc func(Explorer, requestinfo.RequestInfo) (Verdict, error)
 
-func (f judgeFunc) Judge(_ context.Context, e Explorer, _, _ string, req decider.RequestInfo) (Verdict, error) {
+func (f judgeFunc) Judge(_ context.Context, e Explorer, _, _ string, req requestinfo.RequestInfo) (Verdict, error) {
 	v, err := f(e, req)
 	// These tests are not about reasons, so give the first message everywhere.
 	for _, turn := range e.Turns {
@@ -48,7 +48,7 @@ func TestSessionFollowsTheGoal(t *testing.T) {
 	const own = `allow() :- request("git.push", _, B), matches(B, "agent/ivy/.*"). `
 	calls, runs := 0, 0
 	answer := Verdict{}
-	s := Session{Log: func(Run) { runs++ }, Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+	s := Session{Log: func(Run) { runs++ }, Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) {
 		calls++
 		return answer, nil
 	})}
@@ -89,7 +89,7 @@ func TestDeny(t *testing.T) {
 	turns := []Turn{{Author: Parent, Text: "Fix issue 41"}}
 	policy := `deny() :- request("git.push", _, "main"). allow() :- request("git.push", _, "dev").`
 	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts,
-		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) {
 			calls++
 			return Verdict{Policy: policy}, nil
 		})}
@@ -120,7 +120,7 @@ func TestDeny(t *testing.T) {
 func TestSessionFailsClosed(t *testing.T) {
 	turns := []Turn{{Author: Parent, Text: "Fix issue 41"}}
 	calls := 0
-	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) {
 		calls++
 		switch calls {
 		case 1:
@@ -143,7 +143,7 @@ func TestSessionFailsClosed(t *testing.T) {
 // The same rule holds at every level, from the operator's rules down.
 func TestParents(t *testing.T) {
 	policy := func(refs string) judgeFunc {
-		return func(Explorer, decider.RequestInfo) (Verdict, error) {
+		return func(Explorer, requestinfo.RequestInfo) (Verdict, error) {
 			return Verdict{Policy: `allow() :- request("git.push", _, B), ok(B). ` + refs}, nil
 		}
 	}
@@ -192,7 +192,7 @@ func TestIdle(t *testing.T) {
 	var turns []Turn
 	s := Session{Parent: anything, Idle: time.Hour, Now: func() time.Time { return now },
 		Conversation: chat{turns: &turns}, Facts: someFacts,
-		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) {
 			calls++
 			return Verdict{Policy: `allow() :- request("git.push", _, "dev").`}, nil
 		})}
@@ -259,7 +259,7 @@ func TestSubagentsKeepTheParentActive(t *testing.T) {
 		session := func(parent Principal, turns []Turn, idle time.Duration, below ...Conversation) *Session {
 			return &Session{Parent: parent, Idle: idle, Now: func() time.Time { return now },
 				Conversation: chat{turns: &turns, below: below}, Facts: someFacts,
-				Agent: judgeFunc(func(e Explorer, _ decider.RequestInfo) (Verdict, error) {
+				Agent: judgeFunc(func(e Explorer, _ requestinfo.RequestInfo) (Verdict, error) {
 					for _, turn := range e.Turns {
 						if !turn.At.IsZero() {
 							t.Error("the permission agent gets a time")
@@ -283,7 +283,7 @@ func TestSubagentsKeepTheParentActive(t *testing.T) {
 func TestNewFactsAreANewQuestion(t *testing.T) {
 	facts, asked := testFacts, 0
 	s := Session{Parent: anything, Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "Comment on your own PRs"}}}, Facts: func() Facts { return facts },
-		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) { asked++; return Verdict{}, nil })}
+		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) { asked++; return Verdict{}, nil })}
 	req := request("pr.comment", "acme/widgets", "", "12")
 	for want := 1; want <= 2; want++ {
 		for range 2 {

@@ -103,6 +103,7 @@ type ClientConfig struct {
 	TokenHash           string        `yaml:"token-hash"`
 	MaxSessions         int           `yaml:"max-sessions,omitempty"`
 	IdentitiesNotBefore *UTCTimestamp `yaml:"identities-not-before,omitempty"`
+	Policy              string        `yaml:"policy,omitempty"`
 	digest              [32]byte
 	parsed              bool
 }

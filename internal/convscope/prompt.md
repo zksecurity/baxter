@@ -62,8 +62,7 @@ Baxter gives these facts:
 - `used(Op, A, B, Turn, Id)`: what the agent has done that is hard to undo
 - `workspace(Repo)` and `turns(N)`
 
-Turn, Id and N are numbers, without quotes. The rest are strings, also `"41"`. The branches
-of the agent start with `facts.prefix` of the conversation.
+Turn, Id and N are numbers, without quotes. The rest are strings, also `"41"`.
 
 Document the policy as in the example, so that a person can read what is allowed and why:
 the goal at the top, a quote above each rule, and a short comment where a rule is not

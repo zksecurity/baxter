@@ -76,8 +76,8 @@ func withIntents(turns []Turn, intents []Intent) []Turn {
 type Facts struct {
 	// Repos are the repositories of the workspace the thread belongs to.
 	Repos []string `json:"repos"`
-	// Prefix is the agent's own branch namespace, such as agent/ivy/.
-	Prefix string `json:"prefix"`
+	// Agent is the name of the agent, which a policy can use as {agent}.
+	Agent string `json:"agent,omitempty"`
 	// Created holds "owner/repo#number" for items this agent created, and
 	// the base branch of each.
 	Created map[string]string `json:"created,omitempty"`

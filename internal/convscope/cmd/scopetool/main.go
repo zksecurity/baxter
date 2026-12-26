@@ -10,7 +10,7 @@ import (
 	"os"
 
 	"github.com/zksecurity/baxter/internal/convscope"
-	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 const usage = `usage:
@@ -59,7 +59,7 @@ func run(args []string) error {
 		case args[2] == "conversation":
 			out = e.Turns
 		case args[2] == "prompt" && (len(args) == 4 || len(args) == 6):
-			var req decider.RequestInfo
+			var req requestinfo.RequestInfo
 			if err := json.Unmarshal([]byte(args[3]), &req, json.RejectUnknownMembers(true)); err != nil {
 				return fmt.Errorf("request: %w", err)
 			}
@@ -79,7 +79,7 @@ func run(args []string) error {
 			if err != nil {
 				return err
 			}
-			var req decider.RequestInfo
+			var req requestinfo.RequestInfo
 			if err := json.Unmarshal([]byte(args[4]), &req, json.RejectUnknownMembers(true)); err != nil {
 				return fmt.Errorf("request: %w", err)
 			}
