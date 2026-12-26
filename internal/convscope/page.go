@@ -36,13 +36,15 @@ type row struct {
 // Render writes the page. A policy that does not parse is only shown as it is.
 func (p PolicyPage) Render(w io.Writer) error {
 	lines, err := Describe(p.Policy, p.Prefix)
+	code := withoutQuotes(tokens(p.Policy))
 	data := struct {
 		PolicyPage
 		Broken          bool
 		Allowed, Denied []*repoLines
 		Other           [][]token
-		Symbols, Raw    []token
-	}{PolicyPage: p, Broken: err != nil, Raw: tokens(p.Policy), Symbols: withSymbols(tokens(p.Policy))}
+		Symbols         []token
+		Raw             [][]token
+	}{PolicyPage: p, Broken: err != nil, Raw: codeLines(code), Symbols: withSymbols(code)}
 	for _, l := range lines {
 		switch {
 		case !l.Known():
@@ -101,6 +103,49 @@ func tokens(source string) []token {
 		}
 	}
 	return out
+}
+
+// withoutQuotes leaves out the lines that only quote the conversation. They
+// are for CheckQuotes; the trace has them.
+func withoutQuotes(in []token) []token {
+	var out []token
+	ownLine, dropped := true, false
+	for _, t := range in {
+		if dropped {
+			t.Text = strings.TrimPrefix(t.Text, "\n") // the end of its line
+		}
+		_, isQuote := quote(t.Text)
+		dropped = ownLine && t.Kind == "comment" && isQuote
+		if dropped || t.Text == "" {
+			continue
+		}
+		if strings.TrimSpace(t.Text) != "" {
+			ownLine = false
+		} else if strings.Contains(t.Text, "\n") {
+			ownLine = true
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// codeLines splits a program for line numbers.
+func codeLines(in []token) [][]token {
+	lines := [][]token{nil}
+	for _, t := range in {
+		for i, text := range strings.Split(t.Text, "\n") {
+			if i > 0 {
+				lines = append(lines, nil)
+			}
+			if text != "" {
+				lines[len(lines)-1] = append(lines[len(lines)-1], token{t.Kind, text})
+			}
+		}
+	}
+	if n := len(lines); n > 1 && lines[n-1] == nil {
+		lines = lines[:n-1]
+	}
+	return lines
 }
 
 var symbol = map[string]string{":-": "⇐", "!": "¬", "!=": "≠", "<=": "≤", ">=": "≥", "|>": "▷"}

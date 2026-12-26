@@ -108,3 +108,19 @@ helper().`)
 		t.Error("a broken program is shown as described")
 	}
 }
+
+func TestCodeWithoutQuotes(t *testing.T) {
+	source := "# @goal: Fix it\n\n# @quote agent: Shall I?\n  # @quote user: yes\nallow() :- a(). # @quote user: kept\n# note\nblock() :- b().\n"
+	var got []string
+	for _, line := range codeLines(withoutQuotes(tokens(source))) {
+		var b strings.Builder
+		for _, tok := range line {
+			b.WriteString(tok.Text)
+		}
+		got = append(got, strings.TrimSpace(b.String()))
+	}
+	want := []string{"# @goal: Fix it", "", "allow() :- a(). # @quote user: kept", "# note", "block() :- b()."}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s", strings.Join(got, "\n"))
+	}
+}

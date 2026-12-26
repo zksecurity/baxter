@@ -23,7 +23,6 @@ type Line struct {
 	Object               string // what it applies to, such as a branch; empty for all
 	Risky                bool   // hard to undo, and not only on the agent's own branches
 	Rule                 string
-	Quotes               []Quote // what the parent wrote, as the policy gives it
 }
 
 // Known reports whether the line has words.
@@ -37,12 +36,7 @@ func Describe(policy, prefix string) ([]Line, error) {
 		return nil, err
 	}
 	var lines []Line
-	rules, err := splitProgram(policy, unit.Clauses)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range rules {
-		clause := r.clause
+	for _, clause := range unit.Clauses {
 		head := clause.Head.Predicate.Symbol
 		if head != "allow" && head != "block" {
 			continue
@@ -51,7 +45,7 @@ func Describe(policy, prefix string) ([]Line, error) {
 		if !ok {
 			line = Line{}
 		}
-		line.Block, line.Rule, line.Quotes = head == "block", clause.String(), r.quotes
+		line.Block, line.Rule = head == "block", clause.String()
 		lines = append(lines, line)
 	}
 	return lines, nil

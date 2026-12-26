@@ -2,7 +2,6 @@ package convscope
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 
@@ -98,13 +97,6 @@ func TestParseVerdict(t *testing.T) {
 		if got := ParseVerdict(answer); got != want {
 			t.Errorf("%q: %+v, want %+v", answer, got, want)
 		}
-	}
-}
-
-func TestDescribeGivesReasons(t *testing.T) {
-	lines, err := Describe("# @quote user: merge it\n# @quote agent: <b>now\nallow() :- request(\"git.push\", \"a/b\", \"dev\").", "")
-	if err != nil || len(lines) != 1 || !slices.Equal(lines[0].Quotes, []Quote{{false, "merge it"}, {true, "<b>now"}}) {
-		t.Errorf("%+v, %v", lines, err)
 	}
 }
 

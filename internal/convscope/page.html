@@ -21,9 +21,10 @@
 .rules dt, .rules dd { margin: 0; padding: 0; font: inherit; color: var(--fg); }
 .rules .risky { color: var(--warning); }
 .denied .rules dd, .denied .rules dt, .denied .rules .risky { color: var(--danger); }
-.rules .why { color: var(--muted); }
-.rules .why { display: block; font-weight: 400; font-style: italic; }
 .policy pre { margin: 20px 0 0; padding: 0; font: .875rem/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.policy ol.code { margin: 20px 0 0; padding: 0; list-style: none; counter-reset: line; font: .875rem/1.7 var(--mono); }
+.policy ol.code li { counter-increment: line; position: relative; min-height: 1.7em; margin: 0; padding-left: 5ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.policy ol.code li::before { content: counter(line); position: absolute; left: 0; width: 3ch; color: var(--muted); text-align: right; }
 .code .comment { color: var(--muted); font-style: italic; }
 .code .string { color: light-dark(#175fa4, #91c6ff); }
 .code .number { color: light-dark(#7a3ea8, #d3b0f0); }
@@ -52,7 +53,7 @@
 <p>Ask Permission Agent</p>
 </div>
 <pre class="view code in-symbols">{{template "code" .Symbols}}</pre>
-<pre class="view code in-raw">{{template "code" .Raw}}</pre>
+<ol class="view code in-raw">{{range .Raw}}<li>{{template "code" .}}</li>{{end}}</ol>
 </main>
 </body>
 </html>
@@ -60,5 +61,5 @@
 {{define "repos"}}{{range .}}
 <div><strong>{{or .Service "Everywhere"}}</strong>{{if .Name}} <code><bdi>{{.Name}}</bdi></code>{{else if .Any}} {{.Any}}{{end}}</div>
 <dl class="rules">{{range .Rows}}
-<dt{{if eq .Action "Everything"}} class="risky"{{end}}>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if and .Risky (ne .Action "Everything")}}Any{{end}}{{range .Quotes}}<div class="why">{{if .Agent}}Agent: {{end}}<q><bdi>{{.Text}}</bdi></q></div>{{end}}</div>{{end}}</dd>{{end}}
+<dt{{if eq .Action "Everything"}} class="risky"{{end}}>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if and .Risky (ne .Action "Everything")}}Any{{end}}</div>{{end}}</dd>{{end}}
 </dl>{{end}}{{end}}
