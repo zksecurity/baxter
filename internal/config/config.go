@@ -85,6 +85,9 @@ type StatusPageConfig struct {
 	Key        string `yaml:"key"`
 	BaseURL    string `yaml:"base-url,omitempty"`
 	UIClientID string `yaml:"ui-client-id,omitempty"`
+	// MaxConnectionsPerAddress limits the connections of one IPv4 address or
+	// IPv6 /64 network, so that nobody can take all of them.
+	MaxConnectionsPerAddress *int `yaml:"max-connections-per-address,omitempty"`
 	// Session is the owner UI sign-in session lifetime. It is read from
 	// cleartext at locked startup like the rest of status-page and, unlike
 	// the listener fields, applies on reload.
@@ -302,6 +305,9 @@ func (c *Config) Validate() error {
 		if err := cfgval.ValidateHTTPSOrigin("status-page.base-url", c.StatusPage.BaseURL); err != nil {
 			return cfgval.Check("invalid status-page.base-url configuration", err)
 		}
+	}
+	if err := validateConnectionsPerAddress(c.StatusPage.MaxConnectionsPerAddress); err != nil {
+		return err
 	}
 
 	if err := validateHTTPSURL("idp.issuer", c.IDP.Issuer); err != nil {

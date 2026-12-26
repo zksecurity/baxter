@@ -97,6 +97,8 @@ func startReloadFixture(t *testing.T, watch bool, edits ...func(*gatewayOptions,
 		uiAuthOverride:    f.uiAuth,
 		log:               f.log,
 		managerOpts:       options.managerOpts,
+
+		anonymousStatusIdle: options.anonymousStatusIdle,
 	}
 	gw := startReloadGateway(t, opts)
 	f.gateway = gw

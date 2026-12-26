@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -39,10 +41,7 @@ import (
 	"github.com/zksecurity/baxter/internal/tlsutil"
 )
 
-const (
-	defaultMaxStatusConnections = 128
-	defaultMaxSSHConnections    = 256
-)
+const defaultMaxSSHConnections = 256
 
 func init() {
 	// Silence third-party standard-library and SOPS logrus writers so libraries
@@ -83,6 +82,7 @@ type gatewayOptions struct {
 	issuerOverride           string
 	unlockPrincipalsOverride []string
 	maxStatusConns           int
+	anonymousStatusIdle      time.Duration
 	maxAgentConns            int
 	maxSSHConns              int
 	inherited                inheritedListeners
@@ -536,13 +536,21 @@ func startGateway(opts gatewayOptions) (*runningGateway, error) {
 	}
 	maxStatusConns := opts.maxStatusConns
 	if maxStatusConns <= 0 {
-		maxStatusConns = defaultMaxStatusConnections
+		maxStatusConns = config.MaxStatusPageConnections
 	}
 	statusRaw, err := bindTCP("status-page", opts.inherited.status, statusBS.Addr)
 	if err != nil {
 		_ = svc.Close()
 		return nil, inheritedListenerCheck("listen status page failed", fmt.Errorf("listen status page on %s: %w", statusBS.Addr, err))
 	}
+	var lastRefusal time.Time
+	statusRaw = tlsutil.LimitPerAddress(statusRaw, statusBS.MaxConnectionsPerAddress, func(from netip.Prefix) {
+		// At most one line a minute, as anyone can cause it.
+		if time.Since(lastRefusal) >= time.Minute {
+			lastRefusal = time.Now()
+			log.Warn("status_connection_refused", "address", from.String(), "reason", "status-page.max-connections-per-address reached", auditlog.Unauthenticated())
+		}
+	})
 	statusLn, err := tlsutil.WrapWithReloaderLimit(statusRaw, statusReloader, maxStatusConns)
 	if err != nil {
 		_ = statusRaw.Close()
@@ -611,8 +619,9 @@ func startGateway(opts gatewayOptions) (*runningGateway, error) {
 		return nil, err
 	}
 
+	conns := newStatusConns(cmp.Or(opts.anonymousStatusIdle, anonymousStatusIdle))
 	ui := statuspage.NewHandler(svc, uiAuth, log, statusBS.Instance,
-		statuspage.WithBaseURL(effectiveBaseURL), statuspage.WithSessionLifetime(statusBS.Session))
+		statuspage.WithBaseURL(effectiveBaseURL), statuspage.WithSessionLifetime(statusBS.Session), statuspage.WithOnSignedIn(conns.signedIn))
 	// Unlock and each reload apply the current config's session lifetime.
 	// The mutex orders reading the config with applying it, so a slower
 	// caller never applies an older config over a newer one.
@@ -637,6 +646,7 @@ func startGateway(opts gatewayOptions) (*runningGateway, error) {
 		IdleTimeout:    2 * time.Minute,
 		MaxHeaderBytes: 64 << 10,
 	}
+	conns.install(statusSrv)
 
 	var ghOpts []github.Option
 	if opts.githubHTTPClient != nil {
@@ -813,6 +823,9 @@ func completeBootstrap(statusBS config.BootstrapStatusPage, cfg *config.Config, 
 		}
 		if statusBS.Session == (config.UISessionLifetime{}) {
 			statusBS.Session = cfg.StatusPage.Session.Effective()
+		}
+		if statusBS.MaxConnectionsPerAddress == 0 {
+			statusBS.MaxConnectionsPerAddress = cfg.StatusPage.EffectiveMaxConnectionsPerAddress()
 		}
 		if statusBS.ListenAddr == "" {
 			statusBS.ListenAddr = cfg.Listen.Addr

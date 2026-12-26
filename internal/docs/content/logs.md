@@ -32,9 +32,10 @@ Some lines are not kept for `bx logs`, though Baxter still writes
 them to its own output: lines caused by connections that did not
 authenticate (requests without a client certificate, bootstrap token or
 bearer, SSH connections without a valid certificate, failed sign-ins to
-the approval pages, HTTP server errors) and TLS handshake errors. Anyone
-who can reach Baxter can cause those, and they would otherwise push
-out the entries you are looking for.
+the approval pages, too many connections to those pages from one address,
+HTTP server errors) and TLS handshake errors. Anyone who can reach Baxter
+can cause those, and they would otherwise push out the entries you are
+looking for.
 
 Each read is itself logged, as a `gateway_logs_read` entry naming the
 reader and its grant.

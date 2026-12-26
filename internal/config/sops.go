@@ -580,6 +580,9 @@ type BootstrapStatusPage struct {
 	UsernameClaim       string
 	UsernameClaimUnique bool
 	UnlockPrincipals    []string
+	// MaxConnectionsPerAddress is the effective cleartext
+	// status-page.max-connections-per-address.
+	MaxConnectionsPerAddress int
 	// Session is the effective owner UI sign-in session lifetime from
 	// cleartext status-page.session, defaults when unset.
 	Session UISessionLifetime
@@ -694,6 +697,10 @@ func ParseBootstrapStatusPage(encryptedYAML []byte) (BootstrapStatusPage, error)
 	if err != nil {
 		return BootstrapStatusPage{}, err
 	}
+	maxPerAddress, err := parseBootstrapConnectionsPerAddress(findMappingValue(spNode, "max-connections-per-address"))
+	if err != nil {
+		return BootstrapStatusPage{}, err
+	}
 	session, err := parseBootstrapUISession(findMappingValue(spNode, "session"))
 	if err != nil {
 		return BootstrapStatusPage{}, err
@@ -757,6 +764,8 @@ func ParseBootstrapStatusPage(encryptedYAML []byte) (BootstrapStatusPage, error)
 		UsernameClaimUnique: usernameClaimUnique,
 		UnlockPrincipals:    unlockPrincipals,
 		Session:             session,
+
+		MaxConnectionsPerAddress: maxPerAddress,
 	}, nil
 }
 

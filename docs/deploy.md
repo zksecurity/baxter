@@ -265,6 +265,15 @@ status-page:
     max: 30d
 ```
 
+**UI connections.** The owner UI accepts 128 connections in total, and `status-page.max-connections-per-address` of them (1 to 128, default 64) from one IPv4 address or one IPv6 `/64` network, so that nobody at a single address can keep owners out. Baxter closes further connections from that address at once and logs `status_connection_refused`, at most once a minute. A connection on which nobody has signed in is closed after 10 seconds without a request, others after 2 minutes. Changing the limit requires a restart.
+
+Behind a reverse proxy, all connections come from the proxy's address and share this limit. The default is enough for normal use; raise it if the log shows refusals (128 turns the limit off), and limit the connections of each client in the proxy, because Baxter cannot tell them apart. If approvers connect directly, a lower value such as 16 lets fewer addresses fill the UI; a browser opens up to 6 connections, and approvers behind one NAT address share the limit.
+
+```yaml
+status-page:
+  max-connections-per-address: 64
+```
+
 **Approval window.** A pending access request waits `requests.expiry` for a person to approve or decline it, measured from when the agent created it; later `bx add` calls that append pairs do not extend it. Without `requests` the window is 24h. The value is a Go duration or days (`7d`), positive and at most 365d. A config reload applies a new value to requests created afterwards; requests already pending keep their deadline. A shorter window means an agent waits less for a human who is away, while a longer one leaves an unanswered approval link usable for longer.
 
 ```yaml

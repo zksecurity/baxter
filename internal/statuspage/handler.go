@@ -145,6 +145,11 @@ func WithSessionLifetime(lt config.UISessionLifetime) HandlerOption {
 	return func(h *Handler) { h.sessionLifetime = lt }
 }
 
+// WithOnSignedIn calls fn for each request that has a live sign-in session.
+func WithOnSignedIn(fn func(*http.Request)) HandlerOption {
+	return func(h *Handler) { h.onSignedIn = fn }
+}
+
 func checkSessionLifetime(lt config.UISessionLifetime) {
 	if lt.Idle <= 0 || lt.Max <= 0 {
 		panic("statuspage: session idle and max must be positive")
@@ -182,6 +187,7 @@ type Handler struct {
 	baseOrigin string
 	baseHost   string
 	now        func() time.Time
+	onSignedIn func(*http.Request)
 
 	loginTmpl    *template.Template
 	unlockTmpl   *template.Template
@@ -291,6 +297,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		h.rejectUnauthenticated(w, r)
 		return
+	}
+	if h.onSignedIn != nil {
+		h.onSignedIn(r)
 	}
 
 	if r.URL.Path == "/logout" {
@@ -1470,6 +1479,7 @@ var uiExcludedLogEvents = map[string]string{
 	"token_proxy_stream_aborted":          "low-level proxy stream lifecycle diagnostic",
 	"token_proxy_upgrade":                 "low-level proxy upgrade lifecycle diagnostic",
 	"token_proxy_upgrade_closed":          "low-level proxy upgrade lifecycle diagnostic",
+	"status_connection_refused":           "anyone who can reach the owner UI can cause it; written to the output stream",
 }
 
 // Show only the attributes used to identify each allowlisted event. Provider

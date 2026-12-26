@@ -107,11 +107,11 @@ func (s *AgentQUIC) admit(c *quic.Conn, leaf *x509.Certificate) (func(), bool) {
 // addressGroup returns the IPv4 address, or the /64 network of an IPv6
 // address, as one host usually has all of the latter.
 func addressGroup(a net.Addr) netip.Prefix {
-	udp, ok := a.(*net.UDPAddr)
+	ap, ok := a.(interface{ AddrPort() netip.AddrPort })
 	if !ok {
 		return netip.Prefix{}
 	}
-	ip := udp.AddrPort().Addr().Unmap().WithZone("")
+	ip := ap.AddrPort().Addr().Unmap().WithZone("")
 	bits := ip.BitLen()
 	if ip.Is6() {
 		bits = 64
