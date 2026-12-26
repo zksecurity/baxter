@@ -186,7 +186,7 @@ func TestIntentAtTheSameTime(t *testing.T) {
 // Without a named operation, an argument can be something that keeps its case.
 func TestNamesOfUnnamedOperations(t *testing.T) {
 	merge := requestinfo.RequestInfo{Permission: "github:full", Operation: "PUT api.github.com/repos/acme/widgets/pulls/7/merge"}
-	key := requestinfo.RequestInfo{Permission: "token:raw", Target: "ProdKey"}
+	key := requestinfo.RequestInfo{Permission: "token:raw", Target: "prodkey"}
 	push := request("git.push", "acme/widgets", "dev", "")
 	for _, tc := range []struct {
 		deny string
@@ -199,6 +199,10 @@ func TestNamesOfUnnamedOperations(t *testing.T) {
 		{`deny() :- request(_, R), R = "Acme/Widgets".`, push},
 		{`bad("Acme/Widgets"). deny() :- request(_, R), bad(R).`, push},
 		{`deny() :- request(_, "Acme/Widgets").`, push},
+		{`deny() :- request("git.push", R), X = R, X = "Acme/Widgets".`, push},
+		{`keep("Acme/Widgets"). deny() :- request("git.push", R), keep(X), X = R.`, push},
+		{`deny() :- request("ssh.exec", "Staging").`, requestinfo.RequestInfo{Permission: "ssh:staging:root:exec", Target: "staging", Command: "id"}},
+		{`bad("Staging"). deny() :- request(_, H), bad(H).`, requestinfo.RequestInfo{Permission: "ssh:staging:root:exec", Target: "staging", Command: "id"}},
 	} {
 		if err := Check(tc.deny); err != nil {
 			t.Errorf("%s: %v", tc.deny, err)

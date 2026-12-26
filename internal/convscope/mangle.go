@@ -23,6 +23,9 @@ import (
 // Datalog policies run on Mangle, https://codeberg.org/TauCeti/mangle-go. The
 // request is allowed if the program derives allow() and not deny().
 
+// maxRequestArgs is what inputs declares for request, with the operation.
+const maxRequestArgs = 6
+
 // maxFacts limits what a program can derive.
 const maxFacts = 10000
 
@@ -39,6 +42,7 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 		Decl request(Op, A, B) bound [/string, /string, /string].
 		Decl request(Op, A, B, C) bound [/string, /string, /string, /string].
 		Decl request(Op, A, B, C, D) bound [/string, /string, /string, /string, /string].
+		Decl request(Op, A, B, C, D, E) bound [/string, /string, /string, /string, /string, /string].
 		Decl operation(Name) bound [/string].
 		Decl workspace(Repo) bound [/string].
 		Decl created(Repo, Number, Base) bound [/string, /string, /string].
@@ -342,7 +346,7 @@ func nameOperation(clause ast.Clause) {
 // anyLast leaves out each _ at the end of a request: any label is the same as no label.
 // With it, the rule would only be about requests that name one.
 func anyLast(atom ast.Atom) ast.Atom {
-	if atom.Predicate.Symbol != "request" || len(atom.Args) > 5 {
+	if atom.Predicate.Symbol != "request" || len(atom.Args) > maxRequestArgs {
 		return atom
 	}
 	args := atom.Args
@@ -368,20 +372,6 @@ func namesOperation(atom ast.Atom) error {
 	return nil
 }
 
-// lowered writes the names that Baxter has in lower case that way. Otherwise a rule for
-// Acme/Widgets, or a deny, would never match.
-func lowered(atom ast.Atom) ast.Atom {
-	atom.Args = slices.Clone(atom.Args)
-	for i, arg := range atom.Args {
-		if isName(atom, i) {
-			atom.Args[i] = lower(arg)
-		} else if isMaybe(atom, i) {
-			atom.Args[i] = lowerRepository(arg)
-		}
-	}
-	return atom
-}
-
 func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl, agent string) (ast.Atom, error) {
 	if atom.Predicate.Symbol != "matches" {
 		if err := noAgentName(atom, atom.Args...); err != nil {
@@ -396,9 +386,6 @@ func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl, agent strin
 				return atom, fmt.Errorf("%s: argument %d must be a %s, and only strings have quotes", atom, i+1, strings.TrimPrefix(want.String(), "/"))
 			}
 		}
-	}
-	if _, given := decls[atom.Predicate]; given {
-		atom = lowered(atom)
 	}
 	switch atom.Predicate.Symbol {
 	case rawMatches:

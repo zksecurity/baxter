@@ -4,16 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
-	"regexp/syntax"
 	"slices"
 	"strings"
-	"unicode"
 
 	"codeberg.org/TauCeti/mangle-go/ast"
 	"codeberg.org/TauCeti/mangle-go/parse"
 
-	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
@@ -108,7 +104,11 @@ func Check(source string) error {
 		return err
 	}
 	for _, r := range rules {
-		if err := checkNames(r.clause); err != nil {
+		nameOperation(r.clause)
+	}
+	found := findKinds(unit.Clauses)
+	for _, r := range rules {
+		if err := checkRule(r.clause, found); err != nil {
 			return fmt.Errorf("line %d: %w", strings.Count(source[:r.start], "\n")+1, err)
 		}
 	}
@@ -167,183 +167,6 @@ func checkUsed(clauses []ast.Clause) error {
 		if name := clause.Head.Predicate.Symbol; !used[name] {
 			return fmt.Errorf("%s is never used by allow(), auto() or deny()", name)
 		}
-	}
-	return nil
-}
-
-// checkNames refuses names in a rule that no request can have.
-func checkNames(clause ast.Clause) error {
-	nameOperation(clause)
-	if err := checkOneRequest(clause); err != nil {
-		return err
-	}
-	// What each variable of a request stands for: an argument, or "Op".
-	names := map[string]string{}
-	check := func(name, value string) error {
-		switch name {
-		case "Op":
-			if _, ok := operationByName[value]; !ok {
-				return fmt.Errorf("there is no operation %q", value)
-			}
-		case "Method":
-			if upper := strings.ToUpper(value); upper != value {
-				return fmt.Errorf("a method is in upper case: %q", upper)
-			}
-		case "Repository", "Project", "Zone", "Record":
-			if lower := strings.ToLower(value); lower != value {
-				return fmt.Errorf("names like this are in lower case: %q", lower)
-			}
-		}
-		return nil
-	}
-	for _, premise := range clause.Premises {
-		atom, ok := premise.(ast.Atom)
-		if not, negated := premise.(ast.NegAtom); negated {
-			atom, ok = not.Atom, true
-		}
-		if ok && atom.Predicate.Symbol == "operation" && len(atom.Args) == 1 {
-			if name, constant := words(atom.Args[0]); constant && !slices.Contains(readOperations, name) && operationByName[name].Op == "" {
-				return fmt.Errorf("there is no operation %q", name)
-			}
-		}
-		if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) == 0 {
-			continue
-		}
-		op, named := words(atom.Args[0])
-		args := []string{"Op"}
-		if named {
-			if err := check("Op", op); err != nil {
-				return err
-			}
-			known := operationByName[op].Args
-			if n := len(atom.Args) - 1; n > len(known) {
-				plural := "s"
-				if len(known) == 1 {
-					plural = ""
-				}
-				return fmt.Errorf("%s takes %d argument%s, not %d", op, len(known), plural, n)
-			}
-			args = append(args, known...)
-			if op == "aws" && len(atom.Args) > 2 {
-				service, ok1 := words(atom.Args[1])
-				action, ok2 := words(atom.Args[2])
-				if ok1 && ok2 && !aws.IsPermission("aws:"+service+":"+action) {
-					return fmt.Errorf("there is no AWS action %s:%s", service, action)
-				}
-			}
-		} else {
-			args = append(args, "Maybe")
-		}
-		for i, name := range args[:min(len(args), len(atom.Args))] {
-			if v, ok := atom.Args[i].(ast.Variable); ok {
-				if v.Symbol != "_" {
-					names[v.Symbol] = name
-				}
-			} else if value, ok := words(atom.Args[i]); ok && name == "Method" { // compile lowers the others
-				if err := check(name, value); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	compare := func(a, b ast.BaseTerm) error {
-		for _, side := range [][2]ast.BaseTerm{{a, b}, {b, a}} {
-			v, ok := side[0].(ast.Variable)
-			value, constant := words(side[1])
-			if ok && constant {
-				if err := check(names[v.Symbol], value); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	for _, premise := range clause.Premises {
-		var err error
-		switch p := premise.(type) {
-		case ast.Eq:
-			err = compare(p.Left, p.Right)
-		case ast.Ineq:
-			err = compare(p.Left, p.Right)
-		case ast.Atom:
-			err = checkPattern(p, names)
-		case ast.NegAtom:
-			err = checkPattern(p.Atom, names)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// checkOneRequest refuses a rule about two different requests, as there is only one.
-func checkOneRequest(clause ast.Clause) error {
-	var seen [5]string
-	for _, premise := range clause.Premises {
-		atom, ok := premise.(ast.Atom)
-		if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) > len(seen) {
-			continue
-		}
-		for i, arg := range atom.Args {
-			value, ok := words(arg)
-			if ok && seen[i] != "" && !strings.EqualFold(seen[i], value) {
-				return fmt.Errorf("a request cannot be for both %q and %q: write two rules", seen[i], value)
-			}
-			if ok {
-				seen[i] = value
-			}
-		}
-	}
-	return nil
-}
-
-// needsCase reports whether a part of a pattern only matches letters of one case.
-func needsCase(re *syntax.Regexp, is func(rune) bool, from, to rune) bool {
-	switch re.Op {
-	case syntax.OpLiteral:
-		return re.Flags&syntax.FoldCase == 0 && slices.ContainsFunc(re.Rune, is)
-	case syntax.OpCharClass:
-		for i := 0; i < len(re.Rune); i += 2 {
-			if re.Rune[i] < from || re.Rune[i+1] > to {
-				return false
-			}
-		}
-		return len(re.Rune) > 0
-	}
-	return slices.ContainsFunc(re.Sub, func(sub *syntax.Regexp) bool { return needsCase(sub, is, from, to) })
-}
-
-func checkPattern(atom ast.Atom, names map[string]string) error {
-	if atom.Predicate.Symbol != "matches" || len(atom.Args) != 2 {
-		return nil
-	}
-	v, _ := atom.Args[0].(ast.Variable)
-	pattern, _ := words(atom.Args[1])
-	switch names[v.Symbol] {
-	case "Repository", "Project", "Zone", "Record":
-		if re, err := syntax.Parse(pattern, syntax.Perl); err == nil && needsCase(re, unicode.IsUpper, 'A', 'Z') {
-			return fmt.Errorf("names like this are in lower case, so %q matches none", pattern)
-		}
-	case "Maybe": // a repository in some requests, see isMaybe
-		if re, err := syntax.Parse(pattern, syntax.Perl); err == nil && strings.Contains(pattern, "/") && needsCase(re, unicode.IsUpper, 'A', 'Z') {
-			return fmt.Errorf("names like this are in lower case, so %q matches none", pattern)
-		}
-	case "Method":
-		if re, err := syntax.Parse(pattern, syntax.Perl); err == nil && needsCase(re, unicode.IsLower, 'a', 'z') {
-			return fmt.Errorf("a method is in upper case, so %q matches none", pattern)
-		}
-	case "Op":
-		re, err := regexp.Compile(`\A(?:` + pattern + `)\z`)
-		if err != nil {
-			return err
-		}
-		for _, op := range operations {
-			if re.MatchString(op.Op) {
-				return nil
-			}
-		}
-		return fmt.Errorf("no operation matches %q", pattern)
 	}
 	return nil
 }

@@ -230,7 +230,7 @@ func TestOwnRequestIsNotRead(t *testing.T) {
 	for _, policy := range []string{
 		`request_mine("read"). allow() :- request_mine("read").`,
 		`requested("read", "x"). allow() :- requested("read", "x").`,
-		`request("read", "a", "b", "c", "d", "e"). allow() :- request("read", "a", "b", "c", "d", "e").`,
+		`request("read", "a", "b", "c", "d", "e", "f"). allow() :- request("read", "a", "b", "c", "d", "e", "f").`,
 	} {
 		if run, problem := checked(t, policy, said, req); run.Allow || !strings.Contains(problem, "has no reason") {
 			t.Errorf("%s: allowed %v, problem %q", policy, run.Allow, problem)
