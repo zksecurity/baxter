@@ -317,6 +317,51 @@ func TestIdentityAuthorityRetiresOnPolicyChange(t *testing.T) {
 	}
 }
 
+// TestRaisedIdentityAgeKeepsExpiredAgentExpired raises the limit after one of
+// two agents expired. Nothing prunes the expired one in between.
+func TestRaisedIdentityAgeKeepsExpiredAgentExpired(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	var elapsed atomic.Int64
+	clock := func() time.Time { return now.Add(time.Duration(elapsed.Load())) }
+	cfg := concConfig(t)
+	mgr, core := reloadTestCore(t, cfg, WithClock(clock), WithGitHubRepoResolver(githubrepo.Resolve))
+	withAge := func(age time.Duration) *config.Config {
+		next, ca := *cfg, *cfg.AgentIdentity
+		ca.MaxIdentityAge = config.Duration(age)
+		next.AgentIdentity = &ca
+		return &next
+	}
+	oldPeer, _ := enrollTestPeer(t, mgr)
+	elapsed.Store(int64(time.Hour))
+	youngPeer, _ := enrollTestPeer(t, mgr)
+	if err := mgr.applyConfig(core, withAge(2*time.Hour), nil); err != nil {
+		t.Fatal(err)
+	}
+	oldIdentity := admitTestPeer(t, mgr, oldPeer)
+	held := timingRequest(t, mgr, oldIdentity, "never", nil)
+	approveRequest(t, mgr, held.RequestID)
+	use, err := mgr.Authorize(t.Context(), oldIdentity, timingPair(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	elapsed.Store(int64(2 * time.Hour))
+	if err := mgr.applyConfig(core, withAge(48*time.Hour), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !isClosed(use.Done) {
+		t.Fatal("grant of the expired agent is still live")
+	}
+	if _, err := mgr.Admit(oldPeer); err == nil {
+		t.Fatal("expired agent was admitted after the raise")
+	}
+	if _, err := mgr.Authorize(t.Context(), oldIdentity, timingPair(t)); !errors.Is(err, ErrInvalidSession) {
+		t.Fatalf("identity captured before the raise = %v, want ErrInvalidSession", err)
+	}
+	elapsed.Store(int64(4 * time.Hour))
+	admitTestPeer(t, mgr, youngPeer)
+}
+
 func assertPendingRetired(t *testing.T, mgr *Manager, id string) {
 	t.Helper()
 	view, err := mgr.ApprovePageView(t.Context(), id)

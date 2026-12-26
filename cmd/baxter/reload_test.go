@@ -928,9 +928,8 @@ func TestReloadDoesNotReviveExpiredAuthority(t *testing.T) {
 	default:
 		t.Fatal("reload revived expired authority")
 	}
-	caps, err := svc.Capabilities(ctx, readmitReloadIdentity(t, svc, peer))
-	if err != nil || caps.AuthorityGeneration != "" {
-		t.Fatalf("fresh admission recovered an old generation: %+v, %v", caps, err)
+	if _, err := svc.Admit(peer); err == nil {
+		t.Fatal("reload admitted the expired agent again")
 	}
 	view, err := svc.ApprovePageView(ctx, res.RequestID)
 	if !errors.Is(err, credservice.ErrRequestNotFound) {

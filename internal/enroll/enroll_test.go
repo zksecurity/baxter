@@ -1620,7 +1620,7 @@ func TestMaxIdentityAgeRaiseThenPruneLowerThenRenewAndIssuerTimeChecks(t *testin
 
 	// 6. Lower-then-restore round trip WITH an unrelated enrollment while the lower limit is active
 	//    (below the compaction threshold so enrA survives compaction): restoring max_identity_age
-	//    to 30d restores authentication for that surviving binding.
+	//    to 30d keeps alpha expired, also after a restart.
 	h.clk.Advance(time.Second)
 	privC, _ := mldsa.GenerateKey(mldsa.MLDSA65())
 	csrC, _ := agentpki.CreateCSR(privC)
@@ -1636,8 +1636,8 @@ func TestMaxIdentityAgeRaiseThenPruneLowerThenRenewAndIssuerTimeChecks(t *testin
 	if err := svcRestart.Reload(RuntimeConfig{Clients: clients, AgentIdentity: ai30d}); err != nil {
 		t.Fatal(err)
 	}
-	if p, apiErr := svcRestart.AuthenticateRequest(fakeReq); apiErr != nil || p.ID() != enrA.PrincipalID {
-		t.Fatalf("AuthenticateRequest after lower->unrelated-enroll->restore = (%+v, %v), want %s", p, apiErr, enrA.PrincipalID)
+	if _, apiErr := svcRestart.AuthenticateRequest(fakeReq); apiErr == nil || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("AuthenticateRequest after lower->unrelated-enroll->restore = %v, want 403", apiErr)
 	}
 	if err := svcRestart.Close(); err != nil {
 		t.Fatal(err)
@@ -1647,8 +1647,8 @@ func TestMaxIdentityAgeRaiseThenPruneLowerThenRenewAndIssuerTimeChecks(t *testin
 	if err := svcReopen.Unlock(RuntimeConfig{Clients: clients, AgentIdentity: ai30d}); err != nil {
 		t.Fatal(err)
 	}
-	if p, apiErr := svcReopen.AuthenticateRequest(fakeReq); apiErr != nil || p.ID() != enrA.PrincipalID {
-		t.Fatalf("AuthenticateRequest after lower->unrelated-enroll->restore+reopen = (%+v, %v), want %s", p, apiErr, enrA.PrincipalID)
+	if _, apiErr := svcReopen.AuthenticateRequest(fakeReq); apiErr == nil || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("AuthenticateRequest after lower->unrelated-enroll->restore+reopen = %v, want 403", apiErr)
 	}
 
 	// 7. Expired CA: /gw/v1/enroll/check MUST return 503 issuer_unavailable (never advertise expired CA!).
@@ -1659,6 +1659,173 @@ func TestMaxIdentityAgeRaiseThenPruneLowerThenRenewAndIssuerTimeChecks(t *testin
 	svcReopen.ServeEnrollCheck(chkRec, chkReq)
 	if chkRec.code != http.StatusServiceUnavailable || !strings.Contains(chkRec.body.String(), `"issuer_unavailable"`) {
 		t.Fatalf("enroll/check with expired CA = %d %s, want 503 issuer_unavailable", chkRec.code, chkRec.body.String())
+	}
+}
+
+// identityAgeHarness unlocks a service with the given maximum identity age.
+// enroll returns an mTLS request of a new agent, and config a runtime
+// configuration that differs only in the age.
+func identityAgeHarness(t *testing.T, maxAge time.Duration) (h *enrollHarness, enroll func() *http.Request, cfg func(time.Duration) RuntimeConfig) {
+	t.Helper()
+	h = newEnrollHarness(t, time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+	t.Cleanup(h.close)
+	const tok = "gwc_age_revive_tok_0001_______________________A"
+	cfg = func(maxAge time.Duration) RuntimeConfig {
+		return RuntimeConfig{
+			Clients: map[string]config.ClientConfig{"client-a": {TokenHash: config.HashClientToken(tok)}},
+			AgentIdentity: &config.AgentIdentityConfig{
+				CACert: string(h.ca.CertPEM), CAKey: string(h.ca.KeyPEM), NameStateDir: h.dir, NamespaceID: h.nsID,
+				CertLifetime: config.Duration(24 * time.Hour), MaxIdentityAge: config.Duration(maxAge),
+			},
+		}
+	}
+	if err := h.svc.Unlock(cfg(maxAge)); err != nil {
+		t.Fatal(err)
+	}
+	enroll = func() *http.Request {
+		t.Helper()
+		h.clk.Advance(time.Nanosecond) // enrollments need distinct times
+		key, csr := replacement(t)
+		body, _ := json.Marshal(enrollproto.EnrollRequest{Origin: h.origin.Canonical, CSR: csr.CSR})
+		req, _ := http.NewRequest(http.MethodPost, RouteEnroll, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := &responseRecorder{header: make(http.Header)}
+		h.svc.ServeEnroll(rec, req)
+		if rec.code != http.StatusOK {
+			t.Fatalf("enroll = %d %s", rec.code, rec.body.String())
+		}
+		var resp enrollproto.EnrollResponse
+		if err := json.Unmarshal(rec.body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		leaf := makeTLSCertFromPEM(t, resp.Certificate, key).Leaf
+		return &http.Request{TLS: &tls.ConnectionState{
+			PeerCertificates: []*x509.Certificate{leaf},
+			VerifiedChains:   [][]*x509.Certificate{{leaf, h.ca.Cert}},
+		}}
+	}
+	return h, enroll, cfg
+}
+
+func renewWith(t *testing.T, svc *Service, req *http.Request, body []byte) *responseRecorder {
+	t.Helper()
+	renew, _ := http.NewRequest(http.MethodPost, RouteRenew, bytes.NewReader(body))
+	renew.TLS = req.TLS
+	rec := &responseRecorder{header: make(http.Header)}
+	svc.ServeRenew(rec, renew)
+	return rec
+}
+
+// TestRaisedMaxIdentityAgeKeepsExpiredAgentsExpired lets one agent expire
+// under a lowered limit, without looking it up, and raises the limit.
+func TestRaisedMaxIdentityAgeKeepsExpiredAgentsExpired(t *testing.T) {
+	const low, high = 2 * time.Hour, 48 * time.Hour
+	for _, relock := range []bool{false, true} {
+		t.Run(fmt.Sprint("relock=", relock), func(t *testing.T) {
+			h, enroll, cfg := identityAgeHarness(t, 24*time.Hour)
+			old := enroll()
+			h.clk.Advance(time.Hour)
+			young := enroll()
+			if err := h.svc.Reload(cfg(low)); err != nil {
+				t.Fatal(err)
+			}
+			h.clk.Advance(time.Hour) // old is just past the limit
+			raise := h.svc.Reload
+			if relock {
+				h.svc.Lock()
+				raise = h.svc.Unlock
+			}
+			if err := raise(cfg(high)); err != nil {
+				t.Fatal(err)
+			}
+
+			body, _ := json.Marshal(enrollproto.RenewRequest{})
+			if rec := renewWith(t, h.svc, old, body); rec.code != http.StatusForbidden {
+				t.Fatalf("expired agent renews after the raise: %d %s", rec.code, rec.body.String())
+			}
+			h.clk.Advance(3 * time.Hour) // young is past the low limit
+			check := func(svc *Service) {
+				t.Helper()
+				if _, apiErr := svc.AuthenticateRequest(old); apiErr == nil || apiErr.Status != http.StatusForbidden {
+					t.Fatalf("expired agent after the raise = %v, want 403", apiErr)
+				}
+				if _, apiErr := svc.AuthenticateRequest(young); apiErr != nil {
+					t.Fatalf("live agent did not get the longer age: %v", apiErr)
+				}
+			}
+			check(h.svc)
+
+			// The removal is durable.
+			if err := h.svc.Close(); err != nil {
+				t.Fatal(err)
+			}
+			restarted := NewService(WithClock(h.clk.Now))
+			defer restarted.Close()
+			if err := restarted.Unlock(cfg(high)); err != nil {
+				t.Fatal(err)
+			}
+			check(restarted)
+		})
+	}
+}
+
+// TestRaisedMaxIdentityAgeReadsClockUnderLock ends an agent while the reload
+// waits for the service lock. The reload must not judge it by an older time.
+func TestRaisedMaxIdentityAgeReadsClockUnderLock(t *testing.T) {
+	h, enroll, cfg := identityAgeHarness(t, 24*time.Hour)
+	agent := enroll()
+	if err := h.svc.Reload(cfg(2 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	h.clk.Advance(time.Hour)
+	h.svc.beforeCommitHook = func() { h.clk.Advance(time.Hour) }
+	if err := h.svc.Reload(cfg(48 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, apiErr := h.svc.AuthenticateRequest(agent); apiErr == nil {
+		t.Fatal("agent that expired before the reload held the lock is valid again")
+	}
+}
+
+// TestConcurrencyRaisedMaxIdentityAgeAndRenewal renews with an expired agent
+// and a live one while a reload raises the limit.
+func TestConcurrencyRaisedMaxIdentityAgeAndRenewal(t *testing.T) {
+	h, enroll, cfg := identityAgeHarness(t, 24*time.Hour)
+	for range 10 {
+		old := enroll()
+		h.clk.Advance(time.Hour)
+		young := enroll()
+		if err := h.svc.Reload(cfg(2 * time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		h.clk.Advance(time.Hour)
+		_, csr := replacement(t)
+		body, _ := json.Marshal(csr)
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			for range 5 {
+				if rec := renewWith(t, h.svc, old, body); rec.code != http.StatusForbidden {
+					t.Errorf("expired agent renews during the reload: %d %s", rec.code, rec.body.String())
+				}
+			}
+		})
+		wg.Go(func() {
+			<-start
+			if rec := renewWith(t, h.svc, young, body); rec.code != http.StatusOK {
+				t.Errorf("live agent cannot renew during the reload: %d %s", rec.code, rec.body.String())
+			}
+		})
+		wg.Go(func() {
+			<-start
+			if err := h.svc.Reload(cfg(48 * time.Hour)); err != nil {
+				t.Error(err)
+			}
+		})
+		close(start)
+		wg.Wait()
 	}
 }
 

@@ -319,9 +319,10 @@ func (s *Service) lockLocked() {
 	fenced := s.store != nil && s.store.IsFenced()
 	s.publishLocked(&publishedAuthority{pool: s.lockedPool(), fenced: fenced})
 	s.state = runtimeState{
-		epoch:   s.state.epoch + 1,
-		lockSeq: s.state.lockSeq + 1,
-		locked:  true,
+		epoch:          s.state.epoch + 1,
+		lockSeq:        s.state.lockSeq + 1,
+		locked:         true,
+		maxIdentityAge: s.state.maxIdentityAge, // for the next activation
 	}
 	if s.onLock != nil {
 		if after := s.onLock(); after != nil {
@@ -613,6 +614,13 @@ func (s *Service) activate(rc RuntimeConfig, isReload bool, recoveryCP *namestor
 		if err := s.store.CommitConfigState(specs); err != nil {
 			s.handleWriteFailureLocked(err)
 			return err
+		}
+		// Enrollments that ended under the old age stay ended under a longer one.
+		if maxAge > s.state.maxIdentityAge {
+			if err := s.store.RetireExpired(s.state.maxIdentityAge, s.now); err != nil {
+				s.handleWriteFailureLocked(err)
+				return err
+			}
 		}
 	}
 

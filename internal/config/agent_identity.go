@@ -34,9 +34,9 @@ type AgentIdentityConfig struct {
 	NamespaceID  string   `yaml:"namespace-id"`
 	CertLifetime Duration `yaml:"cert-lifetime,omitempty"`
 	// MaxIdentityAge bounds how long an enrolled identity remains valid
-	// (default 30d, maximum 365d). Lowering MaxIdentityAge permanently retires
-	// identities older than the new limit once namestore compaction runs;
-	// raising it later does not restore compacted identities.
+	// (default 30d, maximum 365d). Lowering MaxIdentityAge refuses older
+	// identities at once. A reload that raises it first removes the ones that
+	// expired under the old limit; a restart does not know the old limit.
 	MaxIdentityAge  Duration `yaml:"max-identity-age,omitempty"`
 	EnrollRateLimit int      `yaml:"enroll-rate-limit,omitempty"`
 }

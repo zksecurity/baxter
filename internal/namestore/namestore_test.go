@@ -1232,6 +1232,56 @@ func TestEnrollmentFairShareAndCompactionWithoutNameReuse(t *testing.T) {
 	}
 }
 
+// TestRetireExpiredFollowsClockDuringWrite expires a second enrollment while
+// the removal of the first is written.
+func TestRetireExpiredFollowsClockDuringWrite(t *testing.T) {
+	dir, rep := initTestDir(t)
+	s, err := Open(dir, rep.NamespaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	var names []string
+	for range 3 {
+		res, err := reserveSlug(s, testReserveParams("client-a"), "work", clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, res.Name)
+		now = now.Add(time.Minute)
+	}
+	now = now.Add(57 * time.Minute) // the first is one hour old
+	writeAll := s.ops.writeAll
+	writes := 0
+	s.ops.writeAll = func(f *os.File, data []byte) error {
+		if writes++; writes == 1 {
+			now = now.Add(time.Minute)
+		}
+		return writeAll(f, data)
+	}
+	for range 2 {
+		if err := s.RetireExpired(time.Hour, clock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, name := range names {
+		if _, ok := s.LookupEnrollment(name); ok != (i == 2) {
+			t.Fatalf("enrollment %d kept = %v", i, ok)
+		}
+	}
+	if writes != 2 {
+		t.Fatalf("%d writes, want one for each removal and none without", writes)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ver, err := Verify(dir); err != nil || ver.EnrollmentCount != 1 || ver.CompactedEnrollments != 2 {
+		t.Fatalf("Verify = %+v, %v", ver, err)
+	}
+}
+
 func TestCompactionCrashRecoveryAndFencing(t *testing.T) {
 	stages := []string{"write", "syncFile", "rename", "syncDir", "removeFence"}
 	for _, stage := range stages {

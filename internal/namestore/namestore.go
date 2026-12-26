@@ -1572,6 +1572,33 @@ func (s *Store) CommitConfigState(clients map[string]ClientCutoffSpec) error {
 	return nil
 }
 
+// RetireExpired durably removes the enrollments past maxIdentityAge, so that a
+// longer age applied next cannot make them valid again. It reads the clock
+// again after each write and returns once nothing expired is left.
+func (s *Store) RetireExpired(maxIdentityAge time.Duration, nowFn func() time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	if s.fenced.Load() {
+		return fmt.Errorf("%w: %v", ErrFenced, s.fenceErr)
+	}
+	for {
+		next := s.snap.clone()
+		if compactExpiredEnrollments(next, nowFn().UTC(), maxIdentityAge) == 0 {
+			return nil
+		}
+		if next.Revision == math.MaxUint64 {
+			return errors.New("namestore: snapshot revision overflow")
+		}
+		next.Revision++
+		if err := s.persistNextLocked(next, s.maxSnapshotBytes); err != nil {
+			return err
+		}
+	}
+}
+
 // RotateKey stages one replacement under the current key. Only the authenticated
 // use of that replacement commits it and retires the previous key.
 func (s *Store) RotateKey(p agentpki.SealedPrincipal, pending string) error {
