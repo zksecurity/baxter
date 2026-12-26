@@ -80,7 +80,8 @@ func TestRevokeIntentEndsItsGrants(t *testing.T) {
 	// The same holds when the agent removes its intent. It could otherwise keep the access
 	// and leave nothing to revoke.
 	third := approve("Look at the pull requests of acme/app")
-	if ended = use("github:actions:read"); len(live()) != 2 {
+	use("github:actions:read")
+	if len(live()) != 2 {
 		t.Fatalf("live grants of the third intent: %v", live())
 	}
 	if _, err := mgr.DeleteIntent(t.Context(), id, third.IntentID); err != nil {
