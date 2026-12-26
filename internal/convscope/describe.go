@@ -176,7 +176,13 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 
 	op, ok := words(request.Args[0])
 	if !ok {
-		return line, false
+		// request(_, Repo) is every operation on it.
+		if v, _ := request.Args[0].(ast.Variable); v.Symbol != "_" || len(request.Args) != 2 {
+			return line, false
+		}
+		line.Action, line.Risky = "Everything", true
+		line.Repo, ok = say(request.Args[1])
+		return line, ok
 	}
 	action, known := actions[op]
 	if !known {

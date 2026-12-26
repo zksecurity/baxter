@@ -17,25 +17,20 @@ func TestNoModel(t *testing.T) {
 		`odd() :- covers("x"). allow() :- !odd().`:                          "could not find predicate covers",
 		`allow().`: "",
 	} {
-		run := Evaluate(t.Context(), nil, Datalog, source, 1, testFacts, req)
+		run := Evaluate(t.Context(), nil, source, 1, testFacts, req)
 		if !strings.Contains(run.Error, want) || (run.Error == "") != (want == "") || run.Allow != (want == "") {
 			t.Errorf("%s: allow %t, error %q", source, run.Allow, run.Error)
 		}
-	}
-	if run := Evaluate(t.Context(), nil, Lua, `function decide() return covers("x") end`, 1, testFacts, req); run.Allow || run.Error == "" {
-		t.Errorf("lua: %+v", run)
 	}
 
 	for _, on := range []bool{true, false} {
 		e := Explorer{Decisions: on}
 		texts := map[string]string{"notes": strings.Join(e.Notes(), "\n")}
-		for _, language := range []Language{Lua, Datalog} {
-			text, err := e.Instructions(language)
-			if err != nil || !strings.Contains(text, "The policy is a") {
-				t.Fatalf("%s: %v", language, err)
-			}
-			texts[string(language)] = text
+		text, err := e.Instructions()
+		if err != nil || !strings.Contains(text, "The policy is a") {
+			t.Fatal(err)
 		}
+		texts["instructions"] = text
 		for name, text := range texts {
 			if strings.Contains(text, "covers(") != on || strings.Contains(text, "`covers`") && !on || strings.Contains(text, "{{") {
 				t.Errorf("%s with decisions %t:\n%s", name, on, text)
@@ -50,7 +45,6 @@ func TestModelTurnedOff(t *testing.T) {
 	var told []bool
 	s := &Session{
 		Parent:       Person{func(decider.RequestInfo) bool { return true }},
-		Language:     Datalog,
 		Model:        func(context.Context, string, decider.RequestInfo) (bool, error) { return true, nil },
 		Conversation: func() ([]Turn, Facts) { return []Turn{{Author: Parent, Text: "Push to dev"}}, testFacts },
 	}

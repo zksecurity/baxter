@@ -41,7 +41,7 @@ func TestAsksOnlyWhatMatters(t *testing.T) {
 				return slices.Contains(tc.yes, text), nil
 			}
 			req := decider.RequestInfo{Operation: "issue.comment", Target: "acme/widgets", Number: "7"}
-			run := Evaluate(t.Context(), model, Datalog, tc.policy, 1, Facts{}, req)
+			run := Evaluate(t.Context(), model, tc.policy, 1, Facts{}, req)
 			var asked []string
 			for _, a := range run.Asked {
 				asked = append(asked, a.Text)

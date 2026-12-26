@@ -8,18 +8,16 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/decider"
 )
 
 const usage = `usage:
-  scopetool FILE NAME instructions LANGUAGE   the prompt of the permission agent
+  scopetool FILE NAME instructions            the prompt of the permission agent
   scopetool FILE NAME operations              how the rule language works
   scopetool FILE NAME configured              what is configured for this client
-  scopetool FILE NAME check POLICY REQUEST    what the file POLICY (.lua or .dl) answers`
+  scopetool FILE NAME check POLICY REQUEST    what the file POLICY answers`
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -53,8 +51,8 @@ func run(args []string) error {
 		e := convscope.Explorer{Turns: c.Turns, Facts: c.Facts, Configured: c.Configured, Decisions: c.Decisions}
 		var out any
 		switch {
-		case args[2] == "instructions" && len(args) == 4:
-			text, err := e.Instructions(convscope.Language(args[3]))
+		case args[2] == "instructions":
+			text, err := e.Instructions()
 			if err != nil {
 				return err
 			}
@@ -75,10 +73,6 @@ func run(args []string) error {
 			}
 			// No model here: show the question instead.
 			var asked []string
-			language := convscope.Language(strings.TrimPrefix(filepath.Ext(args[3]), "."))
-			if language == "dl" {
-				language = convscope.Datalog
-			}
 			model := func(_ context.Context, text string, _ decider.RequestInfo) (bool, error) {
 				asked = append(asked, text)
 				return true, nil
@@ -86,7 +80,7 @@ func run(args []string) error {
 			if !c.Decisions {
 				model = nil
 			}
-			run := e.Check(context.Background(), model, language, string(source), req)
+			run := e.Check(context.Background(), model, string(source), req)
 			out = map[string]any{"allow": run.Allow, "block": run.Block, "error": run.Error, "if the model says yes to": asked}
 		default:
 			return fmt.Errorf("%s", usage)

@@ -22,7 +22,7 @@ func TestScreen(t *testing.T) {
 	var asked []string
 	var seen []Turn
 	s := Session{
-		Parent: anything, Language: Datalog,
+		Parent:       anything,
 		Conversation: func() ([]Turn, Facts) { return turns, testFacts },
 		Screen: func(_ context.Context, text string) (bool, error) {
 			asked = append(asked, text)

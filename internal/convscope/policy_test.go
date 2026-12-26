@@ -16,19 +16,7 @@ import (
 var testFacts = Facts{Repos: []string{"acme/widgets"}, Prefix: "agent/ivy/", Created: map[string]string{"acme/widgets#60": "dev"},
 	Used: []Use{{"git.create_tag", "acme/widgets", "v1", 3}}}
 
-const luaPolicy = `
-function decide(req, ctx)
-  if req.repo ~= "acme/widgets" then return false end
-  if req.op == "read" then return true end
-  if req.op == "git.push" then
-    return req.ref:sub(1, #ctx.prefix) == ctx.prefix or req.ref == ctx.created["acme/widgets#60"]
-  end
-  if req.op == "issue.comment" then return covers("Comment on issues like 41") end
-  return false
-end`
-
-const datalogPolicy = `
-# the same policy
+const testPolicy = `
 allow() :- request("read", "acme/widgets").
 allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
 allow() :- request("git.push", "acme/widgets", B), created("acme/widgets", 60, B).
@@ -39,7 +27,7 @@ func request(op, repo, ref, number string) decider.RequestInfo {
 	return decider.RequestInfo{Operation: op, Target: repo, Branch: ref, GitHubTarget: decider.GitHubTarget{Number: number}}
 }
 
-func TestLanguagesAgree(t *testing.T) {
+func TestPolicy(t *testing.T) {
 	asked := 0
 	model := func(_ context.Context, text string, req decider.RequestInfo) (bool, error) {
 		asked++
@@ -59,24 +47,22 @@ func TestLanguagesAgree(t *testing.T) {
 		{request("issue.comment", "acme/widgets", "", "59"), false, 1},
 		{request("git.delete_branch", "acme/widgets", "dev", ""), false, 0},
 	} {
-		for language, source := range map[Language]string{Lua: luaPolicy, Datalog: datalogPolicy} {
-			asked = 0
-			run := Evaluate(t.Context(), model, language, source, 4, testFacts, tc.req)
-			if run.Allow != tc.want || run.Error != "" || asked != tc.asked || len(run.Asked) != tc.asked {
-				t.Errorf("%s %+v: %+v after %d questions", language, tc.req, run, asked)
-			}
-			// The log is enough to get the same answer.
-			data, err := json.Marshal(run)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var logged Run
-			if err := json.Unmarshal(data, &logged); err != nil {
-				t.Fatal(err)
-			}
-			if again := Replay(t.Context(), logged); !reflect.DeepEqual(again, logged) || asked != tc.asked {
-				t.Errorf("%s: replay %+v, logged %+v", language, again, logged)
-			}
+		asked = 0
+		run := Evaluate(t.Context(), model, testPolicy, 4, testFacts, tc.req)
+		if run.Allow != tc.want || run.Error != "" || asked != tc.asked || len(run.Asked) != tc.asked {
+			t.Errorf("%+v: %+v after %d questions", tc.req, run, asked)
+		}
+		// The log is enough to get the same answer.
+		data, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var logged Run
+		if err := json.Unmarshal(data, &logged); err != nil {
+			t.Fatal(err)
+		}
+		if again := Replay(t.Context(), logged); !reflect.DeepEqual(again, logged) || asked != tc.asked {
+			t.Errorf("replay %+v, logged %+v", again, logged)
 		}
 	}
 }
@@ -131,7 +117,7 @@ func TestDatalog(t *testing.T) {
 		"block with value":   {`block("x").`, false, "block takes no"},
 	} {
 		no := func(context.Context, string, decider.RequestInfo) (bool, error) { return false, nil }
-		run := Evaluate(t.Context(), no, Datalog, tc.source, 1, facts, request("git.push", "acme/widgets", "dev", ""))
+		run := Evaluate(t.Context(), no, tc.source, 1, facts, request("git.push", "acme/widgets", "dev", ""))
 		if run.Allow != tc.allow || !strings.Contains(run.Error, tc.err) || (run.Error == "") != (tc.err == "") {
 			t.Errorf("%s: allow %t, error %q", name, run.Allow, run.Error)
 		}
@@ -150,29 +136,8 @@ func TestDatalogFacts(t *testing.T) {
 		{decider.RequestInfo{Operation: "pr.create", Target: "acme/widgets", Head: "fix", Base: "dev"}, `request("pr.create", "acme/widgets", "fix", "dev")`},
 		{request("git.fetch", "acme/widgets", "", ""), `workspace("acme/widgets"), created("acme/widgets", 60, "dev"), used("git.create_tag", "acme/widgets", "v1", 3, 0), turns(7)`},
 	} {
-		if run := Evaluate(t.Context(), nil, Datalog, "allow() :- "+tc.fact+".", 7, testFacts, tc.req); !run.Allow {
+		if run := Evaluate(t.Context(), nil, "allow() :- "+tc.fact+".", 7, testFacts, tc.req); !run.Allow {
 			t.Errorf("%s does not hold: %s", tc.fact, run.Error)
-		}
-	}
-}
-
-func TestLuaErrorsDeny(t *testing.T) {
-	req := request("git.push", "acme/widgets", "dev", "")
-	for name, tc := range map[string]struct{ source, err string }{
-		"syntax":        {`function decide( return true end`, "policy error"},
-		"no decide":     {`return true`, "no function decide"},
-		"runtime error": {`function decide() return nothere.x end`, "policy error"},
-		"nothing":       {`function decide() end`, "must return true or false"},
-		"truthy text":   {`function decide() return "yes" end`, "must return true or false"},
-		"recursion":     {`function decide() return 1 + decide() end`, "policy error"},
-	} {
-		if run := Evaluate(t.Context(), nil, Lua, tc.source, 1, testFacts, req); run.Allow || !strings.Contains(run.Error, tc.err) {
-			t.Errorf("%s: %+v", name, run)
-		}
-	}
-	for _, name := range []string{"io", "os", "debug", "package", "coroutine", "channel", "load", "loadstring", "loadfile", "dofile", "require", "print", "collectgarbage", "string.rep", "getfenv"} {
-		if run := Evaluate(t.Context(), nil, Lua, `function decide() return `+name+` == nil end`, 1, testFacts, req); !run.Allow {
-			t.Errorf("%s is reachable: %s", name, run.Error)
 		}
 	}
 }
@@ -188,24 +153,18 @@ func TestTimeoutDenies(t *testing.T) {
 		return true, ctx.Err()
 	}
 	for name, tc := range map[string]struct {
-		language Language
-		source   string
-		model    Model
+		source string
+		model  Model
 	}{
-		"loop":         {Lua, `function decide() while true do end end`, nil},
-		"loop at load": {Lua, `while true do end`, nil},
-		"caught":       {Lua, `function decide() while true do pcall(function() while true do end end) end end`, nil},
-		"allow late":   {Lua, `function decide() pcall(function() while true do end end) return true end`, nil},
-		"slow pattern": {Lua, `local s = "a" for i = 1, 14 do s = s .. s end function decide() s:find(".-.-.-.-.-.-b") return true end`, nil},
-		"big join":     {Datalog, facts.String() + `allow() :- n(A), n(B), n(C), n(D), n(E), n(F), A = 99.`, nil},
-		"endless":      {Datalog, `p(0). p(Y) :- p(X) |> let Y = fn:plus(X, 1). allow().`, nil},
-		"cancelled":    {Lua, `function decide() return covers("x") end`, slowModel},
+		"big join":  {facts.String() + `allow() :- n(A), n(B), n(C), n(D), n(E), n(F), A = 99.`, nil},
+		"endless":   {`p(0). p(Y) :- p(X) |> let Y = fn:plus(X, 1). allow().`, nil},
+		"cancelled": {`allow() :- covers("x").`, slowModel},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 			defer cancel()
 			start := time.Now()
-			run := Evaluate(ctx, tc.model, tc.language, tc.source, 1, testFacts, request("git.push", "acme/widgets", "dev", ""))
+			run := Evaluate(ctx, tc.model, tc.source, 1, testFacts, request("git.push", "acme/widgets", "dev", ""))
 			if took := time.Since(start); run.Allow || run.Error == "" || took > time.Second {
 				t.Errorf("%t, %q after %v", run.Allow, run.Error, took)
 			}
@@ -220,33 +179,25 @@ func TestModelInPolicy(t *testing.T) {
 		time.Sleep(3 * policyTimeout)
 		return true, nil
 	}
-	for language, sources := range map[Language][2]string{
-		Lua:     {`function decide() return covers("a") end`, `function decide() return covers("a") and covers("b") and covers("c") and covers("d") end`},
-		Datalog: {`allow() :- covers("a").`, `allow() :- covers("a"), covers("b"), covers("c"), covers("d").`},
-	} {
-		if run := Evaluate(t.Context(), slow, language, sources[0], 1, testFacts, req); !run.Allow {
-			t.Errorf("%s: the time of the model counted: %+v", language, run)
-		}
-		if run := Evaluate(t.Context(), fail, language, sources[0], 1, testFacts, req); run.Allow || run.Error == "" {
-			t.Errorf("%s: allowed without an answer: %+v", language, run)
-		}
-		if run := Evaluate(t.Context(), nil, language, sources[0], 1, testFacts, req); run.Allow || run.Error == "" {
-			t.Errorf("%s: allowed without a model: %+v", language, run)
-		}
-		if run := Evaluate(t.Context(), slow, language, sources[1], 1, testFacts, req); run.Allow || len(run.Asked) != maxModelCalls {
-			t.Errorf("%s: no limit on questions: %+v", language, run)
-		}
+	const one, four = `allow() :- covers("a").`, `allow() :- covers("a"), covers("b"), covers("c"), covers("d").`
+	if run := Evaluate(t.Context(), slow, one, 1, testFacts, req); !run.Allow {
+		t.Errorf("the time of the model counted: %+v", run)
+	}
+	if run := Evaluate(t.Context(), fail, one, 1, testFacts, req); run.Allow || run.Error == "" {
+		t.Errorf("allowed without an answer: %+v", run)
+	}
+	if run := Evaluate(t.Context(), nil, one, 1, testFacts, req); run.Allow || run.Error == "" {
+		t.Errorf("allowed without a model: %+v", run)
+	}
+	if run := Evaluate(t.Context(), slow, four, 1, testFacts, req); run.Allow || len(run.Asked) != maxModelCalls {
+		t.Errorf("no limit on questions: %+v", run)
 	}
 }
 
 func BenchmarkPolicy(b *testing.B) {
-	for language, source := range map[Language]string{Lua: luaPolicy, Datalog: datalogPolicy} {
-		b.Run(string(language), func(b *testing.B) {
-			for b.Loop() {
-				if run := Evaluate(b.Context(), nil, language, source, 4, testFacts, request("git.push", "acme/widgets", "dev", "")); !run.Allow {
-					b.Fatal(run.Error)
-				}
-			}
-		})
+	for b.Loop() {
+		if run := Evaluate(b.Context(), nil, `allow() :- request("read", "acme/widgets"). allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*|dev").`, 4, testFacts, request("git.push", "acme/widgets", "dev", "")); !run.Allow {
+			b.Fatal(run.Error)
+		}
 	}
 }

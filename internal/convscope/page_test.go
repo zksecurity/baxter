@@ -8,7 +8,7 @@ import (
 )
 
 func TestTokensKeepTheProgram(t *testing.T) {
-	files, _ := filepath.Glob("testdata/policies/*-datalog/*/*.dl")
+	files, _ := filepath.Glob("testdata/policies/*/*/*.dl")
 	sources := []string{"", `allow() :- "open`, "\"a\\\"b\" # c \" d\n é ⇐ \x00 @[1, 2] fn:count() |> do"}
 	for _, file := range files {
 		data, err := os.ReadFile(file)

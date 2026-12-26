@@ -20,7 +20,7 @@ func TestSessionFollowsTheGoal(t *testing.T) {
 	const own = `allow() :- request("git.push", _, B), matches(B, "agent/ivy/.*"). `
 	calls, runs := 0, 0
 	answer := Verdict{}
-	s := Session{Language: Datalog, Log: func(Run) { runs++ }, Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+	s := Session{Log: func(Run) { runs++ }, Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
 		calls++
 		return answer, nil
 	})}
@@ -60,7 +60,7 @@ func TestBlock(t *testing.T) {
 	calls := 0
 	turns := []Turn{{Author: Parent, Text: "Fix issue 41"}}
 	policy := `block() :- request("git.push", _, "main"). allow() :- request("git.push", _, "dev").`
-	s := Session{Parent: anything, Language: Datalog, Conversation: func() ([]Turn, Facts) { return turns, testFacts },
+	s := Session{Parent: anything, Conversation: func() ([]Turn, Facts) { return turns, testFacts },
 		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
 			calls++
 			return Verdict{Policy: policy}, nil
@@ -92,17 +92,17 @@ func TestBlock(t *testing.T) {
 func TestSessionFailsClosed(t *testing.T) {
 	turns := []Turn{{Author: Parent, Text: "Fix issue 41"}}
 	calls := 0
-	s := Session{Parent: anything, Conversation: func() ([]Turn, Facts) { return turns, testFacts }, Language: Lua, Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+	s := Session{Parent: anything, Conversation: func() ([]Turn, Facts) { return turns, testFacts }, Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
 		calls++
 		switch calls {
 		case 1:
 			return Verdict{}, errors.New("down")
 		case 2:
-			return Verdict{Policy: "function decide("}, nil
+			return Verdict{Policy: "allow( :-"}, nil
 		case 3:
-			return Verdict{Policy: "function decide() while true do end end"}, nil
+			return Verdict{Policy: "p(0). p(Y) :- p(X) |> let Y = fn:plus(X, 1). allow()."}, nil
 		}
-		return Verdict{Policy: "function decide() return true end"}, nil
+		return Verdict{Policy: "allow()."}, nil
 	})}
 	for i, want := range []bool{false, false, false, true} {
 		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "agent/ivy/41", "")); got != want {
@@ -119,7 +119,7 @@ func TestParents(t *testing.T) {
 		}
 	}
 	child := func(parent Principal, refs string) *Session {
-		return &Session{Parent: parent, Language: Datalog, Agent: policy(refs), Conversation: func() ([]Turn, Facts) {
+		return &Session{Parent: parent, Agent: policy(refs), Conversation: func() ([]Turn, Facts) {
 			return []Turn{{Author: Parent, Text: "task"}}, testFacts
 		}}
 	}

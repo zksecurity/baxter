@@ -58,9 +58,7 @@ type Session struct {
 	Screen Screen
 	Log    func(Run) // gets the inputs of every run
 	Goal   string
-	// Policy is a program in Language.
-	Policy   string
-	Language Language
+	Policy string // a Datalog program
 	// Configured is what the working agent may see of the configuration.
 	Configured map[string][]string
 
@@ -124,7 +122,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 }
 
 func (s *Session) run(ctx context.Context, policy string, turns []Turn, facts Facts, req decider.RequestInfo) Run {
-	run := Evaluate(ctx, s.Model, s.Language, policy, len(turns), facts, req)
+	run := Evaluate(ctx, s.Model, policy, len(turns), facts, req)
 	if s.Log != nil {
 		s.Log(run)
 	}

@@ -31,15 +31,14 @@ func FromDecider(d decider.Decider) Model {
 // Run is everything that went into one decision, for the log. Replay gives the
 // same answer from it, without a model.
 type Run struct {
-	Language Language            `json:"language"`
-	Policy   string              `json:"policy"`
-	Request  decider.RequestInfo `json:"request"`
-	Facts    Facts               `json:"facts"`
-	Turns    int                 `json:"turns"`
-	Asked    []Asked             `json:"asked,omitempty"`
-	Allow    bool                `json:"allow"`
-	Block    bool                `json:"block,omitempty"` // refused for good, see Session
-	Error    string              `json:"error,omitempty"`
+	Policy  string              `json:"policy"`
+	Request decider.RequestInfo `json:"request"`
+	Facts   Facts               `json:"facts"`
+	Turns   int                 `json:"turns"`
+	Asked   []Asked             `json:"asked,omitempty"`
+	Allow   bool                `json:"allow"`
+	Block   bool                `json:"block,omitempty"` // refused for good, see Session
+	Error   string              `json:"error,omitempty"`
 }
 
 // Asked is one question to the model and its answer.
@@ -49,20 +48,11 @@ type Asked struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// Language of a policy. In Lua, function decide(req, ctx) returns true or false.
-// In Datalog, the program derives allow(), block() or neither.
-type Language string
-
-const (
-	Lua     Language = "lua"
-	Datalog Language = "datalog"
-)
-
 // Evaluate runs a policy on one request. It starts afresh each time. Its only
 // inputs are the request, the facts and what covers(text) answers. An error
 // does not allow.
-func Evaluate(ctx context.Context, model Model, language Language, source string, turns int, facts Facts, req decider.RequestInfo) Run {
-	run := Run{Language: language, Policy: source, Request: req, Facts: facts, Turns: turns}
+func Evaluate(ctx context.Context, model Model, source string, turns int, facts Facts, req decider.RequestInfo) Run {
+	run := Run{Policy: source, Request: req, Facts: facts, Turns: turns}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// The interpreter looks at ctx between steps, but one step can take long,
@@ -107,7 +97,7 @@ func Replay(ctx context.Context, logged Run) Run {
 		}
 		return a.Covers, nil
 	}
-	return Evaluate(ctx, recorded, logged.Language, logged.Policy, logged.Turns, logged.Facts, logged.Request)
+	return Evaluate(ctx, recorded, logged.Policy, logged.Turns, logged.Facts, logged.Request)
 }
 
 var errTimeout = errors.New("the policy took too long")
@@ -153,14 +143,7 @@ func (run *Run) execute(ctx context.Context, cancel context.CancelFunc, model Mo
 	if model == nil {
 		covers = nil
 	}
-	switch run.Language {
-	case Lua:
-		allow, err = runLua(ctx, run.Policy, run.Turns, run.Facts, run.Request, covers)
-		return allow, false, err
-	case Datalog:
-		return runDatalog(ctx, run.Policy, run.Turns, run.Facts, run.Request, covers)
-	}
-	return false, false, errors.New("unknown policy language")
+	return runDatalog(ctx, run.Policy, run.Turns, run.Facts, run.Request, covers)
 }
 
 func ruleOp(req decider.RequestInfo) string {
