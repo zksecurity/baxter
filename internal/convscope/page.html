@@ -9,7 +9,6 @@
 .policy { max-width: 800px; margin: 28px auto; padding: 0 1rem; }
 .policy h1 { margin-bottom: 20px; }
 .policy h2 { margin: 28px 0 10px; font-size: 1.125rem; font-weight: 600; }
-.policy .goal { margin: 12px 0 0; }
 .views { display: flex; margin: 20px 0 0; padding: 0; border: 1px solid var(--line); width: fit-content; }
 .views label { padding: 6px 14px; cursor: pointer; color: var(--muted); font-size: .875rem; font-weight: 500; }
 .views label + label { border-left: 1px solid var(--line); }
@@ -39,7 +38,6 @@
 <main class="policy">
 <h1>Policy</h1>
 <p>Agent: <strong><bdi>{{.Agent}}</bdi></strong></p>
-{{with .Goal}}<p class="goal"><bdi>{{.}}</bdi></p>{{end}}
 <fieldset class="views" aria-label="View">
 <label><input class="sr-only" type="radio" name="view" id="words"{{if not .Broken}} checked{{else}} disabled{{end}}>Description</label>
 <label><input class="sr-only" type="radio" name="view" id="symbols">Symbols</label>

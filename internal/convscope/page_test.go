@@ -82,7 +82,7 @@ func TestLongRules(t *testing.T) {
 func TestPolicyPage(t *testing.T) {
 	render := func(policy string) string {
 		var b strings.Builder
-		p := PolicyPage{Agent: "<b>ivy", Goal: "Fix <i>", Policy: policy, Prefix: "agent/ivy/"}
+		p := PolicyPage{Agent: "<b>ivy", Policy: policy, Prefix: "agent/ivy/"}
 		if err := p.Render(&b); err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +97,7 @@ helper().`)
 			t.Errorf("page is missing %q", want)
 		}
 	}
-	for _, absent := range []string{"<script>", "<b>ivy", "<i>"} {
+	for _, absent := range []string{"<script>", "<b>ivy"} {
 		if strings.Contains(html, absent) {
 			t.Errorf("page has %q", absent)
 		}
@@ -109,17 +109,17 @@ helper().`)
 	}
 }
 
-func TestCodeWithoutQuotes(t *testing.T) {
+func TestCodeWithoutNotes(t *testing.T) {
 	source := "# @goal: Fix it\n\n# @quote agent: Shall I?\n  # @quote user: yes\nallow() :- a(). # @quote user: kept\n# note\nblock() :- b().\n"
 	var got []string
-	for _, line := range codeLines(withoutQuotes(tokens(source))) {
+	for _, line := range codeLines(withoutNotes(tokens(source))) {
 		var b strings.Builder
 		for _, tok := range line {
 			b.WriteString(tok.Text)
 		}
 		got = append(got, strings.TrimSpace(b.String()))
 	}
-	want := []string{"# @goal: Fix it", "", "allow() :- a(). # @quote user: kept", "# note", "block() :- b()."}
+	want := []string{"allow() :- a(). # @quote user: kept", "# note", "block() :- b()."}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s", strings.Join(got, "\n"))
 	}

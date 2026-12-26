@@ -16,10 +16,10 @@ var page = template.Must(template.New("page").Parse(pageHTML))
 
 // PolicyPage shows a Datalog policy in words, with symbols and as it is.
 type PolicyPage struct {
-	Agent, Goal string
-	Policy      string
-	Prefix      string // the agent's own branches
-	Style       string // URL of Baxter's stylesheet
+	Agent  string
+	Policy string
+	Prefix string // the agent's own branches
+	Style  string // URL of Baxter's stylesheet
 }
 
 type repoLines struct {
@@ -36,7 +36,7 @@ type row struct {
 // Render writes the page. A policy that does not parse is only shown as it is.
 func (p PolicyPage) Render(w io.Writer) error {
 	lines, err := Describe(p.Policy, p.Prefix)
-	code := withoutQuotes(tokens(p.Policy))
+	code := withoutNotes(tokens(p.Policy))
 	data := struct {
 		PolicyPage
 		Broken          bool
@@ -105,9 +105,9 @@ func tokens(source string) []token {
 	return out
 }
 
-// withoutQuotes leaves out the lines that only quote the conversation. They
-// are for CheckQuotes; the trace has them.
-func withoutQuotes(in []token) []token {
+// withoutNotes leaves out the lines with the goal and the quotes. They are for
+// the permission agent and CheckQuotes; the trace has them.
+func withoutNotes(in []token) []token {
 	var out []token
 	ownLine, dropped := true, false
 	for _, t := range in {
@@ -115,7 +115,8 @@ func withoutQuotes(in []token) []token {
 			t.Text = strings.TrimPrefix(t.Text, "\n") // the end of its line
 		}
 		_, isQuote := quote(t.Text)
-		dropped = ownLine && t.Kind == "comment" && isQuote
+		_, isGoal := comment(t.Text, "@goal:")
+		dropped = ownLine && t.Kind == "comment" && (isQuote || isGoal)
 		if dropped || t.Text == "" {
 			continue
 		}
@@ -123,6 +124,9 @@ func withoutQuotes(in []token) []token {
 			ownLine = false
 		} else if strings.Contains(t.Text, "\n") {
 			ownLine = true
+		}
+		if len(out) == 0 {
+			t.Text = strings.TrimLeft(t.Text, "\n")
 		}
 		out = append(out, t)
 	}

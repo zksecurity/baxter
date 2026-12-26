@@ -12,7 +12,6 @@ import (
 func main() {
 	p := convscope.PolicyPage{}
 	flag.StringVar(&p.Agent, "agent", "ivy", "name of the agent")
-	flag.StringVar(&p.Goal, "goal", "", "what the parent wants")
 	flag.StringVar(&p.Prefix, "prefix", "agent/ivy/", "the agent's own branches")
 	flag.StringVar(&p.Style, "style", "static/style.css", "URL of Baxter's stylesheet")
 	flag.Parse()
