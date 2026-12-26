@@ -525,7 +525,7 @@ func (s *Service) authorizeFoundProject(ctx context.Context, identity credservic
 	if !errors.As(err, &missing) {
 		return auth, err
 	}
-	_, err = s.auth.Authorize(credservice.WithoutAutoDecide(ctx), identity, githubpolicy.ProjectPair(githubpolicy.PermProjectsRead, owner, number))
+	_, err = s.auth.Authorize(credservice.WithoutGrantActivity(credservice.WithoutAutoDecide(ctx)), identity, githubpolicy.ProjectPair(githubpolicy.PermProjectsRead, owner, number))
 	if errors.As(err, &missing) {
 		return nil, errProjectHidden
 	}
@@ -1713,13 +1713,13 @@ func (s *Service) projectAnyCovered(ctx context.Context, identity credservice.Id
 	}
 	for _, g := range caps.LiveGrants {
 		for _, p := range g.Pairs {
-			if p.Permission == githubpolicy.PermProjectsWrite {
+			if githubpolicy.IsProjectPermission(p.Permission) {
 				return true, nil
 			}
 		}
 	}
 	for _, r := range caps.Standing {
-		if r.Permission == githubpolicy.PermProjectsWrite {
+		if githubpolicy.IsProjectPermission(r.Permission) {
 			return true, nil
 		}
 	}

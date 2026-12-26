@@ -653,7 +653,7 @@ func TestProjectItemArchiveRedactsResult(t *testing.T) {
 
 // TestProjectItemEditAuthorizesNodeProject: an edit names the project only
 // by node ID; Baxter resolves it to owner/number and needs write
-// there. Without any project write it does not look the node up.
+// there. Without any project access it does not look the node up.
 func TestProjectItemEditAuthorizesNodeProject(t *testing.T) {
 	text := "hello"
 	in := api.ProjectItemEditInput{ProjectID: "PVT_acme1", ItemID: "I_readable", FieldID: "F_notes", Text: &text}
@@ -676,12 +676,17 @@ func TestProjectItemEditAuthorizesNodeProject(t *testing.T) {
 		t.Fatalf("edit of another project = %v", err)
 	}
 
-	none, fake, noneID := newProjectService(t, [2]string{githubpolicy.PermProjectsRead, "acme/1"})
+	reader, _, readerID := newProjectService(t, [2]string{githubpolicy.PermProjectsRead, "acme/1"})
+	if _, err := reader.ProjectItemEdit(t.Context(), readerID, in); !errors.As(err, &missing) || missing.Pair.String() != "github:projects:write acme/1" {
+		t.Fatalf("edit of a project that the agent may only read = %v", err)
+	}
+
+	none, fake, noneID := newProjectService(t, [2]string{githubpolicy.PermIssuesRead, "acme/widgets"})
 	if _, err := none.ProjectItemEdit(t.Context(), noneID, in); !errors.Is(err, errProjectNoCoverage) {
-		t.Fatalf("edit without project write = %v", err)
+		t.Fatalf("edit without project access = %v", err)
 	}
 	if len(fake.calls) != 0 {
-		t.Fatalf("node looked up without project write: %v", fake.calls)
+		t.Fatalf("node looked up without project access: %v", fake.calls)
 	}
 
 	for _, bad := range []api.ProjectItemEditInput{
