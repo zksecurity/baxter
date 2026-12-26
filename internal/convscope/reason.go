@@ -58,24 +58,28 @@ type rule struct {
 	because []string
 }
 
-// splitProgram connects each clause with the "# because: ..." lines directly above
-// it. Mangle drops comments, so this has its own idea of where a clause ends. If
+// splitProgram connects each clause with the "# because: ..." lines above it. They
+// hold for all rules up to a blank line or the next reason. Mangle drops comments, so this has its own idea of where a clause ends. If
 // Mangle does not agree, that is an error.
 func splitProgram(source string, clauses []ast.Clause) ([]rule, error) {
 	var out []rule
 	var because []string
+	used := false // a rule has followed the reasons
 	text, depth := "", 0
 	for _, t := range tokens(source) {
 		if text == "" {
 			switch {
 			case t.Kind == "comment":
 				if reason, ok := comment(t.Text, "because:"); ok {
+					if used {
+						because, used = nil, false
+					}
 					because = append(because, reason)
 				}
 				continue
 			case strings.TrimSpace(t.Text) == "":
 				if strings.Count(t.Text, "\n") > 1 {
-					because = nil // a blank line: not directly above
+					because, used = nil, false
 				}
 				continue
 			}
@@ -98,7 +102,7 @@ func splitProgram(source string, clauses []ast.Clause) ([]rule, error) {
 				for _, clause := range unit.Clauses {
 					out = append(out, rule{clause, because})
 				}
-				text, because = "", nil
+				text, used = "", true
 			}
 		}
 	}
@@ -142,7 +146,7 @@ func unproven(r rule, said []string) string {
 		return ""
 	}
 	if len(r.because) == 0 {
-		return "has no reason: it needs a line directly above it, # because: the words of the parent that ask for it"
+		return "has no reason: it needs a line above it without a blank line between, # because: the words of the parent that ask for it"
 	}
 	for _, quote := range r.because {
 		if !wrote(said, quote) {

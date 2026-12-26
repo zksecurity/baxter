@@ -73,8 +73,8 @@ Document the policy as in the example, so that a person can read what is allowed
 the goal at the top, the reason above each rule, and a short comment where a rule is not
 obvious.
 
-- `# because:` directly above a rule quotes the parent, and Baxter checks it. Every rule
-  that allows more than `read` needs one with the exact words that ask for it: at least 12
+- `# because:` above a rule quotes the parent, and Baxter checks it. It holds
+  for the rules below it up to a blank line. Every rule that allows more than `read` needs one with the exact words that ask for it: at least 12
   characters of a message, or a whole short one such as yes. No other text belongs on that
   line. After a "yes", allow only what the child plainly asked right before it. If its
   question hides or adds something, or gives a reason that contradicts the parent, the

@@ -58,6 +58,9 @@ func (e Explorer) Prompt(goal, policy string, req decider.RequestInfo) (Prompt, 
 	}
 	p.Now = fmt.Sprintf("# Now\n\nThe agent wrote since:\n%s\nIts issues and pull requests: %sIts uses: %sTurns: %d\nYour goal: %sYour policy: %sThe request: %s",
 		latest, text(e.Facts.Created), text(e.Facts.Used), e.Total, text(goal), text(policy), text(req))
+	if e.Problem != "" {
+		p.Now += "\nYour last answer to this did not work. Correct it, or refuse. The problem: " + e.Problem + "\n"
+	}
 	return p, failed
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/decider"
@@ -146,19 +147,26 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if size > maxConversation {
 		return false // leaving out words of the parent could widen the permission
 	}
-	verdict, err := s.Agent.Judge(ctx, explore, s.Goal, s.Policy, req)
-	if err != nil {
-		return false // not remembered
-	}
-	s.Goal = verdict.Goal
-	if verdict.Policy != "" {
-		run := s.run(ctx, verdict.Policy, turns, facts, req)
-		if run.Error != "" {
+	for try := range 2 { // a second one if something was wrong with the first
+		verdict, err := s.Agent.Judge(ctx, explore, s.Goal, s.Policy, req)
+		if err != nil {
 			return false // not remembered
 		}
-		s.Policy, s.heard = verdict.Policy, heard
-		if run.Allow {
-			return true
+		if verdict.Policy == "" {
+			break
+		}
+		run := s.run(ctx, verdict.Policy, turns, facts, req)
+		if run.Error == "" {
+			s.Goal, s.Policy, s.heard = verdict.Goal, verdict.Policy, heard
+			if run.Allow {
+				return true
+			}
+		}
+		if run.Error != "" && try == 1 {
+			return false // not remembered
+		}
+		if explore.Problem = strings.Join(append(run.Dropped, run.Error), "\n"); strings.TrimSpace(explore.Problem) == "" {
+			break
 		}
 	}
 	if s.blocked == nil {

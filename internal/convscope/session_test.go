@@ -132,7 +132,8 @@ func TestSessionFailsClosed(t *testing.T) {
 		}
 		return Verdict{Policy: "allow()."}, nil
 	})}
-	for i, want := range []bool{false, false, false, true} {
+	// The second request gets two broken answers.
+	for i, want := range []bool{false, false, true} {
 		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "agent/ivy/41", "")); got != want {
 			t.Errorf("attempt %d: %t", i, got)
 		}

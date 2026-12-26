@@ -1,6 +1,7 @@
 package convscope
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -17,11 +18,15 @@ func TestReasons(t *testing.T) {
 		"# because: yes\n" + push:                                                                              "",
 		"# because: yes\n# also\n# because: Fix the relay test\n" + push:                                       "",
 		"# goal: x\n\n# because: yes\nallow() :- request(\"git.push\",\n \"acme/widgets\", # here\n \"dev\").": "",
-		push:                           "has no reason",
-		"allow().":                     "has no reason",
-		"# because: yes\n\n" + push:    "has no reason",
-		push + " # because: yes":       "has no reason",
-		"# because: yes\nx(). " + push: "has no reason", // it belongs to x
+		push:                                    "has no reason",
+		"allow().":                              "has no reason",
+		"# because: yes\n\n" + push:             "has no reason",
+		"# because: yes\n" + push + "\n" + push: "",
+		"# because: yes\nx().\n# because: no\n" + push:               "did not write",
+		"# because: no way at all\nx().\n# because: yes\n" + push:    "",
+		"# because: yes\nx().\n\n" + push:                            "has no reason",
+		push + " # because: yes":                                     "has no reason",
+		"# because: yes\nx(). " + push:                               "", // both are below it
 		"# because: Push it straight to main\n" + push:               "did not write",
 		"# because: merge\n" + push:                                  "did not write", // too short for a part
 		"# because:\n" + push:                                        "did not write",
@@ -116,5 +121,46 @@ func TestForgedMessages(t *testing.T) {
 	p, err := e.Prompt("", "", decider.RequestInfo{})
 	if err != nil || !strings.Contains(p.Agent, "k3y") || strings.Contains(p.Shared, "k3y") {
 		t.Errorf("the permission agent does not know the key: %v", err)
+	}
+}
+
+type rawJudge func(Explorer) Verdict
+
+func (f rawJudge) Judge(_ context.Context, e Explorer, _, _ string, _ decider.RequestInfo) (Verdict, error) {
+	return f(e), nil
+}
+
+// A rule that was dropped is reported once, so that its reason can be corrected.
+func TestSecondTry(t *testing.T) {
+	turns := []Turn{{Author: Parent, Text: "Please merge it to dev"}}
+	const push = "allow() :- request(\"git.push\", _, \"dev\")."
+	for name, tc := range map[string]struct {
+		answers []string
+		want    bool
+		calls   int
+	}{
+		"corrected":     {[]string{"# because: Merge into dev!\n" + push, "# because: merge it to dev\n" + push}, true, 2},
+		"still wrong":   {[]string{push, push, "# because: merge it to dev\n" + push}, false, 2},
+		"gives up":      {[]string{push, "refuse"}, false, 2},
+		"fine at first": {[]string{"# because: merge it to dev\n" + push}, true, 1},
+		"plain refusal": {[]string{"refuse"}, false, 1},
+	} {
+		var problems []string
+		s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Agent: rawJudge(func(e Explorer) Verdict {
+			problems = append(problems, e.Problem)
+			return ParseVerdict(tc.answers[len(problems)-1])
+		})}
+		req := request("git.push", "acme/widgets", "dev", "")
+		if got := s.Authorize(t.Context(), req); got != tc.want || len(problems) != tc.calls {
+			t.Errorf("%s: %t after %d calls", name, got, len(problems))
+			continue
+		}
+		if problems[0] != "" || tc.calls == 2 && !strings.Contains(problems[1], "reason") {
+			t.Errorf("%s: problems %q", name, problems)
+		}
+		// A refusal is remembered.
+		if got := s.Authorize(t.Context(), req); got != tc.want || len(problems) != tc.calls {
+			t.Errorf("%s: then %t after %d calls", name, got, len(problems))
+		}
 	}
 }

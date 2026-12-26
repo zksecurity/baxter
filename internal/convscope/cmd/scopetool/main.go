@@ -103,7 +103,7 @@ func run(args []string) error {
 				model = nil
 			}
 			run := e.Check(context.Background(), model, string(source), req)
-			out = map[string]any{"allow": run.Allow, "block": run.Block, "error": run.Error, "if the model says yes to": asked}
+			out = map[string]any{"allow": run.Allow, "block": run.Block, "error": run.Error, "dropped": run.Dropped, "if the model says yes to": asked}
 		default:
 			return fmt.Errorf("%s", usage)
 		}
