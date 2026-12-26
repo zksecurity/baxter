@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -96,11 +95,10 @@ func (s *Service) proxyConfig(w http.ResponseWriter) (*githubpolicy.GitHubConfig
 	return cfg, 0
 }
 
-// logAction writes a debug entry with what a supported operation was asked to
-// act on, also if it was refused. github_proxy_request leaves these names out.
-// The operator turns this on with -verbose. Workflow inputs and texts stay out.
+// logAction writes what a supported operation was asked to act on, also if it was
+// refused. The names come from the caller. Workflow inputs and texts stay out.
 func (s *Service) logAction(identity credservice.Identity, requestID string, status int, audit *scopedAudit) {
-	if s.log == nil || audit.operation == "" || !s.log.Enabled(slog.LevelDebug) {
+	if audit.operation == "" {
 		return
 	}
 	args := []any{"request", requestID, "principal_id", identity.ID(), "session", audit.session, "grant", audit.grant, "operation", audit.operation}
@@ -110,7 +108,7 @@ func (s *Service) logAction(identity credservice.Identity, requestID string, sta
 		}
 	}
 	args = append(args, "status", status, "result", audit.result)
-	_ = s.log.Emit(slog.LevelDebug, "action", appendClientAttr(identity.Client(), args)...)
+	s.logInfo(identity.Client(), "action", args...)
 }
 
 func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity credservice.Identity) (status int) {

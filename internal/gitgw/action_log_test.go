@@ -3,7 +3,6 @@ package gitgw
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strings"
 	"testing"
 
@@ -26,13 +25,24 @@ func actions(t *testing.T, logs string) (out []map[string]any) {
 	return out
 }
 
-// With -verbose the log has what each push was about, also if it was refused.
+// withoutActions returns the entries that only have confirmed names.
+func withoutActions(logs string) string {
+	var out strings.Builder
+	for line := range strings.Lines(logs) {
+		if !strings.Contains(line, `"msg":"action"`) {
+			out.WriteString(line)
+		}
+	}
+	return out.String()
+}
+
+// The log has what each push was about, also if it was refused.
 func TestActionLogOfPushes(t *testing.T) {
 	e := newConcEnv(t, "alice")
 	other := strings.Repeat("1", 40)
 	push := func(updates ...string) string {
 		var out sshtest.SyncBuffer
-		e.h.log = auditlog.New(&out, 10, auditlog.WithLevel(slog.LevelDebug))
+		e.h.log = auditlog.New(&out, 10)
 		stream := ""
 		for i, update := range updates {
 			if i == 0 {
@@ -73,7 +83,7 @@ func TestActionLogOfPushes(t *testing.T) {
 		for i, w := range tc.want {
 			g := got[i]
 			if g["operation"] != w.operation || g[w.kind] != w.name || g["reason"] != w.reason || g["target"] != concOwner+"/"+concRepo ||
-				g["session"] != "alice" || g["level"] != "DEBUG" || g["result"] == "ok" {
+				g["session"] != "alice" || g["result"] == "ok" {
 				t.Errorf("%s: %v, want %v", name, g, w)
 			}
 		}
@@ -91,7 +101,7 @@ func TestActionLogOfPushes(t *testing.T) {
 func TestActionLogOfAllowedPush(t *testing.T) {
 	e := newConcEnv(t, "alice")
 	var out sshtest.SyncBuffer
-	e.h.log = auditlog.New(&out, 10, auditlog.WithLevel(slog.LevelDebug))
+	e.h.log = auditlog.New(&out, 10)
 	ref := concRef("alice", "topic")
 	if out, err := e.push("alice", e.mainOID, ref); err != nil {
 		t.Fatal(out, err)

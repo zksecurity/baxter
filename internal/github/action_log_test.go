@@ -3,7 +3,6 @@ package github
 import (
 	"bytes"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,7 +12,7 @@ import (
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 )
 
-// With -verbose the log has what each operation was about, also if it was
+// The log has what each operation was about, also if it was
 // refused, but no text the agent wrote.
 func TestActionLog(t *testing.T) {
 	const slug, secret = "acme/widgets", "the text"
@@ -36,36 +35,28 @@ func TestActionLog(t *testing.T) {
 		},
 			map[string]any{"operation": "run.rerun", "number": "43", "jobs": "all"}},
 	} {
-		for _, level := range []slog.Level{slog.LevelInfo, slog.LevelDebug} {
-			var out bytes.Buffer
-			svc := NewService(mgr, auditlog.New(&out, 10, auditlog.WithLevel(level)), WithBaseURL(liveAPIBase))
-			reply := httptest.NewRecorder()
-			svc.serveProxy(reply, tc.req(), reader.identity)
-			svc.CloseIdleConnections()
-			var got map[string]any
-			for line := range strings.Lines(out.String()) {
-				var entry map[string]any
-				if err := json.Unmarshal([]byte(line), &entry); err != nil {
-					t.Fatal(err)
-				}
-				if entry["msg"] == "action" {
-					got = entry
-				}
+		var out bytes.Buffer
+		svc := NewService(mgr, auditlog.New(&out, 10), WithBaseURL(liveAPIBase))
+		reply := httptest.NewRecorder()
+		svc.serveProxy(reply, tc.req(), reader.identity)
+		svc.CloseIdleConnections()
+		var got map[string]any
+		for line := range strings.Lines(out.String()) {
+			var entry map[string]any
+			if err := json.Unmarshal([]byte(line), &entry); err != nil {
+				t.Fatal(err)
 			}
-			if strings.Contains(out.String(), secret) {
-				t.Errorf("%s: the log has the text", name)
+			if entry["msg"] == "action" {
+				got = entry
 			}
-			if level == slog.LevelInfo {
-				if got != nil {
-					t.Errorf("%s: logged without -verbose: %v", name, got)
-				}
-				continue
-			}
-			tc.want["target"], tc.want["result"] = slug, "refused"
-			for key, value := range tc.want {
-				if got[key] != value {
-					t.Errorf("%s: %s is %v, want %v in %v", name, key, got[key], value, got)
-				}
+		}
+		if strings.Contains(out.String(), secret) {
+			t.Errorf("%s: the log has the text", name)
+		}
+		tc.want["target"], tc.want["result"] = slug, "refused"
+		for key, value := range tc.want {
+			if got[key] != value {
+				t.Errorf("%s: %s is %v, want %v in %v", name, key, got[key], value, got)
 			}
 		}
 	}
