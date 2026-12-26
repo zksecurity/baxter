@@ -51,7 +51,7 @@ func TestPolicyPage(t *testing.T) {
 block() :- request("git.push", "acme/widgets", "main").
 allow() :- helper().
 helper().`)
-	for _, want := range []string{"<h2>Allowed</h2>", "<h2>Blocked</h2>", "<h2>Other rules</h2>", "&lt;script&gt;", `<span class="name">helper</span>().</pre>`, "&lt;b&gt;ivy"} {
+	for _, want := range []string{"<h2>Allowed</h2>", "<h2>Blocked</h2>", "<h2>Other Rules</h2>", "&lt;script&gt;", `<span class="name">helper</span>().</pre>`, "&lt;b&gt;ivy"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page is missing %q", want)
 		}
