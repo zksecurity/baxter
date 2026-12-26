@@ -389,6 +389,9 @@ func pairReachChanged(pair grants.Pair, old, next *config.Config) bool {
 	if aws.IsPermission(pair.Permission) || pair.Permission == aws.PermFull {
 		return old.AWS.RoleFor(pair.Permission) != next.AWS.RoleFor(pair.Permission) || old.AWS.Region != next.AWS.Region
 	}
+	if strings.HasPrefix(pair.Permission, "github:") && old.GitHub.EffectiveAPIBaseURL() != next.GitHub.EffectiveAPIBaseURL() {
+		return true
+	}
 	switch pair.Permission {
 	case githubpolicy.PermActionsWrite:
 		return pairBackingChanged(pair, old, next)

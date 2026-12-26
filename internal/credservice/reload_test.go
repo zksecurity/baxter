@@ -709,6 +709,7 @@ func TestPairReach(t *testing.T) {
 		"another branch": {func(c *config.Config) {
 			c.GitHub.Repos["acme/app"] = githubpolicy.RepoPolicy{AllowedBases: []string{"dev", "main"}}
 		}, "pr"},
+		"another GitHub": {func(c *config.Config) { c.GitHub.APIBaseURL = "https://github.example.com" }, "pr"},
 		"more of a scope": {func(c *config.Config) {
 			c.Cloudflare.Scopes["dns"] = cloudflare.Scope{PermissionGroups: []string{"DNS Read", "DNS Write"}}
 		}, "dns"},
