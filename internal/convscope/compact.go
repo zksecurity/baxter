@@ -2,6 +2,7 @@ package convscope
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -15,13 +16,14 @@ const (
 // message before it, which a "yes" answers, and the last few turns. No model
 // summarizes anything, as a mistake in a summary would change the permission.
 //
-// A pause longer than idle is marked, as broad access ends there.
-func Compact(turns []Turn, idle time.Duration) []Turn {
+// A pause longer than idle is marked, as broad access ends there. It is no pause
+// if subagents wrote something meanwhile.
+func Compact(turns []Turn, idle time.Duration, subagents ...time.Time) []Turn {
 	var out []Turn
 	left, paused := 0, time.Duration(0)
 	for i, turn := range turns {
 		if i > 0 && idle > 0 {
-			if gap := turn.At.Sub(turns[i-1].At); gap > idle {
+			if gap := silence(turns[i-1].At, turn.At, subagents); gap > idle {
 				paused = gap
 			}
 		}
@@ -57,22 +59,30 @@ func shorten(text string) string {
 	return fmt.Sprintf("%s\n[%d characters left out]\n%s", string(r[:start]), len(r)-maxOther, string(r[len(r)-maxOther+start:]))
 }
 
-// expired reports whether the conversation was silent for longer than idle since
-// the parent last wrote. Then nothing is allowed until the parent writes again:
-// the agent cannot end the silence itself. A message without a time counts as old.
-func expired(turns []Turn, idle time.Duration, now time.Time) bool {
+// expired reports whether there was a silence longer than idle since the parent
+// last wrote. Then nothing is allowed until the parent writes again: neither the
+// agent nor its subagents can end the silence. A message without a time is old.
+func expired(turns []Turn, subagents []time.Time, idle time.Duration, now time.Time) bool {
 	if idle <= 0 {
 		return false
 	}
-	next := now
-	for i := len(turns) - 1; i >= 0; i-- {
-		if next.Sub(turns[i].At) > idle {
-			return true
+	active := slices.Clone(subagents)
+	for _, turn := range slices.Backward(turns) {
+		if turn.Author == Parent {
+			return silence(turn.At, now, active) > idle
 		}
-		if turns[i].Author == Parent {
-			return false
-		}
-		next = turns[i].At
+		active = append(active, turn.At)
 	}
 	return true // the parent never wrote
+}
+
+// silence is the longest time between from and to without anything in active.
+func silence(from, to time.Time, active []time.Time) time.Duration {
+	var longest time.Duration
+	for _, at := range slices.SortedFunc(slices.Values(active), time.Time.Compare) {
+		if at.After(from) && at.Before(to) {
+			longest, from = max(longest, at.Sub(from)), at
+		}
+	}
+	return max(longest, to.Sub(from))
 }

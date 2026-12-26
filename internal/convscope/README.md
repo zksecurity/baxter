@@ -5,12 +5,13 @@
 > Every agent has a parent. It may do what its conversation with that parent
 > allows, and never more than the parent may.
 
-The parent at the top is a person, and the operator's rules say what that person
-may have an agent do. Below that, an agent is the parent of its subagents. Nobody
+The parent at the top is a person. Its policy is written by the operator, usually
+just `allow().`, and limits what that person may have an agent do. Below that, an agent
+is the parent of its subagents. Everyone has a policy in the same language. Nobody
 writes an intent or approves a form: what the parent says is the approval.
 
 ```
-operator's rules -> person -> agent -> subagent -> ...
+person -> agent -> subagent -> ...
 ```
 
 ## A request
@@ -36,7 +37,8 @@ scope follows the goal. So the model is called when the parent has said somethin
 once for each new request that the policy does not settle.
 
 When nobody has written anything for `Idle`, such as 6 hours, everything the agent may do
-ends. Only a message of the parent starts it again, with a new look at the conversation.
+ends. Messages of its subagents count too, so a long job is not cut off. Only a message of
+the parent starts it again, with a new look at the conversation.
 Broad access ("request broad permissions to the repo") lasts until such a pause. The
 times come from the chat server.
 
@@ -158,7 +160,7 @@ it is. That is 12 of the 298 recorded rules.
    agents cannot reach. The provider's transcript is no substitute: harnesses insert
    messages there as the user.
 3. **A fooled permission agent** can allow whatever the parents may do. Nothing in
-   the code stops it below the operator's rules. A short list of operations that
+   the code stops it below the policy of the person. A short list of operations that
    always need a confirmation outside the conversation would.
 4. **Facts that are missing**: time, results of CI, and an identity for each use, so
    that uses can be counted.

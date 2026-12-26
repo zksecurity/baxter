@@ -44,7 +44,7 @@ func TestNoModel(t *testing.T) {
 func TestModelTurnedOff(t *testing.T) {
 	var told []bool
 	s := &Session{
-		Parent:       Person{func(decider.RequestInfo) bool { return true }},
+		Parent:       Person{Policy: Everything},
 		Model:        func(context.Context, string, decider.RequestInfo) (bool, error) { return true, nil },
 		Conversation: func() ([]Turn, Facts) { return []Turn{{Author: Parent, Text: "Push to dev"}}, testFacts },
 	}
