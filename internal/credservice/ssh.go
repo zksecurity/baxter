@@ -19,6 +19,40 @@ type SSHSession struct {
 	Close     func()
 }
 
+// streamStart carries the identity that opened a stream to its first
+// authorization. A key retired before then must not start the operation. Once
+// started, the operation survives key rotation.
+type streamStart struct {
+	identity Identity
+	started  bool // guarded by identity.core.mu
+}
+
+type streamStartKey struct{}
+
+func (c *memoryCore) checkStreamStartLocked(ctx context.Context, now time.Time) error {
+	start, _ := ctx.Value(streamStartKey{}).(*streamStart)
+	if start == nil || start.started {
+		return nil
+	}
+	return c.checkIdentityLocked(start.identity, now)
+}
+
+// markStreamStarted checks the key again: an authorization can release the
+// lock while it waits for a decider.
+func (c *memoryCore) markStreamStarted(ctx context.Context) error {
+	start, _ := ctx.Value(streamStartKey{}).(*streamStart)
+	if start == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.unlock()
+	if err := c.checkStreamStartLocked(ctx, c.now().UTC()); err != nil {
+		return err
+	}
+	start.started = true
+	return nil
+}
+
 // OpenSSH uses the same enrollment and version checks as the HTTP API.
 // Neither the client nor the open frame can supply a session identifier.
 func (m *Manager) OpenSSH(ctx context.Context, state *tls.ConnectionState, version string) (*SSHSession, error) {
@@ -57,6 +91,7 @@ func (i Identity) openStream(ctx context.Context) (*SSHSession, error) {
 	// this connection past the certificate it actually presented.
 	until := earliestDeadline(s.deadline, i.principal().NotAfter())
 	live, cancel := context.WithTimeout(ctx, until.Sub(now))
+	live = context.WithValue(live, streamStartKey{}, &streamStart{identity: i})
 	stop := context.AfterFunc(s.ctx, cancel)
 	return &SSHSession{
 		Context: live, SessionID: s.id, Client: s.client,

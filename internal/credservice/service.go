@@ -1637,13 +1637,23 @@ func (c *memoryCore) AuthorizeSession(ctx context.Context, sessionID string, pai
 }
 
 func (c *memoryCore) authorizeSession(ctx context.Context, sessionID string, pairs []grants.Pair, allowBranch bool) (*AuthorizationResult, error) {
-	return c.authorizeWithRepo(ctx, pairs, authoritySource{find: func(now time.Time) (*sessionState, error) {
+	res, err := c.authorizeWithRepo(ctx, pairs, authoritySource{find: func(now time.Time) (*sessionState, error) {
 		s, ok := c.sessionsByID[sessionID]
 		if !ok || !c.pruneSessionLocked(s, now) {
 			return nil, ErrInvalidSession
 		}
+		if err := c.checkStreamStartLocked(ctx, now); err != nil {
+			return nil, err
+		}
 		return s, nil
 	}}, allowBranch)
+	if err != nil {
+		return res, err
+	}
+	if err := c.markStreamStarted(ctx); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // authorizeSessionLocked authorizes pair by matched, which must cover it.

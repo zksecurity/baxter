@@ -4,11 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/enroll"
+	"github.com/zksecurity/baxter/internal/enrollproto"
+	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/sshgw"
 	"github.com/zksecurity/baxter/internal/sshwire"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
@@ -128,5 +136,83 @@ func TestQUICRelay(t *testing.T) {
 			t.Fatalf("revoking %s did not interrupt the stream", open.Operation)
 		}
 		_ = ch.Close()
+	}
+}
+
+type pausedStart struct {
+	*credservice.Manager
+	beforeStart func()
+}
+
+func (p *pausedStart) AuthorizeSession(ctx context.Context, session string, pair grants.Pair) (*credservice.AuthorizationResult, error) {
+	p.beforeStart()
+	return p.Manager.AuthorizeSession(ctx, session, pair)
+}
+
+func TestQUICRetiredKeyStartsNoCommand(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	env := newConcEnv(t)
+	peer, _, cert := enrolled.ClientCertificate(t, env.svc.AgentHandler(), enrolled.Origin, enrolled.Token)
+	identity, err := env.svc.Admit(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantBox(t, env.svc, identity, "exec")
+
+	key, csr := enrolled.CSR(t)
+	body, err := json.Marshal(enrollproto.RenewRequest{CSR: csr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	renew := httptest.NewRequest(http.MethodPost, enrolled.Origin+enroll.RouteRenew, bytes.NewReader(body))
+	renew.TLS = peer.TLS
+	out := httptest.NewRecorder()
+	env.svc.AgentHandler().ServeHTTP(out, renew)
+	var renewed enrollproto.RenewResponse
+	if err := json.Unmarshal(out.Body.Bytes(), &renewed); err != nil || !renewed.Renewed {
+		t.Fatalf("renewal returned %d, %v", out.Code, err)
+	}
+	leaf := enrolled.Certificate(t, renewed.Certificate)
+	next := tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: key, Leaf: leaf}
+
+	svc := &pausedStart{Manager: env.svc}
+	relay, err := sshgw.NewRelay(sshgw.Config{}, svc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+	start := quictest.SSH(t, env.svc.AgentTLSOptions(), relay.ServeQUIC)
+	run := func(key *tls.Certificate) (sshwire.Message, string) {
+		t.Helper()
+		ch, err := start(ctx, key, sshwire.Open{Operation: "exec", Box: concBox, Account: concAccount, Command: "cat"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ch.Close()
+		_ = ch.Data.Close()
+		var stderr bytes.Buffer
+		result, err := ch.Receive(nil, &stderr, func() error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result, stderr.String()
+	}
+	// The replacement is first used while the old key's stream waits to start.
+	svc.beforeStart = func() {
+		state := *peer.TLS
+		state.PeerCertificates = []*x509.Certificate{leaf}
+		state.VerifiedChains = [][]*x509.Certificate{{leaf, peer.TLS.VerifiedChains[0][1]}}
+		used := peer.Clone(ctx)
+		used.TLS = &state
+		if _, err := env.svc.Admit(used); err != nil {
+			t.Error(err)
+		}
+	}
+	if res, stderr := run(&cert); !bytes.Equal(res.Payload, sshwire.ExitStatusPayload(sshwire.ExitError)) || !strings.Contains(stderr, "session ended") {
+		t.Fatalf("command of a retired key: %v, %q", res, stderr)
+	}
+	if res, stderr := run(&next); !bytes.Equal(res.Payload, sshwire.ExitStatusPayload(0)) {
+		t.Fatalf("command of the current key: %v, %q", res, stderr)
 	}
 }
