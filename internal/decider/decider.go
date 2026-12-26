@@ -72,7 +72,7 @@ const (
 // Input is the complete state a decision is made on: the owner-approved
 // intent text, the request, and what the operator configured around it.
 // Baxter enforces the rule ceiling and all lifetime, refresh,
-// redemption-budget, and AWS source-IP constraints itself.
+// and redemption-budget constraints itself.
 type Input struct {
 	Intent  string      `json:"intent"`
 	Request RequestInfo `json:"request"`
@@ -100,6 +100,8 @@ type RequestInfo struct {
 	HetznerScope       string `json:"hetzner_scope,omitempty"`
 	CloudflareResource string `json:"cloudflare_resource,omitempty"`
 	AWSResource        string `json:"aws_resource,omitempty"`
+	AWSFunctionARN     string `json:"aws_function_arn,omitempty"`
+	AWSRegion          string `json:"aws_region,omitempty"`
 }
 
 // GitHubTarget qualifies a write with the validated branches of a new PR,
@@ -122,8 +124,6 @@ type Workflow struct {
 // be confused with. Baxter only issues credentials for configured names, so
 // these are closed sets.
 type Known struct {
-	// Roles are the configured AWS roles.
-	Roles []string
 	// Accounts are the login accounts configured on the requested SSH host.
 	Accounts []string
 	// Secrets are the configured secrets.

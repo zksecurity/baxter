@@ -96,7 +96,6 @@ func details(r RequestInfo) string {
 	b.text("label", s.label)
 	b.text("dns_zone", s.dnsZone)
 	b.text("record", s.record)
-	b.text("role", s.role)
 	b.text("stored_secret", s.secret)
 	b.text("destination", s.destination)
 	b.text("target", s.other)
@@ -122,7 +121,9 @@ func details(r RequestInfo) string {
 	b.value("agent_id", r.AgentID)
 	b.text("hetzner_scope", r.HetznerScope)
 	b.text("cloudflare_resource", r.CloudflareResource)
+	b.text("aws_region", r.AWSRegion)
 	b.text("aws_resource", r.AWSResource)
+	b.text("aws_function_arn", r.AWSFunctionARN)
 	return b.String()
 }
 

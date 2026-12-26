@@ -5,7 +5,6 @@ import (
 	"crypto/x509"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +13,27 @@ import (
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/tlsutil"
 )
+
+func relayTestClient(t *testing.T, p *ToolRelay) *http.Client {
+	t.Helper()
+	// The path under /proc does not work in every container.
+	file := p.ChildFiles()[0]
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := make([]byte, info.Size())
+	if _, err := file.ReadAt(ca, 0); err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(ca) {
+		t.Fatal("invalid local CA")
+	}
+	c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
+	t.Cleanup(c.CloseIdleConnections)
+	return c
+}
 
 func TestLocalForwardingInvocation(t *testing.T) {
 	const prefix = "/fwd/https/example.com"
@@ -44,16 +64,7 @@ func TestLocalForwardingInvocation(t *testing.T) {
 		if key == remote.Reveal() || key != p.bind(remote, prefix).Reveal() {
 			t.Fatal("expected a local value per invocation and audience")
 		}
-		ca, err := os.ReadFile(p.endpoint.CAPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(ca) {
-			t.Fatal("invalid local CA")
-		}
-		c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
-		t.Cleanup(c.CloseIdleConnections)
+		c := relayTestClient(t, p)
 		return p, c, url, key
 	}
 	p, c, origin, local := newInvocation()

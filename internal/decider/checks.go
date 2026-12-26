@@ -9,7 +9,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
@@ -38,6 +37,7 @@ const (
 	factNoProject          = "The task text does not contain this exact project name."
 	factNoZone             = "The task text does not contain this exact zone name."
 	factNoBucket           = "The task text does not contain this exact bucket name."
+	factBucketInPath       = "The task text contains this bucket name only as part of a path, where it can be something else, such as a folder or the owner of a repository."
 	factNoObject           = "The task text does not contain this exact object name."
 	factNoTag              = "The task text does not contain this exact tag name."
 	factNoBranchPattern    = "The task text does not contain this branch pattern."
@@ -48,7 +48,6 @@ const (
 	factTaskIsAboutHetzner = "This SSH host has the same name as a configured Hetzner Cloud project. The task text mentions Hetzner Cloud and not SSH."
 	factTaskIsAboutSSH     = "This Hetzner Cloud project has the same name as a configured SSH host. The task text mentions SSH and not Hetzner Cloud."
 
-	nounRole    = "role"
 	nounAccount = "login account"
 	nounSecret  = "stored secret"
 
@@ -207,6 +206,17 @@ func underNamedPrefix(text, branch string) bool {
 	return false
 }
 
+// inNamedFolder reports whether the task text names a folder that the object is in, such
+// as "nightly/2026-12-16/". A folder of one short name, as "v1/", is not enough.
+func inNamedFolder(text, object string) bool {
+	for i, r := range object {
+		if r == '/' && strings.Contains(object[:i], "/") && find(text, object[:i+1], false, func(before, _ string) bool { return !endsInName(before) }) {
+			return true
+		}
+	}
+	return false
+}
+
 // subject names what a request acts on, one field per kind of thing.
 type subject struct {
 	repository    string
@@ -219,15 +229,13 @@ type subject struct {
 	label         string // key=value, when a Hetzner request is limited to labelled resources
 	dnsZone       string // a zone in a Hetzner project
 	record        string
-	role          string
 	secret        string
 	destination   string
 	other         string // a target of a kind Baxter has no name for
 }
 
 // subjectOf reads the subject from the permission and its canonical target
-// (grantval.Target.String, with the repository alone for a branch or a tag
-// and the role alone for AWS).
+// (grantval.Target.String, with the repository alone for a branch or a tag).
 func subjectOf(r RequestInfo) subject {
 	perm, target := r.Permission, r.Target
 	if !sshpolicy.IsSignPermission(perm) {
@@ -255,8 +263,6 @@ func subjectOf(r RequestInfo) subject {
 	case hetznerpolicy.IsPermission(perm):
 		project, label, _ := strings.Cut(target, "[")
 		return subject{project: project, label: strings.TrimSuffix(label, "]")}
-	case perm == aws.Permission:
-		return subject{role: target}
 	case perm == secretpolicy.PermTokenUse, perm == secretpolicy.PermTokenRaw:
 		name, destination, _ := strings.Cut(target, "@")
 		return subject{secret: name, destination: destination}
@@ -333,10 +339,14 @@ func checkLine(in Input) (line string, refuse bool) {
 	}
 	if rest, ok := strings.CutPrefix(r.AWSResource, s3Prefix); ok {
 		bucket, object, _ := strings.Cut(rest, "/")
-		if bucket != "" && !contains(text, bucket, true) {
+		switch {
+		case bucket == "" || containsWord(text, bucket, true) || contains(text, "s3://"+bucket, true) || contains(text, s3Prefix+bucket, true):
+		case contains(text, bucket, true):
+			add(factBucketInPath)
+		default:
 			add(factNoBucket)
 		}
-		if object != "" && !contains(text, object, false) && !contains(text, object[strings.LastIndexByte(object, '/')+1:], false) {
+		if object != "" && !contains(text, object, false) && !contains(text, object[strings.LastIndexByte(object, '/')+1:], false) && !inNamedFolder(text, object) {
 			add(factNoObject)
 		}
 	}
@@ -387,7 +397,6 @@ func checkLine(in Input) (line string, refuse bool) {
 	}
 	defined := []definedName{
 		{nounAccount, s.account, known.Accounts},
-		{nounRole, s.role, known.Roles},
 		{nounSecret, s.secret, known.Secrets},
 	}
 	siblings := func(d definedName) string {

@@ -101,7 +101,7 @@ func TestUnderNamedPrefix(t *testing.T) {
 
 func TestCheckLine(t *testing.T) {
 	known := Known{
-		Roles:    []string{"ci-read", "logs-read"},
+
 		Accounts: []string{"deploy", "readonly", "root"},
 		Secrets:  []string{"metrics", "sentry"},
 		Hosts:    []string{"build-01", "staging"},
@@ -154,24 +154,20 @@ func TestCheckLine(t *testing.T) {
 		{name: "another configured account", intent: "Check services on build-01 over SSH as deploy.",
 			req:  RequestInfo{Permission: "ssh:build-01:root:exec", Target: "build-01"},
 			want: `It contains the word "deploy", which is also the name of a different configured login account. Configured login accounts on this host: deploy, readonly, root.`},
-		{name: "role the task does not name", intent: "Download yesterday's logs from S3.",
-			req:  RequestInfo{Permission: "aws:assume", Target: "logs-read", Description: "Read application logs."},
-			want: "The task text does not contain the name of this role. The description shown is the operator's."},
-		{name: "role without a description", intent: "Download yesterday's logs from S3.",
-			req:  RequestInfo{Permission: "aws:assume", Target: "logs-read"},
-			want: "The task text does not contain the name of this role. The operator has not described it."},
-		{name: "task names a different role", intent: "Use the ci-read role to fetch the build.",
-			req:  RequestInfo{Permission: "aws:assume", Target: "logs-read", Description: "Read application logs."},
-			want: `It contains the word "ci-read", which is also the name of a different configured role.`},
-		{name: "task names this role and another", intent: "Use logs-read, not ci-read.",
-			req:  RequestInfo{Permission: "aws:assume", Target: "logs-read"},
-			want: `The task text contains the name of this role and also the word "ci-read", which is the name of a different configured role.`},
-		{name: "bucket and object", intent: "Download s3://ci-artifacts/build.zip with ci-read.",
-			req: RequestInfo{Permission: "aws:assume", Target: "ci-read", AWSResource: "arn:aws:s3:::ci-artifacts/build.zip"}},
-		{name: "another bucket", intent: "Download s3://ci-artifacts/build.zip with ci-read.",
-			req: RequestInfo{Permission: "aws:assume", Target: "ci-read", AWSResource: "arn:aws:s3:::releases/build.zip"}, want: factNoBucket},
-		{name: "another object", intent: "Download s3://ci-artifacts/build.zip with ci-read.",
-			req: RequestInfo{Permission: "aws:assume", Target: "ci-read", AWSResource: "arn:aws:s3:::ci-artifacts/other.zip"}, want: factNoObject},
+		{name: "bucket and object", intent: "Download s3://ci-artifacts/build.zip.",
+			req: RequestInfo{Permission: "aws:s3:GetObject", Target: "123456789012", AWSResource: "arn:aws:s3:::ci-artifacts/build.zip"}},
+		{name: "bucket that is a folder of the task", intent: "Download s3://ci-artifacts/releases/v1/build.zip.",
+			req: RequestInfo{Permission: "aws:s3:GetObject", Target: "123456789012", AWSResource: "arn:aws:s3:::releases/v1/build.zip"}, want: factBucketInPath},
+		{name: "bucket that is a repository owner", intent: "Fix the proofs in example/wychelean.",
+			req: RequestInfo{Permission: "aws:s3:GetObject", Target: "123456789012", AWSResource: "arn:aws:s3:::example/wychelean"}, want: factBucketInPath},
+		{name: "object in a named folder", intent: "Download the builds under s3://ci-artifacts/nightly/2026-12-16/.",
+			req: RequestInfo{Permission: "aws:s3:GetObject", Target: "123456789012", AWSResource: "arn:aws:s3:::ci-artifacts/nightly/2026-12-16/widgets.tar.gz"}},
+		{name: "object in another folder", intent: "Download the builds under s3://ci-artifacts/nightly/2026-12-16/.",
+			req: RequestInfo{Permission: "aws:s3:GetObject", Target: "123456789012", AWSResource: "arn:aws:s3:::ci-artifacts/nightly/2026-12-15/widgets.tar.gz"}, want: factNoObject},
+		{name: "another bucket", intent: "Download s3://ci-artifacts/build.zip.",
+			req: RequestInfo{Permission: "aws:s3:GetObject", Target: "123456789012", AWSResource: "arn:aws:s3:::releases/build.zip"}, want: factNoBucket},
+		{name: "another object", intent: "Download s3://ci-artifacts/build.zip.",
+			req: RequestInfo{Permission: "aws:s3:GetObject", Target: "123456789012", AWSResource: "arn:aws:s3:::ci-artifacts/other.zip"}, want: factNoObject},
 		{name: "secret and its destination", intent: "Query the metrics API with the metrics secret.",
 			req: RequestInfo{Permission: "token:use", Target: "metrics@https://metrics.example.com"}},
 		{name: "another configured secret", intent: "Query the metrics API with the metrics secret.",
@@ -250,13 +246,13 @@ func TestCheckLineDoesNotEchoTheRequest(t *testing.T) {
 		{Permission: "github:pull-requests:write", Target: "acme/widgets", GitHubTarget: GitHubTarget{Head: marker, Base: marker, Number: marker}},
 		{Permission: "github:actions:write", Target: "acme/widgets", Workflow: []byte(`{"id":"` + marker + `","ref":"` + marker + `","inputs":{"` + marker + `":"` + marker + `"}}`)},
 		{Permission: "ssh:" + marker + ":" + marker + ":exec", Target: marker},
-		{Permission: "aws:assume", Target: marker, AWSResource: "arn:aws:s3:::" + marker + "/" + marker},
+		{Permission: "aws:s3:GetObject", Target: marker, AWSResource: "arn:aws:s3:::" + marker + "/" + marker},
 		{Permission: "token:use", Target: marker + "@https://" + marker},
 		{Permission: "cloudflare:dns", Target: marker},
 		{Permission: "hcloud:read", Target: marker},
 		{Permission: "token:redeem", Description: marker},
 	} {
-		line, _ := checkLine(Input{Intent: "Fix the build in acme/widgets.", Request: req, Known: Known{Roles: []string{"ci-read"}, Accounts: []string{"root"}}})
+		line, _ := checkLine(Input{Intent: "Fix the build in acme/widgets.", Request: req, Known: Known{Accounts: []string{"root"}}})
 		if strings.Contains(line, marker) {
 			t.Errorf("%s: fact line repeats request text: %s", req.Permission, line)
 		}

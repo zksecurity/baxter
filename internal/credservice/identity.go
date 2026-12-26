@@ -195,10 +195,6 @@ func (c *memoryCore) observeRotationLocked(peer enroll.Peer, now time.Time) {
 	if st := c.identities[id]; st != nil {
 		st.peer, st.principal = peer, p
 	}
-	if st, ok := c.awsSourceIPs[id]; ok {
-		st.peer, st.principal = peer, p
-		c.awsSourceIPs[id] = st
-	}
 	if st, ok := c.identityResets[id]; ok {
 		st.peer = peer
 		c.identityResets[id] = st
@@ -667,7 +663,6 @@ func (c *memoryCore) clearIdentityHistoryLocked(principalID string) {
 		delete(c.latestByID, st.latest.id)
 		delete(c.identities, principalID)
 	}
-	delete(c.awsSourceIPs, principalID)
 	if term := c.terminalByID[principalID]; term != nil {
 		for e := term.Front(); e != nil; {
 			next := e.Next()
@@ -686,17 +681,11 @@ func (c *memoryCore) clearAllHistoryLocked() {
 	clear(c.recordsByID)
 	clear(c.recordsByIdentity)
 	clear(c.identities)
-	clear(c.awsSourceIPs)
 	clear(c.latestByID)
 }
 
 func (c *memoryCore) pruneExpiredIdentitiesLocked(now time.Time) {
 	for id, st := range c.identities {
-		if !now.Before(c.identityDeadlineLocked(st.principal, now)) || !st.peer.CurrentEnrollment() {
-			c.clearIdentityHistoryLocked(id)
-		}
-	}
-	for id, st := range c.awsSourceIPs {
 		if !now.Before(c.identityDeadlineLocked(st.principal, now)) || !st.peer.CurrentEnrollment() {
 			c.clearIdentityHistoryLocked(id)
 		}
