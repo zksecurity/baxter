@@ -1904,6 +1904,7 @@ func (c *memoryCore) reconcileIntentsLocked(old, next *config.Config, now time.T
 			effective := config.IntersectAutoCeilings(it.approvedCfg, next, s.client, it.approvedBy, it.approverGroups)
 			if len(effective) == 0 {
 				c.revokeIntentLocked(s, it)
+				c.revokeIntentGrantsLocked(s, it)
 				c.queueWarnLocked("intent_revoked_policy_change", "session", s.id, "intent", id, "client", s.client, "reason", reasonConfigChanged.String())
 				continue
 			}
