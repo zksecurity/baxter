@@ -16,7 +16,7 @@ import (
 const usage = `usage:
   scopetool FILE NAME instructions            the prompt of the permission agent
   scopetool FILE NAME conversation            what is kept of it
-  scopetool FILE NAME prompt REQUEST          all that the model reads, in the parts of its cache
+  scopetool FILE NAME prompt REQUEST [GOAL POLICY]  all that the model reads, in the parts of its cache
   scopetool FILE NAME operations              how the rule language works
   scopetool FILE NAME configured              what is configured for this client
   scopetool FILE NAME check POLICY REQUEST    what the file POLICY answers`
@@ -62,12 +62,16 @@ func run(args []string) error {
 			return nil
 		case args[2] == "conversation":
 			out = e.Turns
-		case args[2] == "prompt" && len(args) == 4:
+		case args[2] == "prompt" && (len(args) == 4 || len(args) == 6):
 			var req decider.RequestInfo
 			if err := json.Unmarshal([]byte(args[3]), &req, json.RejectUnknownMembers(true)); err != nil {
 				return fmt.Errorf("request: %w", err)
 			}
-			if out, err = e.Prompt("", "", req); err != nil {
+			goal, policy := "", ""
+			if len(args) == 6 {
+				goal, policy = args[4], args[5]
+			}
+			if out, err = e.Prompt(goal, policy, req); err != nil {
 				return err
 			}
 		case args[2] == "operations":
