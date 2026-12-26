@@ -165,7 +165,7 @@ func TestAddressGroup(t *testing.T) {
 			t.Errorf("%s: %s, want %s", in, got, want)
 		}
 	}
-	if l := newConnLimits(DefaultMaxAgentConnections); l != (connLimits{512, 64, 128, 32}) {
+	if l := newConnLimits(DefaultMaxAgentConnections); l != (connLimits{512, 128, 128, 32}) {
 		t.Errorf("default limits: %+v", l)
 	}
 }

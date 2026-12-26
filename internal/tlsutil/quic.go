@@ -55,7 +55,7 @@ type connLimits struct {
 func newConnLimits(limit int) connLimits {
 	return connLimits{
 		enrolled:   limit,
-		perAgent:   min(limit, max(4, limit/8)),
+		perAgent:   min(limit, max(4, limit/4)),
 		anonymous:  min(limit, max(4, limit/4)),
 		perAddress: min(limit, max(4, limit/16)),
 	}
