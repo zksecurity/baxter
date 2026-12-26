@@ -58,14 +58,23 @@ func ending(text string) string {
 	return fmt.Sprintf("[%d characters left out] %s", len(r)-maxOther, string(r[len(r)-maxOther:]))
 }
 
-// parentWords returns the messages of the parent, without what it pasted. It is
-// never nil.
-func parentWords(turns []Turn) []string {
-	out := []string{}
-	for _, turn := range turns {
-		if turn.Author == Parent {
-			out = append(out, turn.Text)
+// Saids returns the messages of the parent, without what it pasted, each with
+// the messages of the child that it may answer. It is never nil.
+func Saids(turns []Turn) []Said {
+	out := []Said{}
+	start := 0
+	for i, turn := range turns {
+		if turn.Author != Parent {
+			continue
 		}
+		said := Said{Text: turn.Text}
+		for _, before := range turns[max(start, i-fewTurns):i] {
+			if before.Author == Child {
+				said.After = append(said.After, before.Text)
+			}
+		}
+		out = append(out, said)
+		start = i + 1
 	}
 	return out
 }

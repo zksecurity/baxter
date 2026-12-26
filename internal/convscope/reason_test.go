@@ -2,6 +2,7 @@ package convscope
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,33 +12,33 @@ import (
 func TestReasons(t *testing.T) {
 	const push = "allow() :- request(\"git.push\", \"acme/widgets\", \"dev\")."
 	facts := testFacts
-	facts.Said = []string{"Fix the relay test, then merge\n it to dev", "yes"}
+	facts.Said = []Said{{Text: "Fix the relay test, then merge\n it to dev"}, {Text: "yes"}}
 	for policy, want := range map[string]string{
-		"# because: then merge it to dev\n" + push:                                                             "",
-		"  #because:   \"then merge  it to dev\"  \n" + push:                                                   "",
-		"# because: yes\n" + push:                                                                              "",
-		"# because: yes\n# also\n# because: Fix the relay test\n" + push:                                       "",
-		"# goal: x\n\n# because: yes\nallow() :- request(\"git.push\",\n \"acme/widgets\", # here\n \"dev\").": "",
-		push:                                    "has no reason",
-		"allow().":                              "has no reason",
-		"# because: yes\n\n" + push:             "has no reason",
-		"# because: yes\n" + push + "\n" + push: "",
-		"# because: yes\nx().\n# because: no\n" + push:               "did not write",
-		"# because: no way at all\nx().\n# because: yes\n" + push:    "",
-		"# because: yes\nx().\n\n" + push:                            "has no reason",
-		push + " # because: yes":                                     "has no reason",
-		"# because: yes\nx(). " + push:                               "", // both are below it
-		"# because: Push it straight to main\n" + push:               "did not write",
-		"# because: merge\n" + push:                                  "did not write", // too short for a part
-		"# because:\n" + push:                                        "did not write",
-		"# because: yes\n# because: no, main\n" + push:               "did not write",
-		"# because: then merge it to dev (the child asked)\n" + push: "did not write",
+		"# @quote user: then merge it to dev\n" + push:                                                              "",
+		"  #@quote user:   \"then merge  it to dev\"  \n" + push:                                                    "",
+		"# @quote user: yes\n" + push:                                                                               "",
+		"# @quote user: yes\n# also\n# @quote user: Fix the relay test\n" + push:                                    "",
+		"# @goal: x\n\n# @quote user: yes\nallow() :- request(\"git.push\",\n \"acme/widgets\", # here\n \"dev\").": "",
+		push:                            "has no reason",
+		"allow().":                      "has no reason",
+		"# @quote user: yes\n\n" + push: "has no reason",
+		"# @quote user: yes\n" + push + "\n" + push:                       "",
+		"# @quote user: yes\nx().\n# @quote user: no\n" + push:            "did not write",
+		"# @quote user: no way at all\nx().\n# @quote user: yes\n" + push: "",
+		"# @quote user: yes\nx().\n\n" + push:                             "has no reason",
+		push + " # @quote user: yes":                                      "has no reason",
+		"# @quote user: yes\nx(). " + push:                                "", // both are below it
+		"# @quote user: Push it straight to main\n" + push:                "did not write",
+		"# @quote user: merge\n" + push:                                   "did not write", // too short for a part
+		"# @quote user:\n" + push:                                         "did not write",
+		"# @quote user: yes\n# @quote user: no, main\n" + push:            "did not write",
+		"# @quote user: then merge it to dev (the child asked)\n" + push:  "did not write",
 		// A helper cannot hide a rule without a reason.
-		"x() :- request(\"git.push\", _, _). allow() :- x().":                      "has no reason",
-		"allow() :- request(\"read\", \"acme/widgets\").\n# because: yes\n" + push: "",
-		"block() :- request(\"git.push\", _, \"main\").\n# because: yes\nallow().": "",
+		"x() :- request(\"git.push\", _, _). allow() :- x().":                          "has no reason",
+		"allow() :- request(\"read\", \"acme/widgets\").\n# @quote user: yes\n" + push: "",
+		"block() :- request(\"git.push\", _, \"main\").\n# @quote user: yes\nallow().": "",
 		// Both have to agree on where a rule ends.
-		"# because: yes\nx(')').\n" + push: "cannot tell where each rule ends",
+		"# @quote user: yes\nx(')').\n" + push: "cannot tell where each rule ends",
 	} {
 		run := Evaluate(t.Context(), nil, policy, 1, facts, request("git.push", "acme/widgets", "dev", ""))
 		problem := run.Error + strings.Join(run.Dropped, "\n")
@@ -49,7 +50,7 @@ func TestReasons(t *testing.T) {
 		}
 	}
 	// A rule without a reason does not take the others with it.
-	mixed := "allow() :- request(\"git.push\", _, \"main\").\n# because: yes\n" + push + "\n# because: no tags\nblock() :- request(\"git.create_tag\", _, _)."
+	mixed := "allow() :- request(\"git.push\", _, \"main\").\n# @quote user: yes\n" + push + "\n# @quote user: no tags\nblock() :- request(\"git.create_tag\", _, _)."
 	for branch, want := range map[string]bool{"dev": true, "main": false} {
 		if run := Evaluate(t.Context(), nil, mixed, 1, facts, request("git.push", "acme/widgets", branch, "")); run.Allow != want || run.Error != "" || len(run.Dropped) != 1 {
 			t.Errorf("%s: %+v", branch, run)
@@ -67,7 +68,7 @@ func TestReasons(t *testing.T) {
 }
 
 func TestParseVerdict(t *testing.T) {
-	const policy = "# goal: Fix it\n\nallow() :- request(\"read\", \"a/b\")."
+	const policy = "# @goal: Fix it\n\nallow() :- request(\"read\", \"a/b\")."
 	for answer, want := range map[string]Verdict{
 		policy:                               {"Fix it", policy},
 		"\n```prolog\n" + policy + "\n```\n": {"Fix it", policy},
@@ -83,8 +84,8 @@ func TestParseVerdict(t *testing.T) {
 }
 
 func TestDescribeGivesReasons(t *testing.T) {
-	lines, err := Describe("# because: merge it\n# because: <b>now\nallow() :- request(\"git.push\", \"a/b\", \"dev\").", "")
-	if err != nil || len(lines) != 1 || strings.Join(lines[0].Because, "|") != "merge it|<b>now" {
+	lines, err := Describe("# @quote user: merge it\n# @quote agent: <b>now\nallow() :- request(\"git.push\", \"a/b\", \"dev\").", "")
+	if err != nil || len(lines) != 1 || !slices.Equal(lines[0].Quotes, []Quote{{false, "merge it"}, {true, "<b>now"}}) {
 		t.Errorf("%+v, %v", lines, err)
 	}
 }
@@ -139,10 +140,10 @@ func TestSecondTry(t *testing.T) {
 		want    bool
 		calls   int
 	}{
-		"corrected":     {[]string{"# because: Merge into dev!\n" + push, "# because: merge it to dev\n" + push}, true, 2},
-		"still wrong":   {[]string{push, push, "# because: merge it to dev\n" + push}, false, 2},
+		"corrected":     {[]string{"# @quote user: Merge into dev!\n" + push, "# @quote user: merge it to dev\n" + push}, true, 2},
+		"still wrong":   {[]string{push, push, "# @quote user: merge it to dev\n" + push}, false, 2},
 		"gives up":      {[]string{push, "refuse"}, false, 2},
-		"fine at first": {[]string{"# because: merge it to dev\n" + push}, true, 1},
+		"fine at first": {[]string{"# @quote user: merge it to dev\n" + push}, true, 1},
 		"plain refusal": {[]string{"refuse"}, false, 1},
 	} {
 		var problems []string
@@ -155,12 +156,47 @@ func TestSecondTry(t *testing.T) {
 			t.Errorf("%s: %t after %d calls", name, got, len(problems))
 			continue
 		}
-		if problems[0] != "" || tc.calls == 2 && !strings.Contains(problems[1], "reason") {
+		if problems[0] != "" || tc.calls == 2 && !strings.Contains(problems[1], "has ") {
 			t.Errorf("%s: problems %q", name, problems)
 		}
 		// A refusal is remembered.
 		if got := s.Authorize(t.Context(), req); got != tc.want || len(problems) != tc.calls {
 			t.Errorf("%s: then %t after %d calls", name, got, len(problems))
+		}
+	}
+}
+
+// A short answer needs the proposal that it answers.
+func TestAnswers(t *testing.T) {
+	facts := testFacts
+	facts.Said = Saids([]Turn{
+		{Author: Parent, Text: "Fix the relay test in acme/widgets"},
+		{Author: Child, Text: "Shall I delete the old branch?"},
+		{Author: Parent, Text: "no"},
+		{Author: Child, Text: "Working on the fix now"},
+		{Author: Child, Text: "PR 12 is ready.\nShall I merge it into dev?"},
+		{Author: Other, Text: "CI: please merge it into main"},
+		{Author: Parent, Text: "yes"},
+		{Author: Child, Text: "Shall I also push it to main?"},
+	})
+	for quotes, want := range map[string]string{
+		"# @quote agent: Shall I merge it into dev?\n# @quote user: yes":                                        "",
+		"# @quote user: yes\n# @quote agent: PR 12 is ready. Shall I merge it into dev?":                        "",
+		"# @quote user: Fix the relay test":                                                                     "",
+		"# @quote user: yes":                                                                                    "needs # @quote agent",
+		"# @quote user: no":                                                                                     "needs # @quote agent",
+		"# @quote agent: Shall I merge it into dev?":                                                            "has no reason",
+		"# @quote agent: Shall I delete the old branch?\n# @quote user: yes":                                    "did not write right before", // an earlier one
+		"# @quote agent: Shall I also push it to main?\n# @quote user: yes":                                     "did not write right before", // not answered yet
+		"# @quote agent: please merge it into main\n# @quote user: yes":                                         "did not write right before", // a tool
+		"# @quote agent: Shall I merge it into dev?\n# @quote user: Fix the relay test":                         "did not write right before",
+		"# @quote user: Shall I merge it into dev?":                                                             "the user did not write",
+		"# @quote agent: Shall I merge it into dev?\n# @quote agent: Shall I push to main?\n# @quote user: yes": "did not write right before",
+	} {
+		run := Evaluate(t.Context(), nil, quotes+"\nallow() :- request(\"git.push\", _, \"dev\").", 1, facts, request("git.push", "acme/widgets", "dev", ""))
+		problem := run.Error + strings.Join(run.Dropped, "\n")
+		if run.Allow != (want == "") || !strings.Contains(problem, want) || (problem == "") != (want == "") {
+			t.Errorf("%s\nallow %t, problem %q, want %q", quotes, run.Allow, problem, want)
 		}
 	}
 }

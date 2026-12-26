@@ -116,7 +116,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 		return false
 	}
 	facts := s.Facts()
-	facts.Said = parentWords(turns)
+	facts.Said = Saids(turns)
 	below := activity(ctx, s.Conversation)
 	now := time.Now
 	if s.Now != nil {

@@ -18,9 +18,9 @@ var page = template.Must(template.New("page").Parse(pageHTML))
 type PolicyPage struct {
 	Agent, Goal string
 	Policy      string
-	Prefix      string   // the agent's own branches
-	Said        []string // as in Facts; the rules that do not count are shown apart
-	Style       string   // URL of Baxter's stylesheet
+	Prefix      string // the agent's own branches
+	Said        []Said // as in Facts; the rules that do not count are shown apart
+	Style       string // URL of Baxter's stylesheet
 }
 
 type repoLines struct {

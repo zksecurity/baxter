@@ -60,7 +60,13 @@ type Facts struct {
 	Used []Use `json:"used,omitempty"`
 	// Said is every message of the parent. If it is set, a rule that allows more
 	// than reading has to quote one of them as its reason. See withReasons.
-	Said []string `json:"said,omitempty"`
+	Said []Said `json:"said,omitempty"`
+}
+
+// Said is a message of the parent, and what the child wrote right before it.
+type Said struct {
+	Text  string   `json:"text"`
+	After []string `json:"after,omitempty"`
 }
 
 // Use is one performed operation and the number of turns there were by then.

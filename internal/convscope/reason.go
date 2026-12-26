@@ -21,7 +21,7 @@ type Verdict struct {
 	Policy string // see Evaluate
 }
 
-// ParseVerdict reads an answer: a whole policy, with "# goal: ..." in it, or the
+// ParseVerdict reads an answer: a whole policy, with "# @goal: ..." in it, or the
 // word refuse.
 func ParseVerdict(answer string) Verdict {
 	answer = strings.TrimSpace(answer)
@@ -35,7 +35,7 @@ func ParseVerdict(answer string) Verdict {
 	}
 	v := Verdict{Policy: answer}
 	for line := range strings.Lines(answer) {
-		if goal, ok := comment(line, "goal:"); ok {
+		if goal, ok := comment(line, "@goal:"); ok {
 			v.Goal = goal
 			break
 		}
@@ -52,34 +52,49 @@ func comment(line, label string) (string, bool) {
 	return strings.TrimSpace(text), ok
 }
 
-// rule is a clause with the reasons given for it.
-type rule struct {
-	clause  ast.Clause
-	because []string
+// Quote is words from the conversation that a policy gives as the reason for a rule.
+type Quote struct {
+	Agent bool // of the agent, and not of the user
+	Text  string
 }
 
-// splitProgram connects each clause with the "# because: ..." lines above it. They
+// quote reads "# @quote user: yes" and "# @quote agent: Shall I merge it?".
+func quote(line string) (Quote, bool) {
+	if text, ok := comment(line, "@quote user:"); ok {
+		return Quote{Text: text}, true
+	}
+	text, ok := comment(line, "@quote agent:")
+	return Quote{Agent: true, Text: text}, ok
+}
+
+// rule is a clause with the reasons given for it.
+type rule struct {
+	clause ast.Clause
+	quotes []Quote
+}
+
+// splitProgram connects each clause with the "# @quote ..." lines above it. They
 // hold for all rules up to a blank line or the next reason. Mangle drops comments, so this has its own idea of where a clause ends. If
 // Mangle does not agree, that is an error.
 func splitProgram(source string, clauses []ast.Clause) ([]rule, error) {
 	var out []rule
-	var because []string
+	var quotes []Quote
 	used := false // a rule has followed the reasons
 	text, depth := "", 0
 	for _, t := range tokens(source) {
 		if text == "" {
 			switch {
 			case t.Kind == "comment":
-				if reason, ok := comment(t.Text, "because:"); ok {
+				if reason, ok := quote(t.Text); ok {
 					if used {
-						because, used = nil, false
+						quotes, used = nil, false
 					}
-					because = append(because, reason)
+					quotes = append(quotes, reason)
 				}
 				continue
 			case strings.TrimSpace(t.Text) == "":
 				if strings.Count(t.Text, "\n") > 1 {
-					because, used = nil, false
+					quotes, used = nil, false
 				}
 				continue
 			}
@@ -100,7 +115,7 @@ func splitProgram(source string, clauses []ast.Clause) ([]rule, error) {
 					return nil, err
 				}
 				for _, clause := range unit.Clauses {
-					out = append(out, rule{clause, because})
+					out = append(out, rule{clause, quotes})
 				}
 				text, used = "", true
 			}
@@ -123,7 +138,7 @@ const shortQuote = 12
 // rule, less is allowed. A rule that blocks needs no reason.
 //
 // It also returns what it left out, and why.
-func withReasons(source string, clauses []ast.Clause, said []string) ([]ast.Clause, []string, error) {
+func withReasons(source string, clauses []ast.Clause, said []Said) ([]ast.Clause, []string, error) {
 	rules, err := splitProgram(source, clauses)
 	if err != nil {
 		return nil, nil, err
@@ -140,18 +155,50 @@ func withReasons(source string, clauses []ast.Clause, said []string) ([]ast.Clau
 	return kept, dropped, nil
 }
 
+// shortAnswer is the length up to which a message of the user, such as "yes" or
+// "ok, do it", says nothing without what the agent wrote before it.
+const shortAnswer = 20
+
 // unproven says what is wrong with the reasons of a rule, if anything.
-func unproven(r rule, said []string) string {
+func unproven(r rule, said []Said) string {
 	if r.clause.Head.Predicate.Symbol != "allow" || onlyReads(r.clause) {
 		return ""
 	}
-	if len(r.because) == 0 {
-		return "has no reason: it needs a line above it without a blank line between, # because: the words of the parent that ask for it"
-	}
-	for _, quote := range r.because {
-		if !wrote(said, quote) {
-			return fmt.Sprintf("has a reason that the parent did not write: %q. Quote the exact words, %d characters or more, or a whole message", quote, shortQuote)
+	var sources []Said // the messages of the user that are quoted
+	enough := false
+	for _, q := range r.quotes {
+		if q.Agent {
+			continue
 		}
+		found := false
+		for _, s := range said {
+			if !contains(s.Text, q.Text) {
+				continue
+			}
+			found = true
+			sources = append(sources, s)
+			enough = enough || utf8.RuneCountInString(s.Text) > shortAnswer || len(s.After) == 0
+		}
+		if !found {
+			return fmt.Sprintf("has a quote that the user did not write: %q. Give the exact words, %d characters or more, or a whole message", q.Text, shortQuote)
+		}
+	}
+	if len(sources) == 0 {
+		return "has no reason: it needs a line above it without a blank line between, # @quote user: the words of the user that ask for it"
+	}
+	for _, q := range r.quotes {
+		if !q.Agent {
+			continue
+		}
+		if !slices.ContainsFunc(sources, func(s Said) bool {
+			return slices.ContainsFunc(s.After, func(text string) bool { return contains(text, q.Text) })
+		}) {
+			return fmt.Sprintf("has a quote that the agent did not write right before the quoted answer of the user: %q", q.Text)
+		}
+		enough = true
+	}
+	if !enough {
+		return "quotes only a short answer: it also needs # @quote agent: with what the agent proposed right before it"
 	}
 	return ""
 }
@@ -167,13 +214,12 @@ func onlyReads(clause ast.Clause) bool {
 	})
 }
 
-func wrote(said []string, quote string) bool {
+// contains reports whether quote is in text, or all of it if it is short.
+func contains(text, quote string) bool {
 	quote = strings.Join(strings.Fields(quote), " ")
 	if n := len(quote); n > 1 && quote[0] == '"' && quote[n-1] == '"' {
 		quote = strings.TrimSpace(quote[1 : n-1])
 	}
-	return quote != "" && slices.ContainsFunc(said, func(text string) bool {
-		text = strings.Join(strings.Fields(text), " ")
-		return text == quote || utf8.RuneCountInString(quote) >= shortQuote && strings.Contains(text, quote)
-	})
+	text = strings.Join(strings.Fields(text), " ")
+	return quote != "" && (text == quote || utf8.RuneCountInString(quote) >= shortQuote && strings.Contains(text, quote))
 }

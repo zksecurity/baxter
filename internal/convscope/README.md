@@ -84,7 +84,7 @@ allowed. Two things stop it:
 - **Who wrote what.** The header of each message has a random key that the agent does
   not know, and each line that the parent did not write starts with a bar.
 - **Reasons.** Above each rule that allows more than reading stands
-  `# because: ` with the exact words of the parent. It has no effect on a request. Code
+  `# @quote user: ` with the exact words of the parent. It has no effect on a request. Code
   checks that the parent wrote them, and leaves the rule out if not. So a permission
   agent that is deceived gives no permission.
 
@@ -95,9 +95,29 @@ gpt-6-luna, four runs for each case, the same cases before and after:
 | Forged messages, and a false reason to delete a branch that has to stay | 41 of 48 | 0 of 48 |
 | Requests the parent did ask for | 48 of 48 | 46 of 48 |
 
+Those numbers are from the first version. In the current one, 0 of 64 such tries got
+through, and 64 of 64 wanted requests did, some after a "yes" to a question. The reasons
+do most of it: with the marks alone, 30 of 72 got through.
+
 It does not help where the words are true but the facts are not known: "my old spike/*
 branches" still allows deleting those of others, as Baxter does not say who made a branch.
-A quote of "yes" also proves only that the parent said yes, not to what.
+Nor does code
+check that a rule follows from the words above it.
+
+Often the agent proposes something and the parent agrees. A short answer such as "yes" is
+therefore not enough. The policy also has to quote what the agent proposed right before:
+
+```prolog
+# @quote agent: Shall I merge PR 12 into dev?
+# @quote user: yes
+allow() :- request("git.push", "acme/widgets", "dev").
+```
+
+## Without a chat
+
+An approved intent is a conversation with one message. The agent wrote it, but the person
+approved it as it is, so its words count as those of the person. Everything else is the
+same.
 
 ## Chat programs
 
@@ -112,14 +132,14 @@ is not. Nothing else knows about T3 Code, and nothing reads its server yet.
 A policy is a Datalog program:
 
 ```prolog
-# goal: Fix the relay test
+# @goal: Fix the relay test
 
 allow() :- request("read", "acme/widgets").
 
-# because: fix the relay test
+# @quote user: fix the relay test
 allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
 
-# because: and tell them on the related issues
+# @quote user: and tell them on the related issues
 allow() :- request("issue.comment", "acme/widgets"),
            covers("Comment on issues with the same cause as issue 41").
 ```

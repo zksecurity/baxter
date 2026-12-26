@@ -61,5 +61,5 @@
 {{define "repos"}}{{range .}}
 <div><strong>{{if .Name}}GitHub</strong> <code><bdi>{{.Name}}</bdi></code>{{else}}Any Repository</strong>{{end}}</div>
 <dl class="rules">{{range .Rows}}
-<dt{{if eq .Action "Everything"}} class="risky"{{end}}>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if and .Risky (ne .Action "Everything")}}Any{{end}}{{with .If}} <span class="if">If Model Agrees: <bdi>{{.}}</bdi></span>{{end}}{{range .Because}}<q class="why"><bdi>{{.}}</bdi></q>{{end}}</div>{{end}}</dd>{{end}}
+<dt{{if eq .Action "Everything"}} class="risky"{{end}}>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if and .Risky (ne .Action "Everything")}}Any{{end}}{{with .If}} <span class="if">If Model Agrees: <bdi>{{.}}</bdi></span>{{end}}{{range .Quotes}}<div class="why">{{if .Agent}}Agent: {{end}}<q><bdi>{{.Text}}</bdi></q></div>{{end}}</div>{{end}}</dd>{{end}}
 </dl>{{end}}{{end}}

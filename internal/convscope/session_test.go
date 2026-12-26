@@ -37,7 +37,7 @@ func (f judgeFunc) Judge(_ context.Context, e Explorer, _, _ string, req decider
 	// These tests are not about reasons, so give the first message everywhere.
 	for _, turn := range e.Turns {
 		if turn.Author == Parent {
-			v.Policy = strings.ReplaceAll(v.Policy, "allow()", "\n# because: "+turn.Text+"\nallow()")
+			v.Policy = strings.ReplaceAll(v.Policy, "allow()", "\n# @quote user: "+turn.Text+"\nallow()")
 			break
 		}
 	}

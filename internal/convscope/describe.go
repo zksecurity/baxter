@@ -15,18 +15,18 @@ import (
 // Line is one rule of a Datalog policy in words. A rule that Describe does not
 // fully understand has only Rule: a wrong description is worse than none.
 type Line struct {
-	Block   bool   // it refuses; otherwise it allows
-	Repo    string // empty for any repository
-	Action  string // such as "Push"
-	Object  string // what it applies to, such as a branch; empty for all
-	If      string // what the model has to agree to
-	Risky   bool   // hard to undo, and not only on the agent's own branches
-	Rule    string
-	Because []string // what the parent wrote, as the policy gives it
-	clause  ast.Clause
+	Block  bool   // it refuses; otherwise it allows
+	Repo   string // empty for any repository
+	Action string // such as "Push"
+	Object string // what it applies to, such as a branch; empty for all
+	If     string // what the model has to agree to
+	Risky  bool   // hard to undo, and not only on the agent's own branches
+	Rule   string
+	Quotes []Quote // what the parent wrote, as the policy gives it
+	clause ast.Clause
 }
 
-func (l Line) unproven(said []string) bool { return unproven(rule{l.clause, l.Because}, said) != "" }
+func (l Line) unproven(said []Said) bool { return unproven(rule{l.clause, l.Quotes}, said) != "" }
 
 // Known reports whether the line has words.
 func (l Line) Known() bool { return l.Action != "" }
@@ -53,7 +53,7 @@ func Describe(policy, prefix string) ([]Line, error) {
 		if !ok {
 			line = Line{}
 		}
-		line.Block, line.Rule, line.Because = head == "block", clause.String(), r.because
+		line.Block, line.Rule, line.Quotes = head == "block", clause.String(), r.quotes
 		line.clause = clause
 		lines = append(lines, line)
 	}
