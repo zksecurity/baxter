@@ -83,7 +83,7 @@ func (c *Call) Forward(ctx context.Context, w http.ResponseWriter, rt http.Round
 		}
 		return writeError(w, c.service, resp.StatusCode, code, "AWS refused this request.")
 	}
-	if c.service == "lambda" && c.Permission != "aws:lambda:InvokeFunction" && resp.StatusCode != http.StatusNoContent {
+	if c.service == "lambda" && !c.invokes() && resp.StatusCode != http.StatusNoContent {
 		return lambdaMetadata(w, resp)
 	}
 	for _, k := range []string{"X-Amz-Function-Error", "X-Amz-Log-Result", "X-Amz-Executed-Version", "X-Amzn-Requestid", "Content-Type", "Content-Length", "Content-Encoding", "Content-Range", "Content-Disposition", "Accept-Ranges", "ETag", "Last-Modified", "X-Amz-Version-Id", "X-Amz-Delete-Marker", "X-Amz-Storage-Class", "X-Amz-Server-Side-Encryption", "X-Amz-Request-Id"} {
@@ -98,6 +98,13 @@ func (c *Call) Forward(ctx context.Context, w http.ResponseWriter, rt http.Round
 		}
 	}
 	return resp.StatusCode
+}
+
+// invokes reports whether the call runs a function, with any role. Its response is the
+// result of the function, and has to stay as it is.
+func (c *Call) invokes() bool {
+	route, _, ok := matchLambda(c.request.Method, c.request.URL.Path)
+	return ok && route.permission == "aws:lambda:InvokeFunction"
 }
 
 // Lambda returns environment values in configuration responses and a
