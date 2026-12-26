@@ -458,6 +458,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 			"result", "denied",
 			"reason", reason,
 		)
+		h.logAction(req.Client, req.SessionID, "", parsed, "git."+string(parsed.Direction), "denied", reason)
 		failExec(req, message+"\n")
 		return
 	}
@@ -699,6 +700,7 @@ func (h *Handler) handleFetch(ctx context.Context, req sshgw.GitExecRequest, par
 		"result", result,
 		"exit_status", int(completion.status),
 	)
+	h.logAction(req.Client, req.SessionID, auth.GrantID, parsed, "git.fetch", result, auditlog.DenialCode{})
 	h.finishRelay(ctx, agentDropped, req, parsed, auth.GrantID, completion)
 }
 
@@ -788,6 +790,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 			ExitStatus: int(exitCode),
 			Warn:       true,
 		})
+		h.logPushActions(req.Client, req.SessionID, auth.GrantID, parsed, parsedPush, decisions, outcome, reason)
 
 		// End upstream receive-pack cleanly with zero updates before replying to the agent.
 		_, _ = io.WriteString(up.ch, "0000")
@@ -988,6 +991,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 		RefStatus:        outcome.RefStatus,
 		Warn:             outcome.Result != "ok",
 	})
+	h.logPushActions(req.Client, req.SessionID, pushAuth.GrantID, parsed, parsedPush, nil, outcome.Result, outcome.Reason)
 
 	completion = deliveredResult(completion, stdoutRelay, stderrRelay)
 	h.finishRelay(pushCtx, agentDropped, req, parsed, pushAuth.GrantID, completion)

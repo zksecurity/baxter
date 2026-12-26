@@ -482,8 +482,9 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 		}
 		// OpenSSH can discard channel stderr when the exec request is
 		// refused. Verify the policy reason in Baxter audit log.
-		if got := strings.Count(logBuf.String(), reason) - priorDenials; got != 2 {
-			t.Fatalf("got %d identity denials for fetch and push, want 2", got)
+		// Each has a git_op and an action entry.
+		if got := strings.Count(logBuf.String(), reason) - priorDenials; got != 4 {
+			t.Fatalf("got %d identity denials for fetch and push, want 4", got)
 		}
 		runGitMust(t, cloneDir, nil, "reset", "--hard", commit2OID)
 		if after := snapshotRefs(t, widgetsBare); after != before {

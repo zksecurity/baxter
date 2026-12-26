@@ -50,7 +50,7 @@ func TestGitExecDenialsOmitUnconfirmedRepo(t *testing.T) {
 				GitProtocol: tc.protocol,
 				Channel:     channel,
 			})
-			got := out.String()
+			got := withoutActions(out.String())
 			if strings.Contains(got, tc.repo) || !strings.Contains(got, `"reason":"`+tc.reason+`"`) {
 				t.Fatalf("git denial audit = %s (stderr %q)", got, channel.stderr.String())
 			}
@@ -70,7 +70,7 @@ func TestGitPushAuditOmitsUnconfirmedCommands(t *testing.T) {
 	if !strings.Contains(res.stdout, "ng "+ref) {
 		t.Fatalf("Baxter refusal did not identify ref to caller: %+v", res)
 	}
-	got := e.logBuf.String()
+	got := withoutActions(e.logBuf.String())
 	if strings.Contains(got, ref) || strings.Contains(got, oid[:12]) ||
 		!strings.Contains(got, `"reason":"disallowed_ref"`) {
 		t.Fatalf("push refusal audit = %s", got)

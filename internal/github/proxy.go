@@ -95,6 +95,22 @@ func (s *Service) proxyConfig(w http.ResponseWriter) (*githubpolicy.GitHubConfig
 	return cfg, 0
 }
 
+// logAction writes what a supported operation was asked to act on, also if it was
+// refused. The names come from the caller. Workflow inputs and texts stay out.
+func (s *Service) logAction(identity credservice.Identity, requestID string, status int, audit *scopedAudit) {
+	if audit.operation == "" {
+		return
+	}
+	args := []any{"request", requestID, "principal_id", identity.ID(), "session", audit.session, "grant", audit.grant, "operation", audit.operation}
+	for i := 0; i+1 < len(audit.action); i += 2 {
+		if value, _ := audit.action[i+1].(string); value != "" {
+			args = append(args, audit.action[i], logtext.EscapeHashed(value, 300))
+		}
+	}
+	args = append(args, "status", status, "result", audit.result)
+	s.logInfo(identity.Client(), "action", args...)
+}
+
 func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity credservice.Identity) (status int) {
 	var (
 		host, method, path string
@@ -112,6 +128,7 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity cr
 				status = scoped.status
 			}
 			scopeFields = []any{"operation", scoped.operation, "repo_id", scoped.repoID, "related", scoped.related}
+			s.logAction(identity, requestID, status, scoped)
 		}
 		fields := []any{"request", requestID,
 			"principal_id", identity.ID(), "session", sessionID, "grant", grantID,

@@ -1350,7 +1350,7 @@ func TestRelayAuditLogBoundedEntries(t *testing.T) {
 			t.Fatalf("hostile refused push exit = %d, stderr = %q", res.exitCode, res.stderr)
 		}
 
-		rawChunk := strings.TrimSpace(e.logBuf.String()[beforeLen:])
+		rawChunk := strings.TrimSpace(withoutActions(e.logBuf.String()[beforeLen:]))
 		lines := strings.Split(rawChunk, "\n")
 		if len(lines) != 2 {
 			t.Fatalf("expected 2 JSON audit lines (main + 1 continuation), got %d", len(lines))
