@@ -363,6 +363,19 @@ func missingPushPair(pair grants.Pair, admitPush bool, agent string) grants.Pair
 	return pair
 }
 
+type knownRepoKey struct{}
+
+type knownRepo struct {
+	slug string
+	id   int64
+}
+
+// WithKnownRepo lets further authorizations of the same request on slug use
+// the repository ID its first one resolved, instead of asking GitHub again.
+func WithKnownRepo(ctx context.Context, slug string, id int64) context.Context {
+	return context.WithValue(ctx, knownRepoKey{}, knownRepo{slug, id})
+}
+
 // The name index is just a prefilter. Do not query GitHub on behalf of
 // an unauthorized call, or hold the core lock during the query. Multiple
 // pairs are used only for one Git push and all name the same repository.
@@ -449,21 +462,25 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 	cfg, resolver := c.cfg, c.repoResolver
 	c.unlock()
 
-	resolved, err := c.resolveRepo(ctx, slug, resolver)
-	if err != nil {
-		c.mu.Lock()
-		c.queueRepoCheckFailedLocked(principal, err)
-		c.unlock()
-		return nil, err
+	known, _ := ctx.Value(knownRepoKey{}).(knownRepo)
+	id := known.id
+	if id <= 0 || !strings.EqualFold(known.slug, slug) {
+		resolved, err := c.resolveRepo(ctx, slug, resolver)
+		if err != nil {
+			c.mu.Lock()
+			c.queueRepoCheckFailedLocked(principal, err)
+			c.unlock()
+			return nil, err
+		}
+		id = resolved.ID
 	}
-	id := resolved.ID
 	c.mu.Lock()
 	defer c.unlock()
 	if cfg != c.cfg {
 		return nil, ErrConfigChanged
 	}
 	now = c.now().UTC()
-	s, _, err = src.slotLocked(now)
+	s, _, err := src.slotLocked(now)
 	if s == nil && needSlot && src.identity != nil && errors.Is(err, errNoAuthoritySlot) {
 		s, err = c.startSlotLocked(*src.identity, now, slotForGrant)
 	}

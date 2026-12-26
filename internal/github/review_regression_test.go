@@ -128,7 +128,7 @@ func TestCIRunsPinsEveryPageAndHandlesDeletedWorkflow(t *testing.T) {
 				switch r.URL.Path {
 				case "/repositories/1001/actions/runs":
 					page := runPages.Add(1)
-					row := ghWorkflowRun{ID: page, WorkflowID: 50, Number: 1, Name: "Historical name", HeadBranch: branch,
+					row := ghWorkflowRun{ID: page, WorkflowID: 50, Number: 1, Name: "Historical name", Event: "push", HeadBranch: branch,
 						Repository: repo, HeadRepository: repo, CreatedAt: fixtureDate, UpdatedAt: fixtureDate}
 					if r.URL.Query().Get("page") == "1" {
 						row.HeadRepository = fork

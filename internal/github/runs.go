@@ -82,6 +82,7 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 
 	out := &api.CIRunsResult{Runs: make([]api.CIRunItem, 0, limit)}
 	seen := make(map[int64]bool)
+	ownHead := make(map[int64]bool)
 	for page := 1; page <= maxCollectionPages; page++ {
 		filters.Set("page", strconv.Itoa(page))
 		var raw ghWorkflowRunsResp
@@ -114,6 +115,7 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 				(r.HeadBranch != in.Branch || !matchesRunRepo(r.HeadRepository, auth.RepoID, slug)) {
 				continue
 			}
+			ownHead[r.ID] = matchesRunRepo(r.HeadRepository, auth.RepoID, slug)
 			out.Runs = append(out.Runs, r.item())
 		}
 		if len(out.Runs) == limit || !more {
@@ -135,8 +137,13 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 			names[wf.ID] = wf.Name
 		}
 	}
+	// After the last request, so that a grant that ended meanwhile does not count.
+	authorize := s.relatedReads(ctx, in.Identity, auth, slug)
 	for i := range out.Runs {
 		run := &out.Runs[i]
+		if err := hideRunTitle(&run.DisplayTitle, &run.Name, run.Event, ownHead[run.ID], slug, auth.RepoID, authorize); err != nil {
+			return nil, err
+		}
 		if name, ok := names[run.WorkflowID]; ok {
 			run.WorkflowName = name
 			continue

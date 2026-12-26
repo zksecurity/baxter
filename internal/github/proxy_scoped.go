@@ -244,6 +244,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		id   int64
 	}
 	checked := make(map[relatedGrant]bool)
+	relatedCtx := credservice.WithoutAutoDecide(credservice.WithKnownRepo(ctx, read.Grant.Target.String(), root.RepoID))
 	authorizeRelated := func(pair grants.Pair, repoID int64) (bool, error) {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -257,7 +258,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		if rest.Operation != policy.RunList && len(checked) >= maxRelatedRepositories {
 			return false, nil
 		}
-		companion, err := s.auth.Authorize(credservice.WithoutAutoDecide(ctx), identity, pair)
+		companion, err := s.auth.Authorize(relatedCtx, identity, pair)
 		var missing *credservice.MissingGrantError
 		var identityChange *credservice.RepositoryError
 		if errors.As(err, &missing) || errors.As(err, &identityChange) {

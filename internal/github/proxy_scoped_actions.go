@@ -319,6 +319,9 @@ func (r *scopedRun) project(slug string, id int64, authorize policy.RelatedAutho
 	} else {
 		head.Owner.Login, head.Name, _ = strings.Cut(head.FullName, "/")
 	}
+	if err := hideRunTitle(&r.DisplayTitle, &r.Name, r.Event, headReadable, slug, id, authorize); err != nil {
+		return err
+	}
 	r.Repository = nil
 	r.HTMLURL = fmt.Sprintf("https://%s/%s/actions/runs/%d", wire.GitHost, slug, r.ID)
 	r.JobsURL = fmt.Sprintf("https://%s/repos/%s/actions/runs/%d/jobs", wire.APIHost, slug, r.ID)

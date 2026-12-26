@@ -75,6 +75,13 @@ and commit. Baxter reads at most 1,000 entries for a run list. If more match and
 those do not fill your `--limit`, the command fails instead of returning a part
 of the list. Use a lower `--limit` or a filter such as `--created`.
 
+A run's title is often that of a pull request or issue. `run list` and `run view`
+show the title of a push, tag, release, schedule or dispatch run with
+`github:actions:read`. They leave out the title and name of a run for an issue
+event unless you hold `github:issues:read`, for `issue_comment` unless you hold
+that and `github:pull-requests:read`, and for any other event or a fork's run
+unless you hold `github:pull-requests:read`.
+
 `pr edit` with `--base`, labels, reviewers, assignees, projects or a milestone
 is refused. Use a same-repository head and an allowed base for PR creation.
 

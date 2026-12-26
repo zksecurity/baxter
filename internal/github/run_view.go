@@ -80,9 +80,21 @@ func (s *Service) CIRunView(ctx context.Context, identity credservice.Identity, 
 	default:
 		return nil, err
 	}
+	nameFromRun := err != nil
+	// After the last request, so that a grant that ended meanwhile does not count.
+	finish := func() (*api.CIRunViewResult, error) {
+		run := &out.Run
+		if err := hideRunTitle(&run.DisplayTitle, &run.Name, run.Event, true, in.Repo, r.auth.RepoID, s.relatedReads(ctx, identity, r.auth, in.Repo)); err != nil {
+			return nil, err
+		}
+		if nameFromRun {
+			run.WorkflowName = run.Name
+		}
+		return out, nil
+	}
 
 	if in.MetadataOnly {
-		return out, nil
+		return finish()
 	}
 
 	if selectedJob != nil && in.IncludeDetails {
@@ -91,7 +103,7 @@ func (s *Service) CIRunView(ctx context.Context, identity credservice.Identity, 
 		if err != nil {
 			return nil, err
 		}
-		return out, nil
+		return finish()
 	}
 
 	// Pin the attempt from the run response even when the caller asked for the
@@ -107,7 +119,7 @@ func (s *Service) CIRunView(ctx context.Context, identity credservice.Identity, 
 			return nil, err
 		}
 	}
-	return out, nil
+	return finish()
 }
 
 func (r *viewReader) singleJob(action []string, jobID int64) (api.CIJob, int64, int, error) {
