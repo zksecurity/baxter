@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/agentpki"
-	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/config/cfgval"
@@ -194,7 +193,6 @@ type CapabilitiesResult struct {
 	GitHubScope         string                                   `json:"github_scope"`
 	RepoPolicies        []githubpolicy.RepoPolicyCapability      `json:"repo_policies"`
 	Boxes               []sshpolicy.BoxCapability                `json:"boxes"`
-	AWSTemplates        []aws.TemplateDescription                `json:"aws_templates,omitempty"`
 	Secrets             []secretpolicy.SecretCapability          `json:"secrets"`
 	HetznerProjects     []hetznerpolicy.HetznerProjectCapability `json:"hetzner_projects,omitempty"`
 	// Standing lists the rules that give standing access: used without a
@@ -242,7 +240,6 @@ type PairInput struct {
 	Target         string `json:"target"`
 	Lifetime       string `json:"lifetime,omitempty"`
 	Refresh        *bool  `json:"refresh,omitzero"`
-	SourceIP       string `json:"source_ip,omitempty"`
 	MaxRedemptions *int   `json:"max_redemptions,omitzero"`
 }
 
@@ -254,7 +251,6 @@ type RequestAccessInput struct {
 	Intent         *CreateIntentInput
 	Lifetime       string // default, a positive duration, or never
 	Refresh        *bool  // nil: true where an idle timeout applies (and the lifetime is below the maximum)
-	SourceIP       string
 	MaxRedemptions *int
 	public         bool // applies the public agent API permission restrictions
 }
@@ -415,9 +411,6 @@ type ApprovePairView struct {
 	MaxLifetime          time.Duration
 	Lifetime             string
 	Refresh              bool
-	AWSIPLocked          bool
-	AWSSourceIPs         []string
-	AWSSourceIP          string
 	Scope                []grants.Pair
 	Extension            bool
 	RawDeliverable       bool
@@ -723,7 +716,6 @@ type GrantView struct {
 	AutoIntentID   string        `json:"auto_intent_id,omitempty"`
 	AutoModel      string        `json:"auto_model,omitempty"`
 	AutoConfidence *float64      `json:"auto_confidence,omitempty"`
-	SourceIP       string        `json:"source_ip,omitempty"`
 	Scope          []grants.Pair `json:"-"` // Additional restrictions shown in the owner UI.
 	OwnedByActor   bool          `json:"-"` // Set only on status snapshots for a verified actor.
 	// Capability names the capability the grant was requested through,

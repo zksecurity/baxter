@@ -104,7 +104,7 @@ func liveDecider(t *testing.T) decider.Decider {
 func liveCore() *memoryCore {
 	return &memoryCore{
 		cfg: &config.Config{
-			AWS:        aws.Config{Templates: map[string]aws.Template{"ci-read": {Description: "Read CI artifacts with s3:GetObject."}}},
+			AWS:        aws.Config{RoleARN: "arn:aws:iam::123456789012:role/baxter"},
 			Cloudflare: &cloudflare.Config{Scopes: map[string]cloudflare.Scope{"dns": {Description: "Manage DNS records in the named zone."}}},
 			Secrets:    map[string]secretpolicy.SecretConfig{"metrics": {Description: "Read the staging metrics API."}},
 		},

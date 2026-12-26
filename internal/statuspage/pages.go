@@ -16,7 +16,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
-	"github.com/zksecurity/baxter/internal/awsrelay"
+	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
@@ -228,7 +228,7 @@ type permissionRow struct {
 	EscapedTarget        string
 	Dangerous            bool
 	OutsideAgentPrefix   bool
-	FullAccessWarning    string // of a permission for a whole account
+	FullAccessWarning    string
 	DefaultBranch        credservice.DefaultBranchEvidence
 	DefaultBranchPattern bool
 	DefaultBranchName    string
@@ -243,9 +243,6 @@ type permissionRow struct {
 	// Unavailable marks a grant the page cannot describe.
 	Unavailable    bool
 	RepoID         int64
-	IPRestricted   bool
-	AllowedIPs     string
-	ReportedIP     string
 	Raw            bool
 	RawDeliverable bool
 	// Stored secret pairs: who stored it, the description that agent
@@ -418,7 +415,7 @@ func repoPermissionBadge(permission, fallback string) rightBadge {
 
 var permissionActions = map[string]string{
 	githubpolicy.PermFull:              githubpolicy.TokenLabel,
-	awsrelay.PermFull:                  awsrelay.FullLabel,
+	aws.PermFull:                       aws.FullLabel,
 	githubpolicy.PermContentsRead:      "GitHub Contents:Read",
 	githubpolicy.PermContentsWrite:     "GitHub Contents:Write",
 	githubpolicy.PermPullRequestsRead:  "GitHub PR:Read",
@@ -429,7 +426,6 @@ var permissionActions = map[string]string{
 	githubpolicy.PermActionsWrite:      "GitHub Actions:Write",
 	githubpolicy.PermProjectsRead:      "GitHub Projects:Read",
 	githubpolicy.PermProjectsWrite:     "GitHub Projects:Write",
-	"aws:assume":                       "AWS:Assume",
 	"hcloud:read":                      "Hetzner Cloud:Read",
 	"hcloud:write":                     "Hetzner Cloud:Write",
 	"hcloud:dangerous":                 "Hetzner Cloud:Dangerous",
@@ -450,11 +446,11 @@ func permissionAction(permission string) string {
 	if action := permissionActions[permission]; action != "" {
 		return action
 	}
+	if aws.IsPermission(permission) {
+		return "AWS:" + strings.TrimPrefix(permission, "aws:")
+	}
 	if scope, ok := strings.CutPrefix(permission, cloudflare.PermissionPrefix); ok && scope != "" {
 		return "Cloudflare:" + scope
-	}
-	if awsrelay.IsPermission(permission) {
-		return "AWS:" + strings.TrimPrefix(permission, "aws:")
 	}
 	if strings.HasPrefix(permission, sshpolicy.PermissionPrefix) {
 		box, account, mode, err := sshpolicy.ParsePermission(permission, nil)
@@ -474,14 +470,14 @@ func newPermissionRow(pair grants.Pair, repoName string, scope []grants.Pair) (p
 	row := permissionRow{
 		IconKind: permissionIconKind(pair.Permission),
 		Action:   permissionAction(pair.Permission), Target: pair.Target.String(),
-		Dangerous: pair.Permission == "hcloud:dangerous" || pair.Permission == "hetzner:storage:dangerous" || pair.Permission == githubpolicy.PermFull || pair.Permission == awsrelay.PermFull,
+		Dangerous: pair.Permission == "hcloud:dangerous" || pair.Permission == "hetzner:storage:dangerous" || pair.Permission == githubpolicy.PermFull || pair.Permission == aws.PermFull,
 		Scoped:    scope != nil,
 	}
 	switch pair.Permission {
 	case githubpolicy.PermFull:
 		row.FullAccessWarning = githubpolicy.TokenWarning
-	case awsrelay.PermFull:
-		row.FullAccessWarning = awsrelay.FullWarning
+	case aws.PermFull:
+		row.FullAccessWarning = aws.FullWarning
 	}
 	if row.Action == "" || pair.Target.Kind < grants.TargetNone || pair.Target.Kind >= grantval.TargetKindCount ||
 		(pair.Target.Kind == grants.TargetNone && !sshpolicy.IsSignPermission(pair.Permission) && pair.Permission != logpolicy.PermLogs && row.FullAccessWarning == "") ||
@@ -614,7 +610,7 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		if row.Raw {
 			row.WarningTipID = fmt.Sprintf("unsafe-tip-%d", i)
 		} else if row.FullAccessWarning != "" {
-			row.WarningTipID = fmt.Sprintf("github-token-tip-%d", i)
+			row.WarningTipID = fmt.Sprintf("full-access-tip-%d", i)
 		}
 		row.Term = grantTerm{Lifetime: grantLifetime(pv.Lifetime, pv.AccessDuration, pv.Refresh, pv.MaxLifetime)}
 		row.Extension = pv.Extension
@@ -950,9 +946,6 @@ func reviewPermission(pv credservice.ApprovePairView) (permissionRow, bool) {
 	row.AllowUpdate = pv.AllowUpdate
 	row.IsTag = pv.Pair.Target.Kind == grants.TargetRepoTag
 	row.CanApprovePR = pv.Pair.Permission == githubpolicy.PermPullRequestsWrite
-	row.IPRestricted = pv.AWSIPLocked
-	row.AllowedIPs = strings.Join(pv.AWSSourceIPs, ", ")
-	row.ReportedIP = pv.AWSSourceIP
 	row.Raw = pv.Pair.Permission == secretpolicy.PermTokenRaw
 	row.RawDeliverable = pv.RawDeliverable
 	row.StoredRedeem = pv.Pair.Permission == secretpolicy.PermTokenRedeem
@@ -1364,7 +1357,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				if row.Raw {
 					row.WarningTipID = fmt.Sprintf("unsafe-tip-%d-%d", agentIdx, itemIdx)
 				} else if row.FullAccessWarning != "" {
-					row.WarningTipID = fmt.Sprintf("github-token-tip-%d-%d", agentIdx, itemIdx)
+					row.WarningTipID = fmt.Sprintf("full-access-tip-%d-%d", agentIdx, itemIdx)
 				}
 				row.Term = term
 				_, repoName := repoGroupKeyAndName(pv)

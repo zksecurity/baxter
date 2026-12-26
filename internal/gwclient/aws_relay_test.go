@@ -1,8 +1,6 @@
 package gwclient
 
 import (
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,20 +9,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/awsrelay"
+	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/localproxy"
 )
 
 func TestAWSRelayEnrollmentFollowsFirstRequest(t *testing.T) {
 	gw := startTestGateway(t, time.Now().UTC())
-	opts := SessionOptions{Cwd: t.TempDir(), Getenv: gw.wrapperEnv(true, map[string]string{EnvAWSRelay: "1"}), Now: gw.Now}
+	opts := SessionOptions{Cwd: t.TempDir(), Getenv: gw.wrapperEnv(true, nil), Now: gw.Now}
 	var calls atomic.Int32
 	gw.intercept(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-		if !strings.HasPrefix(r.URL.Path, awsrelay.ProxyRoute) {
+		if !strings.HasPrefix(r.URL.Path, aws.ProxyRoute) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path != awsrelay.ProxyRoute+"s3/us-east-1/example-bucket/object" || r.ProtoMajor != 3 || r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
+		if r.URL.Path != aws.ProxyRoute+"s3/us-east-1/example-bucket/object" || r.ProtoMajor != 3 || r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 			t.Error("wrong service, path or transport")
 		}
 		for _, name := range []string{"Authorization", "X-Amz-Security-Token", "Cookie", "X-Amz-Date", "X-Amz-Content-Sha256"} {
@@ -117,25 +115,4 @@ func TestAWSRelayEnrollmentFollowsFirstRequest(t *testing.T) {
 	if calls.Load() != 9 || gw.enrollHits.Load() != 2 {
 		t.Fatalf("after certificate expiry: service calls=%d, enrollments=%d", calls.Load(), gw.enrollHits.Load())
 	}
-}
-
-func relayTestClient(t *testing.T, p *ToolRelay) *http.Client {
-	t.Helper()
-	// The path under /proc does not work in every container.
-	file := p.ChildFiles()[0]
-	info, err := file.Stat()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ca := make([]byte, info.Size())
-	if _, err := file.ReadAt(ca, 0); err != nil {
-		t.Fatal(err)
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
-		t.Fatal("invalid local CA")
-	}
-	c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
-	t.Cleanup(c.CloseIdleConnections)
-	return c
 }

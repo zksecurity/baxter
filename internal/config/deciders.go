@@ -708,7 +708,7 @@ func (c *Config) AutoPolicyForApprover(terms ApprovalPair, username string, grou
 }
 
 // configuredNamesDigest digests the configured names a decider compares a
-// request's names with: AWS roles, secrets, boxes with their accounts, and
+// request's names with: secrets, boxes with their accounts, and
 // Hetzner projects. A decision depends on them, since a new name can make an
 // old one ambiguous.
 func (c *Config) configuredNamesDigest() string {
@@ -717,7 +717,6 @@ func (c *Config) configuredNamesDigest() string {
 		slices.Sort(names)
 		fmt.Fprintf(h, "%s%q", kind, names)
 	}
-	write("roles", slices.Collect(maps.Keys(c.AWS.Templates)))
 	write("secrets", slices.Collect(maps.Keys(c.Secrets)))
 	write("projects", slices.Collect(maps.Keys(c.Hetzner.Projects)))
 	boxes := slices.Sorted(maps.Keys(c.Boxes))

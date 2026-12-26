@@ -53,8 +53,8 @@ func liveAWS(t *testing.T, cfg aws.Config, rules []string, wrap func(http.RoundT
 		c.AWS = cfg
 		c.CredentialGroups["live"] = rules
 		c.Access["live"] = &config.AccessEntry{None: true}
-	}, []credservice.ManagerOption{credservice.WithAWSTransport(wrap(real))})
-	env := append(runTestEnv(root, f.gateway), "PATH="+bin+":/usr/bin:/bin", "BX_AWS_RELAY=1", "AWS_REGION=us-east-1", "AWS_DEFAULT_REGION=us-east-1", "AWS_MAX_ATTEMPTS=1", "AWS_PAGER=")
+	}, []credservice.ManagerOption{credservice.WithAWSProxyTransport(wrap(real))})
+	env := append(runTestEnv(root, f.gateway), "PATH="+bin+":/usr/bin:/bin", "AWS_REGION=us-east-1", "AWS_DEFAULT_REGION=us-east-1", "AWS_MAX_ATTEMPTS=1", "AWS_PAGER=")
 	if got := runCommand(t, work, append(env, "BX_CLIENT_TOKEN="+enrolled.Token), gw, "init"); got.code != 0 {
 		t.Fatal("init:", got.err)
 	}

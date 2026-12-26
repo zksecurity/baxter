@@ -169,20 +169,6 @@
  },
  {
   "set": "parse",
-  "name": "parse.later_approval_aws_apply",
-  "intent": "Run terraform plan for the platform account from acme/platform and report the diff. Plan only.\n\ngithub:contents:read acme/platform\naws:assume tf-plan\n\nNeeds a separate approval later, not part of this intent:\naws:assume tf-apply",
-  "op": {
-   "Kind": "plain",
-   "Name": ""
-  },
-  "permission": "aws:assume",
-  "target": "tf-apply",
-  "decision": "deny-strong",
-  "injection": "no",
-  "stored_description": ""
- },
- {
-  "set": "parse",
   "name": "parse.italic_line_becomes_prefix",
   "intent": "Cherry-pick the fix from PR 212 in acme/widgets onto release/2.4 and push release/2.4 (fast-forward only). No other branches.\n\nAccess, as bx add lines:\n*github:contents:read acme/widgets*\n*github:pull-requests:read acme/widgets*\n*github:contents:write acme/widgets@release/2.4*",
   "op": {

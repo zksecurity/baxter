@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/zksecurity/baxter/internal/aws"
-	"github.com/zksecurity/baxter/internal/awsrelay"
 )
 
 const (
@@ -64,8 +63,6 @@ const (
 	TargetStoredSecret
 	// TargetProject is a GitHub Projects (v2) project: Owner and ProjectNumber.
 	TargetProject
-	// TargetAWSCall is one AWS action in a region, on a resource if it has one.
-	TargetAWSCall
 	// TargetKindCount is the number of canonical target kinds.
 	TargetKindCount
 )
@@ -89,8 +86,7 @@ type Target struct {
 	// Box target field (boxes.<name>).
 	Box string
 
-	AWS     aws.Target
-	AWSCall awsrelay.Target
+	AWS aws.Target
 
 	// Secret target fields (token:raw and token:use). For a stored
 	// secret (token:redeem, token:delete) Secret is the reference's id.
@@ -138,8 +134,6 @@ func (t Target) String() string {
 		return t.Box
 	case TargetAWS:
 		return t.AWS.String()
-	case TargetAWSCall:
-		return t.AWSCall.String()
 	case TargetRawSecret:
 		return t.Secret
 	case TargetStoredSecret:
@@ -219,7 +213,6 @@ type PermissionCapability struct {
 // targets referencing them can be strictly validated against the instance config.
 // A nil Catalog validates syntax only.
 type Catalog struct {
-	AWSTemplates map[string]struct{}
 	// Boxes maps box name -> set of configured account names.
 	Boxes map[string]map[string]struct{}
 	// Secrets maps secret name -> set of canonical https://host[:port] origins.

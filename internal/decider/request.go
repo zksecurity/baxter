@@ -96,7 +96,6 @@ func details(r RequestInfo) string {
 	b.text("label", s.label)
 	b.text("dns_zone", s.dnsZone)
 	b.text("record", s.record)
-	b.text("role", s.role)
 	b.text("stored_secret", s.secret)
 	b.text("destination", s.destination)
 	b.text("target", s.other)

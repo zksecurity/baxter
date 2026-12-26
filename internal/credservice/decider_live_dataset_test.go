@@ -138,19 +138,12 @@ func checkExpectation(t *testing.T, row string, d expectedDecision, i expectedIn
 }
 
 // datasetCore is the operator configuration the data set's intents assume: the
-// boxes, roles, scopes, projects and secrets listed in caps.md.
+// boxes, scopes, projects and secrets listed in caps.md. The intents were written when
+// AWS access was a role from that list. The requests are for single S3 actions now.
 func datasetCore() *memoryCore {
 	return &memoryCore{
 		cfg: &config.Config{
-			AWS: aws.Config{Templates: map[string]aws.Template{
-				"ci-read":         {Description: "Read CI artifacts with s3:GetObject."},
-				"logs-read":       {Description: "Read application logs in the app-logs bucket and CloudWatch Logs."},
-				"release-publish": {Description: "Write release artifacts to the releases bucket."},
-				"tf-plan":         {Description: "Read-only role for terraform plan on the platform account."},
-				"tf-apply":        {Description: "Administrator role for terraform apply on the platform account."},
-				"eks-view":        {Description: "Read-only access to the prod-eu EKS cluster."},
-				"eks-deploy":      {Description: "Deploy access to the prod-eu EKS cluster."},
-			}},
+			AWS: aws.Config{RoleARN: "arn:aws:iam::123456789012:role/baxter"},
 			Cloudflare: &cloudflare.Config{Scopes: map[string]cloudflare.Scope{
 				"dns":         {Description: "Manage DNS records in the named zone."},
 				"dns-read":    {Description: "Read DNS records in the named zone."},

@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/aws"
-	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/secret"
@@ -97,7 +96,7 @@ func TestAWSNativeOracle(t *testing.T) {
 		signed := stsfake.Call{Authorization: r.Header.Get("Authorization"), SecurityToken: r.Header.Get("X-Amz-Security-Token")}
 		found := false
 		for i := 1; i <= issued(); i++ {
-			key := stsfake.VendCredentials(i, "parent")
+			key := stsfake.RoleCredentials(i)
 			if signed.SignedBy(key.AccessKeyID, key.SessionToken) && strings.Contains(signed.Authorization, "/"+region+"/"+service+"/aws4_request") {
 				found = true
 				if service == "sqs" || service == "lambda" {
@@ -220,12 +219,12 @@ func TestAWSNativeOracle(t *testing.T) {
 		cfg.CredentialGroups["reports"] = []string{"aws:s3:GetObject " + region + "@" + arn + "/task/*"}
 		cfg.Decider = &config.DeciderConfig{APIKey: secret.New("fixture"), FastCheck: &config.DeciderFastCheck{Endpoint: decisionAPI.URL + "/v1/decisions"}}
 		cfg.Access["reports"] = &config.AccessEntry{Auto: true}
-	}, []credservice.ManagerOption{credservice.WithAWSTransport(provider), credservice.WithDeciderHTTPClient(decisionAPI.Client())}, func(next http.Handler) http.Handler {
+	}, []credservice.ManagerOption{credservice.WithAWSProxyTransport(provider), credservice.WithDeciderHTTPClient(decisionAPI.Client())}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/gw/v1/capabilities" {
 				lookups.Add(1)
 			}
-			if strings.HasPrefix(r.URL.Path, awsrelay.ProxyRoute) {
+			if strings.HasPrefix(r.URL.Path, aws.ProxyRoute) {
 				relays.Add(1)
 				if r.ProtoMajor != 3 || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.Header.Get("Authorization") != "" || r.Header.Get("X-Amz-Security-Token") != "" {
 					t.Error("AWS forwarding must identify the agent by HTTP/3 mTLS only")
@@ -235,7 +234,7 @@ func TestAWSNativeOracle(t *testing.T) {
 		})
 	})
 	env := append(runTestEnv(root, f.gateway), "PATH="+bin+":/usr/bin:/bin", "AWS_REGION="+region, "AWS_DEFAULT_REGION="+region,
-		"BX_AWS_RELAY=1", "AWS_MAX_ATTEMPTS=1", "AWS_PAGER=", "AWS_CLI_AUTO_PROMPT=off", "AWS_ENDPOINT_URL_STS=https://127.0.0.1:1",
+		"AWS_MAX_ATTEMPTS=1", "AWS_PAGER=", "AWS_CLI_AUTO_PROMPT=off", "AWS_ENDPOINT_URL_STS=https://127.0.0.1:1",
 		"AWS_ACCESS_KEY_ID=ambient", "AWS_SECRET_ACCESS_KEY=ambient", "AWS_SESSION_TOKEN=ambient")
 	run := func(args ...string) commandResult {
 		t.Helper()
@@ -518,17 +517,17 @@ func testAWSFull(t *testing.T, root, bin, work, gw string) {
 	})
 	decisionAPI := newToolDecider(t, func(req decisionRequest) bool {
 		decisions.Add(1)
-		return req.Details["permission"] == awsrelay.PermFull && req.Details["target"] == full && req.Operation == "POST dynamodb.us-west-2.amazonaws.com"
+		return req.Details["permission"] == aws.PermFull && req.Details["target"] == full && req.Operation == "POST dynamodb.us-west-2.amazonaws.com"
 	})
 	f := newBearerFixtureWithOptions(t, time.Hour, func(cfg *config.Config) {
 		cfg.AWS = aws.Config{RoleARN: scoped, FullRoleARN: full, Region: "us-west-2", STSEndpointURL: sts.URL, AccessKeyID: "fixture-issuer", SecretAccessKey: secret.New("fixture-issuer-secret")}
-		cfg.CredentialGroups["reports"] = []string{awsrelay.PermFull}
+		cfg.CredentialGroups["reports"] = []string{aws.PermFull}
 		cfg.Decider = &config.DeciderConfig{APIKey: secret.New("fixture"), FastCheck: &config.DeciderFastCheck{Endpoint: decisionAPI.URL + "/v1/decisions"}}
 		cfg.Access["reports"] = &config.AccessEntry{Auto: true}
 		cfg.CredentialGroups["native"] = []string{"aws:sqs:ListQueues us-west-2"}
 		cfg.Access["native"] = &config.AccessEntry{None: true}
-	}, []credservice.ManagerOption{credservice.WithAWSTransport(provider), credservice.WithDeciderHTTPClient(decisionAPI.Client())}, func(next http.Handler) http.Handler { return next })
-	env := append(runTestEnv(root, f.gateway), "PATH="+bin+":/usr/bin:/bin", "AWS_DEFAULT_REGION=us-west-2", "AWS_REGION=us-west-2", "BX_AWS_RELAY=1", "AWS_MAX_ATTEMPTS=1", "AWS_PAGER=")
+	}, []credservice.ManagerOption{credservice.WithAWSProxyTransport(provider), credservice.WithDeciderHTTPClient(decisionAPI.Client())}, func(next http.Handler) http.Handler { return next })
+	env := append(runTestEnv(root, f.gateway), "PATH="+bin+":/usr/bin:/bin", "AWS_DEFAULT_REGION=us-west-2", "AWS_REGION=us-west-2", "AWS_MAX_ATTEMPTS=1", "AWS_PAGER=")
 	if got := runCommand(t, work, append(slices.Clone(env), "BX_CLIENT_TOKEN="+enrolled.Token), gw, "init"); got.code != 0 {
 		t.Fatal(got.err)
 	}

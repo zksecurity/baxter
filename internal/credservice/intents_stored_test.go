@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -241,13 +240,7 @@ func TestIntentOperatorCredentialDescriptionsInDeciderInput(t *testing.T) {
 			Region:          "us-east-1",
 			AccessKeyID:     "AKIAEXAMPLE123456789",
 			SecretAccessKey: secret.New("aws-secret-key"),
-			Templates: map[string]aws.Template{
-				"ci-read": {
-					RoleARN:       "arn:aws:iam::123456789012:role/ci-read",
-					SessionPolicy: `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`,
-					Description:   "Read-only CI AWS role",
-				},
-			},
+			RoleARN:         "arn:aws:iam::123456789012:role/baxter",
 		},
 		Hetzner: hetznerpolicy.HetznerConfig{
 			Projects: map[string]hetznerpolicy.HetznerProjectConfig{
@@ -280,7 +273,7 @@ func TestIntentOperatorCredentialDescriptionsInDeciderInput(t *testing.T) {
 				"token:raw api-tok",
 				"token:use api-tok@https://api.example.com",
 				"ssh:staging:deploy",
-				"aws:assume ci-read",
+				"aws:s3:GetObject us-east-1@arn:aws:s3:::ci-artifacts/*",
 				"hcloud:read staging",
 				"cloudflare:dns *",
 				"github:contents:read acme/*",
@@ -339,11 +332,11 @@ func TestIntentOperatorCredentialDescriptionsInDeciderInput(t *testing.T) {
 			wantDesc:   "Staging deployment bastion",
 		},
 		{
-			name:       "aws template",
-			wantPerm:   "aws:assume",
-			wantTarget: "ci-read",
-			wantNamed:  map[string]string{"role": "ci-read"},
-			wantDesc:   "Read-only CI AWS role",
+			name:       "aws action",
+			wantPerm:   "aws:s3:GetObject",
+			wantTarget: "us-east-1@arn:aws:s3:::ci-artifacts/build.zip",
+			wantNamed:  map[string]string{"target": "123456789012", "aws_region": "us-east-1", "aws_resource": "arn:aws:s3:::ci-artifacts/build.zip"},
+			wantDesc:   "",
 		},
 		{
 			name:       "hetzner project",
@@ -373,12 +366,8 @@ func TestIntentOperatorCredentialDescriptionsInDeciderInput(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ip := ""
-		if tc.wantPerm == "aws:assume" {
-			ip = awsTestIPv4
-		}
 		m.core.mu.Lock()
-		g, err := m.core.tryAutoDecideImplicitLocked(t.Context(), m.core.active[id.ID()], pair, repoBinding{}, ip, "", m.core.now())
+		g, err := m.core.tryAutoDecideImplicitLocked(t.Context(), m.core.active[id.ID()], pair, repoBinding{}, "", m.core.now())
 		m.core.unlock()
 		if g == nil || err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
@@ -658,16 +647,10 @@ func TestIntentMinimalPayloadAndQualifierCacheKeys(t *testing.T) {
 			Region:          "us-east-1",
 			AccessKeyID:     "AKIAEXAMPLE123456789",
 			SecretAccessKey: secret.New("aws-secret-key"),
-			Templates: map[string]aws.Template{
-				"ci-read": {
-					RoleARN:       "arn:aws:iam::123456789012:role/ci-read",
-					SessionPolicy: `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`,
-					Description:   "Read-only CI AWS role",
-				},
-			},
+			RoleARN:         "arn:aws:iam::123456789012:role/baxter",
 		},
 		CredentialGroups: map[string][]string{
-			"aws-ci":      {"aws:assume ci-read"},
+			"aws-ci":      {"aws:s3:GetObject us-east-1@arn:aws:s3:::ci-artifacts/*"},
 			"agent-write": {"github:contents:write acme/*@agent/{agent}/*"},
 		},
 		Access: map[string]*config.AccessEntry{
@@ -689,17 +672,9 @@ func TestIntentMinimalPayloadAndQualifierCacheKeys(t *testing.T) {
 	}
 	approveIntentForTest(t, m, created.RequestID, "alice")
 
-	pair, err := grants.ParsePair("aws:assume", "ci-read", m.core.catalog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ip := range []string{awsTestIPv4, awsTestIPv6} {
-		m.core.mu.Lock()
-		g, _, err := m.core.awsGrantLocked(t.Context(), id, pair, ip, netip.Addr{})
-		m.core.unlock()
-		if err != nil || g == nil || g.awsSourceIP() != ip || st.callCount() != 1 {
-			t.Fatalf("implicit role: %v calls=%d", err, st.callCount())
-		}
+	res, err := authorizeTool(t, m, id, "aws:s3:GetObject", "us-east-1@arn:aws:s3:::ci-artifacts/build.zip")
+	if err != nil || res == nil || st.callCount() != 1 {
+		t.Fatalf("AWS action: res=%+v err=%v calls=%d", res, err, st.callCount())
 	}
 
 	// Request own-branch GitHub write target: must arrive unchanged with real agent ID (rule 152a).
@@ -717,17 +692,17 @@ func TestIntentMinimalPayloadAndQualifierCacheKeys(t *testing.T) {
 		t.Fatalf("captured %d bodies, want 2", len(gotBodies))
 	}
 	req := mustParseDeciderRequest(t, gotBodies[0])
-	if req.Intent != "Read CI artifacts from S3" || req.Operation != "aws:assume" || req.Authority == "" {
+	if req.Intent != "Read CI artifacts from S3" || req.Operation != "aws:s3:GetObject" || req.Authority == "" {
 		t.Fatalf("decider request task/step/effect = %q/%q/%q", req.Intent, req.Operation, req.Authority)
 	}
-	assertDetailKeys(t, req, "permission", "role", "description", "agent_id")
-	if req.Details["permission"] != "aws:assume" || req.Details["role"] != "ci-read" || req.Details["description"] != "Read-only CI AWS role" {
+	assertDetailKeys(t, req, "permission", "target", "aws_region", "aws_resource", "agent_id")
+	if req.Details["permission"] != "aws:s3:GetObject" || req.Details["aws_resource"] != "arn:aws:s3:::ci-artifacts/build.zip" {
 		t.Fatalf("decider request details = %+v", req.Details)
 	}
 	if req.Details["agent_id"] != id.principal().Name() {
 		t.Fatalf("decider request agent_id = %v, want %q", req.Details["agent_id"], id.principal().Name())
 	}
-	for _, internal := range []string{awsTestIPv4, awsTestIPv6, "rule_ceiling", id.principal().Client(), created.IntentID, "arn:aws:iam", "aws-ci"} {
+	for _, internal := range []string{"rule_ceiling", id.principal().Client(), created.IntentID, "arn:aws:iam", "aws-ci"} {
 		if strings.Contains(string(gotBodies[0]), internal) {
 			t.Fatalf("decider body leaked %q: %s", internal, string(gotBodies[0]))
 		}

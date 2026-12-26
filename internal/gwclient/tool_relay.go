@@ -50,6 +50,10 @@ func (p *ToolRelay) Close() {
 }
 
 func (p *ToolRelay) start(ctx context.Context, s *GatewaySession, roots []byte) (string, error) {
+	return p.startAuthorized(ctx, s, roots, p.authorize)
+}
+
+func (p *ToolRelay) startAuthorized(ctx context.Context, s *GatewaySession, roots []byte, authorize func(*http.Request) bool) (string, error) {
 	gen := s.generation()
 	if gen == nil || p.Active() {
 		return "", errors.New("invalid local forwarding session")
@@ -60,7 +64,7 @@ func (p *ToolRelay) start(ctx context.Context, s *GatewaySession, roots []byte) 
 	// The child handles forwarded signals and may finish in-flight API
 	// work during shutdown. Its supervisor calls Close as soon as it exits.
 	endpoint, err := localproxy.Start(context.WithoutCancel(ctx), until, roots, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !p.authorize(r) {
+		if !authorize(r) {
 			http.Error(w, "local forwarding authorization required", http.StatusUnauthorized)
 			return
 		}
@@ -73,7 +77,6 @@ func (p *ToolRelay) start(ctx context.Context, s *GatewaySession, roots []byte) 
 	return endpoint.Origin, nil
 }
 
-// toolReverseProxy forwards to Baxter as the agent of s.
 func toolReverseProxy(s *GatewaySession) *httputil.ReverseProxy {
 	host := strings.TrimPrefix(s.Endpoint.Origin.Canonical, "https://")
 	return &httputil.ReverseProxy{

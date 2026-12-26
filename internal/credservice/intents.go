@@ -1,7 +1,6 @@
 package credservice
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/aws"
-	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/decider"
@@ -111,7 +109,7 @@ type decisionCacheKey struct {
 
 // credentialDescriptionLocked returns the description attached to the target
 // credential (a stored secret's agent-provided description, or an operator-
-// configured description on a secret, SSH box, AWS template, Hetzner project,
+// configured description on a secret, SSH box, Hetzner project,
 // Cloudflare scope, or named capability), or "" when none is configured.
 // Callers hold c.mu.
 func (c *memoryCore) credentialDescriptionLocked(ps pairWithSpec) string {
@@ -127,8 +125,6 @@ func (c *memoryCore) credentialDescriptionLocked(ps pairWithSpec) string {
 		}
 	case grants.TargetBox:
 		resDesc = c.cfg.Boxes[ps.pair.Target.Box].Description
-	case grants.TargetAWS:
-		resDesc = c.cfg.AWS.Templates[ps.pair.Target.AWS.Template].Description
 	case grants.TargetHetznerProject, grants.TargetHCloudDNS:
 		resDesc = c.cfg.Hetzner.Projects[ps.pair.Target.Project].Description
 	case grants.TargetCloudflare:
@@ -1205,7 +1201,7 @@ func (c *memoryCore) findEligibleIntentLocked(s *sessionState, terms config.Appr
 // for stored secrets), the requesting agent's gateway-allocated ID, any
 // credential description, and resource qualifiers (Hetzner scope, Cloudflare
 // resource). Baxter enforces the rule ceiling and all lifetime, refresh,
-// redemption-budget, and AWS source-IP constraints itself.
+// and redemption-budget constraints itself.
 func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, agentName string) decider.Input {
 	t := ps.pair.Target
 	target := t.String()
@@ -1215,11 +1211,9 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 	case grants.TargetRepoBranch, grants.TargetRepoTag:
 		target = t.Owner + "/" + t.Repo
 	case grants.TargetAWS:
-		target = t.AWS.Template
-	case grants.TargetAWSCall:
-		target = c.cfg.AWS.Relay().Account()
+		target = c.cfg.AWS.Account()
 	case grants.TargetNone:
-		if ps.pair.Permission == awsrelay.PermFull {
+		if ps.pair.Permission == aws.PermFull {
 			target = c.cfg.AWS.FullRoleARN
 		}
 	}
@@ -1234,16 +1228,11 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			break
 		}
 	}
-	if t.AWSCall.FunctionARN != "" {
-		authority += " " + t.AWSCall.MappingDescription()
+	if t.Kind == grants.TargetAWS && t.AWS.FunctionARN != "" {
+		authority += " " + t.AWS.MappingDescription()
 	}
 	var workflow json.RawMessage
 	switch operation {
-	case "aws:assume":
-		authority = "Use the configured AWS role with its session permissions."
-		if t.AWS.Resource != "" {
-			authority = "Use the configured AWS role with its session permissions on the specified resource."
-		}
 	case "git.fetch":
 		authority = "Clone or fetch and read the entire repository. Git has no branch-only read permission. Working on a branch normally requires this read, including before a push."
 	case "git.push":
@@ -1331,9 +1320,9 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 		Request: decider.RequestInfo{
 			GitHubTarget:       ps.operation.GitHubTarget,
 			Branch:             t.Branch,
-			AWSResource:        cmp.Or(t.AWS.Resource, t.AWSCall.Resource),
-			AWSFunctionARN:     t.AWSCall.FunctionARN,
-			AWSRegion:          t.AWSCall.Region,
+			AWSResource:        t.AWS.Resource,
+			AWSFunctionARN:     t.AWS.FunctionARN,
+			AWSRegion:          t.AWS.Region,
 			Tag:                t.Tag,
 			AllowDelete:        t.AllowDelete,
 			AllowUpdate:        t.AllowUpdate,
@@ -1357,7 +1346,6 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 func (c *memoryCore) knownNamesLocked(ps pairWithSpec) decider.Known {
 	t := ps.pair.Target
 	known := decider.Known{
-		Roles:    slices.Sorted(maps.Keys(c.cfg.AWS.Templates)),
 		Secrets:  slices.Sorted(maps.Keys(c.cfg.Secrets)),
 		Hosts:    slices.Sorted(maps.Keys(c.cfg.Boxes)),
 		Projects: slices.Sorted(maps.Keys(c.cfg.Hetzner.Projects)),
@@ -1561,9 +1549,6 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 	s.grantOrder = append(s.grantOrder, grantID)
 	c.indexGrantLocked(s, g)
 	c.scheduleGrantExpiryLocked(g, now)
-	if aws.IsPermission(ps.pair.Permission) {
-		g.awsLease = aws.NewLease(ps.pair.Target.AWS, ps.awsSourceIP)
-	}
 	s.lastUsedAt.record(now)
 
 	args := []any{
@@ -1611,7 +1596,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 // release and reacquire c.mu while waiting on singleflight/concurrency slot or
 // calling an external decider. Returns an existing or newly installed grant if
 // approved, or (nil, nil) when not approved (fail closed).
-func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, awsSourceIP, cloudflareResource string, now time.Time) (*grantState, error) {
+func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, cloudflareResource string, now time.Time) (*grantState, error) {
 	if s == nil || len(s.intentOrder) == 0 {
 		return nil, nil
 	}
@@ -1634,7 +1619,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			if pair.Target.Kind == grants.TargetStoredSecret && c.stored[pair.Target.Secret] == nil {
 				return nil, nil
 			}
-			if existing := c.findImplicitLiveGrantLocked(operationFrom(ctx).grantScope(), s, pair, binding.id, awsSourceIP, cloudflareResource, now); existing != nil {
+			if existing := c.findImplicitLiveGrantLocked(operationFrom(ctx).grantScope(), s, pair, binding.id, cloudflareResource, now); existing != nil {
 				return existing, nil
 			}
 		}
@@ -1656,10 +1641,9 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			branchPrefix:       s.principal.BranchPrefix(),
 			agentName:          s.principal.Name(),
 			client:             s.client,
-			awsSourceIP:        awsSourceIP,
 			cloudflareResource: cloudflareResource,
 		}
-		ps.awsSourceIPs, ps.rawDeliverable = derivedPairTerms(c.cfg, pair)
+		ps.rawDeliverable = canDeliverRaw(c.cfg, pair)
 		key := c.decisionCacheKeyLocked(ps)
 
 		it, pol, fp, clampedSpec, cached := c.findEligibleIntentLocked(s, terms, ps, now)
@@ -1841,7 +1825,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 		}
 
 		// Re-check for a concurrent live grant before installing a new one.
-		if existing := c.findImplicitLiveGrantLocked(operationFrom(ctx).grantScope(), s, pair, binding.id, awsSourceIP, cloudflareResource, now); existing != nil {
+		if existing := c.findImplicitLiveGrantLocked(operationFrom(ctx).grantScope(), s, pair, binding.id, cloudflareResource, now); existing != nil {
 			releaseFlight()
 			return existing, nil
 		}
@@ -1880,13 +1864,10 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 	}
 }
 
-func (c *memoryCore) findImplicitLiveGrantLocked(operation toolOperation, s *sessionState, pair grants.Pair, repoID int64, awsSourceIP, cloudflareResource string, now time.Time) *grantState {
+func (c *memoryCore) findImplicitLiveGrantLocked(operation toolOperation, s *sessionState, pair grants.Pair, repoID int64, cloudflareResource string, now time.Time) *grantState {
 	for _, id := range s.grantOrder {
 		g := s.grants[id]
 		if g == nil || !g.matchesOperation(operation, pair) || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
-			continue
-		}
-		if awsSourceIP != "" && g.awsSourceIP() != awsSourceIP {
 			continue
 		}
 		if cloudflareResource != "" && g.cloudflareResource != cloudflareResource {
