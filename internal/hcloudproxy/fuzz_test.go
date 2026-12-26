@@ -40,6 +40,7 @@ func FuzzPolicyProxy(f *testing.F) {
 	f.Add(uint8(1), "GET", "/hcloud/prod/v1/servers", "")
 	f.Add(uint8(2), "POST", "/hcloud/staging/v1/servers/12/actions/reset_password", "")
 	f.Add(uint8(2), "POST", "/hcloud/staging/v1/servers/10/actions/reset_password", "")
+	f.Add(uint8(2), "POST", "/hcloud/staging/v1/servers/13/actions/reset_password", "")
 	// Bodies with cross-resource references, images, SSH keys, vSwitch, LB targets, and case-variant keys:
 	f.Add(uint8(1), "POST", "/hcloud/staging/v1/servers", `{"name":"c","image":81,"ssh_keys":["other-key"]}`)
 	f.Add(uint8(1), "POST", "/hcloud/staging/v1/servers", `{"name":"c","image":"other-img","volumes":[21],"networks":[61],"public_net":{"ipv4":41}}`)
@@ -262,6 +263,12 @@ func FuzzPolicyProxy(f *testing.F) {
 				case 2: // hcloud:dangerous staging[env=dev]
 					if r.Class != ClassDangerous {
 						t.Fatalf("dangerous-only grant sent non-dangerous %s %s (%s) to upstream", r.Method, r.Path, r.Class)
+					}
+					if r.ResourceID == "13" && strings.HasPrefix(r.Route, "/servers/") {
+						switch r.Route[strings.LastIndex(r.Route, "/")+1:] {
+						case "attach_iso", "enable_rescue", "rebuild", "request_console", "reset_password":
+							t.Fatalf("labeled dangerous grant opened a server with an out-of-scope volume via %s %s", r.Method, r.Path)
+						}
 					}
 					if r.ResourceID == "12" || r.ResourceID == "21" || r.ResourceID == "61" || r.ResourceID == "41" || r.ResourceID == "81" || r.ResourceID == "91" {
 						t.Fatalf("labeled dangerous grant acted on out-of-scope resource %s via %s %s", r.ResourceID, r.Method, r.Path)

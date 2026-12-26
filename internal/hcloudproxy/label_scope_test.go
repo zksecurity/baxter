@@ -524,6 +524,85 @@ func TestServerDeleteChecksAttachedResources(t *testing.T) {
 	})
 }
 
+// Root on a server reaches its volumes and private networks, so an action that
+// gives it needs them in scope as well.
+func TestDangerousServerActionsCheckAttachedResources(t *testing.T) {
+	h := newTestHarness(t)
+	dev := map[string]string{"env": "dev"}
+	srv := func(id int64, extra map[string]any) {
+		h.api.seed("staging", "/servers", id, fmt.Sprintf("srv-%d", id), dev, extra)
+	}
+	network := func(id int64) []any { return []any{map[string]any{"network": id, "ip": "10.0.0.2"}} }
+	srv(1601, map[string]any{"volumes": []any{int64(21)}})
+	srv(1602, map[string]any{"volumes": []any{int64(20), int64(21)}})
+	srv(1603, map[string]any{"private_net": network(61)})
+	srv(1604, map[string]any{"volumes": []any{int64(9999)}})
+	srv(1605, map[string]any{"volumes": nil})
+	srv(1606, map[string]any{"private_net": []any{"bogus"}})
+	srv(1607, nil)
+	h.api.resources["staging"]["/servers"][1607].Drop = []string{"volumes"}
+	srv(1608, nil)
+	h.api.resources["staging"]["/servers"][1608].Drop = []string{"private_net"}
+	srv(1610, map[string]any{"volumes": []any{int64(20)}, "private_net": network(60)})
+
+	refused := []struct {
+		name   string
+		server int
+	}{
+		{"foreign volume", 1601},
+		{"one foreign volume of two", 1602},
+		{"foreign network", 1603},
+		{"dangling volume", 1604},
+		{"volumes null", 1605},
+		{"private_net malformed", 1606},
+		{"volumes missing", 1607},
+		{"private_net missing", 1608},
+	}
+	actions := []struct {
+		name, body string
+		access     bool
+	}{
+		{"attach_iso", `{"iso":"finnix"}`, true},
+		{"enable_rescue", `{"type":"linux64"}`, true},
+		{"rebuild", `{"image":"ubuntu-24.04"}`, true},
+		{"request_console", ``, true},
+		{"reset_password", ``, true},
+		{"change_protection", `{"delete":false,"rebuild":false}`, false},
+		{"create_image", `{"type":"snapshot"}`, false},
+		{"disable_backup", ``, false},
+		{"enable_backup", ``, false},
+	}
+
+	scoped, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	mixed, _, _ := h.grantToken(
+		credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
+		credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+	all, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+	for _, a := range actions {
+		path := func(server int) string { return fmt.Sprintf("%s/servers/%d/actions/%s", cl, server, a.name) }
+		want := "allow"
+		if a.access {
+			want = "deny"
+		}
+		var probes []probe
+		for _, r := range refused {
+			probes = append(probes, probe{a.name + ": " + r.name, "POST", path(r.server), a.body, want})
+		}
+		probes = append(probes, probe{a.name + ": all in scope", "POST", path(1610), a.body, "allow"})
+		runProbes(t, h, scoped, probes)
+		runProbes(t, h, mixed, probes)
+		runProbes(t, h, all, []probe{{a.name + ": project-wide grant", "POST", path(1601), a.body, "allow"}})
+	}
+
+	_, code, resp := h.forwarded("POST", cl+"/servers/1601/actions/enable_rescue", scoped, ``)
+	if code != http.StatusForbidden || !strings.Contains(resp, "attached volume outside grant scope") || strings.Contains(resp, "21") {
+		t.Errorf("foreign volume refusal = %d %s", code, resp)
+	}
+	if _, code, resp := h.forwarded("POST", cl+"/servers/1607/actions/enable_rescue", scoped, ``); code != http.StatusBadGateway {
+		t.Errorf("missing volumes = %d %s, want 502", code, resp)
+	}
+}
+
 // Absent or malformed attachment evidence fails closed.
 func TestIncompleteUpstreamEvidenceFailsClosed(t *testing.T) {
 	h := newTestHarness(t)

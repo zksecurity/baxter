@@ -63,21 +63,9 @@ func checkServerDeleteDeps(
 		}
 		firewalls = append(firewalls, id)
 	}
-	privateNet, pErr := requiredUpstreamArray(fetched, "private_net", what)
+	networks, pErr := serverNetworkIDs(fetched)
 	if pErr != nil {
 		return pErr
-	}
-	var networks []int64
-	for _, item := range privateNet {
-		m, ok := item.(map[string]any)
-		if !ok {
-			return invalidUpstreamResource(what, "private_net")
-		}
-		id, ok, err := extractOptionalPositiveInt(m, "network")
-		if err != nil || !ok {
-			return invalidUpstreamResource(what, "private_net.network")
-		}
-		networks = append(networks, id)
 	}
 	volumes, pErr := requiredUpstreamIDList(fetched, "volumes", what)
 	if pErr != nil {
@@ -105,7 +93,7 @@ func checkServerDeleteDeps(
 		{"placement_group", placementGroups},
 	} {
 		if _, pErr := resolver.verifyIDsInScope(ctx, dep.resType, dep.ids, granted); pErr != nil {
-			return serverDeleteDenied(pErr, dep.resType)
+			return serverAttachmentDenied(pErr, dep.resType, "deleting it would detach or delete that resource")
 		}
 	}
 	serverLabels, err := extractLabelsMap(fetched["labels"])
@@ -125,7 +113,27 @@ func checkServerDeleteDeps(
 	return nil
 }
 
-func serverDeleteDenied(pErr *policyError, resType string) *policyError {
+func serverNetworkIDs(fetched map[string]any) ([]int64, *policyError) {
+	privateNet, pErr := requiredUpstreamArray(fetched, "private_net", "server")
+	if pErr != nil {
+		return nil, pErr
+	}
+	var networks []int64
+	for _, item := range privateNet {
+		m, ok := item.(map[string]any)
+		if !ok {
+			return nil, invalidUpstreamResource("server", "private_net")
+		}
+		id, ok, err := extractOptionalPositiveInt(m, "network")
+		if err != nil || !ok {
+			return nil, invalidUpstreamResource("server", "private_net.network")
+		}
+		networks = append(networks, id)
+	}
+	return networks, nil
+}
+
+func serverAttachmentDenied(pErr *policyError, resType, effect string) *policyError {
 	if pErr.status != http.StatusForbidden {
 		return pErr
 	}
@@ -133,8 +141,84 @@ func serverDeleteDenied(pErr *policyError, resType string) *policyError {
 		status:  http.StatusForbidden,
 		reason:  auditlog.DenialCrossResourceDenied,
 		refused: pErr.refused,
-		message: fmt.Sprintf("server has an attached %s outside grant scope; deleting it would detach or delete that resource", resType),
+		message: fmt.Sprintf("server has an attached %s outside grant scope; %s", resType, effect),
 	}
+}
+
+// attachmentRule says how a dangerous operation treats what is attached to its
+// target: either check verifies it, or noCheck gives the reason why it need not.
+type attachmentRule struct {
+	check   func(ctx context.Context, fetched map[string]any, granted []LabelRequirement, resolver *scopeResolver) *policyError
+	noCheck string
+}
+
+// dangerousAttachmentRules has one entry per dangerous server operation. One
+// without an entry is refused under a label-scoped grant.
+var dangerousAttachmentRules = map[string]attachmentRule{
+	"server:attach_iso":        {check: checkServerAccessDeps},
+	"server:change_protection": {noCheck: "only sets flags of the server; deleting or rebuilding it checks what is attached"},
+	"server:create_image":      {noCheck: "copies the server's own disk, not its volumes"},
+	"server:disable_backup":    {noCheck: "deletes backups, which belong to the server"},
+	"server:enable_backup":     {noCheck: "copies the server's own disk, not its volumes"},
+	"server:enable_rescue":     {check: checkServerAccessDeps},
+	"server:rebuild":           {check: checkServerAccessDeps},
+	"server:request_console":   {check: checkServerAccessDeps},
+	"server:reset_password":    {check: checkServerAccessDeps},
+}
+
+// checkDangerousAttachments applies the rule of a dangerous server operation.
+// Other resource types have no rules yet.
+func checkDangerousAttachments(
+	ctx context.Context,
+	rt Route,
+	fetched map[string]any,
+	granted []LabelRequirement,
+	resolver *scopeResolver,
+) *policyError {
+	if rt.ResourceType != "server" {
+		return nil
+	}
+	rule := dangerousAttachmentRules[rt.ResourceType+":"+rt.Action]
+	if rule.check != nil {
+		return rule.check(ctx, fetched, granted, resolver)
+	}
+	if rule.noCheck == "" {
+		return &policyError{
+			status:  http.StatusForbidden,
+			reason:  auditlog.DenialUnclassifiedAction,
+			refused: true,
+			message: "action is not in the reviewed policy allowlist",
+		}
+	}
+	return nil
+}
+
+// checkServerAccessDeps is for operations that give control of the running
+// system: root can read and change every attached volume and reach every
+// private network, so these must be in scope. The other attachments (IPs,
+// firewalls, load balancers, placement group) hold no data of their own and
+// cannot be changed from inside the server.
+func checkServerAccessDeps(
+	ctx context.Context,
+	fetched map[string]any,
+	granted []LabelRequirement,
+	resolver *scopeResolver,
+) *policyError {
+	volumes, pErr := requiredUpstreamIDList(fetched, "volumes", "server")
+	if pErr != nil {
+		return pErr
+	}
+	networks, pErr := serverNetworkIDs(fetched)
+	if pErr != nil {
+		return pErr
+	}
+	if _, pErr := resolver.verifyIDsInScope(ctx, "volume", volumes, granted); pErr != nil {
+		return serverAttachmentDenied(pErr, "volume", "this action would give access to it")
+	}
+	if _, pErr := resolver.verifyIDsInScope(ctx, "network", networks, granted); pErr != nil {
+		return serverAttachmentDenied(pErr, "network", "this action would give access to it")
+	}
+	return nil
 }
 
 // checkForeignServerHolder allows a firewall or load balancer that lists the

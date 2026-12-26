@@ -201,6 +201,10 @@ func postDispatchScopeCheck(
 			add(rt.ResourceType, primaryID, pErr.reason)
 		} else if pErr := checkExistingAttachments(ctx, rt.ResourceType, obj, granted, resolver, false); pErr != nil {
 			add(rt.ResourceType, primaryID, pErr.reason)
+		} else if rt.Class == ClassDangerous {
+			if pErr := checkDangerousAttachments(ctx, rt, obj, granted, resolver); pErr != nil {
+				add(rt.ResourceType, primaryID, pErr.reason)
+			}
 		}
 	}
 

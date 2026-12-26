@@ -819,6 +819,29 @@ func TestPostCheckCoversDeletes(t *testing.T) {
 	}
 }
 
+// A foreign volume attached while the request is under way raises the alert.
+func TestPostCheckCoversServerAttachments(t *testing.T) {
+	h := newTestHarness(t)
+	tok, _, _ := h.grantToken(pi("hcloud:dangerous", "staging[env=dev]"))
+	h.logBuf.Reset()
+	mustForward(t, h, "POST", cl+"/servers/10/actions/enable_rescue", tok, "")
+	if strings.Contains(h.logBuf.String(), "hcloud_post_dispatch_scope_mismatch") {
+		t.Errorf("server without attachments raised an alert: %s", h.logBuf.String())
+	}
+
+	h.api.mu.Lock()
+	h.api.onRequest = func(r *http.Request, _ *MatchedRoute) {
+		if r.Method == http.MethodPost {
+			h.api.seed("staging", "/servers", 10, "dev-srv", map[string]string{"env": "dev"}, map[string]any{"volumes": []any{int64(21)}})
+		}
+	}
+	h.api.mu.Unlock()
+	mustForward(t, h, "POST", cl+"/servers/10/actions/enable_rescue", tok, "")
+	if !strings.Contains(h.logBuf.String(), "hcloud_post_dispatch_scope_mismatch") {
+		t.Errorf("foreign volume attached during enable_rescue raised no alert")
+	}
+}
+
 func TestProjectTokenUsesOnlyTheAuthorizedPair(t *testing.T) {
 	h := newTestHarness(t)
 	ctx := t.Context()

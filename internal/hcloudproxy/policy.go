@@ -410,7 +410,8 @@ func evaluateDangerous(
 	// - For dangerous creates with no primary ID (e.g. POST /storage_boxes),
 	//   enforce ownership label injection and agent_label_keys.
 	// - For dangerous actions/creates targeting an existing resource (primary ID present),
-	//   fetch and verify target/parent resource labels, verify generic refs (e.g. rebuild image),
+	//   fetch and verify target/parent resource labels, verify what is attached to a server,
+	//   verify generic refs (e.g. rebuild image),
 	//   and apply ownership label injection when creating a labeled child/snapshot.
 	bodyModified := false
 	if matched.PrimaryID == "" {
@@ -447,7 +448,11 @@ func evaluateDangerous(
 				message: "operation cannot be scoped by label",
 			}
 		}
-		if _, _, pErr := resolver.fetchAndVerifyLabels(ctx, rt.ResourcePath, matched.PrimaryID, rt.WrapperKey, dangerLabels); pErr != nil {
+		obj, _, pErr := resolver.fetchAndVerifyLabels(ctx, rt.ResourcePath, matched.PrimaryID, rt.WrapperKey, dangerLabels)
+		if pErr != nil {
+			return nil, pErr
+		}
+		if pErr := checkDangerousAttachments(ctx, rt, obj, dangerLabels, resolver); pErr != nil {
 			return nil, pErr
 		}
 		if pErr := verifyCollectedRefs(ctx, resolver, rt, bodyObj, col, dangerLabels); pErr != nil {
