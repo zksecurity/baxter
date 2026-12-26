@@ -69,9 +69,16 @@ will be called. The first request does. So a request that the policy does not se
 how the permission agent learns them, and it widens the policy by that name or pattern.
 The reason stays the words of the parent.
 
-The names still come from the agent and prove nothing. This is the moment to look up what
-is true about them, such as who pushed to a branch, or which branch a run is for. It
-happens once for each new request and not each time the policy runs. That is not built.
+The names still come from the agent and prove nothing. The policy is judged on the
+conversation and the request, as the decider judges an intent, and has to work with only those.
+
+Baxter could add context here, such as who pushed to a branch, or which branch a run is
+for. That is optional and not built. If it is added:
+
+- A lookup that fails or is slow never holds up or refuses a request. The permission
+  agent decides without it.
+- Missing context is shown as unknown. It never allows more than before.
+- The benchmark has to pass without it.
 
 ## A rogue agent
 
