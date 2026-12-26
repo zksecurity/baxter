@@ -72,10 +72,10 @@ func TestPromptIsCacheable(t *testing.T) {
 			t.Fatal(err)
 		}
 		if i > 0 {
-			if p.Shared != before.Shared || p.Agent != before.Agent || !strings.HasPrefix(p.Conversation, before.Conversation) {
+			if p.Shared != before.Shared || p.Agent != before.Agent || !slices.Equal(p.Conversation[:len(before.Conversation)], before.Conversation) {
 				t.Errorf("step %d: the start of the prompt changed", i)
 			}
-			if grew := p.Conversation != before.Conversation; grew != (turn.Author == Parent) {
+			if grew := len(p.Conversation) > len(before.Conversation); grew != (turn.Author == Parent) {
 				t.Errorf("step %d: the conversation grew: %t", i, grew)
 			}
 			if p.Now == before.Now {
@@ -84,7 +84,7 @@ func TestPromptIsCacheable(t *testing.T) {
 		}
 		before = p
 	}
-	if !strings.Contains(before.Conversation, "Fix <41> & test") || strings.Contains(before.Shared, "zebra") {
+	if !strings.Contains(before.Conversation[0], "Fix <41> & test") || strings.Contains(before.Shared, "zebra") {
 		t.Errorf("%.3000v", before)
 	}
 }
