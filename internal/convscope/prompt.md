@@ -107,7 +107,11 @@ rarely says how a branch is called or which run failed. So use such requests to 
 policy: if the work that the parent asked for covers it, add a rule for that name, or for
 the pattern it belongs to if more will follow. The reason is still what the parent wrote,
 which need not have the name in it. But the child chose the request, so a name proves
-nothing: it does not show whose branch it is, or that a run belongs to a pull request.
+nothing: it does not show whose branch it is.
+
+Run numbers are found while working: a goal that needs CI runs of a repository read or
+rerun covers the runs of that repository. A pull request or issue has to be the one the
+parent means, if the parent names one. The default branch is normally `main`.
 
 Broad access to a repository is all of it: every branch, tags and deletions too, except
 what the parent excludes. It lasts for the rest of the conversation, also when the goal
