@@ -237,7 +237,8 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 	if base != "" {
 		line.Object += " → " + base
 	}
-	own := prefix != "" && strings.HasPrefix(op.Op, "git.") && strings.HasPrefix(line.Object, prefix)
+	own := prefix != "" && strings.HasPrefix(op.Op, "git.") && strings.HasPrefix(line.Object, prefix) &&
+		!strings.Contains(line.Object, " or ") // the others could be any branch
 	line.Risky = op.Risky && !own
 	return line, true
 }

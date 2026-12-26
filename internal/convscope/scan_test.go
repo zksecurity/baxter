@@ -386,3 +386,12 @@ func TestIntentsAtTheSameTime(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+func TestOtherBranchIsRisky(t *testing.T) {
+	for pattern, want := range map[string]bool{"agent/ivy/.*": false, "agent/ivy/.*|main": true, "main|agent/ivy/.*": true} {
+		lines, err := Describe(`allow() :- request("git.push", "acme/widgets", B), matches(B, "`+pattern+`").`, "agent/ivy/")
+		if err != nil || len(lines) != 1 || lines[0].Risky != want {
+			t.Errorf("%s: %+v, %v", pattern, lines, err)
+		}
+	}
+}
