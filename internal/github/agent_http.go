@@ -340,7 +340,7 @@ func githubProblem(err error, perm, target, invalid string) credservice.AgentPro
 	case errors.As(err, new(*projectTitleNotFoundError)):
 		var nf *projectTitleNotFoundError
 		errors.As(err, &nf)
-		p := problem(http.StatusBadRequest, errcode.ProjectNotFound, fmt.Sprintf("'%s' not found among the open projects linked to the repository or owned by its organization.", nf.Title))
+		p := problem(http.StatusBadRequest, errcode.ProjectNotFound, fmt.Sprintf("'%s' not found among the open projects linked to the repository or owned by its organization, or you may not see it. Ask the human for its owner and number and add github:projects:write=OWNER/NUMBER.", nf.Title))
 		p.ProjectTitle, p.ItemURL = nf.Title, nf.ItemURL
 		return p
 	case errors.As(err, new(*projectNumberNotFoundError)):
@@ -358,9 +358,9 @@ func githubProblem(err error, perm, target, invalid string) credservice.AgentPro
 	case errors.Is(err, errProjectItemMissing):
 		return problem(http.StatusNotFound, errcode.ProjectItemNotFound, "The item ID names no item GitHub can resolve.")
 	case errors.Is(err, errProjectDraftMissing):
-		return problem(http.StatusNotFound, errcode.ProjectDraftNotFound, "The draft issue ID names no draft issue GitHub can resolve.")
+		return problem(http.StatusNotFound, errcode.ProjectDraftNotFound, "The draft issue ID names no draft issue GitHub can resolve, or its project is one you may not see. Ask the human for the project's owner and number and add github:projects:write=OWNER/NUMBER.")
 	case errors.Is(err, errProjectIDMissing):
-		return problem(http.StatusNotFound, errcode.ProjectIDNotFound, "The project ID names no project GitHub can resolve.")
+		return problem(http.StatusNotFound, errcode.ProjectIDNotFound, "The project ID names no project GitHub can resolve, or one you may not see. Ask the human for its owner and number and add github:projects:write=OWNER/NUMBER.")
 	case errors.Is(err, errProjectsNoneReadable):
 		return problem(http.StatusForbidden, errcode.PermissionDenied, "bx gh project list shows only projects you may read, and you may read none of this owner's projects. Ask the human for the project number and add github:projects:read=OWNER/NUMBER.")
 	case errors.Is(err, errProjectNoCoverage):

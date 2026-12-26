@@ -190,7 +190,8 @@ an owner with projects of which none are readable is refused with
 `permission_denied`), and the node-ID routes `project-item-edit` and
 `project-draft-edit` (Baxter looks the node up only for an identity
 holding some project write, then authorizes `github:projects:write` on the
-project the node belongs to).
+project the node belongs to; the ID of a project the identity may neither
+write nor read is refused like an unknown ID, with no automatic decision).
 
 A project can hold issues and pull requests from any repository Baxter's
 token sees, so project reads and item mutations never pass on content from a
@@ -223,7 +224,9 @@ its organization (gh also searches the viewer's own projects; the viewer here is
 Baxter's account, which grants do not name), and needs
 `github:projects:write` on each before it creates or changes anything. A title
 with no match is refused with `project_not_found`; one whose only matches the
-identity may not write names the missing pair of the first.
+identity may not write names the missing pair of the first it may read. If it
+may read none of them, the title is refused as if it had no match, and no
+automatic decision is started.
 
 ## Grant lifetime and revocation
 

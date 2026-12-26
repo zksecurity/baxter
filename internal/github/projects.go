@@ -491,6 +491,33 @@ func (s *Service) authorizeProject(ctx context.Context, identity credservice.Ide
 	return auth, nil
 }
 
+// errProjectHidden: the identity may neither write nor read a project
+// Baxter found. Callers answer as if the project did not exist.
+var errProjectHidden = errors.New("github: project not visible to the agent")
+
+// authorizeFoundProject authorizes github:projects:write on a project that
+// Baxter found and the agent did not name. The missing grant is named, or
+// decided automatically, only when the identity may read the project.
+func (s *Service) authorizeFoundProject(ctx context.Context, identity credservice.Identity, owner string, number int) (*credservice.AuthorizationResult, error) {
+	if !githubpolicy.ValidOwnerLogin(owner) || number <= 0 || number > githubpolicy.MaxProjectNumber {
+		return nil, errProjectHidden // no grant can name it
+	}
+	write := githubpolicy.ProjectPair(githubpolicy.PermProjectsWrite, owner, number)
+	var missing *credservice.MissingGrantError
+	auth, err := s.auth.Authorize(credservice.WithoutAutoDecide(ctx), identity, write)
+	if !errors.As(err, &missing) {
+		return auth, err
+	}
+	_, err = s.auth.Authorize(credservice.WithoutAutoDecide(ctx), identity, githubpolicy.ProjectPair(githubpolicy.PermProjectsRead, owner, number))
+	if errors.As(err, &missing) {
+		return nil, errProjectHidden
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.auth.Authorize(ctx, identity, write)
+}
+
 // projectOwnerType resolves whether login is a user or an organization with
 // gh's own query: GitHub answers NOT_FOUND for the type the login is not.
 func projectOwnerType(notFound *GraphQLError, user, org *gqlProjectOwner) (string, error) {
@@ -1562,7 +1589,8 @@ type gqlNodeProject struct {
 
 // authorizeProjectNode authorizes github:projects:write on the project a
 // node ID names: a project ID, or a draft issue's ID (the project of its
-// item). The node is looked up first: the agent names it only by ID.
+// item). The node is looked up first: the agent names it only by ID. A
+// project the identity may not see is answered like an unknown ID.
 func (s *Service) authorizeProjectNode(ctx context.Context, identity credservice.Identity, tool, id string, draft bool) (*credservice.AuthorizationResult, *gqlNodeLookup, error) {
 	if err := s.checkReady(); err != nil {
 		return nil, nil, err
@@ -1594,12 +1622,13 @@ func (s *Service) authorizeProjectNode(ctx context.Context, identity credservice
 	if err != nil {
 		return nil, nil, err
 	}
+	unknown := errProjectIDMissing
+	if draft {
+		unknown = errProjectDraftMissing
+	}
 	n := resp.Node
 	if notFound != nil || n == nil {
-		if draft {
-			return nil, nil, errProjectDraftMissing
-		}
-		return nil, nil, errProjectIDMissing
+		return nil, nil, unknown
 	}
 	var proj *gqlNodeProject
 	switch {
@@ -1608,20 +1637,23 @@ func (s *Service) authorizeProjectNode(ctx context.Context, identity credservice
 		n.ProjectID = n.ID
 	case draft && n.TypeName == "DraftIssue":
 		if n.Items == nil || len(n.Items.Nodes) != 1 || n.Items.Nodes[0] == nil || n.Items.Nodes[0].Project == nil {
-			return nil, nil, &APIError{StatusCode: http.StatusNotFound}
+			return nil, nil, unknown
 		}
 		pr := n.Items.Nodes[0].Project
 		proj = &gqlNodeProject{Number: pr.Number, Owner: pr.Owner}
 		n.ProjectID = pr.ID
 	default:
-		return nil, nil, &APIError{StatusCode: http.StatusNotFound}
+		return nil, nil, unknown
 	}
-	if n.ID != id || n.ProjectID == "" || !githubpolicy.ValidOwnerLogin(proj.Owner.Login) ||
-		proj.Number <= 0 || proj.Number > githubpolicy.MaxProjectNumber {
+	if n.ID != id || n.ProjectID == "" {
 		return nil, nil, ErrUpstream
 	}
-	auth, err := s.authorizeProject(ctx, identity, tool, githubpolicy.PermProjectsWrite, proj.Owner.Login, proj.Number)
+	auth, err := s.authorizeFoundProject(ctx, identity, proj.Owner.Login, proj.Number)
 	if err != nil {
+		s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
+		if errors.Is(err, errProjectHidden) {
+			err = unknown
+		}
 		return nil, nil, err
 	}
 	if err := credservice.AdmitAgentOperation(ctx, auth); err != nil {

@@ -7,11 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -668,7 +670,7 @@ func TestProjectItemEditAuthorizesNodeProject(t *testing.T) {
 		t.Fatalf("mutation input = %v", input)
 	}
 
-	other, _, otherID := newProjectService(t, [2]string{githubpolicy.PermProjectsWrite, "acme/2"})
+	other, _, otherID := newProjectService(t, [2]string{githubpolicy.PermProjectsWrite, "acme/2"}, [2]string{githubpolicy.PermProjectsRead, "acme/1"})
 	var missing *credservice.MissingGrantError
 	if _, err := other.ProjectItemEdit(t.Context(), otherID, in); !errors.As(err, &missing) || missing.Pair.String() != "github:projects:write acme/1" {
 		t.Fatalf("edit of another project = %v", err)
@@ -693,6 +695,126 @@ func TestProjectItemEditAuthorizesNodeProject(t *testing.T) {
 	}
 }
 
+// TestHiddenProjectAnsweredAsMissing: a project the identity may neither
+// write nor read, found by the node ID or title the agent gave, is refused
+// exactly like one that does not exist.
+func TestHiddenProjectAnsweredAsMissing(t *testing.T) {
+	text := "x"
+	same := func(name string, hidden, unknown error, code errcode.Code) {
+		t.Helper()
+		got, want := githubProblem(hidden, "", "", ""), githubProblem(unknown, "", "", "")
+		if want.Code != code || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: hidden = %+v (%v), unknown = %+v (%v)", name, got, hidden, want, unknown)
+		}
+	}
+
+	svc, fake, id := newProjectService(t, [2]string{githubpolicy.PermProjectsWrite, "acme/9"})
+	edit := func(project string) error {
+		_, err := svc.ProjectItemEdit(t.Context(), id, api.ProjectItemEditInput{ProjectID: project, ItemID: "I_readable", FieldID: "F_notes", Text: &text})
+		return err
+	}
+	unknown := edit("X_999")
+	same("project ID", edit("PVT_acme1"), unknown, errcode.ProjectIDNotFound)
+	same("ID of another object", edit("DI_1"), unknown, errcode.ProjectIDNotFound)
+	draft := func(draft string) error {
+		_, err := svc.ProjectDraftEdit(t.Context(), id, api.ProjectDraftEditInput{DraftID: draft, Title: &text})
+		return err
+	}
+	same("draft issue ID", draft("DI_1"), draft("DI_999"), errcode.ProjectDraftNotFound)
+	if n := fake.called("GatewayProjectItem") + fake.called("GatewayProjectDraftEdit"); n != 0 {
+		t.Errorf("%d mutations", n)
+	}
+
+	// The title is answered in the agent's spelling, not the project's.
+	items, itemFake, itemID := newItemProjectService(t, [2]string{githubpolicy.PermIssuesWrite, "acme/widgets"})
+	_, err := items.IssueEdit(t.Context(), itemID, api.IssueEditInput{Repo: "acme/widgets", Number: 7, AddProjects: []string{"mixed"}})
+	same("title", err, &projectTitleNotFoundError{Title: "mixed", ItemURL: "https://github.com/acme/widgets/issues/7"}, errcode.ProjectNotFound)
+	if len(itemFake.mutations) != 0 {
+		t.Errorf("mutations = %v", itemFake.mutations)
+	}
+}
+
+// TestHiddenProjectNotDecided: with an approved intent, a project the
+// identity may not read is refused without an automatic decision; one it
+// may read is decided.
+func TestHiddenProjectNotDecided(t *testing.T) {
+	for _, readable := range []bool{false, true} {
+		t.Run("readable="+strconv.FormatBool(readable), func(t *testing.T) {
+			var decisions atomic.Int32
+			decider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				decisions.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, decisionsApprove)
+			}))
+			t.Cleanup(decider.Close)
+			fakeProj, fakeItem := httptest.NewTLSServer(&fakeProjects{}), httptest.NewTLSServer(&fakeItemProjects{})
+			t.Cleanup(fakeProj.Close)
+			t.Cleanup(fakeItem.Close)
+			cfg := &config.Config{
+				Instance: "gw1",
+				Decider: &config.DeciderConfig{
+					FastCheck: &config.DeciderFastCheck{Endpoint: decider.URL + "/v1/decisions", Model: "gpt-6-luna"},
+					APIKey:    secret.New("luna-key"),
+				},
+				CredentialGroups: map[string][]string{
+					"manual": {"github:issues:write *", "github:projects:read *"},
+					"auto":   {"github:projects:write *"},
+				},
+				Access: map[string]*config.AccessEntry{
+					config.BuiltinPermRevoke: {Principals: []string{"user:" + liveApprover}},
+					"manual":                 {Principals: []string{"user:" + liveApprover}},
+					"auto":                   {Principals: []string{"user:" + liveApprover}, Auto: true, AutoMinConfidence: new(0.85)},
+				},
+				Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(12 * time.Hour))}},
+				GitHub:    githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
+				LoadedAt:  time.Now().UTC(),
+			}
+			mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), nil,
+				credservice.WithGitHubRepoResolver(func(context.Context, string) (int64, error) { return 1001, nil }),
+				credservice.WithDeciderHTTPClient(decider.Client()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = mgr.Close() })
+			pairs := [][2]string{{githubpolicy.PermIssuesWrite, "acme/widgets"}, {githubpolicy.PermProjectsWrite, "acme/9"}}
+			if readable {
+				pairs = append(pairs, [2]string{githubpolicy.PermProjectsRead, "acme/1"}, [2]string{githubpolicy.PermProjectsRead, "acme/3"})
+			}
+			id := grantLive(t, mgr, credservice.Identity{}, pairs...).identity
+			created, err := mgr.CreateIntent(t.Context(), id, credservice.CreateIntentInput{Text: "Update the projects of acme.", Lifetime: "1h"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			view, err := mgr.ReviewRequest(t.Context(), created.RequestID, liveApprover, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := credservice.WithActorIdentity(credservice.WithApprovalTerms(credservice.WithRequestNonce(context.Background(), view.RequestNonce), view.Terms),
+				"https://idp.example.com", liveApprover)
+			if _, err := mgr.ApproveRequest(ctx, created.RequestID, liveApprover, nil); err != nil {
+				t.Fatal(err)
+			}
+			decisions.Store(0)
+
+			text := "x"
+			_, editErr := NewService(mgr, nil, WithBaseURL(fakeProj.URL), WithHTTPClient(fakeProj.Client())).ProjectItemEdit(t.Context(), id,
+				api.ProjectItemEditInput{ProjectID: "PVT_acme1", ItemID: "I_readable", FieldID: "F_notes", Text: &text})
+			_, titleErr := NewService(mgr, nil, WithBaseURL(fakeItem.URL), WithHTTPClient(fakeItem.Client())).IssueEdit(t.Context(), id,
+				api.IssueEditInput{Repo: "acme/widgets", Number: 7, AddProjects: []string{"Mixed"}})
+			if readable {
+				if editErr != nil || titleErr != nil || decisions.Load() != 2 {
+					t.Fatalf("edit = %v, title = %v, %d decisions; want two approved", editErr, titleErr, decisions.Load())
+				}
+				return
+			}
+			var notFound *projectTitleNotFoundError
+			if !errors.Is(editErr, errProjectIDMissing) || !errors.As(titleErr, &notFound) || decisions.Load() != 0 {
+				t.Fatalf("edit = %v, title = %v, %d decisions; want not found, none decided", editErr, titleErr, decisions.Load())
+			}
+		})
+	}
+}
+
 // TestProjectDraftEditKeepsUnchangedFields authorizes the draft issue's
 // project and keeps the body when only the title changes, as gh does.
 func TestProjectDraftEditKeepsUnchangedFields(t *testing.T) {
@@ -708,7 +830,7 @@ func TestProjectDraftEditKeepsUnchangedFields(t *testing.T) {
 	if fake.called("GatewayProjectNode") != 1 || fake.called("GatewayProjectDraftEdit") != 1 {
 		t.Fatalf("calls = %v", fake.calls)
 	}
-	wrong, _, wrongID := newProjectService(t, [2]string{githubpolicy.PermProjectsWrite, "acme/1"})
+	wrong, _, wrongID := newProjectService(t, [2]string{githubpolicy.PermProjectsWrite, "acme/1"}, [2]string{githubpolicy.PermProjectsRead, "acme/2"})
 	var missing *credservice.MissingGrantError
 	if _, err := wrong.ProjectDraftEdit(t.Context(), wrongID, api.ProjectDraftEditInput{DraftID: "DI_1", Title: &title}); !errors.As(err, &missing) {
 		t.Fatalf("draft of another project = %v", err)
@@ -942,7 +1064,8 @@ func TestIssueEditUnknownProjectTitle(t *testing.T) {
 // TestPREditProjectsOnly changes only the pull request's projects.
 func TestPREditProjectsOnly(t *testing.T) {
 	svc, fake, id := newItemProjectService(t,
-		[2]string{githubpolicy.PermPullRequestsWrite, "acme/widgets"}, [2]string{githubpolicy.PermProjectsWrite, "acme/3"})
+		[2]string{githubpolicy.PermPullRequestsWrite, "acme/widgets"}, [2]string{githubpolicy.PermProjectsWrite, "acme/3"},
+		[2]string{githubpolicy.PermProjectsRead, "acme/1"})
 	out, err := svc.PREdit(t.Context(), PREditInput{Identity: id, Repo: "acme/widgets", Number: 42, AddProjects: []string{"mixed"}})
 	if err != nil {
 		t.Fatal(err)

@@ -28,7 +28,7 @@ import (
 const maxItemProjectTitles = 100
 
 // projectTitleNotFoundError: no open project linked to the repository or
-// owned by its organization has the title.
+// owned by its organization has the title, or none the agent may see.
 type projectTitleNotFoundError struct {
 	Title string
 	// ItemURL is the issue or pull request being edited, if any.
@@ -146,7 +146,8 @@ func (s *Service) titledProjects(ctx context.Context, repoAuth *credservice.Auth
 // identity may write, in the order given. repoAuth is the issue or pull
 // request write the operation runs under. A title no candidate has is a
 // *projectTitleNotFoundError; a title only projects the identity may not
-// write have is the missing grant for the first of them.
+// write have is the missing grant for the first of them it may read, or,
+// when it may read none, the same *projectTitleNotFoundError.
 func (s *Service) resolveItemProjects(ctx context.Context, identity credservice.Identity, repoAuth *credservice.AuthorizationResult, tool, owner, repo string, titles []string) ([]itemProject, error) {
 	if len(titles) == 0 {
 		return nil, nil
@@ -174,15 +175,13 @@ func (s *Service) resolveItemProjects(ctx context.Context, identity credservice.
 	resolved := map[string]bool{}
 	for _, title := range titles {
 		var firstMissing error
+		hidden := false
 		var found *itemProject
 		for _, p := range candidates {
 			if !strings.EqualFold(title, p.Title) {
 				continue
 			}
-			if !githubpolicy.ValidOwnerLogin(p.Owner.Login) || p.Number <= 0 || p.Number > githubpolicy.MaxProjectNumber {
-				return nil, ErrUpstream
-			}
-			auth, err := s.auth.Authorize(ctx, identity, githubpolicy.ProjectPair(githubpolicy.PermProjectsWrite, p.Owner.Login, p.Number))
+			auth, err := s.authorizeFoundProject(ctx, identity, p.Owner.Login, p.Number)
 			var missing *credservice.MissingGrantError
 			switch {
 			case err == nil:
@@ -190,6 +189,9 @@ func (s *Service) resolveItemProjects(ctx context.Context, identity credservice.
 					return nil, credservice.ErrAccessDenied
 				}
 				found = &itemProject{id: p.ID, auth: auth}
+			case errors.Is(err, errProjectHidden):
+				hidden = true
+				continue
 			case errors.As(err, &missing):
 				if firstMissing == nil {
 					firstMissing = err
@@ -212,6 +214,9 @@ func (s *Service) resolveItemProjects(ctx context.Context, identity credservice.
 			s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
 			return nil, firstMissing
 		default:
+			if hidden {
+				s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
+			}
 			return nil, &projectTitleNotFoundError{Title: title}
 		}
 	}
