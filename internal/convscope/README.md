@@ -161,6 +161,13 @@ objection is that ordered steps and exclusions turn such a list into a language.
 
 It adds 6 modules.
 
+### A policy in words
+
+`Describe` turns rules into words, such as "Push dev", and `cmd/policypage` writes a page
+with the policy in words, with logic symbols, and as Datalog. It never guesses: a rule
+that uses helpers, counting or anything else it does not fully understand is shown as
+it is. That is 12 of the 298 recorded rules.
+
 ## Open
 
 1. **Bind an agent to its conversation.** T3 has to vouch for "this key belongs to
