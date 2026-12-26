@@ -262,6 +262,11 @@ templates where available and omit request paths and resource IDs. Hetzner's
 post-dispatch scope alert can include numeric resource IDs verified during
 preflight.
 
+Baxter checks labels right before it sends a change to Hetzner, and serializes
+its own changes of a project. The Hetzner API cannot make a change conditional
+on a label, so a label that someone else changes in that moment is noticed only
+afterwards, by that alert.
+
 Stored secrets are logged by the id in their reference (issued by Baxter, never
 a caller-chosen value): `secret_stored` names the storing identity and its two
 grants, `stored_secret_shared` the reference, the agent that stored it, the
