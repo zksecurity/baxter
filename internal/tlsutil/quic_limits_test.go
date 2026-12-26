@@ -22,7 +22,17 @@ import (
 	"github.com/zksecurity/baxter/internal/agentpki"
 )
 
+// One address and all of them together have separate limits.
 func TestAnonymousConnections(t *testing.T) {
+	t.Run("one address", func(t *testing.T) {
+		testAnonymousConnections(t, connLimits{enrolled: 4, anonymous: 9, perAddress: 2}, 2)
+	})
+	t.Run("all addresses", func(t *testing.T) {
+		testAnonymousConnections(t, connLimits{enrolled: 4, anonymous: 3, perAddress: 9}, 3)
+	})
+}
+
+func testAnonymousConnections(t *testing.T, limits connLimits, fit int) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
@@ -53,13 +63,12 @@ func TestAnonymousConnections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const limit = 4
-	server, err := ListenQUIC(socket, cfg, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") }), nil, limit)
+	server, err := ListenQUIC(socket, cfg, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") }), nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	server.anonymousLifetime = 2 * time.Second
+	server.limits, server.anonymousLifetime = limits, 2*time.Second
 	go server.Serve()
 	origin, err := CanonicalizeOrigin("https://" + socket.LocalAddr().String())
 	if err != nil {
@@ -67,7 +76,7 @@ func TestAnonymousConnections(t *testing.T) {
 	}
 
 	var anonymous []*quic.Conn
-	for range limit + 1 {
+	for range fit + 1 {
 		tc, err := PinnedGatewayTLSConfig(origin, pins, PinnedTLSOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -82,11 +91,16 @@ func TestAnonymousConnections(t *testing.T) {
 	}
 	// The last one is past the limit, and enrolled agents still get in.
 	select {
-	case <-anonymous[limit].Context().Done():
+	case <-anonymous[fit].Context().Done():
 	case <-time.After(time.Second):
 		t.Fatal("connection past the limit stayed open")
 	}
-	for i := range limit {
+	for i, c := range anonymous[:fit] {
+		if c.Context().Err() != nil {
+			t.Fatalf("connection %d is within the limit and was closed", i)
+		}
+	}
+	for i := range limits.enrolled {
 		client, err := NewPinnedHTTP3Client(origin, pins, PinnedHTTPClientOptions{
 			ClientCert: &tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: priv, Leaf: cert},
 		})
@@ -113,8 +127,8 @@ func TestAnonymousConnections(t *testing.T) {
 		active, left := len(server.active), len(server.anonymous)
 		server.mu.Unlock()
 		if left == 0 {
-			if active != limit {
-				t.Fatalf("%d connections open, want those of the %d enrolled agents", active, limit)
+			if active != limits.enrolled {
+				t.Fatalf("%d connections open, want those of the %d enrolled agents", active, limits.enrolled)
 			}
 			return
 		}
