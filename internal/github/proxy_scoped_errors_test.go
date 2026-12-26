@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,6 +74,8 @@ func TestScopedRefusalNeverAsksForFullAccess(t *testing.T) {
 		"edit after issue":       {graph(nativePREdit, issue, input{"pullRequestId": "PR_17", "title": "New"}), 400, noTarget},
 		"page without hint":      {graph(nativePRCommentPage, "", nil), 400, noTarget},
 		"reserved alias":         {graph(`{repository(owner:"acme",name:"widgets"){issue(number:7){gwProxyType:title}}}`, "", nil), 400, "names that start with gwProxy are reserved"},
+		"renames":                {graph(`{repository(owner:"acme",name:"widgets",followRenames:false){name}}`, "", nil), 400, "followRenames is not supported"},
+		"directive":              {graph(`{repository(owner:"acme",name:"widgets"){name @include(if:true)}}`, "", nil), 400, "directives are not supported"},
 		"no JSON":                {post("/graphql", "{"), 400, "invalid GitHub request"},
 		"GraphQL with query":     {post("/graphql?a=b", "{}"), 400, "invalid GitHub request"},
 		"rerun with query":       {post(actions+"runs/43/rerun?a=b", ""), 400, "invalid GitHub request"},
@@ -403,6 +406,31 @@ func TestUnscopedAPIRequestNeverAsksForFullAccess(t *testing.T) {
 			if _, err := mgr.Authorize(credservice.WithoutGrantActivity(t.Context()), identity, full); !errors.As(err, &missing) || deciderCalls.Load() != 0 || reply.Code != http.StatusForbidden {
 				t.Errorf("%s %s with mode %q: HTTP %d, %d decisions, full grant: %v", tc.method, tc.target, mode, reply.Code, deciderCalls.Load(), err)
 			}
+		}
+	}
+}
+
+type deniedAuthorizer struct{ Authorizer }
+
+// Authorize denies as after a possible prompt injection: without the grant
+// that is missing.
+func (deniedAuthorizer) Authorize(context.Context, credservice.Identity, grants.Pair) (*credservice.AuthorizationResult, error) {
+	return nil, credservice.ErrAccessDenied
+}
+
+func TestScopedDenialNeverSuggestsFullAccess(t *testing.T) {
+	const slug = "acme/widgets"
+	svc, _, identity, _ := newScopedIntentProxy(t, slug)
+	svc.auth = deniedAuthorizer{svc.auth}
+	for target, want := range map[string]string{
+		"/repos/" + slug + "/actions/runs/43": "Run bx add github:actions:read=acme/widgets",
+		"/repos/" + slug + "/actions/runs/x":  "the path has an invalid ID",
+		"/repos/" + slug + "/branches":        "not supported with scoped grants",
+	} {
+		reply := httptest.NewRecorder()
+		svc.serveProxy(reply, scopedRequest(t, http.MethodGet, target, ""), identity)
+		if !strings.Contains(reply.Body.String(), want) || strings.Contains(reply.Body.String(), githubpolicy.PermFull) || reply.Header().Get(wire.TokenGrantMissingHeader) != "" {
+			t.Errorf("%s: HTTP %d %s, want %q", target, reply.Code, reply.Body, want)
 		}
 	}
 }

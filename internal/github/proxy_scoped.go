@@ -93,7 +93,8 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			return full(auth)
 		}
 		var missing *credservice.MissingGrantError
-		if authErr != nil && (!errors.As(authErr, &missing) || unmapped && missing.AdviceFor(0).RequiresIntent) {
+		errors.As(authErr, &missing)
+		if authErr != nil && (!errors.Is(authErr, credservice.ErrAccessDenied) || unmapped && missing.AdviceFor(0).RequiresIntent) {
 			return proxyGrantRefusal(w, authErr)
 		}
 		return scopedPlanRefusal(w, err)
@@ -508,10 +509,17 @@ func scopedGrantRefusal(w http.ResponseWriter, err error, pair grants.Pair) int 
 			}
 			return proxyRefusal(w, http.StatusForbidden, errcode.PermissionDenied, credservice.MissingGrantMessage(p, advice))
 		}
-		return proxyRefusal(w, http.StatusForbidden, errcode.GrantMissing, fmt.Sprintf("Missing GitHub grant. Run bx add %s=%s", pair.Permission, pair.Target.String()))
+		return missingScopedGrant(w, pair)
+	case errors.Is(err, credservice.ErrAccessDenied):
+		// proxyGrantRefusal would suggest account-wide access.
+		return missingScopedGrant(w, pair)
 	default:
 		return proxyGrantRefusal(w, err)
 	}
+}
+
+func missingScopedGrant(w http.ResponseWriter, pair grants.Pair) int {
+	return proxyRefusal(w, http.StatusForbidden, errcode.GrantMissing, fmt.Sprintf("Missing GitHub grant. Run bx add %s=%s", pair.Permission, pair.Target.String()))
 }
 
 func (s *Service) scopedUpstream(ctx context.Context, base, token, method string, segments []string, query url.Values, payload []byte) ([]byte, http.Header, error) {

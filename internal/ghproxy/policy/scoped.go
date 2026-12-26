@@ -91,7 +91,7 @@ func (p *GraphQL) Scoped() (*ScopedRead, error) {
 	})
 	op.VariableDefinitions = append(op.VariableDefinitions, &ast.VariableDefinition{Variable: rootNodeVar, Type: ast.NonNullNamedType("ID", nil)})
 	if errs := validator.ValidateWithRules(schema, doc, nil); len(errs) != 0 {
-		return nil, ErrUnmapped
+		return nil, ErrInvalid
 	}
 	var query bytes.Buffer
 	formatter.NewFormatter(&query).FormatQueryDocument(doc)
@@ -154,7 +154,7 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 		case *ast.Field:
 			parent := s.ObjectDefinition.Name
 			if len(s.Directives) != 0 {
-				return ErrUnmapped
+				return errDirective
 			}
 			// Store the original fields before appending policy-only selections.
 			children := s.SelectionSet
@@ -168,7 +168,7 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 					prev.parents = append(slices.Clip(prev.parents), parents...)
 					continue
 				}
-				return ErrUnmapped
+				return errUsedTwice
 			}
 			projection[s.Alias] = f
 			switch {
@@ -207,7 +207,7 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 					for _, child := range children {
 						nodes, ok := child.(*ast.Field)
 						if !ok {
-							return ErrUnmapped
+							return errFragment
 						}
 						if nodes.Name == "nodes" {
 							f.nested[nodes.Alias].linkedNodes = true
@@ -217,7 +217,7 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 			}
 		case *ast.InlineFragment:
 			if len(s.Directives) != 0 {
-				return ErrUnmapped
+				return errDirective
 			}
 			types := narrowObjectTypes(p.schema, parents, s.TypeCondition)
 			if len(types) == 0 {
@@ -227,8 +227,11 @@ func (p scopedPlanner) annotate(set ast.SelectionSet, projection responseObject,
 				return err
 			}
 		case *ast.FragmentSpread:
-			if len(s.Directives) != 0 || len(s.Definition.Directives) != 0 || p.fragments[s.Name] {
-				return ErrUnmapped
+			if len(s.Directives) != 0 || len(s.Definition.Directives) != 0 {
+				return errDirective
+			}
+			if p.fragments[s.Name] {
+				return errUsedTwice
 			}
 			p.fragments[s.Name] = true
 			types := narrowObjectTypes(p.schema, parents, s.Definition.TypeCondition)

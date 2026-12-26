@@ -149,7 +149,16 @@ type GraphQL struct {
 
 const maxGraphPageSize = 100
 
-var errReservedName = invalid("names that start with " + reservedPrefix + " are reserved")
+// Forms of a repository query that Baxter does not take. They need no more access
+// than the same query without them, so they are invalid and not unmapped.
+var (
+	errReservedName = invalid("names that start with " + reservedPrefix + " are reserved")
+	errDirective    = invalid("directives are not supported")
+	errFragment     = invalid("a fragment is not supported at this place")
+	errUsedTwice    = invalid("a response key or fragment is used more than once")
+	errRenames      = invalid("followRenames is not supported")
+	errRootAlias    = invalid("the repository field cannot have an alias")
+)
 
 func PlanGraphQL(request Request) (*GraphQL, error) {
 	schema, err := loadSchema()
@@ -175,15 +184,23 @@ func PlanGraphQL(request Request) (*GraphQL, error) {
 	if isRepositoryNetwork(doc) {
 		return nil, ErrRepositoryNetwork
 	}
-	if op.Operation != ast.Query || len(op.SelectionSet) != 1 || len(op.Directives) != 0 {
+	if op.Operation != ast.Query || len(op.SelectionSet) != 1 {
 		return nil, ErrUnmapped
 	}
 	if !withinGraphLimits(doc, op.SelectionSet) {
 		return nil, ErrInvalid
 	}
 	repo, ok := op.SelectionSet[0].(*ast.Field)
-	if !ok || repo.Name != "repository" || repo.Alias != "repository" || len(repo.Directives) != 0 || repo.Arguments.ForName("followRenames") != nil {
+	if !ok || repo.Name != "repository" {
 		return nil, ErrUnmapped
+	}
+	switch {
+	case len(op.Directives) != 0 || len(repo.Directives) != 0:
+		return nil, errDirective
+	case repo.Alias != "repository":
+		return nil, errRootAlias
+	case repo.Arguments.ForName("followRenames") != nil:
+		return nil, errRenames
 	}
 	if usesReservedAlias(repo.SelectionSet) {
 		return nil, errReservedName
@@ -196,8 +213,8 @@ func PlanGraphQL(request Request) (*GraphQL, error) {
 	for _, sel := range repo.SelectionSet {
 		f, ok := sel.(*ast.Field)
 		if ok && f.Name == "issueOrPullRequest" {
-			if !normalizeIssue(f) {
-				return nil, ErrUnmapped
+			if err := normalizeIssue(f); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -271,7 +288,7 @@ func (p *GraphQL) register(schema *ast.Schema, fields ast.SelectionSet, vars map
 	for _, sel := range fields {
 		f, ok := sel.(*ast.Field)
 		if !ok {
-			return ErrUnmapped
+			return errFragment
 		}
 		var item Operation
 		switch f.Name {

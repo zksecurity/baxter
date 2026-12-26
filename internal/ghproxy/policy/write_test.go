@@ -203,6 +203,53 @@ func TestRefusalKinds(t *testing.T) {
 	}
 }
 
+// A repository query whose fields are all supported never needs account-wide
+// access, whatever its form.
+func TestRepositoryQueryFormsAreInvalid(t *testing.T) {
+	const args = `repository(owner:"acme",name:"widgets")`
+	const directive, fragment = "directives are not supported", "a fragment is not supported at this place"
+	const twice = "a response key or fragment is used more than once"
+	const native = `{` + args + `{issue:issueOrPullRequest(number:7)%s{__typename%s ...on Issue%s{title} ...on PullRequest%s{title}}}}`
+	for query, want := range map[string]string{
+		`{repository(owner:"acme",name:"widgets",followRenames:false){name}}`: "followRenames is not supported",
+		`{repository(owner:"acme",name:"widgets",followRenames:true){name}}`:  "followRenames is not supported",
+		`{repo:` + args + `{name}}`:                                                        "the repository field cannot have an alias",
+		`query @include(if:true){` + args + `{name}}`:                                      directive,
+		`{` + args + `@include(if:true){name}}`:                                            directive,
+		`{` + args + `{name @include(if:true)}}`:                                           directive,
+		`{` + args + `{issue(number:7){...on Issue @skip(if:false){title}}}}`:              directive,
+		`{` + args + `{issue(number:7){...F @skip(if:false)}}} fragment F on Issue{title}`: directive,
+		fmt.Sprintf(native, " @skip(if:false)", "", "", ""):                                directive,
+		fmt.Sprintf(native, "", " @skip(if:false)", "", ""):                                directive,
+		fmt.Sprintf(native, "", "", " @skip(if:false)", ""):                                directive,
+		fmt.Sprintf(native, "", "", "", " @skip(if:false)"):                                directive,
+		`{` + args + `{...F}} fragment F on Repository{name}`:                              fragment,
+		`{` + args + `{name ...on Repository{id}}}`:                                        fragment,
+		`{` + args + `{pullRequest(number:7){closingIssuesReferences(first:100){...F}}}} fragment F on IssueConnection{totalCount}`: fragment,
+		`{` + args + `{issue(number:7){author{login} author{login}}}}`:                                                              twice,
+		`{` + args + `{issue(number:7){...F ...F}}} fragment F on Issue{title}`:                                                     twice,
+	} {
+		plan, err := PlanGraphQL(Request{Query: query})
+		if err == nil {
+			_, err = plan.Scoped()
+		}
+		if !errors.Is(err, ErrInvalid) || err.Error() != "invalid GitHub request: "+want {
+			t.Errorf("%s: %v, want %s", query, err, want)
+		}
+	}
+	// Other data still has no scoped form.
+	for _, query := range []string{
+		`{` + args + `{discussions(first:1){totalCount}}}`,
+		`{` + args + `{issue(number:7){timelineItems(first:1)@include(if:true){totalCount}}}}`,
+		`query @include(if:true){viewer{login}}`,
+		`{` + args + `{name} viewer{login}}`,
+	} {
+		if _, err := PlanGraphQL(Request{Query: query}); !errors.Is(err, ErrUnmapped) {
+			t.Errorf("%s: %v, want %v", query, err, ErrUnmapped)
+		}
+	}
+}
+
 func TestRepositoryCountsNameField(t *testing.T) {
 	for selection, want := range map[string]string{
 		"id issues(states:OPEN){totalCount}": "unmapped GitHub operation: Repository.issues",

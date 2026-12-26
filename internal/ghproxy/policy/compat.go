@@ -68,25 +68,28 @@ func isRepositoryNetwork(doc *ast.QueryDocument) bool {
 // gh's IssueByNumber selects both IssueState! and PullRequestState! under
 // the shared state response key. An Issues grant can read the Issue arm.
 // Select the concrete Issue with the same native response name and shape.
-func normalizeIssue(f *ast.Field) bool {
-	if f.Alias != "issue" || len(f.Directives) != 0 || len(f.SelectionSet) != 3 {
-		return false
+func normalizeIssue(f *ast.Field) error {
+	if f.Alias != "issue" || len(f.SelectionSet) != 3 {
+		return ErrUnmapped
 	}
 	typename, ok := f.SelectionSet[0].(*ast.Field)
-	if !ok || typename.Name != "__typename" || typename.Alias != "__typename" || len(typename.Arguments) != 0 || len(typename.Directives) != 0 || len(typename.SelectionSet) != 0 {
-		return false
+	if !ok || typename.Name != "__typename" || typename.Alias != "__typename" || len(typename.Arguments) != 0 || len(typename.SelectionSet) != 0 {
+		return ErrUnmapped
 	}
 	issue, ok := f.SelectionSet[1].(*ast.InlineFragment)
-	if !ok || issue.TypeCondition != "Issue" || len(issue.Directives) != 0 {
-		return false
+	if !ok || issue.TypeCondition != "Issue" {
+		return ErrUnmapped
 	}
 	pr, ok := f.SelectionSet[2].(*ast.InlineFragment)
-	if !ok || pr.TypeCondition != "PullRequest" || len(pr.Directives) != 0 {
-		return false
+	if !ok || pr.TypeCondition != "PullRequest" {
+		return ErrUnmapped
+	}
+	if len(f.Directives)+len(typename.Directives)+len(issue.Directives)+len(pr.Directives) != 0 {
+		return errDirective
 	}
 	f.Name = "issue"
 	f.SelectionSet = ast.SelectionSet{typename, issue}
-	return true
+	return nil
 }
 
 // gh's native reviewer fragment requests name on User and Team. Only the

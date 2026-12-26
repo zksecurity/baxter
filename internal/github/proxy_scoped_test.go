@@ -315,6 +315,14 @@ func TestScopedGrantRefusal(t *testing.T) {
 			wantBodyContains: "Run bx add github:contents:read=acme/widgets",
 		},
 		{
+			// Such as a possible injection, or a grant that just ended.
+			name:             "access_denied",
+			err:              credservice.ErrAccessDenied,
+			wantStatus:       http.StatusForbidden,
+			wantCode:         errcode.GrantMissing,
+			wantBodyContains: "Run bx add github:contents:read=acme/widgets",
+		},
+		{
 			name:               "locked",
 			err:                credservice.ErrLocked,
 			wantStatus:         http.StatusServiceUnavailable,
