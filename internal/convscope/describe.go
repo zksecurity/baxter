@@ -206,13 +206,13 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 			line.Object = "#" + parts[0]
 		}
 		if base != "" {
-			line.Object += " into " + base
+			line.Object += " → " + base
 		}
 	case len(rest) == 1 && action.takes == "ref":
 		line.Object = parts[0]
 	case len(rest) == 2 && action.takes == "branches":
 		if parts[0] != "" || parts[1] != "" {
-			line.Object = cmp.Or(parts[0], "any branch") + " → " + cmp.Or(parts[1], "any branch")
+			line.Object = cmp.Or(parts[0], "Any Branch") + " → " + cmp.Or(parts[1], "Any Branch")
 		}
 	default:
 		return line, false
@@ -224,7 +224,7 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 func (l *limits) String() string {
 	var out []string
 	if l.own {
-		out = append(out, "its own")
+		out = append(out, "Its Own")
 	}
 	if l.is != "" {
 		out = append(out, l.is)
@@ -234,7 +234,7 @@ func (l *limits) String() string {
 	}
 	text := strings.Join(out, ", ")
 	if len(l.not) > 0 {
-		text = cmp.Or(text, "all") + " except " + strings.Join(l.not, " and ")
+		text = cmp.Or(text, "All") + " Except " + strings.Join(l.not, " and ")
 	}
 	return text
 }
@@ -247,17 +247,17 @@ type action struct {
 var actions = map[string]action{
 	"read":              {"Read", "", false},
 	"git.push":          {"Push", "ref", true},
-	"git.create_tag":    {"Create tag", "ref", true},
-	"git.move_tag":      {"Move tag", "ref", true},
-	"git.delete_tag":    {"Delete tag", "ref", true},
-	"git.delete_branch": {"Delete branch", "ref", true},
+	"git.create_tag":    {"Create Tag", "ref", true},
+	"git.move_tag":      {"Move Tag", "ref", true},
+	"git.delete_tag":    {"Delete Tag", "ref", true},
+	"git.delete_branch": {"Delete Branch", "ref", true},
 	"pr.create":         {"Open PR", "branches", false},
 	"pr.comment":        {"Comment on PR", "number", false},
 	"pr.edit":           {"Edit PR", "number", false},
-	"issue.create":      {"Open issue", "", false},
-	"issue.comment":     {"Comment on issue", "number", false},
-	"run.rerun":         {"Rerun workflow", "number", false},
-	"workflow.dispatch": {"Start workflow", "", true},
+	"issue.create":      {"Open Issue", "", false},
+	"issue.comment":     {"Comment on Issue", "number", false},
+	"run.rerun":         {"Rerun Workflow", "number", false},
+	"workflow.dispatch": {"Start Workflow", "", true},
 }
 
 func words(t ast.BaseTerm) (string, bool) {

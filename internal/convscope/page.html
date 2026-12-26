@@ -46,9 +46,9 @@
 <div class="view in-words">
 {{with .Allowed}}<section><h2>Allowed</h2>{{template "repos" .}}</section>{{end}}
 {{with .Denied}}<section class="denied"><h2>Blocked</h2>{{template "repos" .}}</section>{{end}}
-{{with .Other}}<section><h2>Other rules</h2><p class="muted">Baxter cannot put these into words.</p>{{range .}}<pre class="code">{{template "code" .}}</pre>{{end}}</section>{{end}}
-<h2>Everything else</h2>
-<p class="muted">The permission agent decides from the conversation.</p>
+{{with .Other}}<section><h2>Other Rules</h2>{{range .}}<pre class="code">{{template "code" .}}</pre>{{end}}</section>{{end}}
+<h2>Everything Else</h2>
+<p>Ask Permission Agent</p>
 </div>
 <pre class="view code in-symbols">{{template "code" .Symbols}}</pre>
 <pre class="view code in-raw">{{template "code" .Raw}}</pre>
@@ -57,7 +57,7 @@
 </html>
 {{define "code"}}{{range .}}{{if .Kind}}<span class="{{.Kind}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{end}}
 {{define "repos"}}{{range .}}
-<div><strong>{{if .Name}}GitHub</strong> <code><bdi>{{.Name}}</bdi></code>{{else}}Any repository</strong>{{end}}</div>
+<div><strong>{{if .Name}}GitHub</strong> <code><bdi>{{.Name}}</bdi></code>{{else}}Any Repository</strong>{{end}}</div>
 <dl class="rules">{{range .Rows}}
-<dt>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if .Risky}}any{{end}}{{with .If}} <span class="if">if the model agrees: <bdi>{{.}}</bdi></span>{{end}}</div>{{end}}</dd>{{end}}
+<dt>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if .Risky}}Any{{end}}{{with .If}} <span class="if">If Model Agrees: <bdi>{{.}}</bdi></span>{{end}}</div>{{end}}</dd>{{end}}
 </dl>{{end}}{{end}}
