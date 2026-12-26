@@ -3,7 +3,9 @@ package sshgw_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,8 +30,21 @@ func (a heldWatchAuth) AuthorizeSession(ctx context.Context, id string, pair gra
 	return &held, nil
 }
 
-// The grant is revoked after its last check, while Baxter connects to the box.
+// lateClose is a connection whose Close has no effect before the test ends,
+// as if the goroutine that closes it after a revoke had not run yet.
+type lateClose struct{ net.Conn }
+
+func (lateClose) Close() error { return nil }
+
+// The grant is revoked after its last check, while Baxter connects to the box or
+// has connected and is about to send the command.
 func TestRevokeBeforeSendStopsBoxCommand(t *testing.T) {
+	for _, connected := range []bool{false, true} {
+		t.Run(fmt.Sprintf("connected=%t", connected), func(t *testing.T) { testRevokeBeforeSend(t, connected) })
+	}
+}
+
+func testRevokeBeforeSend(t *testing.T, connected bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	env := newConcEnv(t)
@@ -45,12 +60,26 @@ func TestRevokeBeforeSendStopsBoxCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer relay.Close()
-	dials := make(chan struct{}, 4)
-	relay.SetDialContextForTest(func(ctx context.Context, network, addr string) (net.Conn, error) {
-		dials <- struct{}{}
+	revoke := func() {
 		if err := env.svc.RevokeGrant(t.Context(), sessionID, auth.GrantID, "approver-1", nil); err != nil {
 			t.Errorf("revoke: %v", err)
 		}
+	}
+	if connected {
+		env.target.beforeSession = sync.OnceFunc(revoke)
+	}
+	dials := make(chan struct{}, 4)
+	relay.SetDialContextForTest(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials <- struct{}{}
+		if connected {
+			conn, err := new(net.Dialer).DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+			return lateClose{conn}, nil
+		}
+		revoke()
 		if ctx.Err() == nil {
 			t.Error("the revoke returned before the connection attempt was cancelled")
 		}

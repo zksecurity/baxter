@@ -50,10 +50,11 @@ type fakeTarget struct {
 	hostKeyAuth string
 	acctPrivPEM string
 
-	activeConns atomic.Int64
-	commands    atomic.Int64
-	activeExecs atomic.Int64 // running "block" commands and sftp subsystems
-	blockStarts chan struct{}
+	activeConns   atomic.Int64
+	commands      atomic.Int64
+	activeExecs   atomic.Int64 // running "block" commands and sftp subsystems
+	blockStarts   chan struct{}
+	beforeSession func() // set before the first connection
 
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
@@ -150,6 +151,9 @@ func (ft *fakeTarget) serveConn(c net.Conn, cfg *ssh.ServerConfig) {
 		if nc.ChannelType() != "session" {
 			_ = nc.Reject(ssh.UnknownChannelType, "session only")
 			continue
+		}
+		if ft.beforeSession != nil {
+			ft.beforeSession()
 		}
 		ch, chReqs, err := nc.Accept()
 		if err != nil {

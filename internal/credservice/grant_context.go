@@ -45,8 +45,10 @@ func hasBoundRequests(ctx context.Context) bool {
 // OnGrantEnd calls end when grantCtx, a context from an authorization, ends:
 // before the revoke returns, or at once if it has already ended. end runs
 // under locks and may only look at contexts and cancel them. Once stop has
-// returned, end is not running and will not run. For a context that is not
-// from this package, end runs in its own goroutine.
+// returned, end is not running and will not run. Only the cancel function of
+// the grant does this: the end of its session has to call it for each grant.
+// For a context that is not from this package, end runs in its own goroutine,
+// maybe still after stop.
 func OnGrantEnd(grantCtx context.Context, end func()) (stop func()) {
 	g, ok := grantCtx.(*grantContext)
 	if !ok {

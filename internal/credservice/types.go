@@ -524,7 +524,11 @@ func (r *AuthorizationResult) BindContext(parent context.Context) (context.Conte
 	// The parent of the grants' context, to give the same cause to the other
 	// ways to end.
 	outer, end := context.WithCancelCause(parent)
-	ctx, unbind := BindContext(outer, append([]context.Context{r.Ctx}, r.grantCtxs...)...)
+	grantCtxs := r.grantCtxs
+	if len(grantCtxs) == 0 {
+		grantCtxs = []context.Context{r.Ctx}
+	}
+	ctx, unbind := BindContext(outer, grantCtxs...)
 	var wg sync.WaitGroup
 	if r.core != nil {
 		if !r.core.stillAuthorized(r) {

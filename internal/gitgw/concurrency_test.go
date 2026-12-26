@@ -372,6 +372,7 @@ type fakeUpstream struct {
 	gate             *execGate
 	gates            []*execGate
 	beforeReceiveCmd func()
+	beforeSession    func() // set before the first connection
 	stderrBanner     string
 
 	execRequests atomic.Int64
@@ -477,6 +478,9 @@ func (f *fakeUpstream) serveConn(c net.Conn) {
 		if nc.ChannelType() != "session" {
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported")
 			continue
+		}
+		if f.beforeSession != nil {
+			f.beforeSession()
 		}
 		ch, chReqs, err := nc.Accept()
 		if err != nil {

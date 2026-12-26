@@ -2,8 +2,10 @@ package gitgw
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,14 +39,28 @@ func (a heldWatchAuth) AuthorizeGitPush(ctx context.Context, id, owner, repo str
 	return a.hold(a.Authorizer.AuthorizeGitPush(ctx, id, owner, repo, refs...))
 }
 
-// The grant is revoked after its last check, while Baxter connects to GitHub.
+// lateClose is a connection whose Close has no effect before the test ends,
+// as if the goroutine that closes it after a revoke had not run yet.
+type lateClose struct{ net.Conn }
+
+func (lateClose) Close() error { return nil }
+
+// The grant is revoked after its last check, while Baxter connects to GitHub or
+// has connected and is about to send the command.
+// In the second case the closed connection usually stops the command first, so
+// without the last check only some runs fail.
 func TestRevokeBeforeSendStopsGit(t *testing.T) {
 	repo := concOwner + "/" + concRepo
-	for _, tc := range []struct{ command, permission, target string }{
-		{"git-upload-pack", "github:contents:read", repo},
-		{"git-receive-pack", "github:contents:write", repo + "@topic"},
+	for _, tc := range []struct {
+		command, permission, target string
+		connected                   bool
+	}{
+		{"git-upload-pack", "github:contents:read", repo, false},
+		{"git-receive-pack", "github:contents:write", repo + "@topic", false},
+		{"git-upload-pack", "github:contents:read", repo, true},
+		{"git-receive-pack", "github:contents:write", repo + "@topic", true},
 	} {
-		t.Run(tc.command, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/connected=%t", tc.command, tc.connected), func(t *testing.T) {
 			cfg := &config.Config{
 				Instance:         "git-revoke-before-send",
 				Lifetimes:        config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
@@ -73,11 +89,26 @@ func TestRevokeBeforeSendStopsGit(t *testing.T) {
 
 			e := newConcEnvWithAuthorizer(t, heldWatchAuth{mgr})
 			dials := 0
-			e.h.dialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				dials++
+			closeUpstream := func() {}
+			revoke := func() {
 				if err := mgr.RevokeGrant(t.Context(), grant.SessionID, grant.GrantID, "approver", nil); err != nil {
 					t.Errorf("revoke: %v", err)
 				}
+			}
+			if tc.connected {
+				e.up.beforeSession = sync.OnceFunc(revoke)
+			}
+			e.h.dialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dials++
+				if tc.connected {
+					conn, err := new(net.Dialer).DialContext(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					closeUpstream = func() { _ = conn.Close() }
+					return lateClose{conn}, nil
+				}
+				revoke()
 				if ctx.Err() == nil {
 					t.Error("the revoke returned before the connection attempt was cancelled")
 				}
@@ -107,8 +138,9 @@ func TestRevokeBeforeSendStopsGit(t *testing.T) {
 				}
 			}
 			_ = client.Close()
+			closeUpstream()
 			<-returned
-			if started := e.up.uploadPacks.Load() + e.up.receivePacks.Load(); dials != 1 || started != 0 {
+			if started := e.up.execRequests.Load(); dials != 1 || started != 0 {
 				t.Fatalf("%d connections, %d git commands; want no command after the revoke", dials, started)
 			}
 		})
