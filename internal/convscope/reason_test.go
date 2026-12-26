@@ -214,3 +214,18 @@ func TestOnlyAgrees(t *testing.T) {
 		}
 	}
 }
+
+// Only the request that Baxter gives shows that a rule is for reading.
+func TestOwnRequestIsNotRead(t *testing.T) {
+	facts := Facts{Said: []Said{{Text: "Fix the relay test"}}}
+	req := decider.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main"}
+	for _, policy := range []string{
+		`request_mine("read"). allow() :- request_mine("read").`,
+		`request("read"). allow() :- request("read").`,
+		`request("read", "a", "b", "c", "d"). allow() :- request("read", "a", "b", "c", "d").`,
+	} {
+		if run := Evaluate(t.Context(), nil, policy, 1, facts, req); run.Allow || len(run.Dropped) != 1 {
+			t.Errorf("%s: allowed %v, dropped %q, error %q", policy, run.Allow, run.Dropped, run.Error)
+		}
+	}
+}

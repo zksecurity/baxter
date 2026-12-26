@@ -75,8 +75,9 @@ type rule struct {
 }
 
 // splitProgram connects each clause with the "# @quote ..." lines above it. They
-// hold for all rules up to a blank line or the next reason. Mangle drops comments, so this has its own idea of where a clause ends. If
-// Mangle does not agree, that is an error.
+// hold for all rules up to a blank line or the next reason. Mangle drops comments, so
+// this has its own idea of where a clause ends. If Mangle does not agree, that is an
+// error.
 func splitProgram(source string, clauses []ast.Clause) ([]rule, error) {
 	var out []rule
 	var quotes []Quote
@@ -228,9 +229,17 @@ func unproven(r rule, said []Said) string {
 }
 
 func onlyReads(clause ast.Clause) bool {
+	given, err := inputs()
+	if err != nil {
+		return false
+	}
 	return slices.ContainsFunc(clause.Premises, func(premise ast.Term) bool {
 		atom, ok := premise.(ast.Atom)
-		if !ok || !strings.HasPrefix(atom.Predicate.Symbol, "request") || len(atom.Args) == 0 {
+		if !ok || !strings.HasPrefix(atom.Predicate.Symbol, "request") {
+			return false
+		}
+		// A policy can define request_mine("read") or request("read") itself.
+		if _, ok := given[atom.Predicate]; !ok {
 			return false
 		}
 		op, _ := words(atom.Args[0])
