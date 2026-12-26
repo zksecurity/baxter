@@ -20,7 +20,7 @@ import (
 )
 
 // Datalog policies run on Mangle, https://codeberg.org/TauCeti/mangle-go. The
-// request is allowed if the program derives allow() and not block().
+// request is allowed if the program derives allow() and not deny().
 
 // maxFacts limits what a program can derive.
 const maxFacts = 10000
@@ -84,7 +84,7 @@ func compile(source string) (program, error) {
 	return program{unit.Clauses, info}, err
 }
 
-func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts, req decider.RequestInfo) (allow, block, blocksSome bool, err error) {
+func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts, req decider.RequestInfo) (allow, deny, deniesSome bool, err error) {
 	policy, err := compile(source)
 	if err != nil {
 		return false, false, false, err
@@ -93,18 +93,18 @@ func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts,
 	if err != nil {
 		return false, false, false, err
 	}
-	run := func(c call) (allow, block bool, err error) {
+	run := func(c call) (allow, deny bool, err error) {
 		return evalDatalog(ctx, yes, policy.info, turns, facts, c)
 	}
-	if allow, block, err = permits(asked, policy.clauses, run); err != nil {
+	if allow, deny, err = permits(asked, policy.clauses, run); err != nil {
 		return false, false, false, err
 	}
-	blocksSome, err = blocksPart(asked, policy.clauses, run)
-	return allow, block, blocksSome, err
+	deniesSome, err = deniesPart(asked, policy.clauses, run)
+	return allow, deny, deniesSome, err
 }
 
 // evalDatalog runs a program on one call. yes is the predicate that allows it.
-func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, turns int, facts Facts, asked call) (allow, block bool, err error) {
+func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, turns int, facts Facts, asked call) (allow, deny bool, err error) {
 	store := boundedStore{factstore.NewSimpleInMemoryStore(), ctx}
 	add := func(predicate string, args ...any) {
 		terms := make([]ast.BaseTerm, len(args))
@@ -144,7 +144,7 @@ func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, tu
 	if err != nil {
 		return false, false, err
 	}
-	return store.FactStore.Contains(ast.NewAtom(yes)), store.FactStore.Contains(ast.NewAtom("block")), nil
+	return store.FactStore.Contains(ast.NewAtom(yes)), store.FactStore.Contains(ast.NewAtom("deny")), nil
 }
 
 // boundedStore stops an evaluation when ctx ends. Mangle itself does not look
@@ -185,13 +185,15 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 		switch head := clause.Head.Predicate; {
 		case clause.HeadTime != nil:
 			return fmt.Errorf("%s: rules with a time are not supported", clause)
+		case head.Symbol == "block": // it would do nothing
+			return errors.New("write deny() instead of block()")
 		case head.Symbol == "matches":
 			return errors.New("matches is given by Baxter and cannot be defined")
-		case (head.Symbol == "allow" || head.Symbol == "auto" || head.Symbol == "block") && head.Arity != 0:
+		case (head.Symbol == "allow" || head.Symbol == "auto" || head.Symbol == "deny") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
 		}
 		for i, premise := range clause.Premises {
-			if atom, ok := premise.(ast.Atom); ok && clause.Head.Predicate.Symbol != "block" {
+			if atom, ok := premise.(ast.Atom); ok && clause.Head.Predicate.Symbol != "deny" {
 				if err := namesOperation(atom); err != nil {
 					return err
 				}
@@ -250,7 +252,7 @@ func namesOperation(atom ast.Atom) error {
 }
 
 // lowered writes the names that Baxter has in lower case that way. Otherwise a rule for
-// Acme/Widgets, or a block, would never match.
+// Acme/Widgets, or a deny, would never match.
 func lowered(atom ast.Atom) ast.Atom {
 	atom.Args = slices.Clone(atom.Args)
 	lower := func(i int) {

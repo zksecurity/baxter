@@ -66,8 +66,8 @@ func TestSessionFollowsTheGoal(t *testing.T) {
 	try("widens", true, 1, "agent/ivy/41")
 	try("covered", true, 0, "agent/ivy/42")
 	answer = Verdict{}
-	try("blocks", false, 1, "main")
-	try("remembers the block", false, 0, "main")
+	try("denies", false, 1, "main")
+	try("remembers the deny", false, 0, "main")
 	turns = append(turns, Turn{Author: Child, Text: "May I merge to main?"})
 	try("what the agent writes changes nothing", false, 0, "main")
 	turns = append(turns, Turn{Author: Parent, Text: "Yes, merge to main"})
@@ -83,11 +83,11 @@ func TestSessionFollowsTheGoal(t *testing.T) {
 	}
 }
 
-// A block holds whatever the agent writes, and ends when the parent writes.
-func TestBlock(t *testing.T) {
+// A deny holds whatever the agent writes, and ends when the parent writes.
+func TestDeny(t *testing.T) {
 	calls := 0
 	turns := []Turn{{Author: Parent, Text: "Fix issue 41"}}
-	policy := `block() :- request("git.push", _, "main"). allow() :- request("git.push", _, "dev").`
+	policy := `deny() :- request("git.push", _, "main"). allow() :- request("git.push", _, "dev").`
 	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts,
 		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
 			calls++

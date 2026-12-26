@@ -14,8 +14,8 @@ import (
 // and Conversation only gets new parts at its end, one for each message of the
 // parent. Now differs each time and comes last.
 //
-// Each part has to be a content block of its own, as providers only look for a match
-// at the end of a block. A breakpoint belongs after Shared and after the last part of
+// Each part has to be a content deny of its own, as providers only look for a match
+// at the end of a deny. A breakpoint belongs after Shared and after the last part of
 // Conversation. OpenAI also needs one after the parts before it, to find what an
 // earlier request stored, and "explicit" mode, so that Now is not stored.
 type Prompt struct {

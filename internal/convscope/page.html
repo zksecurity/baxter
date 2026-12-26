@@ -23,7 +23,7 @@
 .rules { display: grid; grid-template-columns: minmax(14ch, max-content) minmax(0, 1fr); gap: 6px 24px; margin: 6px 0 16px; font-size: .875rem; font-weight: 500; line-height: 1.5; }
 .rules dt, .rules dd { margin: 0; padding: 0; font: inherit; color: var(--fg); }
 .rules .risky { color: var(--warning); }
-.rules .blocked, .rules dd.blocked { color: var(--danger); }
+.rules .denied, .rules dd.denied { color: var(--danger); }
 .policy pre { margin: 20px 0 0; padding: 0; font: .875rem/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .policy ol.code { margin: 20px 0 0; padding: 0; list-style: none; counter-reset: line; font: .875rem/1.7 var(--mono); }
 .policy ol.code li { counter-increment: line; position: relative; min-height: 1.7em; margin: 0; padding-left: 5ch; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -34,7 +34,7 @@
 .code .variable { color: var(--warning); }
 .code .operator { color: var(--muted); }
 .code .allow { color: var(--success); font-weight: 600; }
-.code .block { color: var(--danger); font-weight: 600; }
+.code .deny { color: var(--danger); font-weight: 600; }
 @media (max-width: 520px) { .rules { column-gap: 16px; } .views label { padding: 8px 12px; } }
 </style>
 </head>
@@ -95,5 +95,5 @@
 {{range .Targets}}{{if .Name}}<code class="target"><bdi>{{.Name}}</bdi></code>{{else if .Any}}<div class="target">{{.Any}}</div>{{end}}
 <dl class="rules">{{range .Rows}}
 <dt{{if eq .Action "Everything"}} class="risky"{{end}}>{{.Action}}</dt><dd>{{range .Lines}}<div{{if .Risky}} class="risky"{{end}}>{{if .Object}}<bdi>{{.Object}}</bdi>{{else if and .Risky (ne .Action "Everything")}}Any{{end}}</div>{{end}}</dd>{{end}}
-{{with .Blocked}}<dt class="blocked">Blocked</dt><dd class="blocked">{{range .}}<div>{{.Action}}{{if .Object}}{{if eq .Action "Everything"}} on{{end}} <bdi>{{.Object}}</bdi>{{end}}</div>{{end}}</dd>{{end}}
+{{with .Denied}}<dt class="denied">Denied</dt><dd class="denied">{{range .}}<div>{{.Action}}{{if .Object}}{{if eq .Action "Everything"}} on{{end}} <bdi>{{.Object}}</bdi>{{end}}</div>{{end}}</dd>{{end}}
 </dl>{{end}}</section>{{end}}

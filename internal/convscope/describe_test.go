@@ -47,8 +47,8 @@ func TestDescribe(t *testing.T) {
 		`allow() :- request(_, "a/b").`:                              "a/b|Everything|!",
 		`allow() :- request(_, _).`:                                  "|Everything|!",
 		`allow() :- request(_, "a/b", _).`:                           "?",
-		`block() :- request(_, "a/b", "main").`:                      "a/b|Everything|main!",
-		`block() :- request(_, "a/b", B), matches(B, "release/.*").`: "a/b|Everything|release/*!",
+		`deny() :- request(_, "a/b", "main").`:                       "a/b|Everything|main!",
+		`deny() :- request(_, "a/b", B), matches(B, "release/.*").`:  "a/b|Everything|release/*!",
 		`allow() :- request(Op, "a/b").`:                             "?",
 		`allow() :- request("hcloud.delete", "a/b").`:                "?",
 		`allow() :- request("read", "a/b"), !helper().`:              "?",
@@ -71,8 +71,8 @@ func TestDescribe(t *testing.T) {
 			t.Errorf("%s:\n got %s\nwant %s", rule, got, want)
 		}
 	}
-	lines, err := Describe(`x() :- request("read", "a/b"). block() :- x(). allow().`, "")
-	if err != nil || len(lines) != 2 || !lines[0].Block || lines[0].Known() || lines[1].Block {
+	lines, err := Describe(`x() :- request("read", "a/b"). deny() :- x(). allow().`, "")
+	if err != nil || len(lines) != 2 || !lines[0].Deny || lines[0].Known() || lines[1].Deny {
 		t.Errorf("%+v, %v", lines, err)
 	}
 }

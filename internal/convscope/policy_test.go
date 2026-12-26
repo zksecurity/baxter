@@ -82,9 +82,9 @@ func TestDatalog(t *testing.T) {
 		"two uses in turn": {pushes + `many() :- n(C), C >= 2. allow() :- !many().`, false, ""},
 		"not three uses":   {pushes + `many() :- n(C), C >= 3. allow() :- !many().`, true, ""},
 		"other repository": {`allow() :- request("git.push", "acme/infra").`, false, ""},
-		"block":            {`block().`, false, ""},
-		"block wins":       {`allow(). block() :- ` + push + `B = "dev".`, false, ""},
-		"block elsewhere":  {`allow(). block() :- ` + push + `B = "main".`, true, ""},
+		"deny":             {`deny().`, false, ""},
+		"deny wins":        {`allow(). deny() :- ` + push + `B = "dev".`, false, ""},
+		"deny elsewhere":   {`allow(). deny() :- ` + push + `B = "main".`, true, ""},
 
 		"own negation":       {`allow() :- !allow().`, false, "stratified"},
 		"no full stop":       {`allow() :- request("git.push", "acme/widgets")`, false, "missing '.'"},
@@ -105,7 +105,7 @@ func TestDatalog(t *testing.T) {
 		"time of a rule":     {`allow()@[2020-01-01, 2090-01-01].`, false, "not supported"},
 		"time of a fact":     {`allow() :- <-[0s, 1h] request("git.push", "acme/widgets").`, false, "not supported"},
 		"allow with value":   {`allow("x").`, false, "allow takes no"},
-		"block with value":   {`block("x").`, false, "block takes no"},
+		"deny with value":    {`deny("x").`, false, "deny takes no"},
 	} {
 		run := Evaluate(t.Context(), tc.source, 1, facts, request("git.push", "acme/widgets", "dev", ""))
 		if run.Allow != tc.allow || !strings.Contains(run.Error, tc.err) || (run.Error == "") != (tc.err == "") {

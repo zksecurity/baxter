@@ -47,7 +47,7 @@ var notes = []string{
 	"A request has the arguments of its operation, and the same fact is there with fewer: request(\"git.push\", \"acme/widgets\", \"dev\") also gives request(\"git.push\", \"acme/widgets\") and request(\"git.push\"). So a rule that leaves out the last arguments allows all of them.",
 	"If a request leaves out its last arguments, it asks for all of them, such as an AWS role on every resource. A rule that names a resource does not match it.",
 	"For a read, operation(Name) has the exact name, such as issue.view.",
-	"block() wins over allow(). A request that is neither allowed nor blocked comes to you. One that is blocked does not, until the parent writes again.",
+	"deny() wins over allow(). A request that is neither allowed nor denied comes to you. One that is denied does not, until the parent writes again.",
 	"read covers every view, list and fetch of a repository. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
 	"created lists the working agent's own issues and pull requests, with the base branch. used lists operations it has performed, with the number of turns there were by then. Turns count from 0.",
 }

@@ -21,10 +21,10 @@ type Run struct {
 	Facts   Facts               `json:"facts"`
 	Turns   int                 `json:"turns"`
 	Allow   bool                `json:"allow"`
-	Block   bool                `json:"block,omitempty"` // refused for good, see Session
-	// BlocksSome says that the policy blocks the request or a part of it, such as one
+	Deny    bool                `json:"deny,omitempty"` // refused for good, see Session
+	// DeniesSome says that the policy denies the request or a part of it, such as one
 	// of all branches. Then no other policy can allow it either, see Policies.
-	BlocksSome bool   `json:"blocks_some,omitempty"`
+	DeniesSome bool   `json:"denies_some,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
@@ -51,11 +51,11 @@ func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, r
 	done := make(chan Run, 1)
 	go func() {
 		own := run
-		allow, block, some, err := runDatalog(ctx, yes, source, turns, facts, req)
+		allow, deny, some, err := runDatalog(ctx, yes, source, turns, facts, req)
 		if err != nil {
 			own.Error = err.Error()
 		} else {
-			own.Allow, own.Block, own.BlocksSome = allow, block, some
+			own.Allow, own.Deny, own.DeniesSome = allow, deny, some
 		}
 		done <- own
 	}()
@@ -64,7 +64,7 @@ func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, r
 	case <-ctx.Done():
 	}
 	if ctx.Err() != nil {
-		run.Allow, run.Block, run.BlocksSome, run.Error = false, false, false, errTimeout.Error()
+		run.Allow, run.Deny, run.DeniesSome, run.Error = false, false, false, errTimeout.Error()
 	}
 	return run
 }

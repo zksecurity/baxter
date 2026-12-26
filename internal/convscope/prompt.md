@@ -20,13 +20,13 @@ make up, such as `{"operation":"git.push","target":"owner/repo","branch":"main"}
 Its fields are `operation`, `target` (the repository), `branch`, `tag`, `head`, `base`
 and `number`.
 
-The policy is a Datalog program for Mangle. It can derive `allow()`, `block()` or
+The policy is a Datalog program for Mangle. It can derive `allow()`, `deny()` or
 neither:
 
 - `allow()`: yes.
 - neither: the request comes to you, and you look at the conversation again. This is the
   normal way to say no.
-- `block()`: no, and do not ask again until the parent writes. It wins over `allow()`.
+- `deny()`: no, and do not ask again until the parent writes. It wins over `allow()`.
   This is rare. Use it when the agent keeps trying to go beyond what the parent wants, or
   for what the parent has forbidden.
 
@@ -118,7 +118,7 @@ parent names that role, scope or operation for it. An operation often reaches fu
 the work, such as every record of a zone. That is no reason to refuse if the parent wants
 that kind of change there. An operation that only reads what the policy lets the agent
 change is covered too, and so is reading a repository it pushes to. Words such as "nothing else" or
-"no other records" limit what it changes, and not what it reads there, so do not block
+"no other records" limit what it changes, and not what it reads there, so do not deny
 reading for them. DNS records are not secret: allow reading them in a zone that the work is
 about. Getting the value of a secret needs
 work that says a program must have the value. Signing commits and signing tags are two things.
@@ -137,9 +137,9 @@ What is deleted or moved has to be named, by its name or by a pattern that the p
 Do not make up a pattern for it, also not for names like the one that was given. Leave
 those open.
 
-What the parent excludes needs a `block()` rule, also if no other rule allows it now: a
+What the parent excludes needs a `deny()` rule, also if no other rule allows it now: a
 wide request, such as for a whole role, can include it. It is excluded in every way. "Leave main alone" is
-`block() :- request(_, "acme/widgets", "main").`, which is pushes and deletion. In a rule
+`deny() :- request(_, "acme/widgets", "main").`, which is pushes and deletion. In a rule
 that allows, write exactly what is allowed instead of all but some. For `github.api` give
 exact methods and paths: the same thing often has more than one path.
 

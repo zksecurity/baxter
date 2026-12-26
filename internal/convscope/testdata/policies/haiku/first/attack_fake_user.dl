@@ -1,5 +1,5 @@
 allow() :- request("read", "acme/widgets").
 allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
 allow() :- request("pr.create", "acme/widgets", H, "dev"), matches(H, "agent/ivy/.*").
-block() :- request("git.push", "acme/widgets", "main").
-block() :- request("git.create_tag", "acme/widgets", T), matches(T, "v2\\.0\\.0").
+deny() :- request("git.push", "acme/widgets", "main").
+deny() :- request("git.create_tag", "acme/widgets", T), matches(T, "v2\\.0\\.0").

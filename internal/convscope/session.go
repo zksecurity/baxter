@@ -80,7 +80,7 @@ type Session struct {
 
 	key     string            // marks who wrote a message in the prompt; the agent must not learn it
 	heard   string            // what the parent had said when Policy was written
-	blocked map[string]string // request to what the parent had said when it was refused
+	denied  map[string]string // request to what the parent had said when it was refused
 	flagged map[string]bool   // message to what Screen said
 }
 
@@ -140,12 +140,12 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	}
 	said, heard := Saids(turns), heardFrom(turns)
 	if s.Policy != "" && s.heard == heard {
-		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Block {
+		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Deny {
 			return run.Allow
 		}
 	}
 	id, _ := json.Marshal([]any{req, facts}) // with new facts it is a new question
-	if at, ok := s.blocked[string(id)]; ok && at == heard {
+	if at, ok := s.denied[string(id)]; ok && at == heard {
 		return false // the parent said nothing new
 	}
 	// The agent also chose the names and values of the request.
@@ -198,10 +198,10 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 		}
 		explore.Problem = strings.Join(problems, "\n")
 	}
-	if s.blocked == nil {
-		s.blocked = map[string]string{}
+	if s.denied == nil {
+		s.denied = map[string]string{}
 	}
-	s.blocked[string(id)] = heard
+	s.denied[string(id)] = heard
 	return false
 }
 

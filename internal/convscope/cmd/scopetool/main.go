@@ -85,10 +85,10 @@ func run(args []string) error {
 			}
 			policy, dropped, err := convscope.CheckQuotes(string(source), convscope.Saids(c.Turns))
 			if err != nil {
-				return json.MarshalWrite(os.Stdout, map[string]any{"allow": false, "block": false, "error": err.Error()})
+				return json.MarshalWrite(os.Stdout, map[string]any{"allow": false, "deny": false, "error": err.Error()})
 			}
 			run := e.Check(context.Background(), policy, req)
-			out = map[string]any{"policy": policy, "allow": run.Allow, "block": run.Block, "error": run.Error, "dropped": dropped}
+			out = map[string]any{"policy": policy, "allow": run.Allow, "deny": run.Deny, "error": run.Error, "dropped": dropped}
 		default:
 			return fmt.Errorf("%s", usage)
 		}

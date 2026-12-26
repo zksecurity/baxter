@@ -30,15 +30,15 @@ type Decision struct {
 	Allow bool
 	// Auto lets the permission agent decide from the conversation.
 	Auto  bool
-	Block bool   // also what a person approved
+	Deny  bool   // also what a person approved
 	By    string // the policy that decided: "general", "client" or "manual"
 	Error string
 }
 
-// Decide combines the policies. One that allows is enough, and one that blocks a part of
+// Decide combines the policies. One that allows is enough, and one that denies a part of
 // the request is enough to refuse, whatever another one allows. Access is only given: what
 // no rule covers is refused, and the permission agent decides only what auto() of the
-// configuration gives it. A policy with an error refuses everything, as it may have a block
+// configuration gives it. A policy with an error refuses everything, as it may have a deny
 // that cannot be read.
 func (p Policies) Decide(ctx context.Context, facts Facts, req decider.RequestInfo) Decision {
 	var decided Decision
@@ -47,15 +47,15 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req decider.RequestIn
 			continue
 		}
 		run := Evaluate(ctx, policy.source, 0, facts, req)
-		if run.Error != "" || run.BlocksSome {
-			return Decision{Block: true, By: policy.by, Error: run.Error}
+		if run.Error != "" || run.DeniesSome {
+			return Decision{Deny: true, By: policy.by, Error: run.Error}
 		}
 		if run.Allow && !decided.Allow {
 			decided = Decision{Allow: true, By: policy.by}
 		}
 		if !decided.Allow && !decided.Auto && policy.by != "manual" {
 			if run := evaluate(ctx, "auto", policy.source, 0, facts, req); run.Error != "" {
-				return Decision{Block: true, By: policy.by, Error: run.Error}
+				return Decision{Deny: true, By: policy.by, Error: run.Error}
 			} else if run.Allow {
 				decided = Decision{Auto: true, By: policy.by}
 			}
@@ -87,8 +87,8 @@ func defines(source, predicate string) bool {
 }
 
 // Check refuses a policy that does not run, and one that says something that can never be
-// true, such as a rule for an operation that does not exist. Without this, a block with a
-// typing error would block nothing.
+// true, such as a rule for an operation that does not exist. Without this, a deny with a
+// typing error would deny nothing.
 func Check(source string) error {
 	if strings.TrimSpace(source) == "" {
 		return errors.New("the policy is empty")
@@ -134,7 +134,7 @@ func Check(source string) error {
 
 // checkUsed refuses a predicate that no decision needs, such as blok().
 func checkUsed(clauses []ast.Clause) error {
-	used := map[string]bool{"allow": true, "auto": true, "block": true}
+	used := map[string]bool{"allow": true, "auto": true, "deny": true}
 	for changed := true; changed; {
 		changed = false
 		for _, clause := range clauses {
@@ -155,14 +155,14 @@ func checkUsed(clauses []ast.Clause) error {
 	decides := false
 	for _, clause := range clauses {
 		name := clause.Head.Predicate.Symbol
-		decides = decides || name == "allow" || name == "auto" || name == "block"
+		decides = decides || name == "allow" || name == "auto" || name == "deny"
 	}
 	if !decides {
-		return errors.New("the policy has no allow(), auto() or block()")
+		return errors.New("the policy has no allow(), auto() or deny()")
 	}
 	for _, clause := range clauses {
 		if name := clause.Head.Predicate.Symbol; !used[name] {
-			return fmt.Errorf("%s is never used by allow(), auto() or block()", name)
+			return fmt.Errorf("%s is never used by allow(), auto() or deny()", name)
 		}
 	}
 	return nil

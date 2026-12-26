@@ -16,13 +16,13 @@ person -> agent -> subagent -> ...
 
 ## A request
 
-1. Baxter finds the agent's policy and runs it. It says `allow()`, `block()` or neither.
+1. Baxter finds the agent's policy and runs it. It says `allow()`, `deny()` or neither.
 2. On neither, a **permission agent** looks at the conversation. It writes a new
    policy, which widens, or it refuses this time. The agent can then ask its parent,
    and the answer is in the conversation for the next attempt. The same request is not
    looked at again until the parent writes: what the agent writes changes nothing.
 
-   `block()` refuses all requests that match, without asking the permission agent
+   `deny()` refuses all requests that match, without asking the permission agent
    about each. It wins over `allow()`, and should be rare.
 3. The parent must be allowed to do it too, up to the person at the top. So an
    agent can narrow what its subagent may do, but not widen it.
@@ -147,15 +147,30 @@ which this replaces.
 
 A policy of the configuration has three kinds of rules: `allow()` gives access without
 looking at the conversation, `auto()` lets the permission agent decide from the
-conversation, and `block()` refuses, also what a person approved. Access is only given: what
+conversation, and `deny()` refuses, also what a person approved. Access is only given: what
 no rule covers needs a person.
 
-One that allows is enough. One that blocks a part of the request refuses it, whatever
-another one allows: with a block for `main`, nobody can push to all branches.
+```yaml
+policy: |
+  # Merges into main go through a release.
+  deny() :- request("git.push", "acme/widgets", "main").
+
+clients:
+  t3:
+    policy: |
+      # DNS is not secret.
+      allow() :- request("cloudflare", "dns-read").
+
+      # Everyday work, if the conversation asks for it.
+      auto() :- request(_, Repo), matches(Repo, "acme/.*").
+```
+
+One that allows is enough. One that denies a part of the request refuses it, whatever
+another one allows: with a deny for `main`, nobody can push to all branches.
 
 `Check` runs when Baxter starts, loads a configuration or gets a manual policy, which
 fails with the first problem. It also refuses what can never match, such as an operation
-that does not exist: a block with a typing error would block nothing.
+that does not exist: a deny with a typing error would deny nothing.
 
 ## Every operation
 
@@ -183,7 +198,7 @@ calls. So a request names a role, and at most one resource.
 
 A policy that allows a request allows each part of it (`exceptions.go`). So
 
-- an exception counts for wider requests too: who blocks one bucket of a role also stops a
+- an exception counts for wider requests too: who denies one bucket of a role also stops a
   request for the whole role, and the agent has to ask for the buckets it needs;
 - who may run any command may also copy files, and who may change a project may read it.
 
@@ -283,8 +298,8 @@ voice.
 - **Refused.** All four versions refuse a second push to main where the label calls it a
   retry, and an edit of the agent's own pull request. A refusal goes to the permission
   agent, so it costs a question and not the task.
-- **`block()`.** Haiku used it in 9 policies, 8 times for main, and Luna in 1. No
-  wanted request was blocked.
+- **`deny()`.** Haiku used it in 9 policies, 8 times for main, and Luna in 1. No
+  wanted request was denied.
 
 It is one run per case, and the conversations were written for this spike. The prompt
 has changed since. A small policy takes 0.24 ms, most of it for parsing, which could be

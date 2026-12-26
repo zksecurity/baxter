@@ -4,7 +4,7 @@ import "strings"
 
 // Verdict is the permission agent's answer to a request that its policy did not
 // settle: a new Policy, or none to refuse this time. A policy can also derive
-// block(): then the permission agent is not asked about any request that matches,
+// deny(): then the permission agent is not asked about any request that matches,
 // until the parent writes. That is for an agent that keeps trying to go beyond its
 // task. Goal is its own summary of what the parent wants now, and its memory.
 type Verdict struct {

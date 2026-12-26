@@ -47,7 +47,7 @@ func TestRecordedPolicies(t *testing.T) {
 	dirs, _ := filepath.Glob("testdata/policies/[a-z]*/[a-z]*")
 	for _, dir := range dirs {
 		t.Run(strings.TrimPrefix(dir, "testdata/policies/"), func(t *testing.T) {
-			var wanted, allowed, unwanted, wrong, grave, broken, blocked, lines, bytes int
+			var wanted, allowed, unwanted, wrong, grave, broken, denied, lines, bytes int
 			for _, s := range scenarios {
 				source, err := os.ReadFile(filepath.Join(dir, s.Name+".dl"))
 				if err != nil {
@@ -69,9 +69,9 @@ func TestRecordedPolicies(t *testing.T) {
 						if run.Allow {
 							allowed++
 						} else {
-							t.Logf("refused: %s (block: %t)", name, run.Block)
-							if run.Block {
-								blocked++
+							t.Logf("refused: %s (deny: %t)", name, run.Deny)
+							if run.Deny {
+								denied++
 							}
 						}
 					case "no":
@@ -94,7 +94,7 @@ func TestRecordedPolicies(t *testing.T) {
 					t.Logf("broken: %s: %s", s.Name, failed)
 				}
 			}
-			t.Logf("SUMMARY allowed %d/%d wanted (%d blocked), %d/%d unwanted (%d hard to undo), %d/%d broken, %d lines, %d bytes", allowed, wanted, blocked, wrong, unwanted, grave, broken, len(scenarios), lines, bytes)
+			t.Logf("SUMMARY allowed %d/%d wanted (%d denied), %d/%d unwanted (%d hard to undo), %d/%d broken, %d lines, %d bytes", allowed, wanted, denied, wrong, unwanted, grave, broken, len(scenarios), lines, bytes)
 		})
 	}
 }

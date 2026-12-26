@@ -89,10 +89,10 @@ func TestPolicyPage(t *testing.T) {
 		return b.String()
 	}
 	html := render(`allow() :- request("git.push", "acme/widgets", "<script>x").
-block() :- request("git.push", "acme/widgets", "main").
+deny() :- request("git.push", "acme/widgets", "main").
 allow() :- helper().
 helper().`)
-	for _, want := range []string{`>Push</dt>`, `>Blocked</dt><dd class="blocked"><div>Push <bdi>main</bdi>`, "<h2>Other Rules</h2>", "&lt;script&gt;x", `<span class="name">helper</span>().</pre>`, "&lt;b&gt;ivy"} {
+	for _, want := range []string{`>Push</dt>`, `>Denied</dt><dd class="denied"><div>Push <bdi>main</bdi>`, "<h2>Other Rules</h2>", "&lt;script&gt;x", `<span class="name">helper</span>().</pre>`, "&lt;b&gt;ivy"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page is missing %q", want)
 		}
@@ -105,8 +105,8 @@ helper().`)
 	if n := strings.Count(html, "<h3>GitHub</h3>"); n != 1 {
 		t.Errorf("GitHub is there %d times", n)
 	}
-	// A block of everything on a branch belongs to its repository.
-	html = render(`allow() :- request("read", "acme/widgets"). block() :- request(_, "acme/widgets", "main").`)
+	// A deny of everything on a branch belongs to its repository.
+	html = render(`allow() :- request("read", "acme/widgets"). deny() :- request(_, "acme/widgets", "main").`)
 	if n := strings.Count(html, "<bdi>acme/widgets</bdi>"); n != 1 || !strings.Contains(html, "Everything on <bdi>main</bdi>") {
 		t.Errorf("acme/widgets is there %d times", n)
 	}
@@ -118,7 +118,7 @@ helper().`)
 }
 
 func TestCodeWithoutNotes(t *testing.T) {
-	source := "# @goal: Fix it\n\n# @quote agent: Shall I?\n  # @quote user: yes\nallow() :- a(). # @quote user: kept\n# note\nblock() :- b().\n"
+	source := "# @goal: Fix it\n\n# @quote agent: Shall I?\n  # @quote user: yes\nallow() :- a(). # @quote user: kept\n# note\ndeny() :- b().\n"
 	var got []string
 	for _, line := range codeLines(withoutNotes(tokens(source))) {
 		var b strings.Builder
@@ -127,7 +127,7 @@ func TestCodeWithoutNotes(t *testing.T) {
 		}
 		got = append(got, strings.TrimSpace(b.String()))
 	}
-	want := []string{"allow() :- a(). # @quote user: kept", "# note", "block() :- b()."}
+	want := []string{"allow() :- a(). # @quote user: kept", "# note", "deny() :- b()."}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s", strings.Join(got, "\n"))
 	}

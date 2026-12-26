@@ -14,28 +14,28 @@ import (
 // The rules alone do not give that. A request that leaves out its last arguments is for
 // all of them: an AWS role without a resource reaches every resource. A rule such as
 //
-//	block() :- request("aws.assume", "logs-read", R), matches(R, ".*secret.*").
+//	deny() :- request("aws.assume", "logs-read", R), matches(R, ".*secret.*").
 //
 // does not match it, as there is no R, so the wide request would get what a narrow one
 // does not. The same goes for an operation that can do what another one can.
 
 // runCall runs a program on one call.
-type runCall func(call) (allow, block bool, err error)
+type runCall func(call) (allow, deny bool, err error)
 
-// blocksPart reports whether a program blocks a call or a part of it, whether or not it
-// would allow it. So a block also counts for what another policy allows.
-func blocksPart(c call, clauses []ast.Clause, run runCall) (bool, error) {
+// deniesPart reports whether a program denies a call or a part of it, whether or not it
+// would allow it. So a deny also counts for what another policy allows.
+func deniesPart(c call, clauses []ast.Clause, run runCall) (bool, error) {
 	for _, part := range append([]call{c}, c.parts()...) {
-		if _, block, err := run(part); err != nil || block || dependsOnPart(clauses, part, blockers(clauses)) {
+		if _, deny, err := run(part); err != nil || deny || dependsOnPart(clauses, part, denials(clauses)) {
 			return true, err
 		}
 	}
 	return false, nil
 }
 
-// blockers returns the predicates that block() depends on.
-func blockers(clauses []ast.Clause) map[ast.PredicateSym]bool {
-	found := map[ast.PredicateSym]bool{{Symbol: "block"}: true}
+// denials returns the predicates that deny() depends on.
+func denials(clauses []ast.Clause) map[ast.PredicateSym]bool {
+	found := map[ast.PredicateSym]bool{{Symbol: "deny"}: true}
 	for changed := true; changed; {
 		changed = false
 		for _, clause := range clauses {
@@ -81,10 +81,10 @@ func dependsOnPart(clauses []ast.Clause, c call, predicates map[ast.PredicateSym
 //
 //   - It is allowed if a rule allows it, or allows a wider call.
 //   - It is not if there is an exception for it, or for a part of it.
-func permits(c call, clauses []ast.Clause, run runCall) (allow, block bool, err error) {
-	allow, block, err = run(c)
-	if err != nil || block {
-		return false, block, err
+func permits(c call, clauses []ast.Clause, run runCall) (allow, deny bool, err error) {
+	allow, deny, err = run(c)
+	if err != nil || deny {
+		return false, deny, err
 	}
 	for _, wide := range c.wider() {
 		if allow {
@@ -99,7 +99,7 @@ func permits(c call, clauses []ast.Clause, run runCall) (allow, block bool, err 
 		return false, false, nil
 	}
 	for _, part := range c.parts() {
-		if _, block, err := run(part); err != nil || block || partExcluded(clauses, part) {
+		if _, deny, err := run(part); err != nil || deny || partExcluded(clauses, part) {
 			return false, false, err
 		}
 	}
@@ -154,14 +154,14 @@ func (c call) parts() []call {
 }
 
 // partExcluded reports whether a policy makes an exception for a part of what a call asks
-// for. An exception is what block() or a "!" depends on.
+// for. An exception is what deny() or a "!" depends on.
 //
 // It looks at each condition alone, and only at those on arguments of the call. So it can
 // also find an exception that does not apply. Then the agent has to ask for the parts that
 // it needs.
 func partExcluded(clauses []ast.Clause, c call) bool {
 	// The predicates that can take a permission away, and what they are made of.
-	excludes := map[ast.PredicateSym]bool{{Symbol: "block"}: true}
+	excludes := map[ast.PredicateSym]bool{{Symbol: "deny"}: true}
 	for _, clause := range clauses {
 		for _, premise := range clause.Premises {
 			if not, ok := premise.(ast.NegAtom); ok {

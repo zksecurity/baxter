@@ -37,7 +37,7 @@ func TestAskingForLess(t *testing.T) {
 	policy := func(ops []string) string {
 		var out strings.Builder
 		for range 2 + rand.IntN(4) {
-			head := pick([]string{"allow()", "allow()", "allow()", "block()", "p(1)", "q(1)"})
+			head := pick([]string{"allow()", "allow()", "allow()", "deny()", "p(1)", "q(1)"})
 			op := `"` + pick(ops) + `"`
 			args, vars := []string{op}, []string{}
 			if rand.IntN(8) == 0 {
@@ -106,17 +106,17 @@ func TestExceptionsThatApply(t *testing.T) {
 	create := decider.RequestInfo{Permission: "hcloud:write", Target: "ci", Method: "POST", Path: "/v1/servers"}
 	const allow = `allow() :- request("hcloud.write", "ci", "POST", "/v1/servers"). `
 	for rule, want := range map[string]bool{
-		`block() :- request("hcloud.write", "ci", M, _, _), M != "POST".`:                                true,
-		`block() :- request("hcloud.write", "ci", M, P, L), M != "POST", L != "a=b".`:                    true,
-		`block() :- request("hcloud.write", "ci", "POST", P, L), P != "/v1/servers", matches(L, "a.*").`: true,
-		`block() :- request("hcloud.write", "ci", M, P, L), M = "DELETE", L != "a=b".`:                   true,
-		`block() :- request("hcloud.write", "ci", M, P, L), matches(P, "/v1/volumes.*"), L != "a=b".`:    true,
-		`block() :- request("hcloud.write", "ci", M, P, L), !matches(P, "/v1/servers.*"), L != "a=b".`:   true,
-		`block() :- request("hcloud.write", "ci", M, P, L), M = "POST", L = "a=b".`:                      false,
-		`block() :- request("hcloud.write", "ci", M, P, L), M != "GET", matches(L, "a.*").`:              false,
-		`block() :- request("hcloud.write", "ci", M, P, L), matches(P, "/v1/servers.*"), L != "a=b".`:    false,
-		`block() :- secret(L), request("hcloud.write", "ci", _, _, L). secret("a=b").`:                   false,
-		`block() :- request("hcloud.write", "ci", "POST", _, _).`:                                        false,
+		`deny() :- request("hcloud.write", "ci", M, _, _), M != "POST".`:                                true,
+		`deny() :- request("hcloud.write", "ci", M, P, L), M != "POST", L != "a=b".`:                    true,
+		`deny() :- request("hcloud.write", "ci", "POST", P, L), P != "/v1/servers", matches(L, "a.*").`: true,
+		`deny() :- request("hcloud.write", "ci", M, P, L), M = "DELETE", L != "a=b".`:                   true,
+		`deny() :- request("hcloud.write", "ci", M, P, L), matches(P, "/v1/volumes.*"), L != "a=b".`:    true,
+		`deny() :- request("hcloud.write", "ci", M, P, L), !matches(P, "/v1/servers.*"), L != "a=b".`:   true,
+		`deny() :- request("hcloud.write", "ci", M, P, L), M = "POST", L = "a=b".`:                      false,
+		`deny() :- request("hcloud.write", "ci", M, P, L), M != "GET", matches(L, "a.*").`:              false,
+		`deny() :- request("hcloud.write", "ci", M, P, L), matches(P, "/v1/servers.*"), L != "a=b".`:    false,
+		`deny() :- secret(L), request("hcloud.write", "ci", _, _, L). secret("a=b").`:                   false,
+		`deny() :- request("hcloud.write", "ci", "POST", _, _).`:                                        false,
 	} {
 		run := Evaluate(t.Context(), allow+rule, 1, Facts{}, create)
 		if run.Error != "" || run.Allow != want {

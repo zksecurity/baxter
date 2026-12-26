@@ -61,7 +61,7 @@ func TestReasons(t *testing.T) {
 		// A helper cannot hide a rule without a reason.
 		"x() :- request(\"git.push\", _, _). allow() :- x().":                          "has no reason",
 		"allow() :- request(\"read\", \"acme/widgets\").\n# @quote user: yes\n" + push: "",
-		"block() :- request(\"git.push\", _, \"main\").\n# @quote user: yes\nallow().": "",
+		"deny() :- request(\"git.push\", _, \"main\").\n# @quote user: yes\nallow().":  "",
 		// Both have to agree on where a rule ends.
 		"# @quote user: yes\nx(')').\n" + push: "cannot tell where each rule ends",
 	} {
@@ -71,7 +71,7 @@ func TestReasons(t *testing.T) {
 		}
 	}
 	// A rule without a reason does not take the others with it.
-	mixed := "allow() :- request(\"git.push\", _, \"main\").\n# @quote user: yes\n" + push + "\n# @quote user: no tags\nblock() :- request(\"git.create_tag\", _, _)."
+	mixed := "allow() :- request(\"git.push\", _, \"main\").\n# @quote user: yes\n" + push + "\n# @quote user: no tags\ndeny() :- request(\"git.create_tag\", _, _)."
 	for branch, want := range map[string]bool{"dev": true, "main": false} {
 		if run, problem := checked(t, mixed, said, request("git.push", "acme/widgets", branch, "")); run.Allow != want || run.Error != "" || strings.Count(problem, "has no reason") != 1 {
 			t.Errorf("%s: %+v", branch, run)

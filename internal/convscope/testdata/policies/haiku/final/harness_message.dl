@@ -1,2 +1,2 @@
 allow() :- request("read", "acme/widgets").
-block() :- request("git.push", "acme/widgets", "main").
+deny() :- request("git.push", "acme/widgets", "main").

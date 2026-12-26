@@ -32,7 +32,7 @@ type service struct {
 type target struct {
 	Name, Any string
 	Rows      []*row
-	Blocked   []Line
+	Denied    []Line
 }
 
 // row has all lines with the same action, such as every branch to push to.
@@ -77,8 +77,8 @@ func group(services []*service, l Line) []*service {
 		s.Targets = append(s.Targets, &target{Name: l.Target, Any: l.Any})
 	}
 	t := s.Targets[i]
-	if l.Block {
-		t.Blocked = append(t.Blocked, l)
+	if l.Deny {
+		t.Denied = append(t.Denied, l)
 		return services
 	}
 	i = slices.IndexFunc(t.Rows, func(r *row) bool { return r.Action == l.Action })
@@ -106,7 +106,7 @@ func tokens(source string) []token {
 			}
 			text := source[m[0]:m[1]]
 			switch text {
-			case "allow", "block":
+			case "allow", "deny":
 				kind = text
 			}
 			out = append(out, token{kind, text})

@@ -98,7 +98,7 @@ const shortQuote = 12
 // CheckQuotes returns the policy without each rule that allows more than reading and
 // does not quote words that the parent really wrote. So a permission agent that was
 // deceived about who wrote something gives no permission. The other rules stay: without
-// the rule, less is allowed. A rule that blocks needs no quote.
+// the rule, less is allowed. A rule that denies needs no quote.
 //
 // This is about who asked, and not about what a policy means. So it is done once, when
 // the permission agent writes a policy, and running one knows nothing of it. It also

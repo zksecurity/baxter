@@ -4,7 +4,7 @@
 //
 // A permission agent reads that conversation and writes a policy in
 // Datalog, which answers yes or no. A no goes back to the permission agent,
-// which widens the policy or blocks. See README.md. Nothing here is wired into Baxter.
+// which widens the policy or denies. See README.md. Nothing here is wired into Baxter.
 package convscope
 
 import (

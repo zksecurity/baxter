@@ -15,7 +15,7 @@ import (
 // Line is one rule of a Datalog policy in words. A rule that Describe does not
 // fully understand has only Rule: a wrong description is worse than none.
 type Line struct {
-	Block bool // it refuses; otherwise it allows
+	Deny bool // it refuses; otherwise it allows
 	// Service and Target are where, such as GitHub and acme/widgets. An empty Target
 	// is any, and Any says any what, such as "Any Repository".
 	Service, Target, Any string
@@ -28,7 +28,7 @@ type Line struct {
 // Known reports whether the line has words.
 func (l Line) Known() bool { return l.Action != "" }
 
-// Describe lists the rules that allow or block, in the order of the program.
+// Describe lists the rules that allow or deny, in the order of the program.
 // Helper rules are not listed; a rule that uses one is not Known.
 func Describe(policy, prefix string) ([]Line, error) {
 	unit, err := parse.Unit(strings.NewReader(policy))
@@ -38,14 +38,14 @@ func Describe(policy, prefix string) ([]Line, error) {
 	var lines []Line
 	for _, clause := range unit.Clauses {
 		head := clause.Head.Predicate.Symbol
-		if head != "allow" && head != "block" {
+		if head != "allow" && head != "deny" {
 			continue
 		}
 		line, ok := describe(clause, prefix)
 		if !ok {
 			line = Line{}
 		}
-		line.Block, line.Rule = head == "block", clause.String()
+		line.Deny, line.Rule = head == "deny", clause.String()
 		lines = append(lines, line)
 	}
 	return lines, nil
@@ -126,7 +126,7 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 		}
 	}
 	if request == nil {
-		// allow(). and block(). apply to everything.
+		// allow(). and deny(). apply to everything.
 		if len(clause.Premises) == 0 {
 			line.Action, line.Risky = "Everything", true
 			return line, true
