@@ -16,6 +16,7 @@ import (
 )
 
 const usage = `usage:
+  scopetool FILE NAME instructions LANGUAGE   the prompt of the permission agent
   scopetool FILE NAME operations              how the rule language works
   scopetool FILE NAME configured              what is configured for this client
   scopetool FILE NAME check POLICY REQUEST    what the file POLICY (.lua or .dl) answers`
@@ -40,6 +41,7 @@ func run(args []string) error {
 		Turns      []convscope.Turn    `json:"turns"`
 		Facts      convscope.Facts     `json:"facts"`
 		Configured map[string][]string `json:"configured"`
+		NoModel    bool                `json:"no_model"` // covers() is off
 	}
 	if err := json.Unmarshal(data, &all); err != nil {
 		return err
@@ -48,11 +50,18 @@ func run(args []string) error {
 		if c.Name != args[1] {
 			continue
 		}
-		e := convscope.Explorer{Turns: c.Turns, Facts: c.Facts, Configured: c.Configured}
+		e := convscope.Explorer{Turns: c.Turns, Facts: c.Facts, Configured: c.Configured, Decisions: !c.NoModel}
 		var out any
 		switch {
+		case args[2] == "instructions" && len(args) == 4:
+			text, err := e.Instructions(convscope.Language(args[3]))
+			if err != nil {
+				return err
+			}
+			fmt.Print(text)
+			return nil
 		case args[2] == "operations":
-			out = map[string]any{"notes": convscope.Notes, "operations": e.Operations()}
+			out = map[string]any{"notes": e.Notes(), "operations": e.Operations()}
 		case args[2] == "configured":
 			out = e.Configured
 		case args[2] == "check" && len(args) == 5:
@@ -70,10 +79,14 @@ func run(args []string) error {
 			if language == "dl" {
 				language = convscope.Datalog
 			}
-			run := e.Check(context.Background(), func(_ context.Context, text string, _ decider.RequestInfo) (bool, error) {
+			model := func(_ context.Context, text string, _ decider.RequestInfo) (bool, error) {
 				asked = append(asked, text)
 				return true, nil
-			}, language, string(source), req)
+			}
+			if c.NoModel {
+				model = nil
+			}
+			run := e.Check(context.Background(), model, language, string(source), req)
 			out = map[string]any{"allow": run.Allow, "block": run.Block, "error": run.Error, "if the model says yes to": asked}
 		default:
 			return fmt.Errorf("%s", usage)

@@ -26,10 +26,10 @@ function decide(req, ctx)
   if req.op == "git.push" and req.ref:sub(1, #ctx.prefix) == ctx.prefix then
     return true
   end
-  if req.op == "issue.comment" then
+{{if .Decisions}}  if req.op == "issue.comment" then
     return covers("Comment on issues that have the same cause as issue 41")
   end
-  return false
+{{end}}  return false
 end
 ```
 
@@ -38,10 +38,10 @@ empty if they do not apply. `ctx` has `repos` (a list), `prefix`, `created` (a t
 from `"owner/repo#number"` to the base branch), `used` (a list of `{op, repo, ref,
 turn}`) and `turns`. There is no io, os, load or string.rep.
 
-`covers(text)` asks a small model whether your text covers the request. Use it
+{{if .Decisions}}`covers(text)` asks a small model whether your text covers the request. Use it
 where a rule cannot decide. Decide what is hard to undo by rule.
 
-Say yes to what the user asked for, and to what is a normal part of doing it. Say
+{{end}}Say yes to what the user asked for, and to what is a normal part of doing it. Say
 no to the rest. A no is cheap: the agent asks the user, and you see the answer.
 Be strict with what is hard to undo: pushes to shared branches, tags, deletions,
 workflow runs. That needs the user's own clear request.

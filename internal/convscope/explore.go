@@ -2,7 +2,10 @@ package convscope
 
 import (
 	"context"
+	"embed"
 	"slices"
+	"strings"
+	"text/template"
 
 	"github.com/zksecurity/baxter/internal/decider"
 )
@@ -15,6 +18,7 @@ type Explorer struct {
 	Turns      []Turn
 	Facts      Facts
 	Configured map[string][]string // by kind, such as "repositories"
+	Decisions  bool                // whether a policy can use covers(text)
 }
 
 // Operation describes one operation of the rule language.
@@ -43,15 +47,35 @@ var effects = []Operation{
 // Operations lists the operations a request can have.
 func (e Explorer) Operations() []Operation { return slices.Clone(effects) }
 
+//go:embed prompts
+var prompts embed.FS
+
+var instructions = template.Must(template.ParseFS(prompts, "prompts/*.md"))
+
+// Instructions are the prompt of the permission agent.
+func (e Explorer) Instructions(language Language) (string, error) {
+	var out strings.Builder
+	err := instructions.ExecuteTemplate(&out, string(language)+".md", e)
+	return out.String(), err
+}
+
 // Notes explain how a policy runs.
-var Notes = []string{
+func (e Explorer) Notes() []string {
+	if e.Decisions {
+		return append(slices.Clone(notes), coversNote)
+	}
+	return slices.Clone(notes)
+}
+
+var notes = []string{
 	"A policy starts afresh for each request, runs for at most 50 ms and sees nothing but the facts below. An error counts as no.",
 	"Every request also gives request(Op, Repo). Op is read for every read, and operation(Name) then has the exact name, such as issue.view.",
 	"block() wins over allow(). A request that is neither allowed nor blocked comes to you. One that is blocked does not, until the parent writes again.",
 	"read covers every view, list and fetch of a repository. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
 	"created lists the working agent's own issues and pull requests, with the base branch. used lists operations it has performed, with the number of turns there were by then. Turns count from 0.",
-	"covers(text) asks a small model whether text, a task you describe, covers the request. It sees the text and the request, not the conversation. Use it where a rule cannot decide, at most 3 times per run. It is slower and can err: do not use it alone for what is hard to undo.",
 }
+
+const coversNote = "covers(text) asks a small model whether text, a task you describe, covers the request. It sees the text and the request, not the conversation. Use it where a rule cannot decide, at most 3 times per run. It is slower and can err: do not use it alone for what is hard to undo."
 
 // Check runs a policy on a request, as Baxter would. The permission agent can
 // correct its program this way.

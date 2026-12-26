@@ -62,6 +62,9 @@ allow() :- request("issue.comment", "acme/widgets"),
   three times per run. `FromDecider` uses Baxter's decider, with the text in place
   of an intent. It has not been tried with a real model. In Datalog, Baxter first
   runs the program with both answers, and asks only if they change the outcome.
+  Without a model `covers` does not exist: `prompts/` leaves it out, and a Datalog
+  program that uses it fails the type check, even in a rule that does not apply. In
+  Lua it fails only when it is called.
 - A program gets 50 ms, without the time of the model. Baxter does not wait for a
   program that hangs. **A timeout or an error is a no.**
 - `Run` holds everything that went into a decision, also the answers of the model.

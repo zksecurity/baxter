@@ -51,7 +51,7 @@ type Session struct {
 	Conversation func() ([]Turn, Facts)
 
 	Agent PermissionAgent
-	Model Model // for covers() in a policy
+	Model Model // for covers() in a policy; without it a policy cannot use covers()
 	// Screen is optional. What it flags does not reach Agent.
 	Screen Screen
 	Log    func(Run) // gets the inputs of every run
@@ -99,7 +99,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if at, ok := s.blocked[string(id)]; ok && at == len(turns) {
 		return false // nothing new to consider
 	}
-	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, turns), facts, s.Configured}, s.Goal, s.Policy, req)
+	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
 	if err != nil {
 		return false // not remembered
 	}

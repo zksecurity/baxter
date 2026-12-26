@@ -131,8 +131,6 @@ func (run *Run) execute(ctx context.Context, cancel context.CancelFunc, model Mo
 		switch {
 		case text == "":
 			return false, errors.New("covers takes a text")
-		case model == nil:
-			return false, errors.New("no model is configured")
 		case len(run.Asked) >= maxModelCalls:
 			return false, errors.New("a policy can ask the model 3 times")
 		}
@@ -151,6 +149,9 @@ func (run *Run) execute(ctx context.Context, cancel context.CancelFunc, model Mo
 		started = time.Now()
 		timer.Reset(max(left, 0))
 		return asked.Covers, err
+	}
+	if model == nil {
+		covers = nil
 	}
 	switch run.Language {
 	case Lua:

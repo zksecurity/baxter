@@ -33,9 +33,9 @@ allow() :- request("read", "acme/widgets").
 allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
 allow() :- request("git.create_tag", "acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+").
 allow() :- request_number("issue.comment", "acme/widgets", 41).
-allow() :- request("issue.comment", "acme/widgets"),
+{{if .Decisions}}allow() :- request("issue.comment", "acme/widgets"),
            covers("Comment on issues that have the same cause as issue 41").
-
+{{end}}
 # Push to dev at most three times: count the uses.
 pushes(C) :- used("git.push", "acme/widgets", "dev", _, Id)
              |> do fn:group_by(), let C = fn:count().
@@ -59,13 +59,13 @@ of the agent start with `facts.prefix` of the conversation.
   letter. `_` is any value. Each rule ends with a full stop. For "or", write two rules.
 - `matches(X, "regex")` compares all of X. A backslash is written twice.
 - `!p(X)` is "not". X needs a value before it, and `_` is not allowed there: define a
-  predicate without that argument first. The same holds for `covers`.
+  predicate without that argument first.{{if .Decisions}} The same holds for `covers`.{{end}}
 - `=`, `!=`, `<`, `<=`, `>` and `>=` compare. You can define your own predicates.
 
-`covers(text)` asks a small model whether your text covers the request. Use it
+{{if .Decisions}}`covers(text)` asks a small model whether your text covers the request. Use it
 where a rule cannot decide. Decide what is hard to undo by rule.
 
-Say yes to what the parent asked for, and to what is a normal part of doing it. Say
+{{end}}Say yes to what the parent asked for, and to what is a normal part of doing it. Say
 no to the rest. A no is cheap: the agent asks its parent, and you see the answer.
 Be strict with what is hard to undo: pushes to shared branches, tags, deletions,
 workflow runs. That needs the parent's own clear request.
