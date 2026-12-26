@@ -36,6 +36,7 @@ type AgentQUIC struct {
 	api       *http3.Server
 	ssh       func(*quic.Conn)
 	limits    connLimits
+	pending   *handshakes
 	mu        sync.Mutex
 	active    map[*quic.Conn]struct{}
 	anonymous map[netip.Prefix]int
@@ -149,7 +150,8 @@ func ListenQUIC(socket net.PacketConn, cfg *tls.Config, h http.Handler, ssh func
 		}
 		return c, nil
 	}
-	tr := &quic.Transport{Conn: socket}
+	pending := newHandshakes(limit)
+	tr := &quic.Transport{Conn: socket, VerifySourceAddress: pending.verify, ConnContext: pending.start}
 	ln, err := tr.Listen(tc, &quic.Config{
 		HandshakeIdleTimeout:  DefaultHandshakeTimeout,
 		MaxIdleTimeout:        2 * time.Minute,
@@ -176,7 +178,7 @@ func ListenQUIC(socket net.PacketConn, cfg *tls.Config, h http.Handler, ssh func
 	if now == nil {
 		now = time.Now
 	}
-	return &AgentQUIC{now: now, transport: tr, ln: ln, api: api, ssh: ssh, limits: newConnLimits(limit),
+	return &AgentQUIC{now: now, transport: tr, ln: ln, api: api, ssh: ssh, limits: newConnLimits(limit), pending: pending,
 		active: make(map[*quic.Conn]struct{}), anonymous: make(map[netip.Prefix]int), agents: make(map[[32]byte]int), anonymousLifetime: anonymousConnLifetime}, nil
 }
 
@@ -194,6 +196,7 @@ func (s *AgentQUIC) Serve() error {
 			}
 			return err
 		}
+		s.pending.finish(c)
 		state := c.ConnectionState().TLS
 		enrolled := len(state.VerifiedChains) > 0
 		var leaf *x509.Certificate
