@@ -175,3 +175,14 @@ func TestNoClock(t *testing.T) {
 		}
 	}
 }
+
+// Whoever gives up on a policy does not touch what the evaluation still uses. See go test -race.
+func TestCanceledEvaluation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 50 {
+		if run := Evaluate(ctx, "allow().", 1, testFacts, request("read", "acme/widgets", "", "")); run.Allow || run.Error == "" {
+			t.Fatalf("%+v", run)
+		}
+	}
+}

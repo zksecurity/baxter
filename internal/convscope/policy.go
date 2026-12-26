@@ -49,8 +49,7 @@ func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, r
 	// such as matching a bad pattern. So nothing waits for it: when the time is
 	// up the answer is no, whatever the program is doing.
 	done := make(chan Run, 1)
-	go func() {
-		own := run
+	go func(own Run) { // run is also written below
 		allow, deny, some, err := runDatalog(ctx, yes, source, turns, facts, req)
 		if err != nil {
 			own.Error = err.Error()
@@ -58,7 +57,7 @@ func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, r
 			own.Allow, own.Deny, own.DeniesSome = allow, deny, some
 		}
 		done <- own
-	}()
+	}(run)
 	select {
 	case run = <-done:
 	case <-ctx.Done():
