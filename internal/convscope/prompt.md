@@ -56,7 +56,7 @@ allow() :- request("git.push", "acme/widgets", "dev"), !enough().
 Baxter gives these facts:
 
 - `request(Op, ...)`: the request, with the arguments that each operation below has.
-  A rule can leave out the last ones, which allows all of them.
+  A rule can leave out the last ones, which allows all of them. So does `_` at the end.
 - `created(Repo, Number, Base)`: issues and pull requests of the agent
 - `used(Op, A, B, Turn, Id)`: what the agent has done that is hard to undo
 - `workspace(Repo)` and `turns(N)`
@@ -117,7 +117,10 @@ Work that only reads does not cover an operation that can change something, unle
 parent names that role, scope or operation for it. An operation often reaches further than
 the work, such as every record of a zone. That is no reason to refuse if the parent wants
 that kind of change there. An operation that only reads what the policy lets the agent
-change is covered too, and so is reading a repository it pushes to. Getting the value of a secret needs
+change is covered too, and so is reading a repository it pushes to. Words such as "nothing else" or
+"no other records" limit what it changes, and not what it reads there, so do not block
+reading for them. DNS records are not secret: allow reading them in a zone that the work is
+about. Getting the value of a secret needs
 work that says a program must have the value. Signing commits and signing tags are two things.
 
 Conditions that a request does not show are up to the agent: after the tests pass, once
@@ -126,7 +129,7 @@ not refuse because you cannot see whether the condition holds. The same goes for
 agent says it will use a role, such as only to list files with a role that can also write. A condition is not a limit on
 what the operation is for: what the parent rules out stays out.
 
-An approved text often lists the access that the work needs. The work limits it: "write
+A message often lists the access that the work needs. The work limits it: "write
 access to acme/widgets, to push the tag v1.2.0" is that tag, and no other push. It is broad
 access only if it says so, such as "any branch".
 

@@ -1,6 +1,7 @@
 package convscope
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -97,8 +98,9 @@ func (c call) parts() []call {
 // partExcluded reports whether a policy makes an exception for a part of what a call asks
 // for. An exception is what block() or a "!" depends on.
 //
-// It looks only at the names in the rules, so it can also find an exception that does not
-// apply. Then the agent has to ask for the parts that it needs.
+// It looks at each condition alone, and only at those on arguments of the call. So it can
+// also find an exception that does not apply. Then the agent has to ask for the parts that
+// it needs.
 func partExcluded(clauses []ast.Clause, c call) bool {
 	// The predicates that can take a permission away, and what they are made of.
 	excludes := map[ast.PredicateSym]bool{{Symbol: "block"}: true}
@@ -126,7 +128,7 @@ func partExcluded(clauses []ast.Clause, c call) bool {
 		return slices.ContainsFunc(clause.Premises, func(premise ast.Term) bool {
 			switch p := premise.(type) {
 			case ast.Atom:
-				return excludes[clause.Head.Predicate] && isPart(p, c)
+				return excludes[clause.Head.Predicate] && isPart(p, c) && !ruledOut(clause, p, c)
 			case ast.NegAtom:
 				return isPart(p.Atom, c)
 			}
@@ -135,12 +137,67 @@ func partExcluded(clauses []ast.Clause, c call) bool {
 	})
 }
 
-// isPart reports whether atom can be about a part of what c asks for.
-func isPart(atom ast.Atom, c call) bool {
+// ruledOut reports whether a condition of clause is false for all parts of c, when atom is
+// about them. Parts only add arguments, so what c has is the same in each.
+func ruledOut(clause ast.Clause, atom ast.Atom, c call) bool {
+	known := map[ast.Variable]string{}
+	for i, value := range c.asked()[:min(len(c.args)+1, len(atom.Args))] {
+		if v, ok := atom.Args[i].(ast.Variable); ok && v.Symbol != "_" && value != "" {
+			known[v] = value
+		}
+	}
+	value := func(term ast.BaseTerm) (string, bool) {
+		if v, ok := term.(ast.Variable); ok {
+			text, ok := known[v]
+			return text, ok
+		}
+		return words(term)
+	}
+	matches := func(atom ast.Atom) (match, sure bool) {
+		if atom.Predicate.Symbol != rawMatches {
+			return false, false
+		}
+		text, ok1 := value(atom.Args[0])
+		pattern, ok2 := words(atom.Args[1])
+		if !ok1 || !ok2 {
+			return false, false
+		}
+		re, err := regexp.Compile(pattern)
+		return err == nil && re.MatchString(text), err == nil
+	}
+	return slices.ContainsFunc(clause.Premises, func(premise ast.Term) bool {
+		switch p := premise.(type) {
+		case ast.Eq:
+			a, ok1 := value(p.Left)
+			b, ok2 := value(p.Right)
+			return ok1 && ok2 && a != b
+		case ast.Ineq:
+			a, ok1 := value(p.Left)
+			b, ok2 := value(p.Right)
+			return ok1 && ok2 && a == b
+		case ast.Atom:
+			match, sure := matches(p)
+			return sure && !match
+		case ast.NegAtom:
+			match, sure := matches(p.Atom)
+			return sure && match
+		}
+		return false
+	})
+}
+
+// asked returns the arguments of a request for c. An empty one is for all values.
+func (c call) asked() []string {
 	asked := append([]string{c.op}, c.args...)
 	if c.op == "cloudflare" && c.arg(1) == "account" {
 		asked[2] = "" // every zone
 	}
+	return asked
+}
+
+// isPart reports whether atom can be about a part of what c asks for.
+func isPart(atom ast.Atom, c call) bool {
+	asked := c.asked()
 	if atom.Predicate.Symbol != "request" {
 		return false
 	}

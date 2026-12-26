@@ -184,7 +184,7 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 			var err error
 			switch p := premise.(type) {
 			case ast.Atom:
-				clause.Premises[i], err = prepareAtom(p, decls)
+				clause.Premises[i], err = prepareAtom(anyLast(p), decls)
 			case ast.NegAtom:
 				for _, arg := range p.Atom.Args {
 					if v, ok := arg.(ast.Variable); ok && v.Symbol == "_" {
@@ -203,6 +203,22 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl) error {
 		}
 	}
 	return nil
+}
+
+// anyLast leaves out each _ at the end of a request: any label is the same as no label.
+// With it, the rule would only be about requests that name one.
+func anyLast(atom ast.Atom) ast.Atom {
+	if atom.Predicate.Symbol != "request" || len(atom.Args) > 5 {
+		return atom
+	}
+	args := atom.Args
+	for len(args) > 1 {
+		if v, ok := args[len(args)-1].(ast.Variable); !ok || v.Symbol != "_" {
+			break
+		}
+		args = args[:len(args)-1]
+	}
+	return ast.NewAtom("request", args...)
 }
 
 // namesOperation refuses request(_, "staging"): it would be about a host, a project and a
