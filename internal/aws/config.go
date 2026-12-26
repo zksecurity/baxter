@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/config/cfgval"
 	"github.com/zksecurity/baxter/internal/secret"
 )
@@ -57,6 +58,16 @@ type Config struct {
 	AccessKeyID     string              `yaml:"access-key-id,omitempty"`
 	SecretAccessKey secret.String       `yaml:"secret-access-key,omitempty"`
 	Templates       map[string]Template `yaml:"templates,omitempty"`
+	// RoleARN and FullRoleARN are for requests that Baxter signs, see Relay.
+	RoleARN     string `yaml:"role-arn,omitempty"`
+	FullRoleARN string `yaml:"full-role-arn,omitempty"`
+}
+
+// Relay is the configuration for requests that Baxter signs for agents. They use the
+// same identity as the templates, and their own roles.
+func (c Config) Relay() awsrelay.Config {
+	return awsrelay.Config{RoleARN: c.RoleARN, FullRoleARN: c.FullRoleARN, Region: c.Region, STSEndpointURL: c.STSEndpointURL,
+		AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey}
 }
 
 type Template struct {
@@ -93,6 +104,9 @@ func (c Config) Validate() error {
 	}
 	if (c.AccessKeyID == "") != c.SecretAccessKey.IsEmpty() {
 		return cfgval.Check("aws.access-key-id and aws.secret-access-key must be configured together", fmt.Errorf("aws: set both access-key-id and secret-access-key or leave both unset"))
+	}
+	if err := c.Relay().Validate(); err != nil {
+		return err
 	}
 	sampleExpiry := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	for name, template := range c.Templates {
@@ -430,7 +444,7 @@ func CredentialSummaries(c Config, loadedAt time.Time) []cfgval.CredentialSummar
 	if strings.TrimSpace(c.AccessKeyID) != "" {
 		return []cfgval.CredentialSummary{{Name: "aws_access_key", Type: "aws-access-key", LoadedAt: loadedAt}}
 	}
-	if len(c.Templates) > 0 {
+	if len(c.Templates) > 0 || c.Relay().Enabled() {
 		return []cfgval.CredentialSummary{{Name: "aws_sts", Type: "aws-credential-chain", LoadedAt: loadedAt}}
 	}
 	return nil

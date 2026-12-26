@@ -9,6 +9,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
@@ -38,6 +39,7 @@ const (
 	TargetStoredSecret   = grantval.TargetStoredSecret
 	TargetDestination    = grantval.TargetDestination
 	TargetAWS            = grantval.TargetAWS
+	TargetAWSCall        = grantval.TargetAWSCall
 	TargetCloudflare     = grantval.TargetCloudflare
 	TargetHetznerProject = grantval.TargetHetznerProject
 	TargetHCloudDNS      = grantval.TargetHCloudDNS
@@ -67,7 +69,7 @@ func ValidateScope(scope string, cat *Catalog) error {
 	if githubpolicy.IsPermission(scope) || githubpolicy.IsProjectPermission(scope) {
 		return nil
 	}
-	if aws.IsPermission(scope) {
+	if aws.IsPermission(scope) || awsrelay.IsPermission(scope) {
 		return nil
 	}
 	switch scope {
@@ -118,7 +120,7 @@ func ParsePair(permission, rawTarget string, cat *Catalog) (Pair, error) {
 		return sshpolicy.ParseSignPair(permission, rawTarget)
 	}
 
-	if permission == githubpolicy.PermFull {
+	if permission == githubpolicy.PermFull || permission == awsrelay.PermFull {
 		if rawTarget != "" {
 			return Pair{}, fmt.Errorf("%s takes no target", permission)
 		}
@@ -129,6 +131,13 @@ func ParsePair(permission, rawTarget string, cat *Catalog) (Pair, error) {
 		return logpolicy.ParsePair(permission, rawTarget)
 	}
 
+	if awsrelay.IsPermission(permission) {
+		target, err := awsrelay.ParseTarget(permission, rawTarget)
+		if err != nil {
+			return Pair{}, err
+		}
+		return Pair{Permission: permission, Target: Target{Kind: TargetAWSCall, AWSCall: target}}, nil
+	}
 	if aws.IsPermission(permission) {
 		target, err := aws.ParseGrantTarget(rawTarget, awsTemplates(cat))
 		if err != nil {

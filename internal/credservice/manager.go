@@ -33,6 +33,7 @@ type managerOpts struct {
 	cloudflareOpts    []cloudflare.Option
 	repoResolver      githubpolicy.RepoIdentityResolver
 	deciderHTTPClient *http.Client
+	awsTransport      http.RoundTripper
 	validateReload    func([]byte, *config.Config, bool) error
 }
 
@@ -40,6 +41,11 @@ type managerOpts struct {
 // (primarily for tests pointing at a fake TLS server).
 func WithDeciderHTTPClient(client *http.Client) ManagerOption {
 	return func(o *managerOpts) { o.deciderHTTPClient = client }
+}
+
+// WithAWSTransport receives the signed AWS requests instead of AWS (for tests).
+func WithAWSTransport(rt http.RoundTripper) ManagerOption {
+	return func(o *managerOpts) { o.awsTransport = rt }
 }
 
 // WithCloudflareOptions passes options to the Cloudflare token manager

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/config/cfgval"
@@ -172,7 +173,7 @@ func (m *Manager) applyConfig(c *memoryCore, cfg *config.Config, checkBootstrap 
 
 func (m *Manager) applyConfigQueued(c *memoryCore, cfg *config.Config, checkBootstrap func() error) error {
 	c.mu.Lock()
-	old, oldCF, resolver, vendor := c.cfg, c.cf, c.repoResolver, c.awsVendor
+	old, oldCF, resolver, vendor, awsSigner := c.cfg, c.cf, c.repoResolver, c.awsVendor, c.awsSigner
 	c.mu.Unlock()
 	usageRows := cfg.CredentialSummaries()
 	if err := checkRestartFields(old, cfg); err != nil {
@@ -221,6 +222,7 @@ func (m *Manager) applyConfigQueued(c *memoryCore, cfg *config.Config, checkBoot
 	}
 	if !reflect.DeepEqual(old.AWS, cfg.AWS) {
 		vendor = aws.NewVendor(cfg.AWS, providerLog, c.now)
+		awsSigner = awsrelay.NewSigner(cfg.AWS.Relay(), c.now)
 	}
 	signer, signingPubKey := sshpolicy.ParseSigningKey(cfg.Signing.Key.Reveal())
 	published := false
@@ -245,7 +247,7 @@ func (m *Manager) applyConfigQueued(c *memoryCore, cfg *config.Config, checkBoot
 		c.reconcileLocked(old, cfg, now)
 		c.approvalsDirty.Store(true)
 		c.signingSigner, c.signingPubKey = signer, signingPubKey
-		c.awsVendor = vendor
+		c.awsVendor, c.awsSigner = vendor, awsSigner
 		if cfChanged {
 			c.cfHandoff.Replace(oldCF, nextCF)
 			c.cf = nextCF
@@ -321,6 +323,11 @@ func githubBackingChanged(old, next *config.Config) bool {
 }
 
 func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
+	if awsrelay.IsPermission(pair.Permission) {
+		before, after := old.AWS.Relay(), next.AWS.Relay()
+		return before.RoleFor(pair.Permission) != after.RoleFor(pair.Permission) || before.Region != after.Region || before.STSEndpointURL != after.STSEndpointURL ||
+			before.AccessKeyID != after.AccessKeyID || !before.SecretAccessKey.Equal(after.SecretAccessKey)
+	}
 	switch pair.Target.Kind {
 	case grants.TargetRepo, grants.TargetRepoBranch, grants.TargetRepoTag:
 		before, after := old.GitHub, next.GitHub

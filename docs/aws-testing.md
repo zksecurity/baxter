@@ -70,10 +70,42 @@ takes each tool from the runner image or installs its newest release, and
 writes the resolved versions to a manifest the tests read through
 `GW_ORACLE_MANIFEST` instead of `scripts/oracle-tools.json`.
 
+## Requests that Baxter signs
+
+`TestAWSNativeOracle` runs the AWS CLI and boto3 through `bx` and Baxter, with only AWS
+itself simulated. It needs no network:
+
+```sh
+GW_AWS_ORACLE="$PWD/.oracle-tools/bin/aws" GW_AWS_PYTHON_ORACLE="$PWD/.oracle-python/bin/python" \
+GW_REQUIRE_AWS_ORACLE=1 go test -tags e2e -run '^TestAWSNativeOracle$' -v ./e2e
+```
+
+The tests with the tag `awslive` send requests to AWS. Two of them need no account. They
+read a public bucket, and send signed requests with an unknown key to each service, which
+shows that AWS can read the signature:
+
+```sh
+GW_AWS_ORACLE="$PWD/.oracle-tools/bin/aws" go test -tags 'e2e awslive' -run '^TestAWSLive' -v ./e2e
+```
+
+The others check what only AWS can: that a session for one object works for no other
+object, action or region, and ends with the grant. Create
+[aws-live-test.yaml](aws-live-test.yaml) in an account without anything else in it, make
+an access key for the user `baxter-live-test`, and run them as that user:
+
+```sh
+aws cloudformation deploy --stack-name baxter-live-test --template-file docs/aws-live-test.yaml \
+  --capabilities CAPABILITY_NAMED_IAM --region us-east-1
+export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+export GW_AWS_LIVE_ROLE=arn:aws:iam::<account>:role/baxter-live-test GW_AWS_LIVE_BUCKET=baxter-live-test-<account>
+go test -tags awslive -run '^TestAWSLive' -v ./internal/awsrelay
+GW_AWS_ORACLE="$PWD/.oracle-tools/bin/aws" go test -tags 'e2e awslive' -run '^TestAWSLiveAccount$' -v ./e2e
+```
+
 ## Not covered
 
-Every test here runs without an AWS account or cloud calls. Nothing checks real
-AWS enforcement: actual token issuance and packed-token size, the
+The tests of the templates run without an AWS account or cloud calls. Nothing checks real
+AWS enforcement for them: actual token issuance and packed-token size, the
 `GetScopedCredentials` intersection, the `aws:SourceIp` a real service sees,
 and service-to-service (FAS) hops. Before relying on a template in a
 deployment, follow the [manual AWS checks](../internal/aws/README.md#verifying-against-real-aws-before-relying-on-it)

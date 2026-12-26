@@ -135,6 +135,8 @@ capabilities:
 credential-groups:
   aws-read:
     - "aws:assume example-role"
+    # Requests that Baxter signs, see aws.role-arn.
+    - "aws:s3:GetObject us-east-1@arn:aws:s3:::example-bucket/*"
   raw-deploy:
     - "token:raw deploy-key"
   # Blanket repo-wide read access across contents, pull requests, issues, and actions.
@@ -476,6 +478,10 @@ aws:
   # (env, shared config/credentials, web identity, ECS, EC2 IMDS) over the hardened TLS transport.
   # access-key-id: REPLACE_ME_AWS_ACCESS_KEY_ID
   # secret-access-key: REPLACE_ME_AWS_SECRET_ACCESS_KEY
+  # Roles for requests that Baxter signs, with rules such as aws:s3:GetObject. Agents get
+  # no credentials for them. See docs/deploy.md.
+  role-arn: arn:aws:iam::123456789012:role/baxter-relay
+  # full-role-arn: arn:aws:iam::123456789012:role/baxter-relay-full
   templates:
     example-role:
       role-arn: arn:aws:iam::123456789012:role/example-role

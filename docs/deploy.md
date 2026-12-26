@@ -306,6 +306,47 @@ Repo names fold case (`acme/widgets`), while branch and tag patterns are case-se
 
 A classic token with `repo` and `read:org`, the scopes `gh auth login` asks for, covers everything except projects and workflow-file merges. When Baxter starts, is unlocked or reloads its config, it reads a classic token's scopes from GitHub (`X-OAuth-Scopes` on `GET /rate_limit`). It logs `github_token_scope_missing` for each scope above that the token lacks, naming what degrades: a warning for `repo` and `read:org` (when none of the accepted team-reviewer scopes are present), a note for the optional ones. Only recognized classic scope names are recorded in the log; fine-grained and GitHub App tokens receive no `X-OAuth-Scopes` header and are not checked.
 
+**AWS requests that Baxter signs.** Baxter can sign the AWS requests of agents itself, so
+that they never have AWS credentials. Set `aws.role-arn` to the IAM role it assumes for
+them. Baxter uses the same AWS identity as for the templates (the SDK credential chain, or
+`aws.access-key-id` and `aws.secret-access-key`). Allow that identity `sts:AssumeRole` and
+`sts:SetSourceIdentity` on the role, and limit the role to the actions and resources the
+deployment needs. `aws.region` selects the STS region. Each request has its own service
+region. Agents use this with `BX_AWS_RELAY=1`. Without it `bx aws` uses the templates, and
+both can be configured.
+
+Optionally set `aws.full-role-arn` to a separate role and include
+`aws:full` in a credential group. Both roles must be in the same account
+when configured together. Full access follows the group's normal standing,
+intent or human approval rules. An approval covers the entire role, including
+operations that Baxter cannot scope individually. Keep permission to issue
+credentials, delegate access or change IAM policies out of this role unless
+you intend to grant it. Ending a Baxter grant cannot recall credentials
+created through AWS APIs.
+
+For example, `aws:s3:GetObject us-east-1@arn:aws:s3:::example-bucket/reports/*`
+allows reads under one S3 prefix. Add each action as a separate rule,
+then choose its approvers or automatic decision policy. Baxter uses
+separate role sessions for different grants. Agents need network access
+only to Baxter for these operations.
+
+Queue and function rules use IAM actions and regional ARNs. For example,
+to send messages and allow a specific Lambda function to consume them,
+put these rules in a group and assign approvers for it.
+
+```yaml
+jobs:
+  - "aws:sqs:SendMessage us-west-2@arn:aws:sqs:us-west-2:123456789012:jobs"
+  - "aws:lambda:CreateEventSourceMapping us-west-2@arn:aws:sqs:us-west-2:123456789012:jobs@arn:aws:lambda:us-west-2:123456789012:function:worker"
+```
+
+Review the execution role before allowing function creation, code updates
+or invocation. Code can exercise that role's permissions. Grant
+`aws:iam:PassRole` only for individual execution roles. A deployment that
+also supplies tags needs separate tag access. Queue policies can grant
+other principals access, so restrict `CreateQueue`, `SetQueueAttributes`
+and `AddPermission` accordingly.
+
 **AWS source-IP binding (default on).** Every AWS template binds vended STS credentials to an agent-reported `source-ip` by default unless the operator explicitly sets `source-ip-from-agent: false`:
 
 - Configure `source-ips` to bound the addresses agents may report, require human approval, or set `source-ip-from-agent: false`. An approval-free (`access: none`) AWS rule is standing access: Baxter binds credentials to the public IP bx reports for the agent (kept per identity until it changes or the identity ends). Set `aws.source-ip: peer` to bind them to the address of the agent's Baxter connection instead, when that is the address AWS sees. Each use rebinds to the address of that connection and revokes credentials bound to any other, so use `peer` only when an agent reaches Baxter from one stable address: an agent whose connections alternate between addresses (a NAT pool, IPv4 and IPv6 on a dual-stack host) has each connection revoke the credentials the other just received.

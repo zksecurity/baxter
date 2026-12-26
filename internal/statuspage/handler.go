@@ -23,6 +23,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/config/cfgval"
@@ -1480,6 +1481,7 @@ var uiLogFields = mergeUILogFields(
 	gitpolicy.UILogFields,
 	secretpolicy.UILogFields,
 	aws.UILogFields,
+	awsrelay.UILogFields,
 	hetznerpolicy.UILogFields,
 	cloudflare.UILogFields,
 )

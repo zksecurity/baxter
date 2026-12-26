@@ -14,6 +14,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/enroll"
@@ -254,6 +255,10 @@ func pairUsage(permission string) string {
 		return permission + "=OWNER/REPO"
 	case githubpolicy.IsProjectPermission(permission):
 		return permission + "=OWNER/NUMBER"
+	case permission == awsrelay.PermFull:
+		return permission + " (no target)"
+	case awsrelay.IsPermission(permission):
+		return permission + "=" + awsrelay.TargetFormat(permission)
 	case aws.IsPermission(permission):
 		return "aws:assume=TEMPLATE[@EXACT-RESOURCE-ARN]"
 	case permission == sshpolicy.PermSignCommit:

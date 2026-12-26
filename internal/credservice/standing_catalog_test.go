@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
@@ -42,6 +43,11 @@ func TestStandingCatalogDecided(t *testing.T) {
 		"token:redeem":               grants.StandingInstantOnly,
 		"token:delete":               grants.StandingInstantOnly,
 		"cloudflare:dns-edit":        grants.StandingAllowed,
+	}
+	// The operator names each signed AWS action in a rule, and the IAM role limits them.
+	want[awsrelay.PermFull] = grants.StandingAllowed
+	for _, permission := range awsrelay.Permissions() {
+		want[permission] = grants.StandingAllowed
 	}
 	cf := &cloudflare.Capability{Scopes: []cloudflare.ScopeInfo{{Name: "dns-edit"}}}
 	seen := map[string]bool{}

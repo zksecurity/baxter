@@ -56,7 +56,7 @@ func runProgram(ctx context.Context, argv []string, opts cliOptions) exitCode {
 		return launchFailure(opts.stderr, "bx run", err)
 	}
 	keep := gwclient.MaintainExisting(ctx, opts.sessionOptions())
-	if filepath.Base(argv[0]) == "aws" {
+	if relayed, _ := gwclient.AWSRelay(opts.sessionOptions()); filepath.Base(argv[0]) == "aws" && !relayed {
 		if recorded, bound := gwclient.RecordedAWSSourceIP(ctx, opts.sessionOptions()); bound {
 			code, started := superviseAWS(ctx, paths, code, argv, env, opts.sessionOptions(), recorded, relay.ChildFiles()...)
 			if !started {

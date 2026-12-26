@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,6 +35,11 @@ func runAWS(ctx context.Context, args []string, opts gwclient.SessionOptions, st
 	if code != exitOK {
 		return code
 	}
+	if relayed, err := gwclient.AWSRelay(opts); err != nil {
+		return launchFailure(stderr, "bx aws", err)
+	} else if relayed {
+		return runAWSRelay(ctx, path, args, opts, stderr)
+	}
 	wiring, err := gwclient.PrepareAWSExec(ctx, opts)
 	if err != nil {
 		return launchFailure(stderr, "bx aws", err)
@@ -42,6 +48,27 @@ func runAWS(ctx context.Context, args []string, opts gwclient.SessionOptions, st
 		return launchFailure(stderr, "bx aws", err)
 	}
 	return runAWSTool(ctx, path, append([]string{"aws"}, args...), wiring.Environ(os.Environ()), opts, stderr)
+}
+
+// runAWSRelay runs aws with its requests going to Baxter, which signs them.
+func runAWSRelay(ctx context.Context, path string, args []string, opts gwclient.SessionOptions, stderr io.Writer) exitCode {
+	for _, arg := range args {
+		switch flag, _, _ := strings.Cut(arg, "="); flag {
+		case "--endpoint-url", "--profile", "--no-sign-request", "--ca-bundle", "--no-verify-ssl":
+			fmt.Fprintf(stderr, "bx aws: %s does not work when Baxter signs the requests\n", flag)
+			return exitUsage
+		}
+	}
+	var relay gwclient.ToolRelay
+	defer relay.Close()
+	env, err := relay.PrepareAWSCLI(ctx, opts, os.Environ())
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return launchFailure(stderr, "bx aws", err)
+	}
+	return runNativeWithRelay(path, "aws", args, env, stderr, &relay, gwclient.MaintainExisting(ctx, opts))
 }
 
 // runAWSTool runs aws in place, or supervised when standing AWS access bound

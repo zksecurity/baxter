@@ -14,6 +14,7 @@ import (
 	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config/cfgval"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
@@ -629,7 +630,7 @@ func ParseCredentialRule(raw string) (CredentialRule, error) {
 		}
 		return CredentialRule{Raw: raw, Permission: perm}, nil
 
-	case perm == logpolicy.PermLogs, perm == githubpolicy.PermFull, secretpolicy.IsStoredPermission(perm):
+	case perm == logpolicy.PermLogs, perm == githubpolicy.PermFull, perm == awsrelay.PermFull, secretpolicy.IsStoredPermission(perm):
 		// Stored secrets are named by random references nobody can know
 		// in advance, so a token:redeem or token:delete rule covers every
 		// stored secret: it says who may approve sharing one, or with
@@ -645,6 +646,12 @@ func ParseCredentialRule(raw string) (CredentialRule, error) {
 			return CredentialRule{}, fmt.Errorf("credential group rule %q: %w", raw, err)
 		}
 		return CredentialRule{Raw: raw, Permission: perm, Target: ruleTarget, RepoRule: rr}, nil
+
+	case awsrelay.IsPermission(perm):
+		if _, err := awsrelay.ParseRule(perm, target); err != nil {
+			return CredentialRule{}, fmt.Errorf("credential group rule %q: %w", raw, err)
+		}
+		return CredentialRule{Raw: raw, Permission: perm, Target: target}, nil
 
 	case aws.IsPermission(perm):
 		if err := aws.ValidateRule(target); err != nil {
@@ -705,6 +712,13 @@ func (r CredentialRule) MatchesApprovalPair(terms ApprovalPair) bool {
 
 	case sshpolicy.IsSignPermission(r.Permission):
 		return pair.Permission == r.Permission
+
+	case r.Permission == awsrelay.PermFull:
+		return pair.Permission == awsrelay.PermFull && pair.Target.Kind == grants.TargetNone
+
+	case awsrelay.IsPermission(r.Permission):
+		rule, err := awsrelay.ParseRule(r.Permission, r.Target)
+		return err == nil && pair.Permission == r.Permission && pair.Target.Kind == grants.TargetAWSCall && rule.Matches(pair.Target.AWSCall)
 
 	case r.Permission == githubpolicy.PermFull:
 		return pair.Permission == githubpolicy.PermFull && pair.Target.Kind == grants.TargetNone

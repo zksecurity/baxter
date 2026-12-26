@@ -5,6 +5,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
@@ -77,7 +78,7 @@ func ClassifyStanding(permission string) StandingClass {
 		return class
 	}
 	switch {
-	case strings.HasPrefix(permission, sshpolicy.PermissionPrefix), cloudflare.IsPermission(permission):
+	case strings.HasPrefix(permission, sshpolicy.PermissionPrefix), cloudflare.IsPermission(permission), awsrelay.IsPermission(permission):
 		return StandingAllowed
 	default:
 		return StandingUndecided

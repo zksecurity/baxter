@@ -16,6 +16,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
@@ -95,6 +96,7 @@ func TestApprovePageRendersEveryTargetKind(t *testing.T) {
 	}{
 		grants.TargetNone: {
 			{"github:full", grants.Target{}, []string{"GitHub:Full", "Dangerous"}},
+			{awsrelay.PermFull, grants.Target{}, []string{"AWS:Full", "Dangerous", awsrelay.FullWarning}},
 			{"sign:commit", grants.Target{}, []string{"Signing:Commit"}},
 			{"sign:tag", grants.Target{}, []string{"Signing:Tag"}},
 			{"gateway:logs", grants.Target{}, []string{"Gateway Logs:Read"}},
@@ -117,6 +119,7 @@ func TestApprovePageRendersEveryTargetKind(t *testing.T) {
 		},
 		grants.TargetDestination: {{"token:use", grants.Target{Secret: "inference", Destination: "https://api.example.com:8443"}, []string{"inference@https://api.example.com:8443"}}},
 		grants.TargetAWS:         {{"aws:assume", grants.Target{AWS: aws.Target{Template: "read", Resource: "arn:aws:s3:::example"}}, []string{"read@arn:aws:s3:::example"}}},
+		grants.TargetAWSCall:     {{"aws:s3:GetObject", grants.Target{AWSCall: awsrelay.Target{Region: "us-east-1", Resource: "arn:aws:s3:::example/build.zip"}}, []string{"AWS:s3:GetObject", "us-east-1@arn:aws:s3:::example/build.zip"}}},
 		grants.TargetCloudflare:  {{"cloudflare:read", grants.Target{Cloudflare: "example.com"}, []string{"example.com"}}},
 		grants.TargetHetznerProject: {
 			{"hcloud:read", grants.Target{Project: "staging"}, []string{"staging"}},

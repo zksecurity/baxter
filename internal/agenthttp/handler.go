@@ -6,8 +6,10 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/github"
@@ -22,6 +24,7 @@ type Handler struct {
 	github  *github.Service
 	forward *tokenproxy.Handler
 	hetzner *hcloudproxy.Handler
+	aws     *http.Transport
 }
 
 type agentProxyAuth struct {
@@ -41,13 +44,16 @@ func New(svc *credservice.Manager, log *auditlog.Logger, hetznerOptions ...hclou
 func NewWithGitHubOptions(svc *credservice.Manager, log *auditlog.Logger, ghOpts []github.Option, hetznerOptions ...hcloudproxy.Option) *Handler {
 	gh := github.NewService(svc, log, ghOpts...)
 	proxyAuth := agentProxyAuth{Manager: svc}
+	awsTransport, _ := tokenproxy.NewOutboundTransport("", nil) // there is no CA to parse
+	awsTransport.ResponseHeaderTimeout = 90 * time.Second
 	h := &Handler{
 		svc:     svc,
 		log:     log,
-		control: svc.AgentHandler(gh.AgentOperations()),
+		control: svc.AgentHandler(gh.AgentOperations(), map[string]credservice.AgentOperation{awsrelay.ProxyRoute: svc.AWSOperation(awsTransport)}),
 		github:  gh,
 		forward: tokenproxy.NewHandler(proxyAuth, log),
 		hetzner: hcloudproxy.NewHandler(proxyAuth, log, hetznerOptions...),
+		aws:     awsTransport,
 	}
 	if svc != nil {
 		svc.OnReload(h.ResetTransports)
@@ -139,6 +145,7 @@ func (h *Handler) CloseIdleConnections() {
 	h.github.CloseIdleConnections()
 	h.forward.CloseIdleConnections()
 	h.hetzner.CloseIdleConnections()
+	h.aws.CloseIdleConnections()
 }
 
 // ResetTransports drops cached upstream transports so removed or rotated CAs
@@ -146,4 +153,5 @@ func (h *Handler) CloseIdleConnections() {
 func (h *Handler) ResetTransports() {
 	h.forward.ResetTransports()
 	h.hetzner.ResetTransports()
+	h.aws.CloseIdleConnections()
 }

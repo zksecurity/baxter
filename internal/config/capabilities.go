@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -497,6 +498,9 @@ const (
 
 // CheckPairPolicy evaluates policy and provider availability for terms.
 func (c *Config) CheckPairPolicy(terms ApprovalPair, signingConfigured bool) PairPolicyStatus {
+	if awsrelay.IsPermission(terms.Pair.Permission) && c.AWS.Relay().RoleFor(terms.Pair.Permission) == "" {
+		return PairPolicyDenied
+	}
 	if (terms.Pair.Permission == sshpolicy.PermSignCommit || terms.Pair.Permission == sshpolicy.PermSignTag) && !signingConfigured {
 		return PairPolicySigningUnconfigured
 	}

@@ -116,6 +116,10 @@ func (relay *ToolRelay) PrepareRun(ctx context.Context, opts SessionOptions, pat
 		return nil, err
 	}
 	explicitAWS := awsSelection.Target != ""
+	relayAWS, err := useAWSRelay(getenv)
+	if err != nil {
+		return nil, err
+	}
 	isolateAWSHome := program == "aws"
 	project := getenv(EnvHCloudProject)
 	explicitHCloud := project != ""
@@ -135,7 +139,8 @@ func (relay *ToolRelay) PrepareRun(ctx context.Context, opts SessionOptions, pat
 	enrollFailed := false
 	missingOrUnenrolled := errors.Is(err, ErrWorkspaceNotFound) || errors.Is(err, ErrNotEnrolled)
 	if missingOrUnenrolled && noRefs && !explicitAWS && !explicitHCloud {
-		if program == "aws" || (errors.Is(err, ErrNotEnrolled) && program != "hcloud") {
+		// The AWS relay enrolls at its first request.
+		if !relayAWS && program == "aws" || !relayAWS && (errors.Is(err, ErrNotEnrolled) && program != "hcloud") {
 			attempted, failed, enrollErr := enrollBeforeExecOrWarn(ctx, opts, program == "aws")
 			if enrollErr != nil {
 				return nil, enrollErr
@@ -168,6 +173,9 @@ func (relay *ToolRelay) PrepareRun(ctx context.Context, opts SessionOptions, pat
 	// without consulting Baxter capabilities; only direct AWS CLI invocations
 	// replace HOME or fail on unsupported workspace/binary path characters.
 	wireAWS := func(w *Workspace) error {
+		if relayAWS {
+			return nil // startAWS does it, once the local endpoint is known
+		}
 		wiring, err := w.prepareAWSExec(ctx, isolateAWSHome)
 		if err != nil {
 			var pathErr awsConfigPathError
@@ -197,7 +205,7 @@ func (relay *ToolRelay) PrepareRun(ctx context.Context, opts SessionOptions, pat
 		// identity (or enroll an empty workspace, unless hcloud is staying
 		// native) before writing aws-config; on failure warn and fall back to
 		// offline wiring without mutating an expired generation.
-		if ws != nil && !attemptedBeforeExec && !(program == "hcloud" && notEnrolled) {
+		if ws != nil && !relayAWS && !attemptedBeforeExec && !(program == "hcloud" && notEnrolled) {
 			attempted, failed, err := enrollBeforeExecOrWarn(ctx, opts, program == "aws")
 			if err != nil {
 				return nil, err
@@ -222,6 +230,11 @@ func (relay *ToolRelay) PrepareRun(ctx context.Context, opts SessionOptions, pat
 		}
 		if err := wireAWS(wireTarget); err != nil {
 			return nil, err
+		}
+		if relayAWS {
+			if env, err = relay.startAWS(ctx, opts, env, isolateAWSHome, nil, nil); err != nil {
+				return nil, err
+			}
 		}
 		if err = checkExecSize(path, argv, env); err != nil {
 			return nil, err
@@ -283,6 +296,11 @@ func (relay *ToolRelay) PrepareRun(ctx context.Context, opts SessionOptions, pat
 		if err := s.Workspace.verifyPathMatchesOpenFDLocked(); err != nil {
 			return nil, err
 		}
+		if relayAWS {
+			if env, err = relay.startAWS(ctx, opts, env, isolateAWSHome, nil, nil); err != nil {
+				return nil, err
+			}
+		}
 		if err = checkExecSize(path, argv, env); err != nil {
 			return nil, err
 		}
@@ -297,9 +315,19 @@ func (relay *ToolRelay) PrepareRun(ctx context.Context, opts SessionOptions, pat
 		if err != nil {
 			return nil, err
 		}
-		localOrigin, err = relay.start(ctx, s, caBundle)
+		if relayAWS {
+			if env, err = relay.startAWS(ctx, opts, env, isolateAWSHome, s, caBundle); err == nil {
+				localOrigin = relay.endpoint.Origin
+			}
+		} else {
+			localOrigin, err = relay.start(ctx, s, caBundle)
+		}
 		caFile = localproxy.ChildCAPath
 		if err != nil {
+			return nil, err
+		}
+	} else if relayAWS {
+		if env, err = relay.startAWS(ctx, opts, env, isolateAWSHome, nil, nil); err != nil {
 			return nil, err
 		}
 	}

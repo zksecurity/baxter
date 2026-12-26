@@ -122,7 +122,9 @@ func details(r RequestInfo) string {
 	b.value("agent_id", r.AgentID)
 	b.text("hetzner_scope", r.HetznerScope)
 	b.text("cloudflare_resource", r.CloudflareResource)
+	b.text("aws_region", r.AWSRegion)
 	b.text("aws_resource", r.AWSResource)
+	b.text("aws_function_arn", r.AWSFunctionARN)
 	return b.String()
 }
 

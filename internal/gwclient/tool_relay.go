@@ -23,7 +23,7 @@ import (
 // socket or child file for commands that do not use a forwarding service.
 type ToolRelay struct {
 	endpoint *localproxy.Endpoint
-	client   *http.Client
+	release  func()
 	mu       sync.RWMutex
 	routes   []toolRoute
 }
@@ -45,7 +45,7 @@ func (p *ToolRelay) ChildFiles() []*os.File {
 func (p *ToolRelay) Close() {
 	if p.Active() {
 		p.endpoint.Close()
-		p.client.CloseIdleConnections()
+		p.release()
 	}
 }
 
@@ -54,20 +54,8 @@ func (p *ToolRelay) start(ctx context.Context, s *GatewaySession, roots []byte) 
 	if gen == nil || p.Active() {
 		return "", errors.New("invalid local forwarding session")
 	}
-	host := strings.TrimPrefix(s.Endpoint.Origin.Canonical, "https://")
-	p.client = s.HTTPClient
-	upstream := &httputil.ReverseProxy{
-		Transport: p.client.Transport,
-		Rewrite: func(req *httputil.ProxyRequest) {
-			req.Out.Host = host
-			req.Out.URL.Scheme, req.Out.URL.Host = "https", host
-			req.Out.URL.RawQuery = req.In.URL.RawQuery
-		},
-		ErrorLog: log.New(io.Discard, "", 0),
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			http.Error(w, "Baxter forwarding failed", http.StatusBadGateway)
-		},
-	}
+	p.release = s.HTTPClient.CloseIdleConnections
+	upstream := toolReverseProxy(s)
 	until := time.Now().Add(gen.NotAfter.Sub(s.now()))
 	// The child handles forwarded signals and may finish in-flight API
 	// work during shutdown. Its supervisor calls Close as soon as it exits.
@@ -85,6 +73,23 @@ func (p *ToolRelay) start(ctx context.Context, s *GatewaySession, roots []byte) 
 	return endpoint.Origin, nil
 }
 
+// toolReverseProxy forwards to Baxter as the agent of s.
+func toolReverseProxy(s *GatewaySession) *httputil.ReverseProxy {
+	host := strings.TrimPrefix(s.Endpoint.Origin.Canonical, "https://")
+	return &httputil.ReverseProxy{
+		Transport: s.HTTPClient.Transport,
+		Rewrite: func(req *httputil.ProxyRequest) {
+			req.Out.Host = host
+			req.Out.URL.Scheme, req.Out.URL.Host = "https", host
+			req.Out.URL.RawQuery = req.In.URL.RawQuery
+		},
+		ErrorLog: log.New(io.Discard, "", 0),
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, "Baxter forwarding failed", http.StatusBadGateway)
+		},
+	}
+}
+
 // bind returns a fresh local value, scoped to the specified URL prefixes.
 // A named reference may appear under several environment names.
 func (p *ToolRelay) bind(remote secret.String, paths ...string) secret.String {
@@ -99,11 +104,15 @@ func (p *ToolRelay) bind(remote secret.String, paths ...string) secret.String {
 	if strings.HasPrefix(remote.Reveal(), bearer.HetznerPrefix) {
 		prefix, n = bearer.HetznerPrefix, 45
 	}
-	raw := make([]byte, n)
-	_, _ = rand.Read(raw)
-	local := secret.New(prefix + base64.RawURLEncoding.EncodeToString(raw))
+	local := localToolToken(prefix, n)
 	p.routes = append(p.routes, toolRoute{paths, local, remote})
 	return local
+}
+
+func localToolToken(prefix string, n int) secret.String {
+	raw := make([]byte, n)
+	_, _ = rand.Read(raw)
+	return secret.New(prefix + base64.RawURLEncoding.EncodeToString(raw))
 }
 
 // A configured injection template can use a header other than Authorization.

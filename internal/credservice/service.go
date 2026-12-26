@@ -23,6 +23,7 @@ import (
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/buildinfo"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
@@ -84,6 +85,7 @@ type memoryCore struct {
 	cf                *cloudflare.Manager // nil unless cloudflare: is configured
 	cfHandoff         cloudflare.Handoff
 	awsVendor         *aws.Vendor
+	awsSigner         *awsrelay.Signer
 	deciderHTTPClient *http.Client
 	intentDecider     decider.Decider
 
@@ -309,6 +311,7 @@ type grantState struct {
 	rawRemaining   int
 
 	awsLease           *aws.Lease
+	awsSigning         *awsrelay.SigningLease
 	hetznerScope       []grants.Pair
 	cloudflareResource string
 	cfUse              *cloudflareUse
@@ -439,6 +442,7 @@ func newMemoryCore(cfg *config.Config, log *auditlog.Logger, audit *auditEmitter
 		signingPubKey:     signingPubKey,
 		cf:                cf,
 		awsVendor:         aws.NewVendor(cfg.AWS, providerLog, nowFn),
+		awsSigner:         awsrelay.NewSigner(cfg.AWS.Relay(), nowFn),
 		deciderHTTPClient: deciderHTTPClient,
 		intentDecider:     buildDecider(cfg, deciderHTTPClient),
 		baseCtx:           baseCtx,
@@ -1509,7 +1513,7 @@ func (c *memoryCore) cancelSessionPendingLocked(s *sessionState, reason terminal
 }
 
 // PermissionCapabilities returns the permission catalog: every built-in
-// permission, aws:assume when AWS templates are configured, and one
+// permission, those of AWS when it is configured, and one
 // cloudflare:<scope> row per scope in cf (which may be nil).
 func PermissionCapabilities(awsConfigured bool, cf *cloudflare.Capability) []grantval.PermissionCapability {
 	perms := slices.Concat(
@@ -1521,7 +1525,18 @@ func PermissionCapabilities(awsConfigured bool, cf *cloudflare.Capability) []gra
 		hetznerpolicy.PermissionCapabilities(),
 	)
 	if awsConfigured {
-		perms = append(perms, awsPermission)
+		perms = append(perms, awsPermission, grantval.PermissionCapability{
+			Permission: awsrelay.PermFull, Label: awsrelay.FullLabel, Dangerous: true,
+			Description: awsrelay.FullWarning, TargetKind: grantval.CapabilityTargetKindNone,
+		})
+		for _, permission := range awsrelay.Permissions() {
+			format, syntax := awsrelay.TargetShape(permission)
+			perms = append(perms, grantval.PermissionCapability{
+				Permission: permission, TargetKind: grantval.CapabilityTargetKindRequired,
+				TargetFormat: format, TargetSyntax: syntax, TargetNote: format,
+				Description: awsrelay.Description(permission),
+			})
+		}
 	}
 	if cf != nil {
 		perms = append(perms, cf.PermissionCapabilities()...)
@@ -1595,7 +1610,20 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 	if cfCap != nil {
 		res.Cloudflare = cfCap
 	}
-	res.Permissions = PermissionCapabilities(len(res.AWSTemplates) != 0, res.Cloudflare)
+	// Show the signed AWS actions that a rule or a grant of this agent names.
+	named := map[string]bool{}
+	for _, rule := range c.cfg.PolicyRules(p.Client()) {
+		named[rule.Permission] = true
+	}
+	for _, pair := range heldPairs {
+		named[pair.Permission] = true
+	}
+	res.Permissions = slices.DeleteFunc(PermissionCapabilities(true, res.Cloudflare), func(p grantval.PermissionCapability) bool {
+		if awsrelay.IsPermission(p.Permission) {
+			return c.cfg.AWS.Relay().RoleFor(p.Permission) == "" || !named[p.Permission]
+		}
+		return aws.IsPermission(p.Permission) && len(res.AWSTemplates) == 0
+	})
 	res.BranchPrefix = identity.principal().BranchPrefix().String()
 	res.Capabilities = describeVisibleCapabilities(visibleCaps)
 	res.CapabilityAccess = c.capabilityAccessLocked(p, s, now, true)

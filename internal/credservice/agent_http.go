@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/docs"
 	"github.com/zksecurity/baxter/internal/enroll"
 	"github.com/zksecurity/baxter/internal/enrollproto"
@@ -144,6 +145,10 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 			if r.Method == http.MethodDelete {
 				method = http.MethodDelete
 			}
+		case strings.HasPrefix(path, awsrelay.ProxyRoute) && providers[awsrelay.ProxyRoute] != nil:
+			// The operation checks the method, path and query as one. They are
+			// not logged here: an object key can be private.
+			route, method = awsrelay.ProxyRoute, r.Method
 		case path == routeAWSCredentials:
 			route, method = routeAWSCredentials, http.MethodPost
 		case path == sshpolicy.RouteSignCommit || path == sshpolicy.RouteSignTag:
@@ -198,7 +203,7 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 			if !identity.enrollmentExpiresAt.IsZero() {
 				w.Header().Set(enrollproto.EnrollmentExpiresHeader, identity.enrollmentExpiresAt.UTC().Format(time.RFC3339Nano))
 			}
-			if op := providers[route]; op != nil && r.URL.RawQuery == "" {
+			if op := providers[route]; op != nil && (r.URL.RawQuery == "" || route == awsrelay.ProxyRoute) {
 				status = op(w, r, identity)
 			} else if op != nil {
 				status = writeControlError(w, http.StatusBadRequest, errcode.InvalidQuery, "Do not send query parameters to this route.", nil)

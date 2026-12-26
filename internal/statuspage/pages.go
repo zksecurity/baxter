@@ -16,6 +16,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
@@ -227,8 +228,7 @@ type permissionRow struct {
 	EscapedTarget        string
 	Dangerous            bool
 	OutsideAgentPrefix   bool
-	GitHubToken          bool
-	GitHubTokenWarning   string
+	FullAccessWarning    string // of a permission for a whole account
 	DefaultBranch        credservice.DefaultBranchEvidence
 	DefaultBranchPattern bool
 	DefaultBranchName    string
@@ -418,6 +418,7 @@ func repoPermissionBadge(permission, fallback string) rightBadge {
 
 var permissionActions = map[string]string{
 	githubpolicy.PermFull:              githubpolicy.TokenLabel,
+	awsrelay.PermFull:                  awsrelay.FullLabel,
 	githubpolicy.PermContentsRead:      "GitHub Contents:Read",
 	githubpolicy.PermContentsWrite:     "GitHub Contents:Write",
 	githubpolicy.PermPullRequestsRead:  "GitHub PR:Read",
@@ -452,6 +453,9 @@ func permissionAction(permission string) string {
 	if scope, ok := strings.CutPrefix(permission, cloudflare.PermissionPrefix); ok && scope != "" {
 		return "Cloudflare:" + scope
 	}
+	if awsrelay.IsPermission(permission) {
+		return "AWS:" + strings.TrimPrefix(permission, "aws:")
+	}
 	if strings.HasPrefix(permission, sshpolicy.PermissionPrefix) {
 		box, account, mode, err := sshpolicy.ParsePermission(permission, nil)
 		if err == nil && box != "" {
@@ -470,15 +474,17 @@ func newPermissionRow(pair grants.Pair, repoName string, scope []grants.Pair) (p
 	row := permissionRow{
 		IconKind: permissionIconKind(pair.Permission),
 		Action:   permissionAction(pair.Permission), Target: pair.Target.String(),
-		Dangerous:   pair.Permission == "hcloud:dangerous" || pair.Permission == "hetzner:storage:dangerous" || pair.Permission == githubpolicy.PermFull,
-		GitHubToken: pair.Permission == githubpolicy.PermFull,
-		Scoped:      scope != nil,
+		Dangerous: pair.Permission == "hcloud:dangerous" || pair.Permission == "hetzner:storage:dangerous" || pair.Permission == githubpolicy.PermFull || pair.Permission == awsrelay.PermFull,
+		Scoped:    scope != nil,
 	}
-	if row.GitHubToken {
-		row.GitHubTokenWarning = githubpolicy.TokenWarning
+	switch pair.Permission {
+	case githubpolicy.PermFull:
+		row.FullAccessWarning = githubpolicy.TokenWarning
+	case awsrelay.PermFull:
+		row.FullAccessWarning = awsrelay.FullWarning
 	}
 	if row.Action == "" || pair.Target.Kind < grants.TargetNone || pair.Target.Kind >= grantval.TargetKindCount ||
-		(pair.Target.Kind == grants.TargetNone && !sshpolicy.IsSignPermission(pair.Permission) && pair.Permission != logpolicy.PermLogs && pair.Permission != githubpolicy.PermFull) ||
+		(pair.Target.Kind == grants.TargetNone && !sshpolicy.IsSignPermission(pair.Permission) && pair.Permission != logpolicy.PermLogs && row.FullAccessWarning == "") ||
 		(pair.Target.Kind != grants.TargetNone && strings.TrimSpace(row.Target) == "") {
 		return row, false
 	}
@@ -607,7 +613,7 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		row.HideVerifiedID = true
 		if row.Raw {
 			row.WarningTipID = fmt.Sprintf("unsafe-tip-%d", i)
-		} else if row.GitHubToken {
+		} else if row.FullAccessWarning != "" {
 			row.WarningTipID = fmt.Sprintf("github-token-tip-%d", i)
 		}
 		row.Term = grantTerm{Lifetime: grantLifetime(pv.Lifetime, pv.AccessDuration, pv.Refresh, pv.MaxLifetime)}
@@ -1357,7 +1363,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				row.HideVerifiedID = true
 				if row.Raw {
 					row.WarningTipID = fmt.Sprintf("unsafe-tip-%d-%d", agentIdx, itemIdx)
-				} else if row.GitHubToken {
+				} else if row.FullAccessWarning != "" {
 					row.WarningTipID = fmt.Sprintf("github-token-tip-%d-%d", agentIdx, itemIdx)
 				}
 				row.Term = term

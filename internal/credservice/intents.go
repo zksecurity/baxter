@@ -1,6 +1,7 @@
 package credservice
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/decider"
@@ -1214,6 +1216,12 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 		target = t.Owner + "/" + t.Repo
 	case grants.TargetAWS:
 		target = t.AWS.Template
+	case grants.TargetAWSCall:
+		target = c.cfg.AWS.Relay().Account()
+	case grants.TargetNone:
+		if ps.pair.Permission == awsrelay.PermFull {
+			target = c.cfg.AWS.FullRoleARN
+		}
 	}
 	operation := ps.operation.name
 	if operation == "" {
@@ -1225,6 +1233,9 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			authority = cap.Description
 			break
 		}
+	}
+	if t.AWSCall.FunctionARN != "" {
+		authority += " " + t.AWSCall.MappingDescription()
 	}
 	var workflow json.RawMessage
 	switch operation {
@@ -1320,7 +1331,9 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 		Request: decider.RequestInfo{
 			GitHubTarget:       ps.operation.GitHubTarget,
 			Branch:             t.Branch,
-			AWSResource:        t.AWS.Resource,
+			AWSResource:        cmp.Or(t.AWS.Resource, t.AWSCall.Resource),
+			AWSFunctionARN:     t.AWSCall.FunctionARN,
+			AWSRegion:          t.AWSCall.Region,
 			Tag:                t.Tag,
 			AllowDelete:        t.AllowDelete,
 			AllowUpdate:        t.AllowUpdate,

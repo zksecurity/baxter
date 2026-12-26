@@ -100,6 +100,8 @@ type RequestInfo struct {
 	HetznerScope       string `json:"hetzner_scope,omitempty"`
 	CloudflareResource string `json:"cloudflare_resource,omitempty"`
 	AWSResource        string `json:"aws_resource,omitempty"`
+	AWSFunctionARN     string `json:"aws_function_arn,omitempty"`
+	AWSRegion          string `json:"aws_region,omitempty"`
 }
 
 // GitHubTarget qualifies a write with the validated branches of a new PR,

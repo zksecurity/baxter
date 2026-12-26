@@ -5,27 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"slices"
-	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	sdk "github.com/aws/aws-sdk-go-v2/aws"
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/credentials/endpointcreds"
-	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/aws-sdk-go-v2/service/sts/types"
 	"github.com/aws/smithy-go"
-	"github.com/aws/smithy-go/logging"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/awsrelay"
 	"github.com/zksecurity/baxter/internal/secret"
-	"github.com/zksecurity/baxter/internal/tlsutil"
 )
 
 const (
@@ -72,16 +64,14 @@ type Vendor struct {
 	log            *auditlog.Logger
 	now            func() time.Time
 	attemptTimeout time.Duration
-
-	mu     sync.Mutex
-	client *sts.Client
+	signer         *awsrelay.Signer
 }
 
 func NewVendor(cfg Config, log *auditlog.Logger, now func() time.Time) *Vendor {
 	if log != nil {
 		warnOversizedUnlockedTemplates(cfg, log)
 	}
-	return &Vendor{cfg: cfg, log: log, now: now, attemptTimeout: stsTimeout}
+	return &Vendor{cfg: cfg, log: log, now: now, attemptTimeout: stsTimeout, signer: awsrelay.NewSigner(cfg.Relay(), now)}
 }
 
 func warnOversizedUnlockedTemplates(cfg Config, log *auditlog.Logger) {
@@ -312,104 +302,8 @@ func (v *Vendor) Vend(ctx context.Context, lease *Lease, grantID string, authori
 	return audit, nil
 }
 
-func newSTSHTTPClient() *http.Client {
-	return &http.Client{
-		Transport: &http.Transport{
-			Proxy:               nil,
-			DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
-			TLSClientConfig:     tlsutil.OutboundClientConfig(),
-			ForceAttemptHTTP2:   true,
-			TLSHandshakeTimeout: 10 * time.Second,
-			IdleConnTimeout:     90 * time.Second,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-}
-
-func (v *Vendor) stsClient(ctx context.Context) (*sts.Client, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.client != nil {
-		return v.client, nil
-	}
-	region := strings.TrimSpace(v.cfg.Region)
-	endpointURL := strings.TrimRight(strings.TrimSpace(v.cfg.STSEndpointURL), "/")
-	httpClient := newSTSHTTPClient()
-
-	if v.cfg.AccessKeyID != "" {
-		if region == "" {
-			region = "us-east-1"
-		}
-		opts := sts.Options{
-			Region:      region,
-			Credentials: credentials.NewStaticCredentialsProvider(v.cfg.AccessKeyID, v.cfg.SecretAccessKey.Reveal(), ""),
-			HTTPClient:  httpClient,
-			Logger:      logging.Nop{},
-		}
-		if endpointURL != "" {
-			opts.BaseEndpoint = sdk.String(endpointURL)
-		}
-		v.client = sts.New(opts)
-		return v.client, nil
-	}
-
-	var baseEndpoint *string
-	if endpointURL != "" {
-		baseEndpoint = sdk.String(endpointURL)
-	}
-	hardenSTSOptions := func(o *sts.Options) {
-		o.HTTPClient = httpClient
-		o.BaseEndpoint = baseEndpoint
-	}
-	hardenSTSClient := func(c *sts.Client) *sts.Client {
-		opts := c.Options()
-		hardenSTSOptions(&opts)
-		return sts.New(opts)
-	}
-
-	// Without static keys, resolve Baxter's own base credentials using the
-	// standard AWS SDK default chain (env, shared config/credentials, web
-	// identity, ECS container credentials, EC2 IMDS) over the hardened direct
-	// HTTP transport, while keeping all STS endpoints (vending and provider-
-	// internal AssumeRole/AssumeRoleWithWebIdentity) bound to aws.sts_endpoint_url
-	// or the standard regional STS endpoint.
-	loadOpts := []func(*awsconfig.LoadOptions) error{
-		awsconfig.WithLogger(logging.Nop{}),
-		awsconfig.WithHTTPClient(httpClient),
-		awsconfig.WithEndpointCredentialOptions(func(o *endpointcreds.Options) {
-			o.HTTPClient = httpClient
-		}),
-		awsconfig.WithAssumeRoleCredentialOptions(func(o *stscreds.AssumeRoleOptions) {
-			if c, ok := o.Client.(*sts.Client); ok {
-				o.Client = hardenSTSClient(c)
-			}
-		}),
-		awsconfig.WithWebIdentityRoleCredentialOptions(func(o *stscreds.WebIdentityRoleOptions) {
-			if c, ok := o.Client.(*sts.Client); ok {
-				o.Client = hardenSTSClient(c)
-			}
-		}),
-		awsconfig.WithServiceOptions(func(serviceID string, opts any) {
-			if serviceID == sts.ServiceID {
-				if o, ok := opts.(*sts.Options); ok {
-					hardenSTSOptions(o)
-				}
-			}
-		}),
-	}
-	if region != "" {
-		loadOpts = append(loadOpts, awsconfig.WithRegion(region))
-	} else {
-		loadOpts = append(loadOpts, awsconfig.WithDefaultRegion("us-east-1"))
-	}
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, loadOpts...)
-	if err != nil {
-		return nil, err
-	}
-	cfg.BaseEndpoint = nil
-	v.client = sts.NewFromConfig(cfg)
-	return v.client, nil
-}
+// stsClient shares its setup with the requests that Baxter signs.
+func (v *Vendor) stsClient(ctx context.Context) (*sts.Client, error) { return v.signer.STSClient(ctx) }
 
 const (
 	sourceIdentityPrefix  = "gateway-"
