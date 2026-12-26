@@ -178,13 +178,23 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 	name, ok := words(request.Args[0])
 	if !ok {
 		// request(_, Target) is every operation on it.
-		if v, _ := request.Args[0].(ast.Variable); v.Symbol != "_" || len(request.Args) > 2 {
+		if v, _ := request.Args[0].(ast.Variable); v.Symbol != "_" || len(request.Args) > 3 {
 			return line, false
 		}
 		line.Action, line.Risky = "Everything", true
+		if len(request.Args) > 1 {
+			line.Service = "GitHub" // see namesOperation
+		}
 		if len(request.Args) == 2 {
 			line.Target, ok = say(request.Args[1])
 			return line, ok
+		}
+		// request(_, "a/b", "main") is all that names main there: push, delete, tag.
+		if len(request.Args) == 3 {
+			line.Target, ok = say(request.Args[1])
+			object, known := say(request.Args[2])
+			line.Object = object
+			return line, ok && known && line.Target != "" && object != ""
 		}
 		return line, true
 	}

@@ -47,6 +47,8 @@ func TestDescribe(t *testing.T) {
 		`allow() :- request(_, "a/b").`:                              "a/b|Everything|!",
 		`allow() :- request(_, _).`:                                  "|Everything|!",
 		`allow() :- request(_, "a/b", _).`:                           "?",
+		`block() :- request(_, "a/b", "main").`:                      "a/b|Everything|main!",
+		`block() :- request(_, "a/b", B), matches(B, "release/.*").`: "a/b|Everything|release/*!",
 		`allow() :- request(Op, "a/b").`:                             "?",
 		`allow() :- request("hcloud.delete", "a/b").`:                "?",
 		`allow() :- request("read", "a/b"), !helper().`:              "?",
