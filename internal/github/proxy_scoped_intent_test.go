@@ -705,7 +705,7 @@ func TestScopedProxyCompanionRedactionNeverCallsDecider(t *testing.T) {
 		parent := &githubapi.LinkedIssue{Number: 9}
 		parent.Repository.NameWithOwner = "acme/r9"
 		out := &viewQuery{Parent: parent}
-		if err := svc.keepReadableLinks(t.Context(), identity, "acme", "widgets", out); err != nil {
+		if err := svc.newProjectReader(t.Context(), identity).keepReadableLinks("acme", "widgets", out); err != nil {
 			t.Fatalf("keepReadableLinks: %v", err)
 		}
 		if out.Parent != nil {

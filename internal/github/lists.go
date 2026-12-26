@@ -185,6 +185,9 @@ func (s *Service) readList(ctx context.Context, identity credservice.Identity, s
 				return nil, 0, err
 			}
 		}
+		if err := reader.checkLive(tool, auth); err != nil {
+			return nil, 0, err
+		}
 	}
 	return rows, total, nil
 }

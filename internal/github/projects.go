@@ -315,12 +315,14 @@ func (v *gqlFieldValue) value() api.ProjectFieldValue {
 }
 
 // projectReader authorizes reads of the repositories behind project items,
-// once per repository and permission.
+// once per repository and permission. Call checkLive before returning what it
+// let through.
 type projectReader struct {
 	service  *Service
 	ctx      context.Context
 	identity credservice.Identity
 	readable map[string]bool
+	auths    []*credservice.AuthorizationResult // behind each true in readable
 }
 
 func (s *Service) newProjectReader(ctx context.Context, identity credservice.Identity) *projectReader {
@@ -339,18 +341,39 @@ func (r *projectReader) mayRead(perm, repo string) (bool, error) {
 		r.readable[key] = false
 		return false, nil
 	}
-	_, err = r.service.auth.Authorize(credservice.WithoutAutoDecide(r.ctx), r.identity, grants.Pair{Permission: perm,
+	return r.authorize(key, grants.Pair{Permission: perm,
 		Target: grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: name}})
+}
+
+// authorize authorizes pair and remembers the answer under key.
+func (r *projectReader) authorize(key string, pair grants.Pair) (bool, error) {
+	auth, err := r.service.auth.Authorize(credservice.WithoutAutoDecide(r.ctx), r.identity, pair)
 	var missing *credservice.MissingGrantError
 	switch {
 	case err == nil:
 		r.readable[key] = true
+		r.auths = append(r.auths, auth)
 	case errors.As(err, &missing):
 		r.readable[key] = false
 	default:
 		return false, err
 	}
 	return r.readable[key], nil
+}
+
+// checkLive refuses the result when auth, or a grant or standing rule behind
+// anything r let through, has ended. An agent operation checks the same ones
+// again before it answers.
+func (r *projectReader) checkLive(tool string, auth *credservice.AuthorizationResult) error {
+	auths := append([]*credservice.AuthorizationResult{auth}, r.auths...)
+	if companion, ok := r.ctx.Value(companionAuthKey{}).(*credservice.AuthorizationResult); ok {
+		auths = append(auths, companion)
+	}
+	if slices.ContainsFunc(auths, isAuthEnded) {
+		r.service.logWarn(r.identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialGrantRevoked)
+		return credservice.ErrAccessDenied
+	}
+	return credservice.CheckAgentOperation(r.ctx, auths...)
 }
 
 // keepReadableProjects drops the project items (of an issue or pull
@@ -366,16 +389,10 @@ func (r *projectReader) keepReadableProjects(items []api.ProjectItem) ([]api.Pro
 		key := "project\x00" + strings.ToLower(login) + "/" + strconv.Itoa(it.Project.Number)
 		ok, seen := r.readable[key]
 		if !seen {
-			_, err := r.service.auth.Authorize(credservice.WithoutAutoDecide(r.ctx), r.identity, githubpolicy.ProjectPair(githubpolicy.PermProjectsRead, login, it.Project.Number))
-			var missing *credservice.MissingGrantError
-			switch {
-			case err == nil:
-				ok = true
-			case errors.As(err, &missing):
-			default:
+			var err error
+			if ok, err = r.authorize(key, githubpolicy.ProjectPair(githubpolicy.PermProjectsRead, login, it.Project.Number)); err != nil {
 				return nil, err
 			}
-			r.readable[key] = ok
 		}
 		if ok {
 			out = append(out, it)
@@ -765,7 +782,8 @@ func connectionPage[T any](c *graphConnection[T]) (bool, string, error) {
 // ProjectItemList reads at most Limit items of a project with its first
 // page of fields, as gh's project item-list does without --query
 // (github:projects:read). Items from repositories the identity may not read
-// are redacted.
+// are redacted; the list is refused when access to one of the others ends
+// before the answer.
 func (s *Service) ProjectItemList(ctx context.Context, identity credservice.Identity, in api.ProjectListPageInput) (*api.Project, error) {
 	ctx, endOperation := credservice.WithOperation(ctx)
 	defer endOperation()
@@ -844,8 +862,8 @@ func (s *Service) ProjectItemList(ctx context.Context, identity credservice.Iden
 		}
 		cursor = end
 	}
-	if isAuthEnded(auth) {
-		return nil, credservice.ErrAccessDenied
+	if err := reader.checkLive(tool, auth); err != nil {
+		return nil, err
 	}
 	return &out, nil
 }
@@ -1471,8 +1489,12 @@ func (s *Service) projectItemMutation(ctx context.Context, auth *credservice.Aut
 	if resp.Result == nil || resp.Result.Item == nil {
 		return nil, ErrUpstream
 	}
-	item, err := s.newProjectReader(ctx, identity).item(resp.Result.Item)
+	reader := s.newProjectReader(ctx, identity)
+	item, err := reader.item(resp.Result.Item)
 	if err != nil {
+		return nil, err
+	}
+	if err := reader.checkLive(tool, auth); err != nil {
 		return nil, err
 	}
 	return &api.ProjectV2ItemResult{Item: item}, nil

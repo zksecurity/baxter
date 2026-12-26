@@ -510,8 +510,9 @@ func (s *Service) readView(ctx context.Context, identity credservice.Identity, i
 	if err := out.finishItem(in.Number, pr); err != nil {
 		return nil, err
 	}
+	reader := s.newProjectReader(ctx, identity)
 	if !pr {
-		if err := s.keepReadableLinks(ctx, identity, owner, repo, out); err != nil {
+		if err := reader.keepReadableLinks(owner, repo, out); err != nil {
 			return nil, err
 		}
 	}
@@ -548,7 +549,7 @@ func (s *Service) readView(ctx context.Context, identity credservice.Identity, i
 		if err != nil {
 			return nil, err
 		}
-		out.ProjectItems, err = s.newProjectReader(ctx, identity).keepReadableProjects(out.ProjectItems)
+		out.ProjectItems, err = reader.keepReadableProjects(out.ProjectItems)
 		if err != nil {
 			return nil, err
 		}
@@ -560,8 +561,8 @@ func (s *Service) readView(ctx context.Context, identity credservice.Identity, i
 			return nil, err
 		}
 	}
-	if isAuthEnded(auth) {
-		return nil, credservice.ErrAccessDenied
+	if err := reader.checkLive(tool, auth); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -597,36 +598,19 @@ func linkedNodes(page *graphNodes[api.LinkedIssue]) []api.LinkedIssue {
 // token sees, so the viewed repository's grant says nothing about it: each
 // other repository is checked with the same authorization as a direct
 // `issue view` there. Null nodes are dropped too.
-func (s *Service) keepReadableLinks(ctx context.Context, identity credservice.Identity, owner, repo string, out *viewQuery) error {
-	viewed := strings.ToLower(owner + "/" + repo)
-	readable := map[string]bool{viewed: true}
+func (r *projectReader) keepReadableLinks(owner, repo string, out *viewQuery) error {
+	viewed := owner + "/" + repo
 	var authErr error
 	allowed := func(n *api.LinkedIssue) bool {
 		if n == nil || authErr != nil {
 			return false
 		}
-		name := strings.ToLower(n.Repository.NameWithOwner)
-		if ok, seen := readable[name]; seen {
-			return ok
+		if strings.EqualFold(n.Repository.NameWithOwner, viewed) {
+			return true
 		}
-		linkOwner, linkRepo, err := ValidateRepo(n.Repository.NameWithOwner)
-		if err != nil {
-			readable[name] = false
-			return false
-		}
-		pair := grants.Pair{Permission: githubpolicy.PermIssuesRead,
-			Target: grants.Target{Kind: grants.TargetRepo, Owner: linkOwner, Repo: linkRepo}}
-		_, err = s.auth.Authorize(credservice.WithoutAutoDecide(ctx), identity, pair)
-		var missing *credservice.MissingGrantError
-		switch {
-		case err == nil:
-			readable[name] = true
-		case errors.As(err, &missing):
-			readable[name] = false
-		default:
-			authErr = err
-		}
-		return readable[name]
+		var ok bool
+		ok, authErr = r.mayRead(githubpolicy.PermIssuesRead, n.Repository.NameWithOwner)
+		return ok
 	}
 	if !allowed(out.Parent) {
 		out.Parent = nil

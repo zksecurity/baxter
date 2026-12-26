@@ -216,6 +216,8 @@ Adding an issue or pull request to a project, or finding its item by URL, needs
 read of it (by the kind GitHub resolves the URL to). The `projectItems` of
 issues and pull requests (`issue`/`pr view` and `list`) list only projects the
 identity may read: the titles and statuses of other projects are left out.
+When access to a repository or project whose content a result shows (also an
+issue's linked issues) ends before the answer, the result is refused.
 Issue and pull request writes take project titles (`--project` on create,
 `--add-project`/`--remove-project` on edit, through `issue-create`,
 `issue-edit`, `pr-create` and `pr-edit`): Baxter matches them, as gh does,
