@@ -73,10 +73,15 @@ func compile(source, agent string) (program, error) {
 	if err != nil {
 		return program{}, err
 	}
+	// The parser adds an empty package. In another one, deny() would be another predicate.
+	if len(unit.Decls) != 1 || len(unit.Decls[0].Descr) != 1 || unit.Decls[0].Descr[0].String() != `name("")` {
+		return program{}, errors.New("a policy cannot use Package, Use or Decl")
+	}
 	for _, clause := range unit.Clauses {
 		if err := checkFunctions(clause); err != nil {
 			return program{}, err
 		}
+		nameOperation(clause)
 	}
 	if err := prepare(unit.Clauses, decls, agent); err != nil {
 		return program{}, err
@@ -260,6 +265,9 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 		case (head.Symbol == "allow" || head.Symbol == "auto" || head.Symbol == "deny") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
 		}
+		if err := noAgentName(clause, clause.Head.Args...); err != nil {
+			return err
+		}
 		for i, premise := range clause.Premises {
 			if atom, ok := premise.(ast.Atom); ok && clause.Head.Predicate.Symbol != "deny" {
 				if err := namesOperation(atom); err != nil {
@@ -278,7 +286,10 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 				}
 				p.Atom, err = prepareAtom(p.Atom, decls, agent)
 				clause.Premises[i] = p
-			case ast.Eq, ast.Ineq:
+			case ast.Eq:
+				err = noAgentName(clause, p.Left, p.Right)
+			case ast.Ineq:
+				err = noAgentName(clause, p.Left, p.Right)
 			default:
 				err = fmt.Errorf("%s: not supported", premise)
 			}
@@ -288,6 +299,44 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 		}
 	}
 	return lowerNames(clauses)
+}
+
+// noAgentName refuses {agent} where it would stand for itself.
+func noAgentName(where fmt.Stringer, terms ...ast.BaseTerm) error {
+	for _, term := range terms {
+		if text, _ := words(term); strings.Contains(text, agentName) {
+			return fmt.Errorf("%s: %s is only for matches", where, agentName)
+		}
+	}
+	return nil
+}
+
+// nameOperation writes request(Op, R), Op = "read" as request("read", R), Op = "read". So
+// the rest knows what the arguments are.
+func nameOperation(clause ast.Clause) {
+	names := map[ast.Variable]ast.BaseTerm{}
+	for _, premise := range clause.Premises {
+		if eq, ok := premise.(ast.Eq); ok {
+			for _, side := range [][2]ast.BaseTerm{{eq.Left, eq.Right}, {eq.Right, eq.Left}} {
+				if v, ok := side[0].(ast.Variable); ok {
+					if _, constant := words(side[1]); constant {
+						names[v] = side[1]
+					}
+				}
+			}
+		}
+	}
+	for i, premise := range clause.Premises {
+		atom, ok := premise.(ast.Atom)
+		if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) == 0 {
+			continue
+		}
+		if v, ok := atom.Args[0].(ast.Variable); ok && names[v] != nil {
+			atom.Args = slices.Clone(atom.Args)
+			atom.Args[0] = names[v]
+			clause.Premises[i] = atom
+		}
+	}
 }
 
 // anyLast leaves out each _ at the end of a request: any label is the same as no label.
@@ -335,10 +384,8 @@ func lowered(atom ast.Atom) ast.Atom {
 
 func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl, agent string) (ast.Atom, error) {
 	if atom.Predicate.Symbol != "matches" {
-		for _, arg := range atom.Args {
-			if text, _ := words(arg); strings.Contains(text, agentName) {
-				return atom, fmt.Errorf("%s: %s is only for matches", atom, agentName)
-			}
+		if err := noAgentName(atom, atom.Args...); err != nil {
+			return atom, err
 		}
 	}
 	if decl, ok := decls[atom.Predicate]; ok {

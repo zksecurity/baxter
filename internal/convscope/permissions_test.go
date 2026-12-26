@@ -28,6 +28,12 @@ func TestEveryPermission(t *testing.T) {
 			t.Errorf("%s %s: %v", req.Permission, req.Operation, err)
 		}
 		seen[op] = true
+		// operation(Name) can name each way to read.
+		if op == "read" && !strings.Contains(req.Operation, ":") {
+			if err := convscope.Check("allow() :- operation(\"" + req.Operation + "\")."); err != nil {
+				t.Error(err)
+			}
+		}
 	}
 	for _, p := range credservice.PermissionCapabilities(true, scopes) {
 		perm := strings.NewReplacer("<box>", "staging", "<account>", "deploy").Replace(p.Permission)

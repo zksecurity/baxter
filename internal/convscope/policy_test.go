@@ -92,7 +92,7 @@ func TestDatalog(t *testing.T) {
 		"wrong arguments":    {`allow() :- created("dev").`, false, "could not find predicate created"},
 		"string without":     {`allow() :- request("issue.comment", "acme/widgets", 41).`, false, "argument 3 must be a string"},
 		"redefines input":    {`request("a", "b"). allow() :- request("a", "b").`, false, "defined previously"},
-		"redeclares input":   {`Decl request(A, B). allow().`, false, "cannot redeclare"},
+		"redeclares input":   {`Decl request(A, B). allow().`, false, "cannot use Package, Use or Decl"},
 		"redefines matches":  {`matches("a", "b"). allow().`, false, "cannot be defined"},
 		"raw matches":        {`allow() :- ` + push + `:string:matches(B, "d").`, false, "use matches"},
 		"raw matches not":    {`allow() :- ` + push + `!:string:matches(B, "x").`, false, "use matches"},

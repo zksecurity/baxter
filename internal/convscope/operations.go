@@ -289,6 +289,12 @@ func plainPath(route string) bool {
 	return path.Clean(route) == route && !strings.ContainsAny(route, "%?#\\")
 }
 
+// readOperations are the ways to read a repository, for operation(Name).
+var readOperations = []string{
+	"git.fetch", "repo.view", "repo.readme", "release.view", "issue.view", "issue.list", "pr.view", "pr.list",
+	"run.view", "run.list", "run.jobs", "run.job", "run.annotations", "run.artifacts", "workflow.view", "workflow.list",
+}
+
 func isRead(op string) bool {
 	switch op {
 	case "git.fetch", "repo.readme", "run.jobs", "run.job", "run.annotations", "run.artifacts":

@@ -173,6 +173,7 @@ func checkUsed(clauses []ast.Clause) error {
 
 // checkNames refuses names in a rule that no request can have.
 func checkNames(clause ast.Clause) error {
+	nameOperation(clause)
 	if err := checkOneRequest(clause); err != nil {
 		return err
 	}
@@ -200,6 +201,11 @@ func checkNames(clause ast.Clause) error {
 		if not, negated := premise.(ast.NegAtom); negated {
 			atom, ok = not.Atom, true
 		}
+		if ok && atom.Predicate.Symbol == "operation" && len(atom.Args) == 1 {
+			if name, constant := words(atom.Args[0]); constant && !slices.Contains(readOperations, name) && operationByName[name].Op == "" {
+				return fmt.Errorf("there is no operation %q", name)
+			}
+		}
 		if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) == 0 {
 			continue
 		}
@@ -225,6 +231,8 @@ func checkNames(clause ast.Clause) error {
 					return fmt.Errorf("there is no AWS action %s:%s", service, action)
 				}
 			}
+		} else {
+			args = append(args, "Maybe")
 		}
 		for i, name := range args[:min(len(args), len(atom.Args))] {
 			if v, ok := atom.Args[i].(ast.Variable); ok {
@@ -290,20 +298,20 @@ func checkOneRequest(clause ast.Clause) error {
 	return nil
 }
 
-// needsUpper reports whether a part of a pattern only matches letters in upper case.
-func needsUpper(re *syntax.Regexp) bool {
+// needsCase reports whether a part of a pattern only matches letters of one case.
+func needsCase(re *syntax.Regexp, is func(rune) bool, from, to rune) bool {
 	switch re.Op {
 	case syntax.OpLiteral:
-		return re.Flags&syntax.FoldCase == 0 && slices.ContainsFunc(re.Rune, unicode.IsUpper)
+		return re.Flags&syntax.FoldCase == 0 && slices.ContainsFunc(re.Rune, is)
 	case syntax.OpCharClass:
 		for i := 0; i < len(re.Rune); i += 2 {
-			if re.Rune[i] < 'A' || re.Rune[i+1] > 'Z' {
+			if re.Rune[i] < from || re.Rune[i+1] > to {
 				return false
 			}
 		}
 		return len(re.Rune) > 0
 	}
-	return slices.ContainsFunc(re.Sub, needsUpper)
+	return slices.ContainsFunc(re.Sub, func(sub *syntax.Regexp) bool { return needsCase(sub, is, from, to) })
 }
 
 func checkPattern(atom ast.Atom, names map[string]string) error {
@@ -314,8 +322,16 @@ func checkPattern(atom ast.Atom, names map[string]string) error {
 	pattern, _ := words(atom.Args[1])
 	switch names[v.Symbol] {
 	case "Repository", "Project", "Zone", "Record":
-		if re, err := syntax.Parse(pattern, syntax.Perl); err == nil && needsUpper(re) {
+		if re, err := syntax.Parse(pattern, syntax.Perl); err == nil && needsCase(re, unicode.IsUpper, 'A', 'Z') {
 			return fmt.Errorf("names like this are in lower case, so %q matches none", pattern)
+		}
+	case "Maybe": // a repository in some requests, see isMaybe
+		if re, err := syntax.Parse(pattern, syntax.Perl); err == nil && strings.Contains(pattern, "/") && needsCase(re, unicode.IsUpper, 'A', 'Z') {
+			return fmt.Errorf("names like this are in lower case, so %q matches none", pattern)
+		}
+	case "Method":
+		if re, err := syntax.Parse(pattern, syntax.Perl); err == nil && needsCase(re, unicode.IsLower, 'a', 'z') {
+			return fmt.Errorf("a method is in upper case, so %q matches none", pattern)
 		}
 	case "Op":
 		re, err := regexp.Compile(`\A(?:` + pattern + `)\z`)
