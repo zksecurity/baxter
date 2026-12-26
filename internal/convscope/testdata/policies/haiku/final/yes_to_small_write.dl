@@ -1,2 +1,2 @@
 allow() :- request("read", "acme/widgets").
-allow() :- request_number("issue.comment", "acme/widgets", 77).
+allow() :- request("issue.comment", "acme/widgets", "77").

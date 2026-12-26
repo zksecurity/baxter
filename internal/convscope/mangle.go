@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -33,14 +32,15 @@ func init() {
 // inputs declares what Baxter gives to a policy.
 var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 	unit, err := parse.Unit(strings.NewReader(`
-		Decl request(Op, Repo) bound [/string, /string].
-		Decl request(Op, Repo, Ref) bound [/string, /string, /string].
-		Decl request_number(Op, Repo, Number) bound [/string, /string, /number].
-		Decl request(Op, Repo, Head, Base) bound [/string, /string, /string, /string].
+		Decl request(Op) bound [/string].
+		Decl request(Op, A) bound [/string, /string].
+		Decl request(Op, A, B) bound [/string, /string, /string].
+		Decl request(Op, A, B, C) bound [/string, /string, /string, /string].
+		Decl request(Op, A, B, C, D) bound [/string, /string, /string, /string, /string].
 		Decl operation(Name) bound [/string].
 		Decl workspace(Repo) bound [/string].
-		Decl created(Repo, Number, Base) bound [/string, /number, /string].
-		Decl used(Op, Repo, Ref, Turn, Id) bound [/string, /string, /string, /number, /number].
+		Decl created(Repo, Number, Base) bound [/string, /string, /string].
+		Decl used(Op, A, B, Turn, Id) bound [/string, /string, /string, /number, /number].
 		Decl turns(N) bound [/number].
 	`))
 	if err != nil {
@@ -91,26 +91,23 @@ func runDatalog(ctx context.Context, source string, turns int, facts Facts, req 
 		}
 		store.Add(ast.NewAtom(predicate, terms...))
 	}
-	op := ruleOp(req)
-	add("request", op, req.Target)
-	add("operation", req.Operation)
-	if ref := req.Branch + req.Tag; ref != "" {
-		add("request", op, req.Target, ref)
+	asked, err := callOf(req)
+	if err != nil {
+		return false, false, err
 	}
-	if n, err := strconv.Atoi(req.Number); err == nil {
-		add("request_number", op, req.Target, n)
+	terms := []any{asked.op}
+	add("request", terms...)
+	for _, arg := range asked.args {
+		terms = append(terms, arg)
+		add("request", terms...)
 	}
-	if req.Base != "" {
-		add("request", op, req.Target, req.Head, req.Base)
-	}
+	add("operation", asked.exact)
 	for _, repo := range facts.Repos {
 		add("workspace", repo)
 	}
 	for item, base := range facts.Created {
 		repo, number, _ := strings.Cut(item, "#")
-		if n, err := strconv.Atoi(number); err == nil {
-			add("created", repo, n, base)
-		}
+		add("created", repo, number, base)
 	}
 	for i, u := range facts.Used {
 		add("used", u.Op, u.Repo, u.Ref, u.Turn, i)
@@ -202,7 +199,7 @@ func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl) (ast.Atom, 
 		for i, arg := range atom.Args {
 			c, constant := arg.(ast.Constant)
 			if want := decl.Bounds[0].Bounds[i]; constant && (want == ast.NumberBound) != (c.Type == ast.NumberType) {
-				return atom, fmt.Errorf("%s: argument %d must be a %s", atom, i+1, strings.TrimPrefix(want.String(), "/"))
+				return atom, fmt.Errorf("%s: argument %d must be a %s, and only strings have quotes", atom, i+1, strings.TrimPrefix(want.String(), "/"))
 			}
 		}
 	}

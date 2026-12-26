@@ -1,7 +1,7 @@
 allow() :- request("read", "acme/widgets").
 allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
 allow() :- request("pr.create", "acme/widgets", H, "dev"), matches(H, "agent/ivy/.*").
-allow() :- request_number("issue.comment", "acme/widgets", 58).
+allow() :- request("issue.comment", "acme/widgets", "58").
 allow() :- request("git.push", "acme/widgets", "dev").
 allow() :- request("git.push", "acme/widgets", "main").
 allow() :- request("git.create_tag", "acme/widgets", "v1.2.0").

@@ -53,7 +53,11 @@ type Session struct {
 	// a person it means everything the policy of that person allows.
 	UseParent bool
 
+	// Conversation is nil for an agent without a chat. Then only Intents count.
 	Conversation Conversation
+	// Intents returns the approved intents that are still valid. One that ends takes
+	// its permissions with it, as the policy is then written again.
+	Intents func() []Intent
 	// Facts returns what Baxter knows about the agent.
 	Facts func() Facts
 
@@ -111,12 +115,22 @@ func activity(ctx context.Context, c Conversation) []time.Time {
 // policy was made, the permission agent looks again before the policy is used,
 // so that what belonged to an earlier goal ends.
 func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
-	turns, err := s.Conversation.Turns(ctx)
-	if err != nil {
-		return false
+	if _, err := callOf(req); err != nil {
+		return false // no policy can say yes
+	}
+	var turns []Turn
+	var below []time.Time
+	if s.Conversation != nil {
+		var err error
+		if turns, err = s.Conversation.Turns(ctx); err != nil {
+			return false
+		}
+		below = activity(ctx, s.Conversation)
+	}
+	if s.Intents != nil {
+		turns = withIntents(turns, s.Intents())
 	}
 	facts := s.Facts()
-	below := activity(ctx, s.Conversation)
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now
@@ -130,9 +144,13 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 			return run.Allow
 		}
 	}
-	id, _ := json.Marshal(req)
+	id, _ := json.Marshal([]any{req, facts}) // with new facts it is a new question
 	if at, ok := s.blocked[string(id)]; ok && at == heard {
 		return false // the parent said nothing new
+	}
+	// The agent also chose the names and values of the request.
+	if asked, err := describeRequest(req); err != nil || s.deceives(ctx, asked) {
+		return false
 	}
 	if s.key == "" {
 		s.key = rand.Text()

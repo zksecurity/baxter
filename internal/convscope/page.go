@@ -23,8 +23,8 @@ type PolicyPage struct {
 }
 
 type repoLines struct {
-	Name string
-	Rows []*row
+	Service, Name, Any string
+	Rows               []*row
 }
 
 // row has all lines with the same action, such as every branch to push to.
@@ -59,12 +59,12 @@ func (p PolicyPage) Render(w io.Writer) error {
 func group(repos []*repoLines, l Line) []*repoLines {
 	var repo *repoLines
 	for _, r := range repos {
-		if r.Name == l.Repo {
+		if r.Service == l.Service && r.Name == l.Target {
 			repo = r
 		}
 	}
 	if repo == nil {
-		repo = &repoLines{Name: l.Repo}
+		repo = &repoLines{Service: l.Service, Name: l.Target, Any: l.Any}
 		repos = append(repos, repo)
 	}
 	for _, r := range repo.Rows {

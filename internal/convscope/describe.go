@@ -15,13 +15,15 @@ import (
 // Line is one rule of a Datalog policy in words. A rule that Describe does not
 // fully understand has only Rule: a wrong description is worse than none.
 type Line struct {
-	Block  bool   // it refuses; otherwise it allows
-	Repo   string // empty for any repository
-	Action string // such as "Push"
-	Object string // what it applies to, such as a branch; empty for all
-	Risky  bool   // hard to undo, and not only on the agent's own branches
-	Rule   string
-	Quotes []Quote // what the parent wrote, as the policy gives it
+	Block bool // it refuses; otherwise it allows
+	// Service and Target are where, such as GitHub and acme/widgets. An empty Target
+	// is any, and Any says any what, such as "Any Repository".
+	Service, Target, Any string
+	Action               string // such as "Push"
+	Object               string // what it applies to, such as a branch; empty for all
+	Risky                bool   // hard to undo, and not only on the agent's own branches
+	Rule                 string
+	Quotes               []Quote // what the parent wrote, as the policy gives it
 }
 
 // Known reports whether the line has words.
@@ -86,7 +88,7 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 		switch p := premise.(type) {
 		case ast.Atom:
 			switch p.Predicate.Symbol {
-			case "request", "request_number":
+			case "request":
 				if request != nil {
 					return line, false
 				}
@@ -137,13 +139,13 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 		}
 		return line, false
 	}
-	// created(Repo, Number, _) with the same repository and number: its own.
+	// created(Repository, Number, _) with the same repository and number: its own.
 	if len(made) > 1 {
 		return line, false
 	}
 	if len(made) == 1 {
 		a := made[0].Args
-		if len(a) != 3 || request.Predicate.Symbol != "request_number" || !same(a[0], request.Args[1]) || !same(a[1], request.Args[2]) {
+		if len(a) != 3 || len(request.Args) != 3 || !takesNumber(request.Args[0]) || !same(a[0], request.Args[1]) || !same(a[1], request.Args[2]) {
 			return line, false
 		}
 		number := of(a[1])
@@ -173,57 +175,68 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 		}
 	}
 
-	op, ok := words(request.Args[0])
+	name, ok := words(request.Args[0])
 	if !ok {
-		// request(_, Repo) is every operation on it.
-		if v, _ := request.Args[0].(ast.Variable); v.Symbol != "_" || len(request.Args) != 2 {
+		// request(_, Target) is every operation on it.
+		if v, _ := request.Args[0].(ast.Variable); v.Symbol != "_" || len(request.Args) > 2 {
 			return line, false
 		}
 		line.Action, line.Risky = "Everything", true
-		line.Repo, ok = say(request.Args[1])
-		return line, ok
+		if len(request.Args) == 2 {
+			line.Target, ok = say(request.Args[1])
+			return line, ok
+		}
+		return line, true
 	}
-	action, known := actions[op]
-	if !known {
-		return line, false
+	op, known := operationByName[name]
+	args := request.Args[1:]
+	if !known || len(args) > len(op.Args) {
+		return line, false // never true
 	}
-	line.Action = action.name
-	if line.Repo, ok = say(request.Args[1]); !ok {
-		return line, false
+	line.Action, line.Service = op.Title, op.Service
+	if len(op.Args) > 0 {
+		line.Any = "Any " + op.Args[0]
 	}
-	rest := request.Args[2:]
 	var parts []string
-	for _, t := range rest {
+	for i, t := range args {
 		text, ok := say(t)
 		if !ok {
 			return line, false
 		}
+		if _, err := strconv.Atoi(text); err == nil && op.Args[i] == "Number" {
+			text = "#" + text
+		}
 		parts = append(parts, text)
 	}
-	switch {
-	case len(rest) == 0:
-	case request.Predicate.Symbol == "request_number":
-		if action.takes != "number" {
-			return line, false // never true
-		}
-		line.Object = parts[0]
-		if _, err := strconv.Atoi(parts[0]); err == nil {
-			line.Object = "#" + parts[0]
-		}
-		if base != "" {
-			line.Object += " → " + base
-		}
-	case len(rest) == 1 && action.takes == "ref":
-		line.Object = parts[0]
-	case len(rest) == 2 && action.takes == "branches":
-		if parts[0] != "" || parts[1] != "" {
-			line.Object = cmp.Or(parts[0], "Any Branch") + " → " + cmp.Or(parts[1], "Any Branch")
-		}
-	default:
-		return line, false
+	if len(parts) > 0 {
+		line.Target, parts = parts[0], parts[1:]
 	}
-	line.Risky = action.risky && (prefix == "" || !strings.HasPrefix(line.Object, prefix))
+	for len(parts) > 0 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	if op.Op == "pr.create" && len(parts) == 1 {
+		parts = append(parts, "")
+	}
+	for i := range parts {
+		parts[i] = cmp.Or(parts[i], "Any "+op.Args[i+1])
+	}
+	between := " / "
+	if op.Op == "pr.create" {
+		between = " → "
+	}
+	line.Object = strings.Join(parts, between)
+	if base != "" {
+		line.Object += " → " + base
+	}
+	own := prefix != "" && strings.HasPrefix(op.Op, "git.") && strings.HasPrefix(line.Object, prefix)
+	line.Risky = op.Risky && !own
 	return line, true
+}
+
+func takesNumber(op ast.BaseTerm) bool {
+	name, _ := words(op)
+	o := operationByName[name]
+	return len(o.Args) > 1 && o.Args[1] == "Number"
 }
 
 func (l *limits) String() string {
@@ -242,27 +255,6 @@ func (l *limits) String() string {
 		text = cmp.Or(text, "All") + " Except " + strings.Join(l.not, " and ")
 	}
 	return text
-}
-
-type action struct {
-	name, takes string
-	risky       bool
-}
-
-var actions = map[string]action{
-	"read":              {"Read", "", false},
-	"git.push":          {"Push", "ref", true},
-	"git.create_tag":    {"Create Tag", "ref", true},
-	"git.move_tag":      {"Move Tag", "ref", true},
-	"git.delete_tag":    {"Delete Tag", "ref", true},
-	"git.delete_branch": {"Delete Branch", "ref", true},
-	"pr.create":         {"Open PR", "branches", false},
-	"pr.comment":        {"Comment on PR", "number", false},
-	"pr.edit":           {"Edit PR", "number", false},
-	"issue.create":      {"Open Issue", "", false},
-	"issue.comment":     {"Comment on Issue", "number", false},
-	"run.rerun":         {"Rerun Workflow", "number", false},
-	"workflow.dispatch": {"Start Workflow", "", true},
 }
 
 func words(t ast.BaseTerm) (string, bool) {

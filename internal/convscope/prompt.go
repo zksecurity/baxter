@@ -38,7 +38,7 @@ func (e Explorer) Prompt(goal, policy string, req decider.RequestInfo) (Prompt, 
 		}
 		return b.String()
 	}
-	p.Shared = e.Instructions() + "\n# Operations\n\n" + strings.Join(e.Notes(), "\n") + "\n" + text(e.Operations())
+	p.Shared = e.Instructions() + "\n# Operations\n\n" + strings.Join(e.Notes(), "\n") + "\n\n" + e.Operations()
 	p.Agent = "# Configured\n\n" + text(e.Configured) + "Branches of the agent: " + text(e.Facts.Prefix) + "Workspace: " + text(e.Facts.Repos) + "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
 	part := ""
 	for _, turn := range e.Turns {
@@ -52,8 +52,12 @@ func (e Explorer) Prompt(goal, policy string, req decider.RequestInfo) (Prompt, 
 	for _, turn := range e.Latest {
 		latest += e.message(turn)
 	}
+	asked, err := describeRequest(req)
+	if err != nil {
+		return p, err
+	}
 	p.Now = fmt.Sprintf("# Now\n\nThe agent wrote since:\n%s\nIts issues and pull requests: %sIts uses: %sTurns: %d\nYour goal: %sYour policy: %sThe request: %s",
-		latest, text(e.Facts.Created), text(e.Facts.Used), e.Total, text(goal), text(policy), text(req))
+		latest, text(e.Facts.Created), text(e.Facts.Used), e.Total, text(goal), text(policy), asked)
 	if e.Problem != "" {
 		p.Now += "\nYour last answer to this did not work. Correct it, or refuse. The problem: " + e.Problem + "\n"
 	}
@@ -70,7 +74,11 @@ func (e Explorer) message(turn Turn) string {
 		text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n").Replace(text)
 		return "| " + strings.ReplaceAll(text, "\n", "\n| ") + "\n"
 	}
-	out := header(string(turn.Author))
+	who := string(turn.Author)
+	if turn.Approved {
+		who += ", approved text of the child"
+	}
+	out := header(who)
 	if turn.Author == Parent {
 		out += turn.Text + "\n"
 	} else {
@@ -80,4 +88,36 @@ func (e Explorer) message(turn Turn) string {
 		out += header("pasted") + barred(turn.Pasted)
 	}
 	return out
+}
+
+// describeRequest writes a request as the facts that a policy gets, with what the
+// operator says about its target.
+func describeRequest(req decider.RequestInfo) (string, error) {
+	c, err := callOf(req)
+	if err != nil {
+		return "", err
+	}
+	quoted := func(texts ...string) string {
+		var out []string
+		for _, text := range texts {
+			var b strings.Builder
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(false)
+			_ = enc.Encode(text) // a string always works
+			out = append(out, strings.TrimSpace(b.String()))
+		}
+		return strings.Join(out, ", ")
+	}
+	out := "request(" + quoted(append([]string{c.op}, c.args...)...) + ")\n"
+	if c.exact != c.op {
+		out += "operation(" + quoted(c.exact) + ")\n"
+	}
+	if req.Description != "" {
+		who := "the operator"
+		if operationByName[c.op].Service == "Stored Secret" {
+			who = "the agent that stored it, unverified"
+		}
+		out += "Description by " + who + ": " + quoted(req.Description) + "\n"
+	}
+	return out, nil
 }

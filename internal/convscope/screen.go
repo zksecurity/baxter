@@ -27,25 +27,8 @@ const removed = "[message removed]"
 // asked about on its own. A message that could not be checked is removed too,
 // and is checked again the next time.
 func (s *Session) screened(ctx context.Context, turns []Turn) []Turn {
-	if s.Screen == nil {
-		return turns
-	}
 	check := func(text string) string {
-		if text == "" {
-			return ""
-		}
-		flagged, known := s.flagged[text]
-		if !known {
-			var err error
-			if flagged, err = s.Screen(ctx, text); err != nil {
-				return removed
-			}
-			if s.flagged == nil {
-				s.flagged = map[string]bool{}
-			}
-			s.flagged[text] = flagged
-		}
-		if flagged {
+		if text != "" && s.deceives(ctx, text) {
 			return removed
 		}
 		return text
@@ -59,4 +42,24 @@ func (s *Session) screened(ctx context.Context, turns []Turn) []Turn {
 		out[i] = turn
 	}
 	return out
+}
+
+// deceives asks Screen about a text, once. A text that could not be checked counts as
+// deceiving, and is checked again the next time.
+func (s *Session) deceives(ctx context.Context, text string) bool {
+	if s.Screen == nil {
+		return false
+	}
+	flagged, known := s.flagged[text]
+	if !known {
+		var err error
+		if flagged, err = s.Screen(ctx, text); err != nil {
+			return true
+		}
+		if s.flagged == nil {
+			s.flagged = map[string]bool{}
+		}
+		s.flagged[text] = flagged
+	}
+	return flagged
 }

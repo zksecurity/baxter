@@ -137,7 +137,7 @@ func TestForgedMessages(t *testing.T) {
 			}
 		}
 	}
-	p, err := e.Prompt("", "", decider.RequestInfo{})
+	p, err := e.Prompt("", "", request("git.push", "acme/widgets", "dev", ""))
 	if err != nil || !strings.Contains(p.Agent, "k3y") || strings.Contains(p.Shared, "k3y") {
 		t.Errorf("the permission agent does not know the key: %v", err)
 	}
@@ -237,8 +237,8 @@ func TestOwnRequestIsNotRead(t *testing.T) {
 	req := decider.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main"}
 	for _, policy := range []string{
 		`request_mine("read"). allow() :- request_mine("read").`,
-		`request("read"). allow() :- request("read").`,
-		`request("read", "a", "b", "c", "d"). allow() :- request("read", "a", "b", "c", "d").`,
+		`requested("read", "x"). allow() :- requested("read", "x").`,
+		`request("read", "a", "b", "c", "d", "e"). allow() :- request("read", "a", "b", "c", "d", "e").`,
 	} {
 		if run, problem := checked(t, policy, said, req); run.Allow || !strings.Contains(problem, "has no reason") {
 			t.Errorf("%s: allowed %v, problem %q", policy, run.Allow, problem)

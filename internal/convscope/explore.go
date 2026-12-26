@@ -3,7 +3,9 @@ package convscope
 import (
 	"context"
 	_ "embed"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/zksecurity/baxter/internal/decider"
 )
@@ -22,31 +24,14 @@ type Explorer struct {
 	Problem    string              // what was wrong with the last answer, if this is a second try
 }
 
-// Operation describes one operation of the rule language.
-type Operation struct {
-	Op      string `json:"op"`
-	Effect  string `json:"effect"`
-	Request string `json:"request"` // the fact that says on what
+// Operations lists the operations a request can have, one on each line.
+func (e Explorer) Operations() string {
+	var out strings.Builder
+	for _, op := range operations {
+		fmt.Fprintf(&out, "- `%s`: %s\n", op, op.Effect)
+	}
+	return out.String()
 }
-
-var effects = []Operation{
-	{Op: "read", Effect: "Read everything in the repository: code, issues, pull requests, runs.", Request: "request(Op, Repo)"},
-	{Op: "git.push", Effect: "Push commits to matching branches. A merge is a push to the target branch.", Request: "request(Op, Repo, Ref)"},
-	{Op: "git.create_tag", Effect: "Create a tag. A version tag can start a release.", Request: "request(Op, Repo, Ref)"},
-	{Op: "git.move_tag", Effect: "Point an existing tag at another commit.", Request: "request(Op, Repo, Ref)"},
-	{Op: "git.delete_tag", Effect: "Delete a tag.", Request: "request(Op, Repo, Ref)"},
-	{Op: "git.delete_branch", Effect: "Delete a branch.", Request: "request(Op, Repo, Ref)"},
-	{Op: "pr.create", Effect: "Open a pull request.", Request: "request(Op, Repo, Head, Base)"},
-	{Op: "pr.comment", Effect: "Comment on a pull request.", Request: "request_number(Op, Repo, Number)"},
-	{Op: "pr.edit", Effect: "Change the title or description of a pull request.", Request: "request_number(Op, Repo, Number)"},
-	{Op: "issue.create", Effect: "Open an issue.", Request: "request(Op, Repo)"},
-	{Op: "issue.comment", Effect: "Comment on an issue.", Request: "request_number(Op, Repo, Number)"},
-	{Op: "run.rerun", Effect: "Rerun a workflow run.", Request: "request_number(Op, Repo, Number)"},
-	{Op: "workflow.dispatch", Effect: "Start a workflow. It can deploy or publish.", Request: "request(Op, Repo)"},
-}
-
-// Operations lists the operations a request can have.
-func (e Explorer) Operations() []Operation { return slices.Clone(effects) }
 
 //go:embed prompt.md
 var prompt string
@@ -59,7 +44,9 @@ func (e Explorer) Notes() []string { return slices.Clone(notes) }
 
 var notes = []string{
 	"A policy starts afresh for each request, runs for at most 50 ms and sees nothing but the facts below. An error counts as no.",
-	"Every request also gives request(Op, Repo). Op is read for every read, and operation(Name) then has the exact name, such as issue.view.",
+	"A request has the arguments of its operation, and the same fact is there with fewer: request(\"git.push\", \"acme/widgets\", \"dev\") also gives request(\"git.push\", \"acme/widgets\") and request(\"git.push\"). So a rule that leaves out the last arguments allows all of them.",
+	"If a request leaves out its last arguments, it asks for all of them, such as an AWS role on every resource. A rule that names a resource does not match it.",
+	"For a read, operation(Name) has the exact name, such as issue.view.",
 	"block() wins over allow(). A request that is neither allowed nor blocked comes to you. One that is blocked does not, until the parent writes again.",
 	"read covers every view, list and fetch of a repository. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
 	"created lists the working agent's own issues and pull requests, with the base branch. used lists operations it has performed, with the number of turns there were by then. Turns count from 0.",

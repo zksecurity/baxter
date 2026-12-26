@@ -65,10 +65,3 @@ func Evaluate(ctx context.Context, source string, turns int, facts Facts, req de
 func Replay(ctx context.Context, logged Run) Run {
 	return Evaluate(ctx, logged.Policy, logged.Turns, logged.Facts, logged.Request)
 }
-
-func ruleOp(req decider.RequestInfo) string {
-	if isRead(req.Operation) {
-		return "read"
-	}
-	return req.Operation
-}

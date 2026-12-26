@@ -10,33 +10,40 @@ import (
 func TestDescribe(t *testing.T) {
 	const push = `allow() :- request("git.push", "acme/widgets", B)`
 	for rule, want := range map[string]string{
-		`allow() :- request("read", "acme/widgets").`:                               "acme/widgets|Read|",
-		`allow() :- request("read", R).`:                                            "|Read|",
-		`allow() :- request("git.push", "acme/widgets", "dev").`:                    "acme/widgets|Push|dev!",
-		`allow() :- request("git.push", "acme/widgets").`:                           "acme/widgets|Push|!",
-		push + `, matches(B, "agent/ivy/.*").`:                                      "acme/widgets|Push|agent/ivy/*",
-		push + `, matches(B, "main|dev").`:                                          "acme/widgets|Push|dev or main!",
-		push + `, matches(B, "(main|dev)").`:                                        "acme/widgets|Push|dev or main!",
-		push + `, matches(B, "v1\\.[0-9]+").`:                                       `acme/widgets|Push|v1.<number>!`,
-		push + `, matches(B, "v1\\.x").`:                                            "acme/widgets|Push|v1.x!",
-		push + `, matches(B, "v1.x").`:                                              "acme/widgets|Push|/v1.x/!",
-		push + `, matches(B, "(?i)dev").`:                                           "acme/widgets|Push|/(?i)dev/!",
-		push + `, B != "main", !matches(B, "release/.*").`:                          "acme/widgets|Push|All Except main and release/*!",
-		push + `, B = "dev".`:                                                       "acme/widgets|Push|dev!",
-		push + `, "dev" = B.`:                                                       "acme/widgets|Push|dev!",
-		push + `, helper(B).`:                                                       "?",
-		`allow() :- request("pr.create", "acme/widgets", _, "dev").`:                "acme/widgets|Open PR|Any Branch → dev",
-		`allow() :- request_number("issue.comment", "acme/widgets", 41).`:           "acme/widgets|Comment on Issue|#41",
-		`allow() :- request_number("pr.edit", R, N), created(R, N, "dev").`:         "|Edit PR|Its Own → dev",
-		`allow() :- request_number("pr.edit", "a/b", N), created("a/b", N, _).`:     "a/b|Edit PR|Its Own",
-		`allow() :- request_number("pr.edit", "a/b", N), created("a/b", N, "dev").`: "a/b|Edit PR|Its Own → dev",
-		`allow() :- request_number("pr.edit", "a/b", N), created("a/c", N, _).`:     "?",
-		`allow() :- request_number("pr.edit", "a/b", 7), created("a/b", 7, _).`:     "?",
-		`allow() :- request_number("pr.edit", "a/b", N), N > 5.`:                    "?",
+		`allow() :- request("read", "acme/widgets").`:                        "acme/widgets|Read|",
+		`allow() :- request("read", R).`:                                     "|Read|",
+		`allow() :- request("git.push", "acme/widgets", "dev").`:             "acme/widgets|Push|dev!",
+		`allow() :- request("git.push", "acme/widgets").`:                    "acme/widgets|Push|!",
+		push + `, matches(B, "agent/ivy/.*").`:                               "acme/widgets|Push|agent/ivy/*",
+		push + `, matches(B, "main|dev").`:                                   "acme/widgets|Push|dev or main!",
+		push + `, matches(B, "(main|dev)").`:                                 "acme/widgets|Push|dev or main!",
+		push + `, matches(B, "v1\\.[0-9]+").`:                                `acme/widgets|Push|v1.<number>!`,
+		push + `, matches(B, "v1\\.x").`:                                     "acme/widgets|Push|v1.x!",
+		push + `, matches(B, "v1.x").`:                                       "acme/widgets|Push|/v1.x/!",
+		push + `, matches(B, "(?i)dev").`:                                    "acme/widgets|Push|/(?i)dev/!",
+		push + `, B != "main", !matches(B, "release/.*").`:                   "acme/widgets|Push|All Except main and release/*!",
+		push + `, B = "dev".`:                                                "acme/widgets|Push|dev!",
+		push + `, "dev" = B.`:                                                "acme/widgets|Push|dev!",
+		push + `, helper(B).`:                                                "?",
+		`allow() :- request("pr.create", "acme/widgets", _, "dev").`:         "acme/widgets|Open PR|Any Head → dev",
+		`allow() :- request("issue.comment", "acme/widgets", "41").`:         "acme/widgets|Comment on Issue|#41",
+		`allow() :- request("pr.edit", R, N), created(R, N, "dev").`:         "|Edit PR|Its Own → dev",
+		`allow() :- request("pr.edit", "a/b", N), created("a/b", N, _).`:     "a/b|Edit PR|Its Own",
+		`allow() :- request("pr.edit", "a/b", N), created("a/b", N, "dev").`: "a/b|Edit PR|Its Own → dev",
+		`allow() :- request("pr.edit", "a/b", N), created("a/c", N, _).`:     "?",
+		`allow() :- request("pr.edit", "a/b", "7"), created("a/b", "7", _).`: "?",
+		`allow() :- request("pr.edit", "a/b", N), N > 5.`:                    "?",
 		`allow().`:                     "|Everything|!",
 		`allow() :- workspace("a/b").`: "?",
 		`allow() :- request("pr.create", "a/b", B, B).`:              "?", // equal branches
-		`allow() :- request("pr.create", "a/b", B).`:                 "?", // never true
+		`allow() :- request("pr.create", "a/b", "fix").`:             "a/b|Open PR|fix → Any Base",
+		`allow() :- request("git.push", "a/b", "x", "y").`:           "?", // never true
+		`allow() :- request("sign.commit").`:                         "|Sign Commits|",
+		`allow() :- request("git.push").`:                            "|Push|!",
+		`allow() :- request("ssh.exec", "staging", "deploy").`:       "staging|Run Commands|deploy!",
+		`allow() :- request("hcloud.dns", "prod", _, "www").`:        "prod|Change DNS|Any Zone / www!",
+		`allow() :- request("run.rerun", "a/b", "7", "failed").`:     "a/b|Rerun Workflow|#7 / failed",
+		`allow() :- request("cloudflare", "dns", "acme.dev").`:       "dns|Use Scope|acme.dev!",
 		`allow() :- request(_, "a/b").`:                              "a/b|Everything|!",
 		`allow() :- request(_, _).`:                                  "|Everything|!",
 		`allow() :- request(_, "a/b", _).`:                           "?",
@@ -53,7 +60,7 @@ func TestDescribe(t *testing.T) {
 		}
 		l, got := lines[0], "?"
 		if l.Known() {
-			got = l.Repo + "|" + l.Action + "|" + l.Object
+			got = l.Target + "|" + l.Action + "|" + l.Object
 			if l.Risky {
 				got += "!"
 			}

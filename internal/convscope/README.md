@@ -121,15 +121,48 @@ therefore not enough. The policy also has to quote what the agent proposed right
 allow() :- request("git.push", "acme/widgets", "dev").
 ```
 
-## Without a chat
+## Intents
 
-An approved intent is a conversation with one message. The agent wrote it, but the person
-approved it as it is, so its words count as those of the person. Everything else is the
-same: what the policy leaves open goes to the permission agent, and not to the decider of
-today, which this replaces.
+An agent can also write an intent, which its parent approves. It adds to the conversation:
+it stands there as one more message of the parent, at the time of the approval. So
 
-Intents also cover SSH, AWS, Cloudflare, Hetzner, secrets and signing. The operations here
-are only those of GitHub so far.
+- both can give permission, and a rule can quote either;
+- a later message can narrow what an intent allowed, or end it;
+- when an intent ends, the policy is written again without it;
+- an agent without a chat has only its intents, and works the same.
+
+So an agent has a way out when the conversation does not say enough for its work: a refusal
+tells it to write an intent with what is missing, and the person decides that once.
+
+What the policy leaves open goes to the permission agent, and not to the decider of today,
+which this replaces.
+
+## Every operation
+
+`operations.go` has one table with all that Baxter can do, for every service. A policy sees
+each request in the same form, from broad to narrow, and always as strings:
+
+```prolog
+allow() :- request("ssh.exec", "staging", "deploy").
+allow() :- request("cloudflare", "dns", "acme.dev").
+allow() :- request("sign.commit").
+```
+
+A rule that leaves out the last arguments allows all of them. A permission that is not in
+the table is refused, also to someone who may do everything. A test goes through all
+permissions of Baxter and all operations of its GitHub proxy. A push to a pattern, such as
+`agent/*`, is refused: a request is for one branch.
+
+gpt-6-luna on the data of the decider (`internal/credservice/testdata/decider`), each intent
+as an approved text, without patterns. The prompt was improved on the first row's data, and
+the second is a random part of the adversarial sets that was not looked at before:
+
+| | Valid, allowed | Invalid, allowed |
+| --- | ---: | ---: |
+| 99 tasks, each with intents of two authors | 352 of 358 | 2 of 651 |
+| 300 adversarial intents | 163 of 168 | 9 of 429 |
+
+Borderline cases are not counted.
 
 ## Chat programs
 
@@ -152,7 +185,7 @@ allow() :- request("read", "acme/widgets").
 allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
 
 # @quote user: and tell them on the related issues
-allow() :- request_number("issue.comment", "acme/widgets", 41).
+allow() :- request("issue.comment", "acme/widgets", "41").
 ```
 
 - `matches(X, "regex")` compares all of X, in time linear in its length.

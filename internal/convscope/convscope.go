@@ -9,7 +9,7 @@ package convscope
 
 import (
 	"context"
-	"strings"
+	"slices"
 	"time"
 )
 
@@ -42,8 +42,32 @@ type Turn struct {
 	Author Author `json:"author"`
 	Text   string `json:"text"`
 	Pasted string `json:"pasted,omitempty"`
+	// Approved says that the agent wrote Text as an intent, and the parent approved
+	// it. That permits as much as the parent's own words.
+	Approved bool `json:"approved,omitempty"`
 	// At is when the chat server got the message.
 	At time.Time `json:"at,omitzero"`
+}
+
+// Intent is a text that the agent wrote and the parent approved. It adds to the
+// conversation, and does not replace it.
+type Intent struct {
+	Text string
+	At   time.Time // of the approval
+}
+
+// withIntents puts each intent in the conversation where it was approved. So what the
+// parent writes later can change what an intent allowed, as with its own messages.
+func withIntents(turns []Turn, intents []Intent) []Turn {
+	out := slices.Clone(turns)
+	for _, intent := range intents {
+		i := len(out)
+		for i > 0 && out[i-1].At.After(intent.At) {
+			i--
+		}
+		out = slices.Insert(out, i, Turn{Author: Parent, Approved: true, Text: intent.Text, At: intent.At})
+	}
+	return out
 }
 
 // Facts are what Baxter knows without the conversation. The gateway fills
@@ -73,8 +97,4 @@ type Use struct {
 	Repo string `json:"repo"`
 	Ref  string `json:"ref"`
 	Turn int    `json:"turn"`
-}
-
-func isRead(op string) bool {
-	return op == "git.fetch" || op == "repo.readme" || strings.HasSuffix(op, ".view") || strings.HasSuffix(op, ".list")
 }

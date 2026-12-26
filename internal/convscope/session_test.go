@@ -278,3 +278,59 @@ func TestSubagentsKeepTheParentActive(t *testing.T) {
 		}
 	}
 }
+
+// A refusal is remembered until the parent writes, or what Baxter knows changes.
+func TestNewFactsAreANewQuestion(t *testing.T) {
+	facts, asked := testFacts, 0
+	s := Session{Parent: anything, Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "Comment on your own PRs"}}}, Facts: func() Facts { return facts },
+		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) { asked++; return Verdict{}, nil })}
+	req := request("pr.comment", "acme/widgets", "", "12")
+	for want := 1; want <= 2; want++ {
+		for range 2 {
+			if s.Authorize(t.Context(), req) || asked != want {
+				t.Fatalf("asked %d times, want %d", asked, want)
+			}
+		}
+		facts.Created = map[string]string{"acme/widgets#12": "dev"}
+	}
+}
+
+// An intent adds to the conversation.
+func TestIntents(t *testing.T) {
+	at := func(minute int) time.Time { return time.Date(2026, 1, 1, 0, minute, 0, 0, time.UTC) }
+	turns := []Turn{{Author: Parent, Text: "Fix the relay test", At: at(1)}, {Author: Child, Text: "Done", At: at(2)}}
+	intents := []Intent{{"Push the relay fix to dev.", at(3)}}
+	var seen []Turn
+	var asked string // the branch
+	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Intents: func() []Intent { return intents },
+		Agent: rawJudge(func(e Explorer) Verdict {
+			seen = e.Turns
+			quote := "Push the relay fix to dev."
+			if asked == "fix" {
+				quote = "Fix the relay test"
+			}
+			return Verdict{Policy: "# @quote user: " + quote + "\nallow() :- " + `request("git.push", "acme/widgets", "` + asked + `").`}
+		})}
+	allowed := func(branch string) bool {
+		asked = branch
+		return s.Authorize(t.Context(), request("git.push", "acme/widgets", branch, ""))
+	}
+	if !allowed("dev") || !allowed("fix") {
+		t.Error("the message and the intent do not both count")
+	}
+	if len(seen) != 3 || !seen[2].Approved || !strings.Contains(Explorer{Key: "k"}.message(seen[2]), "=== k parent, approved text of the child ===\nPush") {
+		t.Errorf("%+v", seen)
+	}
+	turns = append(turns, Turn{Author: Parent, Text: "Wait with dev", At: at(4)})
+	if got := withIntents(turns, intents); got[2].Text != intents[0].Text || got[3].Text != "Wait with dev" {
+		t.Errorf("%+v", got)
+	}
+	intents = nil // it ended
+	if dev, fix := allowed("dev"), allowed("fix"); dev || !fix {
+		t.Error("the intent still counts, or the message does not")
+	}
+	s.Conversation, intents = nil, []Intent{{"Push the relay fix to dev.", at(3)}}
+	if !allowed("dev") || allowed("fix") {
+		t.Error("an intent alone does not work")
+	}
+}
