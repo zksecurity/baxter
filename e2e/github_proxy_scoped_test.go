@@ -140,7 +140,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 				run := map[string]any{
 					"id": 43, "name": "build", "display_title": "Fixture run", "workflow_id": 45, "run_number": 2, "run_attempt": 1,
 					"created_at": "2026-01-02T03:04:05Z", "updated_at": "2026-01-02T03:04:06Z",
-					"status": "completed", "conclusion": "success", "event": "push",
+					"status": "completed", "conclusion": "success", "event": "pull_request",
 					"head_branch": "source-branch", "head_sha": strings.Repeat("a", 40), "head_commit": map[string]any{"message": "source-commit"},
 					"repository": map[string]any{"id": id, "full_name": slug}, "head_repository": map[string]any{"id": sourceID, "full_name": source},
 					"jobs_url": "https://api.github.com/repos/Unrelated/unknown/actions/runs/43/jobs",
