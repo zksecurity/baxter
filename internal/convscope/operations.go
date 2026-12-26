@@ -108,6 +108,11 @@ func callOf(req requestinfo.RequestInfo) (call, error) {
 	if !ok || len(c.args) > len(op.Args) {
 		return c, fmt.Errorf("no operation for %q", req.Permission+" "+req.Operation)
 	}
+	for i, name := range op.Args[:len(c.args)] {
+		if lowerCase[name] { // see lowerNames
+			c.args[i] = strings.ToLower(c.args[i])
+		}
+	}
 	if slices.Contains(c.args, "") {
 		return c, errOneThing // only the last ones can be left out
 	}

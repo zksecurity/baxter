@@ -197,15 +197,15 @@ func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, tu
 	}
 	add("operation", asked.exact)
 	for _, repo := range facts.Repos {
-		add("workspace", repo)
+		add("workspace", strings.ToLower(repo))
 	}
 	for _, item := range slices.Sorted(maps.Keys(facts.Created)) {
 		base := facts.Created[item]
 		repo, number, _ := strings.Cut(item, "#")
-		add("created", repo, number, base)
+		add("created", strings.ToLower(repo), number, base)
 	}
 	for i, u := range facts.Used {
-		add("used", u.Op, u.Repo, u.Ref, u.Turn, i)
+		add("used", u.Op, strings.ToLower(u.Repo), u.Ref, u.Turn, i)
 	}
 	add("turns", turns)
 
@@ -252,6 +252,9 @@ func (s boundedStore) Add(fact ast.Atom) bool {
 const agentName = "{agent}"
 
 const rawMatches = ":string:matches"
+
+// anchored starts each pattern.
+const anchored = `\A(?s:`
 
 var comparisons = map[string]bool{":lt": true, ":le": true, ":gt": true, ":ge": true}
 
@@ -416,5 +419,5 @@ func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl, agent strin
 	}
 	// Mangle looks for the pattern anywhere, so main would also match not-main. And a
 	// dot has to match a line end too, or !matches would hold for a text with one.
-	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(`\A(?s:`+pattern.Symbol+`)\z`)), nil
+	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(anchored+pattern.Symbol+`)\z`)), nil
 }

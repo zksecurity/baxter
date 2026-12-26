@@ -203,6 +203,11 @@ func TestNamesOfUnnamedOperations(t *testing.T) {
 		{`bad("Acme/Widgets"). deny() :- request(_, R), bad(R).`, push},
 		{`deny() :- request(_, "Acme/Widgets").`, push},
 		{`deny() :- request("git.push", R), X = R, X = "Acme/Widgets".`, push},
+		{`deny() :- request("git.push", R), matches(R, "Acme/.*").`, push},
+		{`deny() :- request(_, R), matches(R, "Acme/.*").`, push},
+		{`repo(R) :- request("git.push", R). deny() :- repo(R), matches(R, "Acme/.*").`, push},
+		{`deny() :- request("git.push", R), !matches(R, "Other/.*").`, push},
+		{`deny() :- request("git.push", "acme/widgets").`, request("git.push", "Acme/Widgets", "dev", "")},
 		{`keep("Acme/Widgets"). deny() :- request("git.push", R), keep(X), X = R.`, push},
 		{`deny() :- request("ssh.exec", "Staging").`, requestinfo.RequestInfo{Permission: "ssh:staging:root:exec", Target: "staging", Command: "id"}},
 		{`bad("Staging"). deny() :- request(_, H), bad(H).`, requestinfo.RequestInfo{Permission: "ssh:staging:root:exec", Target: "staging", Command: "id"}},
@@ -328,5 +333,18 @@ func TestSessionRemembersLittle(t *testing.T) {
 	}
 	if len(s.denied) > maxRemembered || len(s.flagged) > maxRemembered {
 		t.Errorf("remembers %d requests and %d messages", len(s.denied), len(s.flagged))
+	}
+}
+
+// Baxter should give names in lower case. If one is not, the rules still hold.
+func TestFactsInAnotherCase(t *testing.T) {
+	facts := Facts{Repos: []string{"Acme/Widgets"}, Created: map[string]string{"Acme/Widgets#7": "dev"}, Used: []Use{{Op: "git.push", Repo: "Acme/Widgets", Ref: "Release"}}}
+	const policy = `allow() :- request("pr.comment", R, N), workspace(R), created(R, N, "dev"), used("git.push", R, "Release", _, _).`
+	if run := Evaluate(t.Context(), policy, 1, facts, request("pr.comment", "acme/widgets", "", "7")); !run.Allow {
+		t.Errorf("%+v", run)
+	}
+	// Branches keep their case, also in patterns.
+	if run := Evaluate(t.Context(), `allow() :- request("git.push", _, B), matches(B, "release/.*").`, 1, facts, request("git.push", "acme/widgets", "Release/1", "")); run.Allow {
+		t.Error("a pattern for a branch matches another case")
 	}
 }

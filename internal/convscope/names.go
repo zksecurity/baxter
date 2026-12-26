@@ -175,6 +175,11 @@ func lowerNames(clauses []ast.Clause) error {
 		}
 		for i, premise := range clause.Premises {
 			switch p := premise.(type) {
+			case ast.Atom:
+				clause.Premises[i] = anyCase(p, vars)
+			case ast.NegAtom:
+				p.Atom = anyCase(p.Atom, vars)
+				clause.Premises[i] = p
 			case ast.Eq:
 				p.Left, p.Right = compared(p.Left, p.Right)
 				clause.Premises[i] = p
@@ -185,6 +190,19 @@ func lowerNames(clauses []ast.Clause) error {
 		}
 	}
 	return nil
+}
+
+// anyCase lets a pattern for a name in lower case have any.
+func anyCase(atom ast.Atom, vars map[ast.Variable]kinds) ast.Atom {
+	if atom.Predicate.Symbol != rawMatches {
+		return atom
+	}
+	v, _ := atom.Args[0].(ast.Variable)
+	if k := vars[v]; !k.has(lowerCase) && !k[kindFirst] {
+		return atom
+	}
+	pattern, _ := words(atom.Args[1])
+	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(`\A(?is:`+strings.TrimPrefix(pattern, anchored)))
 }
 
 var methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}

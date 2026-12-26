@@ -191,11 +191,6 @@ func checkPattern(atom ast.Atom, vars map[ast.Variable]kinds) error {
 		return nil // see compile
 	}
 	kind := vars[v].one()
-	if lowerCase[kind] || kind == kindFirst && strings.Contains(pattern, "/") {
-		if needsCase(parsed, unicode.IsUpper, "abcdefghijklmnopqrstuvwxyz0123456789-_./") {
-			return fmt.Errorf("names like this are in lower case, so %q or a part of it matches none", pattern)
-		}
-	}
 	var values []string
 	switch kind {
 	case kindOp:
