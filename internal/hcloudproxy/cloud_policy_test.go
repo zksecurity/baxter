@@ -877,6 +877,23 @@ func TestPostCheckCoversWriteAttachments(t *testing.T) {
 	}
 }
 
+// A change of only the resource itself raises no alert for what was attached
+// to it before.
+func TestPostCheckIgnoresAttachmentsOfRename(t *testing.T) {
+	h := newTestHarness(t)
+	dev := map[string]string{"env": "dev"}
+	h.api.seed("staging", "/networks", 1701, "shared", dev, map[string]any{"servers": []any{int64(10), int64(12)}})
+	h.api.seed("staging", "/primary_ips", 1731, "ip", dev, map[string]any{"assignee_id": int64(12)})
+	tok, _, _ := h.grantToken(pi("hcloud:write", "staging[env=dev]"))
+	h.logBuf.Reset()
+	for _, path := range []string{"/primary_ips/1731", "/volumes/22", "/networks/1701"} {
+		mustForward(t, h, http.MethodPut, cl+path, tok, `{"name":"n"}`)
+	}
+	if strings.Contains(h.logBuf.String(), "hcloud_post_dispatch_scope_mismatch") {
+		t.Errorf("alert for a rename: %s", h.logBuf.String())
+	}
+}
+
 func TestProjectTokenUsesOnlyTheAuthorizedPair(t *testing.T) {
 	h := newTestHarness(t)
 	ctx := t.Context()

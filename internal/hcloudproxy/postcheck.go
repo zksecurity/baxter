@@ -199,10 +199,11 @@ func postDispatchScopeCheck(
 		obj, _, pErr := resolver.fetchAndVerifyLabels(ctx, rt.ResourcePath, primaryID, rt.WrapperKey, granted)
 		if pErr != nil {
 			add(rt.ResourceType, primaryID, pErr.reason)
-		} else if pErr := checkExistingAttachments(ctx, rt.ResourceType, obj, granted, resolver, false); pErr != nil {
-			add(rt.ResourceType, primaryID, pErr.reason)
 		} else if rt.Class != ClassCreate && !rt.DNSRoute {
-			if pErr := checkAttachmentRule(ctx, rt, obj, nil, granted, resolver); pErr != nil {
+			// Only what the operation was checked for before: a rename does not
+			// touch what is attached. An invalid body is reported below.
+			body, _ := DecodeStrictJSONObject(forwardBody)
+			if pErr := checkAttachmentRule(ctx, rt, obj, body, granted, resolver); pErr != nil {
 				add(rt.ResourceType, primaryID, pErr.reason)
 			}
 		}
