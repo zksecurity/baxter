@@ -186,3 +186,13 @@ func TestCanceledEvaluation(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayKeepsItsInputs(t *testing.T) {
+	facts := Facts{Repos: []string{"acme/widgets"}, Created: map[string]string{"acme/widgets#1": "dev"}, Used: []Use{{Op: "git.push"}}}
+	run := Evaluate(t.Context(), `allow() :- request("read", R), workspace(R), created(R, "1", _), used("git.push", _, _, _, _).`, 1, facts, request("read", "acme/widgets", "", ""))
+	facts.Repos[0], facts.Used[0].Op = "acme/tools", "read"
+	delete(facts.Created, "acme/widgets#1")
+	if again := Replay(t.Context(), run); !run.Allow || !again.Allow {
+		t.Errorf("first %t, then %t %s", run.Allow, again.Allow, again.Error)
+	}
+}

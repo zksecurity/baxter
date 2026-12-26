@@ -3,6 +3,8 @@ package convscope
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/decider/requestinfo"
@@ -38,6 +40,9 @@ func Evaluate(ctx context.Context, source string, turns int, facts Facts, req re
 
 // evaluate is Evaluate for another predicate than allow(), such as auto().
 func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, req requestinfo.RequestInfo) Run {
+	// The caller can change its own later, but not what is logged for Replay.
+	facts.Repos, facts.Created, facts.Used = slices.Clone(facts.Repos), maps.Clone(facts.Created), slices.Clone(facts.Used)
+	req.Workflow = slices.Clone(req.Workflow)
 	run := Run{Policy: source, Request: req, Facts: facts, Turns: turns}
 	if len(source) > maxPolicyBytes {
 		run.Error = "the policy is too long"
