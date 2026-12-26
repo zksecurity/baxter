@@ -41,7 +41,7 @@ func run(args []string) error {
 		Turns      []convscope.Turn    `json:"turns"`
 		Facts      convscope.Facts     `json:"facts"`
 		Configured map[string][]string `json:"configured"`
-		NoModel    bool                `json:"no_model"` // covers() is off
+		Decisions  bool                `json:"decisions"` // covers() is on
 	}
 	if err := json.Unmarshal(data, &all); err != nil {
 		return err
@@ -50,7 +50,7 @@ func run(args []string) error {
 		if c.Name != args[1] {
 			continue
 		}
-		e := convscope.Explorer{Turns: c.Turns, Facts: c.Facts, Configured: c.Configured, Decisions: !c.NoModel}
+		e := convscope.Explorer{Turns: c.Turns, Facts: c.Facts, Configured: c.Configured, Decisions: c.Decisions}
 		var out any
 		switch {
 		case args[2] == "instructions" && len(args) == 4:
@@ -83,7 +83,7 @@ func run(args []string) error {
 				asked = append(asked, text)
 				return true, nil
 			}
-			if c.NoModel {
+			if !c.Decisions {
 				model = nil
 			}
 			run := e.Check(context.Background(), model, language, string(source), req)
