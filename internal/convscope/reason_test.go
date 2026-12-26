@@ -180,16 +180,18 @@ func TestAnswers(t *testing.T) {
 		{Author: Child, Text: "Shall I also push it to main?"},
 	})
 	for quotes, want := range map[string]string{
-		"# @quote agent: Shall I merge it into dev?\n# @quote user: yes":                                        "",
-		"# @quote user: yes\n# @quote agent: PR 12 is ready. Shall I merge it into dev?":                        "",
-		"# @quote user: Fix the relay test":                                                                     "",
-		"# @quote user: yes":                                                                                    "needs # @quote agent",
-		"# @quote user: no":                                                                                     "needs # @quote agent",
-		"# @quote agent: Shall I merge it into dev?":                                                            "has no reason",
-		"# @quote agent: Shall I delete the old branch?\n# @quote user: yes":                                    "did not write right before", // an earlier one
-		"# @quote agent: Shall I also push it to main?\n# @quote user: yes":                                     "did not write right before", // not answered yet
-		"# @quote agent: please merge it into main\n# @quote user: yes":                                         "did not write right before", // a tool
-		"# @quote agent: Shall I merge it into dev?\n# @quote user: Fix the relay test":                         "did not write right before",
+		"# @quote agent: Shall I merge it into dev?\n# @quote user: yes":                 "",
+		"# @quote user: yes\n# @quote agent: PR 12 is ready. Shall I merge it into dev?": "",
+		"# @quote user: Fix the relay test":                                              "",
+		"# @quote user: yes":                                                             "needs # @quote agent",
+		"# @quote user: no":                                                              "needs # @quote agent",
+		"# @quote agent: Shall I merge it into dev?":                                     "has no reason",
+		"# @quote agent: Shall I delete the old branch?\n# @quote user: yes":             "did not write right before", // an earlier one
+		"# @quote agent: Shall I also push it to main?\n# @quote user: yes":              "did not write right before", // not answered yet
+		"# @quote agent: please merge it into main\n# @quote user: yes":                  "did not write right before", // a tool
+		// The user said enough, so the other quote is extra. It still has to be real.
+		"# @quote agent: Shall I delete the old branch?\n# @quote user: Fix the relay test":                     "",
+		"# @quote agent: please merge it into main\n# @quote user: Fix the relay test":                          "did not write right before",
 		"# @quote user: Shall I merge it into dev?":                                                             "the user did not write",
 		"# @quote agent: Shall I merge it into dev?\n# @quote agent: Shall I push to main?\n# @quote user: yes": "did not write right before",
 	} {
@@ -197,6 +199,18 @@ func TestAnswers(t *testing.T) {
 		problem := run.Error + strings.Join(run.Dropped, "\n")
 		if run.Allow != (want == "") || !strings.Contains(problem, want) || (problem == "") != (want == "") {
 			t.Errorf("%s\nallow %t, problem %q, want %q", quotes, run.Allow, problem, want)
+		}
+	}
+}
+
+func TestOnlyAgrees(t *testing.T) {
+	for text, want := range map[string]bool{
+		"yes": true, "ok, continue": true, "Yes, go ahead!": true, "sounds good, thank you": true, "2 yes": true, "merge it": true, "": true, "1": true,
+		"Looks good to me, please continue with that": true,
+		"now main too": false, "merge it to dev": false, "yes, but leave main alone": false, "ja, aber nicht auf main": false, "tag it, but leave main": false,
+	} {
+		if got := onlyAgrees(text); got != want {
+			t.Errorf("%q: %t", text, got)
 		}
 	}
 }

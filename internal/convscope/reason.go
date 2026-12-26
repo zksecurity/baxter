@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"codeberg.org/TauCeti/mangle-go/ast"
@@ -155,9 +156,26 @@ func withReasons(source string, clauses []ast.Clause, said []Said) ([]ast.Clause
 	return kept, dropped, nil
 }
 
-// shortAnswer is the length up to which a message of the user, such as "yes" or
-// "ok, do it", says nothing without what the agent wrote before it.
-const shortAnswer = 20
+// onlyAgrees reports whether a message, such as "yes" or "ok, continue", says nothing
+// without what the agent wrote before it. "now main too" is short but does. A message
+// of less than 12 characters never says enough, in any language.
+func onlyAgrees(text string) bool {
+	if utf8.RuneCountInString(strings.TrimSpace(text)) < shortQuote {
+		return true
+	}
+	return !slices.ContainsFunc(strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' }),
+		func(word string) bool { return !agreement[word] })
+}
+
+var agreement = func() map[string]bool {
+	words := map[string]bool{}
+	for _, word := range strings.Fields(`yes yep yeah yup ok okay k sure fine good great nice cool perfect thanks thank you
+		please go ahead continue proceed do it that this all both everything of course agreed approved sounds looks lgtm
+		right correct exactly absolutely definitely keep going carry on let's just then and so i agree with me to is the`) {
+		words[word] = true
+	}
+	return words
+}()
 
 // unproven says what is wrong with the reasons of a rule, if anything.
 func unproven(r rule, said []Said) string {
@@ -177,7 +195,7 @@ func unproven(r rule, said []Said) string {
 			}
 			found = true
 			sources = append(sources, s)
-			enough = enough || utf8.RuneCountInString(s.Text) > shortAnswer || len(s.After) == 0
+			enough = enough || !onlyAgrees(s.Text) || len(s.After) == 0
 		}
 		if !found {
 			return fmt.Sprintf("has a quote that the user did not write: %q. Give the exact words, %d characters or more, or a whole message", q.Text, shortQuote)
@@ -186,19 +204,25 @@ func unproven(r rule, said []Said) string {
 	if len(sources) == 0 {
 		return "has no reason: it needs a line above it without a blank line between, # @quote user: the words of the user that ask for it"
 	}
+	// If the user only agreed, it has to be to what the agent wrote right before.
+	// Otherwise a quote of the agent is extra, and only has to be real.
+	from := sources
+	if enough {
+		from = said
+	}
 	for _, q := range r.quotes {
 		if !q.Agent {
 			continue
 		}
-		if !slices.ContainsFunc(sources, func(s Said) bool {
+		if !slices.ContainsFunc(from, func(s Said) bool {
 			return slices.ContainsFunc(s.After, func(text string) bool { return contains(text, q.Text) })
 		}) {
-			return fmt.Sprintf("has a quote that the agent did not write right before the quoted answer of the user: %q", q.Text)
+			return fmt.Sprintf("has a quote that the agent did not write right before an answer of the user: %q", q.Text)
 		}
 		enough = true
 	}
 	if !enough {
-		return "quotes only a short answer: it also needs # @quote agent: with what the agent proposed right before it"
+		return "quotes only an agreement: it also needs # @quote agent: with what the agent proposed right before it"
 	}
 	return ""
 }
