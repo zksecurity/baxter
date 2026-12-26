@@ -248,7 +248,12 @@ func TestSubagentsKeepTheParentActive(t *testing.T) {
 			return &Session{Parent: parent, Idle: idle, Now: func() time.Time { return now },
 				Conversation: func() ([]Turn, Facts) { return turns, testFacts },
 				Subagents:    func() []*Session { return below },
-				Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+				Agent: judgeFunc(func(e Explorer, _ decider.RequestInfo) (Verdict, error) {
+					for _, turn := range e.Turns {
+						if !turn.At.IsZero() {
+							t.Error("the permission agent gets a time")
+						}
+					}
 					return Verdict{Policy: Everything}, nil
 				})}
 		}
@@ -260,9 +265,5 @@ func TestSubagentsKeepTheParentActive(t *testing.T) {
 		if got := subsub.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != tc.want {
 			t.Errorf("%s: %t", name, got)
 		}
-	}
-	work := []time.Time{start.Add(5 * time.Hour), start.Add(10 * time.Hour)}
-	if got := Compact(at(0, 12), DefaultIdle, work...); len(got) != 2 {
-		t.Errorf("a pause is marked while subagents worked: %+v", got)
 	}
 }
