@@ -93,11 +93,26 @@ func (c *Call) Forward(ctx context.Context, w http.ResponseWriter, rt http.Round
 	}
 	w.WriteHeader(resp.StatusCode)
 	if req.Method != http.MethodHead {
-		if _, err := io.Copy(w, resp.Body); err != nil {
+		if _, err := io.Copy(w, liveReader{ctx, resp.Body}); err != nil {
 			panic(http.ErrAbortHandler)
 		}
 	}
 	return resp.StatusCode
+}
+
+// liveReader gives nothing more once ctx has ended, also not what the transport
+// had already received.
+type liveReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r liveReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if ended := r.ctx.Err(); ended != nil {
+		return 0, ended
+	}
+	return n, err
 }
 
 // invokes reports whether the call runs a function, with any role. Its response is the

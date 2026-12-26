@@ -1,6 +1,7 @@
 package aws
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,4 +45,35 @@ func TestLambdaResponses(t *testing.T) {
 			}
 		}
 	}
+}
+
+// What the transport received before a revoke does not go to the agent after it.
+func TestForwardEndsWithGrant(t *testing.T) {
+	r := httptest.NewRequest("GET", "https://baxter.invalid"+ProxyRoute+"s3/us-east-1/bucket/key", nil)
+	call, err := Config{RoleARN: "arn:aws:iam::123456789012:role/some"}.ParseCall(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call.request.Header.Set("Authorization", "signed")
+	ctx, revoke := context.WithCancel(t.Context())
+	w := &revokingWriter{httptest.NewRecorder(), revoke}
+	defer func() {
+		if recover() != http.ErrAbortHandler || w.Body.Len() != 0 {
+			t.Errorf("%d bytes after the revoke", w.Body.Len())
+		}
+	}()
+	call.Forward(ctx, w, roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("secret"))}, nil
+	}))
+}
+
+// revokingWriter revokes when the answer starts.
+type revokingWriter struct {
+	*httptest.ResponseRecorder
+	revoke func()
+}
+
+func (w *revokingWriter) WriteHeader(status int) {
+	w.revoke()
+	w.ResponseRecorder.WriteHeader(status)
 }
