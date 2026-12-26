@@ -978,3 +978,117 @@ func TestItemProjectsPageAndDeduplicate(t *testing.T) {
 		t.Fatalf("remove = %v", rm)
 	}
 }
+
+// projectListCalls answers svc's requests in process from fake, after calling
+// before with the name of the project query.
+func projectListCalls(svc *Service, fake *fakeProjects, before func(op string, r *http.Request)) {
+	name := regexp.MustCompile(`query (\w+)`)
+	svc.apiClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		before(name.FindStringSubmatch(string(body))[1], r)
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		rec := httptest.NewRecorder()
+		fake.ServeHTTP(rec, r)
+		return rec.Result(), nil
+	})
+}
+
+// TestProjectListRevoked: a revoke during the listing cancels the request in
+// flight before it returns, lets no other start, and ends in a refusal, also
+// when another grant still covers part of the list.
+func TestProjectListRevoked(t *testing.T) {
+	ops := []string{"GatewayProjectOwner", "GatewayProjectNumbers", "GatewayProjectList"}
+	revoked := map[string]func(m *credservice.Manager, session, grant string) error{
+		"grant": func(m *credservice.Manager, session, grant string) error {
+			return m.RevokeGrant(context.Background(), session, grant, liveApprover, nil)
+		},
+		"session": func(m *credservice.Manager, session, grant string) error {
+			return m.RevokeSession(context.Background(), session, liveApprover, nil)
+		},
+	}
+	for i, op := range ops {
+		for kind, revoke := range revoked {
+			t.Run(op+"/"+kind, func(t *testing.T) {
+				svc, fake, id := newProjectService(t,
+					[2]string{githubpolicy.PermProjectsRead, "acme/1"},
+					[2]string{githubpolicy.PermProjectsWrite, "acme/3"})
+				mgr := svc.auth.(*credservice.Manager)
+				caps, err := mgr.Capabilities(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(caps.LiveGrants) != 2 {
+					t.Fatalf("%d grants, want 2", len(caps.LiveGrants))
+				}
+				projectListCalls(svc, fake, func(called string, r *http.Request) {
+					if called != op {
+						return
+					}
+					if err := revoke(mgr, caps.AuthorityGeneration, caps.LiveGrants[1].ID); err != nil {
+						t.Error(err)
+					}
+					if r.Context().Err() == nil {
+						t.Error("request still live after the revoke")
+					}
+				})
+				out, err := svc.ProjectList(t.Context(), id, api.ProjectListInput{Owner: "acme", Limit: 30})
+				if out != nil || !errors.Is(err, credservice.ErrAccessDenied) {
+					t.Fatalf("list = %+v, %v", out, err)
+				}
+				if !slices.Equal(fake.calls, ops[:i+1]) {
+					t.Fatalf("GitHub calls %v, want %v", fake.calls, ops[:i+1])
+				}
+			})
+		}
+	}
+}
+
+// standingProjects adds a standing read rule to what an agent has.
+type standingProjects struct {
+	Authorizer
+	target string // empty: no rule
+}
+
+func (a *standingProjects) Capabilities(ctx context.Context, id credservice.Identity) (*credservice.CapabilitiesResult, error) {
+	caps, err := a.Authorizer.Capabilities(ctx, id)
+	if err == nil && a.target != "" {
+		caps.Standing = append(caps.Standing, config.RuleSummary{Permission: githubpolicy.PermProjectsRead, Target: a.target})
+	}
+	return caps, err
+}
+
+// TestProjectListStandingRuleRemoved: a listing under a standing rule is
+// refused when a reload removes the rule before the answer.
+func TestProjectListStandingRuleRemoved(t *testing.T) {
+	for _, target := range []string{"acme/*", "acme/2"} {
+		for _, remove := range []bool{false, true} {
+			t.Run(target+"/"+strconv.FormatBool(remove), func(t *testing.T) {
+				svc, fake, id := newProjectService(t, [2]string{githubpolicy.PermProjectsRead, "acme/1"})
+				auth := &standingProjects{Authorizer: svc.auth, target: target}
+				svc.auth = auth
+				projectListCalls(svc, fake, func(op string, _ *http.Request) {
+					if remove && op == "GatewayProjectList" {
+						auth.target = ""
+					}
+				})
+				out, err := svc.ProjectList(t.Context(), id, api.ProjectListInput{Owner: "acme", Limit: 30})
+				if remove {
+					if out != nil || !errors.Is(err, credservice.ErrAccessDenied) {
+						t.Fatalf("list = %+v, %v", out, err)
+					}
+					return
+				}
+				want := 2
+				if target == "acme/*" {
+					want = 3
+				}
+				if err != nil || len(out.Projects) != want {
+					t.Fatalf("list = %+v, %v; want %d projects", out, err, want)
+				}
+			})
+		}
+	}
+}

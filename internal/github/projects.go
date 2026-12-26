@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -848,15 +849,84 @@ func (s *Service) ProjectList(ctx context.Context, identity credservice.Identity
 	if !githubpolicy.ValidOwnerLogin(in.Owner) || !validProjectLimit(in.Limit) {
 		return nil, ErrInvalidInput
 	}
-	covered, err := s.projectOwnerCovered(ctx, identity, in.Owner)
+	// The listing is filtered by the identity's grants and standing rules
+	// as Capabilities reports them. Only projects a grant covers are
+	// authorized: authorizing one under a standing rule would hold a standing
+	// access record per project the listing merely counts.
+	caps, err := s.auth.Capabilities(ctx, identity)
 	if err != nil {
 		return nil, err
 	}
-	if !covered {
+	if !projectOwnerCovered(caps, in.Owner) {
 		s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
 		return nil, errProjectNoCoverage
 	}
+	all := projectOwnerFullyReadable(caps, in.Owner)
+	var numbers []int
+	var auths []*credservice.AuthorizationResult
+	if !all {
+		numbers = projectReadableNumbers(caps, in.Owner)
+		for _, n := range numbers {
+			if !projectGranted(caps, githubpolicy.ProjectPair(githubpolicy.PermProjectsRead, strings.ToLower(in.Owner), n)) {
+				continue
+			}
+			// Listing does not extend an idle grant.
+			auth, err := s.authorizeProject(credservice.WithoutGrantActivity(ctx), identity, tool, githubpolicy.PermProjectsRead, in.Owner, n)
+			if err != nil {
+				return nil, err
+			}
+			auths = append(auths, auth)
+		}
+	}
+	if err := credservice.AdmitAgentOperation(ctx, auths...); err != nil {
+		return nil, err
+	}
+	ctx, unbind := bindAuths(ctx, auths)
+	defer unbind()
 
+	out, err := s.projectList(ctx, identity, tool, in, all, numbers)
+	if errors.Is(context.Cause(ctx), credservice.ErrAccessDenied) {
+		s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialGrantRevoked)
+		return nil, credservice.ErrAccessDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	// No grant stands for a standing rule, so look again whether a reload
+	// removed one.
+	if caps, err = s.auth.Capabilities(ctx, identity); err != nil {
+		return nil, err
+	}
+	if !projectOwnerFullyReadable(caps, in.Owner) {
+		readable := projectReadableNumbers(caps, in.Owner)
+		if all || slices.ContainsFunc(numbers, func(n int) bool { return !slices.Contains(readable, n) }) {
+			s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
+			return nil, credservice.ErrAccessDenied
+		}
+	}
+	if err := countResultBytes(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// bindAuths returns a child of ctx that ends, with the cause
+// ErrAccessDenied, before the revoke of any grant in auths returns.
+func bindAuths(ctx context.Context, auths []*credservice.AuthorizationResult) (context.Context, func()) {
+	unbind := make([]context.CancelFunc, len(auths))
+	for i, auth := range auths {
+		ctx, unbind[i] = auth.BindContext(ctx)
+	}
+	return ctx, func() {
+		for _, f := range unbind {
+			f()
+		}
+	}
+}
+
+// projectList reads the listing from GitHub: every project of the owner when
+// all is set, otherwise those with numbers.
+func (s *Service) projectList(ctx context.Context, identity credservice.Identity, tool string, in api.ProjectListInput, all bool, numbers []int) (*api.ProjectListResult, error) {
 	lookup := func(query string, vars map[string]any, out any) (*GraphQLError, error) {
 		return s.graphQLWith(identity.Client(), "", "", tool, query, vars, out, func(payload, envelope any, header *http.Header) error {
 			return s.lookupJSON(ctx, identity.Client(), tool, payload, envelope, header)
@@ -872,27 +942,10 @@ func (s *Service) ProjectList(ctx context.Context, identity credservice.Identity
 		return nil, err
 	}
 
-	// The listing is filtered by the identity's grants and standing rules
-	// as Capabilities reports them, without authorizing each project: an
-	// authorization would hold a standing access record per project the
-	// listing merely counts.
-	caps, err := s.auth.Capabilities(ctx, identity)
-	if err != nil {
-		return nil, err
+	if all {
+		return projectListAll(lookup, ownerType, in)
 	}
-	var out *api.ProjectListResult
-	if projectOwnerFullyReadable(caps, in.Owner) {
-		out, err = projectListAll(lookup, ownerType, in)
-	} else {
-		out, err = projectListNumbers(lookup, ownerType, in, projectReadableNumbers(caps, in.Owner))
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := countResultBytes(out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return projectListNumbers(lookup, ownerType, in, numbers)
 }
 
 // projectReadableByCaps reports whether a live grant or a standing rule of
@@ -1101,13 +1154,21 @@ func projectReadableNumbers(caps *credservice.CapabilitiesResult, owner string) 
 	return out
 }
 
-func projectReadableByCaps(caps *credservice.CapabilitiesResult, pair grants.Pair) bool {
+// projectGranted reports whether a live grant of caps covers pair.
+func projectGranted(caps *credservice.CapabilitiesResult, pair grants.Pair) bool {
 	for _, g := range caps.LiveGrants {
 		for _, held := range g.Pairs {
 			if grants.Covers(held, pair) {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+func projectReadableByCaps(caps *credservice.CapabilitiesResult, pair grants.Pair) bool {
+	if projectGranted(caps, pair) {
+		return true
 	}
 	for _, r := range caps.Standing {
 		if !githubpolicy.IsProjectPermission(r.Permission) {
@@ -1126,25 +1187,21 @@ func projectReadableByCaps(caps *credservice.CapabilitiesResult, pair grants.Pai
 
 // projectOwnerCovered reports whether the identity holds a live grant on a
 // project of owner, or a standing rule that covers one.
-func (s *Service) projectOwnerCovered(ctx context.Context, identity credservice.Identity, owner string) (bool, error) {
-	caps, err := s.auth.Capabilities(ctx, identity)
-	if err != nil {
-		return false, err
-	}
+func projectOwnerCovered(caps *credservice.CapabilitiesResult, owner string) bool {
 	login := strings.ToLower(owner)
 	for _, g := range caps.LiveGrants {
 		for _, p := range g.Pairs {
 			if githubpolicy.IsProjectPermission(p.Permission) && p.Target.Kind == grants.TargetProject && p.Target.Owner == login {
-				return true, nil
+				return true
 			}
 		}
 	}
 	for _, r := range caps.Standing {
 		if githubpolicy.IsProjectPermission(r.Permission) && githubpolicy.ProjectRuleCoversOwner(r.Target, login) {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 // lookupJSON posts payload to GitHub's GraphQL endpoint for an operation
@@ -1152,6 +1209,9 @@ func (s *Service) projectOwnerCovered(ctx context.Context, identity credservice.
 // filter them by grant). Only the response the caller filters reaches the
 // agent.
 func (s *Service) lookupJSON(ctx context.Context, client, tool string, payload, envelope any, header *http.Header) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	ghCfg, baseURL, err := s.githubConfig()
 	if err != nil {
 		return err
