@@ -103,3 +103,23 @@ func TestUnfinishedPush(t *testing.T) {
 		t.Fatalf("%d bytes still reserved", e.h.pushMemory.total)
 	}
 }
+
+// A list that is small never counts as a large one, whatever its buffer grows by.
+func TestSmallListReservesNothing(t *testing.T) {
+	list := ""
+	for i := 0; ; i++ {
+		line := testPktLine(fmt.Sprintf("%s %040d refs/heads/b%d\n", zeroOID, i+1, i))
+		if len(list)+len(line)+4 > smallPushCommandBytes {
+			break
+		}
+		list += line
+	}
+	list += "0000"
+	largest := 0
+	if _, err := parsePushCommandsWithLimit(strings.NewReader(list), maxPushCommandBytes, func(size int) error { largest = max(largest, size); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if largest > smallPushCommandBytes {
+		t.Errorf("a list of %d bytes reserved %d", len(list), largest)
+	}
+}

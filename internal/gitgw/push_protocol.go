@@ -280,6 +280,9 @@ func parsePushCommandsWithLimit(r io.Reader, limit int, reserve func(size int) e
 		if newCap > limit {
 			newCap = limit
 		}
+		if target <= smallPushCommandBytes { // a small list stays one, see pushMemory
+			newCap = min(newCap, smallPushCommandBytes)
+		}
 		if reserve != nil {
 			if err := reserve(newCap); err != nil {
 				return err
