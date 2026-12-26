@@ -48,7 +48,7 @@ func run(args []string) error {
 		if c.Name != args[1] {
 			continue
 		}
-		e := convscope.Explorer{Turns: c.Turns, Facts: c.Facts, Configured: c.Configured, Decisions: c.Decisions}
+		e := convscope.Explorer{Turns: convscope.Compact(c.Turns), Total: len(c.Turns), Facts: c.Facts, Configured: c.Configured, Decisions: c.Decisions}
 		var out any
 		switch {
 		case args[2] == "instructions":

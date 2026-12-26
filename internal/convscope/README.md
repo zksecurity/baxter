@@ -18,11 +18,11 @@ operator's rules -> person -> agent -> subagent -> ...
 1. Baxter finds the agent's policy and runs it. It says `allow()`, `block()` or neither.
 2. On neither, a **permission agent** looks at the conversation. It writes a new
    policy, which widens, or it refuses this time. The agent can then ask its parent,
-   and the answer is in the conversation for the next attempt.
+   and the answer is in the conversation for the next attempt. The same request is not
+   looked at again until the parent writes: what the agent writes changes nothing.
 
-   `block()` refuses without asking the permission agent, until the parent writes
-   again. So an agent that goes beyond its task cannot argue its way in by writing
-   more. It wins over `allow()`, and should be rare.
+   `block()` refuses all requests that match, without asking the permission agent
+   about each. It wins over `allow()`, and should be rare.
 3. The parent must be allowed to do it too, up to the person at the top. So an
    agent can narrow what its subagent may do, but not widen it.
 
@@ -32,7 +32,13 @@ That suits a subagent that does a part of the parent's work.
 The permission agent has the conversation, with who wrote each message, and the
 documentation and settings of the permission system. It has nothing else. When the
 parent writes something new, it looks again before the old policy is used, so the
-scope follows the goal.
+scope follows the goal. So the model is called when the parent has said something new, and
+once for each new request that the policy does not settle.
+
+`Compact` shortens a long conversation without a model. The parent's messages stay word
+for word, with the message before each, which a "yes" answers, and the last 10 turns.
+Other messages are left out, and long texts of the agent are cut in the middle. A yes to
+something the agent said much earlier can therefore be unclear, and is then refused.
 
 ## A policy
 

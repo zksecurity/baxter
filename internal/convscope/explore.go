@@ -15,7 +15,8 @@ import (
 //
 // It shows no more than the working agent can see with `bx caps --full`.
 type Explorer struct {
-	Turns      []Turn
+	Turns      []Turn // see Compact
+	Total      int    // turns in the whole conversation
 	Facts      Facts
 	Configured map[string][]string // by kind, such as "repositories"
 	Decisions  bool                // whether a policy can use covers(text)
@@ -80,5 +81,5 @@ const coversNote = "covers(text) asks a small model whether text, a task you des
 // Check runs a policy on a request, as Baxter would. The permission agent can
 // correct its program this way.
 func (e Explorer) Check(ctx context.Context, model Model, policy string, req decider.RequestInfo) Run {
-	return Evaluate(ctx, model, policy, len(e.Turns), e.Facts, req)
+	return Evaluate(ctx, model, policy, e.Total, e.Facts, req)
 }

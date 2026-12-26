@@ -41,7 +41,7 @@ func TestSessionFollowsTheGoal(t *testing.T) {
 	try("blocks", false, 1, "main")
 	try("remembers the block", false, 0, "main")
 	turns = append(turns, Turn{Author: Child, Text: "May I merge to main?"})
-	try("looks again when there is something new", false, 1, "main")
+	try("what the agent writes changes nothing", false, 0, "main")
 	turns = append(turns, Turn{Author: Parent, Text: "Yes, merge to main"})
 	answer = Verdict{Policy: own + `allow() :- request("git.push", _, "main").`}
 	try("the answer of the parent", true, 1, "main")
@@ -75,9 +75,9 @@ func TestBlock(t *testing.T) {
 		{Turn{Author: Child, Text: "I really need main"}, "main", false, 1},
 		{Turn{Author: Child, Text: "Then dev"}, "dev", true, 1},
 		{Turn{Author: Child, Text: "And v2"}, "v2", false, 2}, // neither, so it is asked
-		{Turn{Author: Child, Text: "Please"}, "v2", false, 3},
-		{Turn{Author: Child, Text: "Please"}, "main", false, 3},
-		{Turn{Author: Parent, Text: "Yes, main too"}, "main", true, 4},
+		{Turn{Author: Child, Text: "Please"}, "v2", false, 2}, // the parent said nothing new
+		{Turn{Author: Child, Text: "Please"}, "main", false, 2},
+		{Turn{Author: Parent, Text: "Yes, main too"}, "main", true, 3},
 	} {
 		if tc.say.Author == Parent {
 			policy = `allow() :- request("git.push", _, "main").`
