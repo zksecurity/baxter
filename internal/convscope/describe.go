@@ -298,47 +298,95 @@ func same(a, b ast.BaseTerm) bool {
 	return a.Equals(b) && (!ok || v.Symbol != "_")
 }
 
-// glob writes a pattern of plain text and .* as text with *, and "a|b" as
-// "a or b". Any other pattern stays between slashes.
+// maxForms limits how many texts a pattern is written out as.
+const maxForms = 6
+
+// glob writes a pattern in an easier form: * for any text, <number> for digits
+// and <name> for text without a slash. Choices are written out, as in "dev or main".
+// Any other pattern stays between slashes.
 func glob(pattern string) string {
+	raw := "/" + pattern + "/"
 	re, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
-		return "/" + pattern + "/"
+		return raw
 	}
-	options := []*syntax.Regexp{re}
-	if re.Op == syntax.OpCapture {
-		options = re.Sub
-	}
-	if options[0].Op == syntax.OpAlternate {
-		options = options[0].Sub
-	}
-	var out []string
-	for _, option := range options {
-		text, ok := simple(option)
-		if !ok {
-			return "/" + pattern + "/"
+	// The whole text has to match anyway.
+	if re.Op == syntax.OpConcat {
+		if re.Sub[0].Op == syntax.OpBeginText {
+			re.Sub = re.Sub[1:]
 		}
-		out = append(out, text)
+		if n := len(re.Sub); n > 0 && re.Sub[n-1].Op == syntax.OpEndText {
+			re.Sub = re.Sub[:n-1]
+		}
+	}
+	out, ok := forms(re)
+	if !ok || slices.Contains(out, "") {
+		return raw
 	}
 	slices.Sort(out)
-	return strings.Join(out, " or ")
+	return strings.Join(slices.Compact(out), " or ")
 }
 
-func simple(re *syntax.Regexp) (string, bool) {
-	parts := []*syntax.Regexp{re}
-	if re.Op == syntax.OpConcat {
-		parts = re.Sub
-	}
-	var b strings.Builder
-	for _, p := range parts {
-		switch {
-		case p.Op == syntax.OpLiteral && p.Flags&syntax.FoldCase == 0 && !strings.ContainsAny(string(p.Rune), "* "):
-			b.WriteString(string(p.Rune))
-		case p.Op == syntax.OpStar && p.Sub[0].Op == syntax.OpAnyCharNotNL:
-			b.WriteString("*")
-		default:
-			return "", false
+func forms(re *syntax.Regexp) ([]string, bool) {
+	switch re.Op {
+	case syntax.OpEmptyMatch:
+		return []string{""}, true
+	case syntax.OpLiteral:
+		text := string(re.Rune)
+		return []string{text}, re.Flags&syntax.FoldCase == 0 && !strings.ContainsAny(text, "*<> \t\n")
+	case syntax.OpCapture:
+		return forms(re.Sub[0])
+	case syntax.OpStar:
+		return []string{"*"}, re.Sub[0].Op == syntax.OpAnyCharNotNL
+	case syntax.OpPlus:
+		if re.Sub[0].Op != syntax.OpCharClass {
+			return nil, false
 		}
+		switch re.Sub[0].String() {
+		case "[0-9]":
+			return []string{"<number>"}, true
+		case "[^/]":
+			return []string{"<name>"}, true
+		}
+	case syntax.OpQuest:
+		out, ok := forms(re.Sub[0])
+		return append([]string{""}, out...), ok && len(out) < maxForms
+	case syntax.OpCharClass: // also from (a|b)
+		var out []string
+		for i := 0; i < len(re.Rune); i += 2 {
+			for r := re.Rune[i]; r <= re.Rune[i+1]; r++ {
+				if len(out) == maxForms || strings.ContainsRune("*<> \t\n", r) {
+					return nil, false
+				}
+				out = append(out, string(r))
+			}
+		}
+		return out, true
+	case syntax.OpAlternate:
+		var out []string
+		for _, sub := range re.Sub {
+			more, ok := forms(sub)
+			if out = append(out, more...); !ok || len(out) > maxForms {
+				return nil, false
+			}
+		}
+		return out, true
+	case syntax.OpConcat:
+		out := []string{""}
+		for _, sub := range re.Sub {
+			more, ok := forms(sub)
+			if !ok || len(out)*len(more) > maxForms {
+				return nil, false
+			}
+			var next []string
+			for _, a := range out {
+				for _, b := range more {
+					next = append(next, a+b)
+				}
+			}
+			out = next
+		}
+		return out, true
 	}
-	return b.String(), b.Len() > 0
+	return nil, false
 }

@@ -106,6 +106,7 @@ var symbol = map[string]string{":-": "⇐", "!": "¬", "!=": "≠", "<=": "≤",
 
 // withSymbols writes a program with logic symbols.
 func withSymbols(in []token) []token {
+	in = withPatterns(in)
 	var out []token
 	depth, transform := 0, false // after |> a comma is not "and"
 	for _, t := range in {
@@ -131,6 +132,35 @@ func withSymbols(in []token) []token {
 			t.Text = strings.ReplaceAll(t.Text, `\\`, `\`)
 		}
 		out = append(out, t)
+	}
+	return out
+}
+
+// withPatterns writes matches(B, "agent/.*") as B ∼ agent/*, and with ! as ≁.
+func withPatterns(in []token) []token {
+	var out []token
+	for i := 0; i < len(in); i++ {
+		if in[i].Text == "matches" && in[i].Kind == "name" {
+			var args []token
+			end := i + 1
+			for end < len(in) && in[end].Text != ")" {
+				if t := in[end]; strings.TrimSpace(t.Text) != "" {
+					args = append(args, t)
+				}
+				end++
+			}
+			if end < len(in) && len(args) == 4 && args[0].Text == "(" && args[1].Kind == "variable" && args[2].Text == "," && args[3].Kind == "string" {
+				sign := "∼"
+				if n := len(out); n > 0 && out[n-1].Text == "!" {
+					out, sign = out[:n-1], "≁"
+				}
+				pattern := strings.ReplaceAll(strings.Trim(args[3].Text, `"`), `\\`, `\`)
+				out = append(out, args[1], token{"operator", " " + sign + " "}, token{"string", glob(pattern)})
+				i = end
+				continue
+			}
+		}
+		out = append(out, in[i])
 	}
 	return out
 }
