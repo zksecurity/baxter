@@ -11,26 +11,33 @@ import (
 )
 
 // runTitlePerms returns the permissions on the run's repository, besides
-// Actions, that its title takes. GitHub titles a run after the pull request
-// or issue it is for. Only events known to have neither need nothing more.
-func runTitlePerms(event string, headReadable bool) []string {
+// Actions, that its title takes, or false if none is enough. GitHub titles a
+// run after what it is for.
+func runTitlePerms(event string, headReadable bool) ([]string, bool) {
 	switch event {
-	case "issues":
-		return []string{githubpolicy.PermIssuesRead}
-	case "issue_comment": // also for comments on pull requests
-		return []string{githubpolicy.PermIssuesRead, githubpolicy.PermPullRequestsRead}
 	case "push", "create", "delete", "release", "schedule", "workflow_dispatch", "repository_dispatch":
-		if headReadable {
-			return nil
-		}
+		return nil, headReadable // the title is from the commit or tag
+	case "pull_request", "pull_request_target", "pull_request_review", "pull_request_review_comment", "merge_group":
+		return []string{githubpolicy.PermPullRequestsRead}, true
+	case "issues":
+		return []string{githubpolicy.PermIssuesRead}, true
+	case "discussion", "discussion_comment":
+		return nil, false // Baxter has no permission for them
 	}
-	return []string{githubpolicy.PermPullRequestsRead}
+	// issue_comment is also for pull requests, workflow_run has the title of
+	// another run, and others are not known.
+	return []string{githubpolicy.PermIssuesRead, githubpolicy.PermPullRequestsRead}, true
 }
 
 // hideRunTitle clears the title of a run of repository slug if the caller
 // may not read it. A custom run-name is also the run's name, so that goes too.
 func hideRunTitle(title, name *string, event string, headReadable bool, slug string, id int64, authorize policy.RelatedAuthorizer) error {
-	for _, perm := range runTitlePerms(event, headReadable) {
+	perms, ok := runTitlePerms(event, headReadable)
+	if !ok {
+		*title, *name = "", ""
+		return nil
+	}
+	for _, perm := range perms {
 		allowed := false
 		if authorize != nil {
 			target, err := githubpolicy.ParseRepoTarget(slug)
