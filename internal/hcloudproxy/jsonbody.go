@@ -3,6 +3,7 @@ package hcloudproxy
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -14,10 +15,28 @@ import (
 
 const maxJSONNestingDepth = 64
 
+// maxJSONTokens is far above the largest list of records. Decoded, many small values take
+// some 20 times their size.
+const maxJSONTokens = 500_000
+
+// tooManyTokens leaves invalid JSON to the decoder.
+func tooManyTokens(raw []byte) bool {
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	for range maxJSONTokens {
+		if _, err := dec.ReadToken(); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // DecodeStrictJSONObject decodes raw as a single JSON object, rejecting
 // duplicate object keys at any nesting level, trailing tokens, and excessive
 // nesting depth. Numbers are preserved as json.Number.
 func DecodeStrictJSONObject(raw []byte) (map[string]any, error) {
+	if tooManyTokens(raw) {
+		return nil, errors.New("too many JSON values")
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 
