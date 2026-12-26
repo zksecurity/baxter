@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
+	"unicode"
 
 	"codeberg.org/TauCeti/mangle-go/ast"
 	"codeberg.org/TauCeti/mangle-go/parse"
@@ -169,8 +171,6 @@ func checkUsed(clauses []ast.Clause) error {
 	return nil
 }
 
-var escaped = regexp.MustCompile(`\\.`)
-
 // checkNames refuses names in a rule that no request can have.
 func checkNames(clause ast.Clause) error {
 	if err := checkOneRequest(clause); err != nil {
@@ -290,16 +290,31 @@ func checkOneRequest(clause ast.Clause) error {
 	return nil
 }
 
+// needsUpper reports whether a part of a pattern only matches letters in upper case.
+func needsUpper(re *syntax.Regexp) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return re.Flags&syntax.FoldCase == 0 && slices.ContainsFunc(re.Rune, unicode.IsUpper)
+	case syntax.OpCharClass:
+		for i := 0; i < len(re.Rune); i += 2 {
+			if re.Rune[i] < 'A' || re.Rune[i+1] > 'Z' {
+				return false
+			}
+		}
+		return len(re.Rune) > 0
+	}
+	return slices.ContainsFunc(re.Sub, needsUpper)
+}
+
 func checkPattern(atom ast.Atom, names map[string]string) error {
 	if atom.Predicate.Symbol != "matches" || len(atom.Args) != 2 {
 		return nil
 	}
 	v, _ := atom.Args[0].(ast.Variable)
 	pattern, _ := words(atom.Args[1])
-	plain := escaped.ReplaceAllString(pattern, "") // \D is no letter
 	switch names[v.Symbol] {
 	case "Repository", "Project", "Zone", "Record":
-		if strings.ToLower(plain) != plain {
+		if re, err := syntax.Parse(pattern, syntax.Perl); err == nil && needsUpper(re) {
 			return fmt.Errorf("names like this are in lower case, so %q matches none", pattern)
 		}
 	case "Op":
