@@ -17,7 +17,7 @@ func TestDescribe(t *testing.T) {
 		push + `, matches(B, "agent/ivy/.*").`:                                      "acme/widgets|Push|agent/ivy/*",
 		push + `, matches(B, "main|dev").`:                                          "acme/widgets|Push|dev or main!",
 		push + `, matches(B, "(main|dev)").`:                                        "acme/widgets|Push|dev or main!",
-		push + `, matches(B, "v1\\.[0-9]+").`:                                       `acme/widgets|Push|/v1\.[0-9]+/!`,
+		push + `, matches(B, "v1\\.[0-9]+").`:                                       `acme/widgets|Push|v1.<number>!`,
 		push + `, matches(B, "v1\\.x").`:                                            "acme/widgets|Push|v1.x!",
 		push + `, matches(B, "v1.x").`:                                              "acme/widgets|Push|/v1.x/!",
 		push + `, matches(B, "(?i)dev").`:                                           "acme/widgets|Push|/(?i)dev/!",
@@ -96,5 +96,38 @@ func TestDescribeRecorded(t *testing.T) {
 	t.Logf("%d of %d rules in %d policies", known, all, len(files))
 	if known*10 < all*9 {
 		t.Error("too few rules have words")
+	}
+}
+
+func TestGlob(t *testing.T) {
+	for pattern, want := range map[string]string{
+		`agent/ivy/.*`:           "agent/ivy/*",
+		`v0\.8\.[0-9]+`:          "v0.8.<number>",
+		`v0\.8\.\d+`:             "v0.8.<number>",
+		`^dev$`:                  "dev",
+		`main|may|dev`:           "dev or main or may",
+		`(feat|fix)/.*`:          "feat/* or fix/*",
+		`(?:a|b)`:                "a or b",
+		`release/[^/]+`:          "release/<name>",
+		`v1\.[0-9]+(-rc[0-9]+)?`: "v1.<number> or v1.<number>-rc<number>",
+		`.*`:                     "*",
+		// Not exactly one of these, so it stays as it is.
+		`v1.0`:            "/v1.0/",
+		`v.+`:             "/v.+/",
+		`[a-z]+`:          "/[a-z]+/",
+		`[0-9]*`:          "/[0-9]*/",
+		`[0-9]{2}`:        "/[0-9]{2}/",
+		`(?i)dev`:         "/(?i)dev/",
+		`(?s).*`:          "/(?s).*/",
+		`a$b`:             "/a$b/",
+		`a\*`:             `/a\*/`,
+		`<number>`:        "/<number>/",
+		`(a|b)(c|d)(e|f)`: "/(a|b)(c|d)(e|f)/",
+		``:                "//",
+		`(`:               "/(/",
+	} {
+		if got := glob(pattern); got != want {
+			t.Errorf("%s: got %s, want %s", pattern, got, want)
+		}
 	}
 }

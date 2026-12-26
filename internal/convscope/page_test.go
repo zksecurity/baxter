@@ -38,6 +38,24 @@ func TestSymbols(t *testing.T) {
 	}
 }
 
+func TestSymbolsForPatterns(t *testing.T) {
+	for source, want := range map[string]string{
+		`matches(B, "agent/ivy/.*")`:          "B ∼ agent/ivy/*",
+		`x(), !matches(B,"v1\\.[0-9]+"), y()`: "x() ∧ B ≁ v1.<number> ∧ y()",
+		`matches(B, "a(b|c),d")`:              "B ∼ ab,d or ac,d",
+		`matches("dev", B)`:                   `matches("dev", B)`,
+		`matches(B, `:                         `matches(B, `,
+	} {
+		var b strings.Builder
+		for _, tok := range withSymbols(tokens(source)) {
+			b.WriteString(tok.Text)
+		}
+		if b.String() != want {
+			t.Errorf("%s: got %s, want %s", source, b.String(), want)
+		}
+	}
+}
+
 func TestPolicyPage(t *testing.T) {
 	render := func(policy string) string {
 		var b strings.Builder
