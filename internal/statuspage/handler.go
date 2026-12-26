@@ -1433,6 +1433,7 @@ var coreUILogFields = map[string][]string{
 // so `/log` never acts as a pending-request discovery channel (§5.2, §10b) or
 // fills with per-request control logs and background provider retries.
 var uiExcludedLogEvents = map[string]string{
+	"action":                              "debug-level names of refs and items, which come from the agent",
 	"agent_control":                       "per-request control API access log",
 	"approval_decline_denied":             "pending-request discovery channel (§5.2)",
 	"approval_denied":                     "pending-request discovery channel (§5.2)",

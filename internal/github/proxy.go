@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -95,6 +96,23 @@ func (s *Service) proxyConfig(w http.ResponseWriter) (*githubpolicy.GitHubConfig
 	return cfg, 0
 }
 
+// logAction writes a debug entry with what a supported operation was asked to
+// act on, also if it was refused. github_proxy_request leaves these names out.
+// The operator turns this on with -verbose. Workflow inputs and texts stay out.
+func (s *Service) logAction(identity credservice.Identity, requestID string, status int, audit *scopedAudit) {
+	if s.log == nil || audit.operation == "" || !s.log.Enabled(slog.LevelDebug) {
+		return
+	}
+	args := []any{"request", requestID, "principal_id", identity.ID(), "session", audit.session, "grant", audit.grant, "operation", audit.operation}
+	for i := 0; i+1 < len(audit.action); i += 2 {
+		if value, _ := audit.action[i+1].(string); value != "" {
+			args = append(args, audit.action[i], logtext.EscapeHashed(value, 300))
+		}
+	}
+	args = append(args, "status", status, "result", audit.result)
+	_ = s.log.Emit(slog.LevelDebug, "action", appendClientAttr(identity.Client(), args)...)
+}
+
 func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity credservice.Identity) (status int) {
 	var (
 		host, method, path string
@@ -112,6 +130,7 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity cr
 				status = scoped.status
 			}
 			scopeFields = []any{"operation", scoped.operation, "repo_id", scoped.repoID, "related", scoped.related}
+			s.logAction(identity, requestID, status, scoped)
 		}
 		fields := []any{"request", requestID,
 			"principal_id", identity.ID(), "session", sessionID, "grant", grantID,

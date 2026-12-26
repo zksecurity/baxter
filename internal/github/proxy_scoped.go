@@ -47,6 +47,7 @@ type scopedAudit struct {
 	repoID                                  int64
 	related                                 []scopedRelatedAudit
 	session, grant, path, result, operation string
+	action                                  []any // for logAction
 }
 
 type scopedRelatedAudit struct {
@@ -188,10 +189,12 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		read = rest.Read
 	}
 	audit.operation = string(read.Operation)
+	audit.action = []any{"target", read.Grant.Target.String()}
 
 	var workflow *decider.Workflow
 	if read.Operation == policy.WorkflowDispatch {
 		workflow = &decider.Workflow{ID: write.Suffix[2], Ref: write.Dispatch.Ref, Inputs: write.Dispatch.Inputs}
+		audit.action = append(audit.action, "workflow", workflow.ID, "ref", workflow.Ref)
 	}
 	authCtx := credservice.WithGitHubOperation(ctx, string(read.Operation), workflow)
 	if write != nil && workflow == nil {
@@ -207,6 +210,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 				target.Jobs = "failed"
 			}
 		}
+		audit.action = append(audit.action, "number", target.Number, "head", target.Head, "base", target.Base, "jobs", target.Jobs)
 		authCtx = credservice.WithGitHubWrite(ctx, string(write.Operation), target)
 	}
 	root, err := s.auth.Authorize(authCtx, identity, read.Grant)

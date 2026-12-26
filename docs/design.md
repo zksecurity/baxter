@@ -244,7 +244,8 @@ configured access group and rule text that allowed it and the record's `grant`
 ID, which later use records carry. For example, an unrecognized SSH request type is
 `other`, and a denied forwarding destination is not recorded. Git push logs
 include the update count, refusal codes, and report status from GitHub, but
-not the ref names or object IDs from the caller's command list. Git still
+not the ref names or object IDs from the caller's command list. With
+`-verbose`, `action` debug entries name the refs, but not the object IDs. Git still
 receives per-ref refusal messages. Ordinary HTTP proxy audit records use route
 templates where available and omit request paths and resource IDs. Hetzner's
 post-dispatch scope alert can include numeric resource IDs verified during
