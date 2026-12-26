@@ -318,7 +318,7 @@ func TestIntents(t *testing.T) {
 	if !allowed("dev") || !allowed("fix") {
 		t.Error("the message and the intent do not both count")
 	}
-	if len(seen) != 3 || !seen[2].Approved || !strings.Contains(Explorer{Key: "k"}.message(seen[2]), "=== k parent, approved text of the child ===\nPush") {
+	if len(seen) != 3 || seen[2].Author != Parent || !strings.Contains(Explorer{Key: "k"}.message(seen[2]), "=== k parent ===\nPush") {
 		t.Errorf("%+v", seen)
 	}
 	turns = append(turns, Turn{Author: Parent, Text: "Wait with dev", At: at(4)})

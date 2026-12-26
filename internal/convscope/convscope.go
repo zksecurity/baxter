@@ -42,9 +42,6 @@ type Turn struct {
 	Author Author `json:"author"`
 	Text   string `json:"text"`
 	Pasted string `json:"pasted,omitempty"`
-	// Approved says that the agent wrote Text as an intent, and the parent approved
-	// it. That permits as much as the parent's own words.
-	Approved bool `json:"approved,omitempty"`
 	// At is when the chat server got the message.
 	At time.Time `json:"at,omitzero"`
 }
@@ -56,8 +53,9 @@ type Intent struct {
 	At   time.Time // of the approval
 }
 
-// withIntents puts each intent in the conversation where it was approved. So what the
-// parent writes later can change what an intent allowed, as with its own messages.
+// withIntents puts each intent in the conversation where it was approved, as a message of
+// the parent: by approving it, the parent said it. What the parent writes later can change
+// what it allowed.
 func withIntents(turns []Turn, intents []Intent) []Turn {
 	out := slices.Clone(turns)
 	for _, intent := range intents {
@@ -65,7 +63,7 @@ func withIntents(turns []Turn, intents []Intent) []Turn {
 		for i > 0 && out[i-1].At.After(intent.At) {
 			i--
 		}
-		out = slices.Insert(out, i, Turn{Author: Parent, Approved: true, Text: intent.Text, At: intent.At})
+		out = slices.Insert(out, i, Turn{Author: Parent, Text: intent.Text, At: intent.At})
 	}
 	return out
 }

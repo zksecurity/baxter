@@ -74,11 +74,7 @@ func (e Explorer) message(turn Turn) string {
 		text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n").Replace(text)
 		return "| " + strings.ReplaceAll(text, "\n", "\n| ") + "\n"
 	}
-	who := string(turn.Author)
-	if turn.Approved {
-		who += ", approved text of the child"
-	}
-	out := header(who)
+	out := header(string(turn.Author))
 	if turn.Author == Parent {
 		out += turn.Text + "\n"
 	} else {
