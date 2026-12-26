@@ -9,7 +9,7 @@ import (
 	"github.com/zksecurity/baxter/internal/decider"
 )
 
-var anything = Person{func(decider.RequestInfo) bool { return true }}
+var anything = Person{Policy: Everything}
 
 type judgeFunc func(Explorer, decider.RequestInfo) (Verdict, error)
 
@@ -126,7 +126,7 @@ func TestParents(t *testing.T) {
 	}
 	helper := func(parent Principal) *Session { return &Session{Parent: parent, UseParent: true} }
 
-	person := Person{func(req decider.RequestInfo) bool { return req.Branch != "main" }}
+	person := Person{Policy: `allow() :- request(_, _, B), B != "main".`}
 	agent := child(person, `ok("a"). ok("b"). ok("main").`)
 	narrow := child(agent, `ok("b"). ok("c"). ok("main").`) // offered more than its parent has
 	for _, tc := range []struct {
@@ -134,6 +134,9 @@ func TestParents(t *testing.T) {
 		who  Principal
 		want string // of a, b, c and main
 	}{
+		{"person without limits", anything, "abcmain"},
+		{"person without a policy", Person{}, ""},
+		{"person with a broken policy", Person{Policy: "allow("}, ""},
 		{"person", person, "abc"},
 		{"agent", agent, "ab"},
 		{"subagent with a policy", narrow, "b"},
@@ -210,5 +213,56 @@ func TestIdle(t *testing.T) {
 	turns = append(turns, Turn{Author: Parent, Text: "no time"})
 	if s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")) {
 		t.Error("a message without a time was taken as new")
+	}
+}
+
+// The messages of subagents, at any depth, keep an agent active. They cannot
+// wake it up.
+func TestSubagentsKeepTheParentActive(t *testing.T) {
+	start := time.Date(2026, 12, 25, 19, 0, 0, 0, time.UTC)
+	at := func(hours ...float64) (out []Turn) {
+		for i, h := range hours {
+			author := Child
+			if i == 0 {
+				author = Parent
+			}
+			out = append(out, Turn{Author: author, Text: "text", At: start.Add(time.Duration(h * float64(time.Hour)))})
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		agent, sub, subsub []Turn
+		now                float64
+		want               bool
+	}{
+		"no subagent messages":  {at(0), at(0), at(0), 7, false},
+		"subagent works":        {at(0), at(0, 5, 10), at(0), 12, true},
+		"its subagent works":    {at(0), at(0, 11), at(0, 5, 10), 12, true},
+		"all are silent":        {at(0), at(0, 5, 10), at(0), 17, false},
+		"cannot wake it up":     {at(0), at(0, 7), at(7, 8), 8, false},
+		"no wake-up with agent": {at(0, 7), at(0, 7), at(7, 8), 8, false},
+		"the person writes":     {append(at(0), at(20)...), at(0, 7, 20), at(20), 21, true},
+	} {
+		now := start.Add(time.Duration(tc.now * float64(time.Hour)))
+		session := func(parent Principal, turns []Turn, idle time.Duration, below ...*Session) *Session {
+			return &Session{Parent: parent, Idle: idle, Now: func() time.Time { return now },
+				Conversation: func() ([]Turn, Facts) { return turns, testFacts },
+				Subagents:    func() []*Session { return below },
+				Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+					return Verdict{Policy: Everything}, nil
+				})}
+		}
+		// Only the agent has a limit here, to see its part.
+		subsub := session(nil, tc.subsub, 0)
+		sub := session(nil, tc.sub, 0, subsub)
+		agent := session(anything, tc.agent, DefaultIdle, sub)
+		sub.Parent, subsub.Parent = agent, sub
+		if got := subsub.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != tc.want {
+			t.Errorf("%s: %t", name, got)
+		}
+	}
+	work := []time.Time{start.Add(5 * time.Hour), start.Add(10 * time.Hour)}
+	if got := Compact(at(0, 12), DefaultIdle, work...); len(got) != 2 {
+		t.Errorf("a pause is marked while subagents worked: %+v", got)
 	}
 }

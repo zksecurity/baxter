@@ -30,13 +30,24 @@ type Principal interface {
 	Authorize(ctx context.Context, req decider.RequestInfo) bool
 }
 
-// Person is the parent at the top. The operator's rules say what a person may
-// have an agent do.
+// Everything is the policy of a person without limits.
+const Everything = "allow()."
+
+// Person is the parent at the top. It has a policy like everyone else, but the
+// operator writes it, and it does not end. There is nobody to ask, so what it
+// does not allow is refused. An empty policy allows nothing.
 type Person struct {
-	Rules func(decider.RequestInfo) bool
+	Policy string
+	Log    func(Run)
 }
 
-func (p Person) Authorize(_ context.Context, req decider.RequestInfo) bool { return p.Rules(req) }
+func (p Person) Authorize(ctx context.Context, req decider.RequestInfo) bool {
+	run := Evaluate(ctx, nil, p.Policy, 0, Facts{}, req)
+	if p.Log != nil {
+		p.Log(run)
+	}
+	return run.Allow
+}
 
 // DefaultIdle is a suggestion for Session.Idle.
 const DefaultIdle = 6 * time.Hour
@@ -47,7 +58,7 @@ type Session struct {
 	Parent Principal
 	// UseParent lets the agent do whatever its parent may, without a policy of
 	// its own. That suits a subagent that does a part of the parent's work. Below
-	// a person it means everything the operator allows.
+	// a person it means everything the policy of that person allows.
 	UseParent bool
 
 	// Conversation returns the messages between the agent and its parent, and
@@ -67,10 +78,12 @@ type Session struct {
 	Configured map[string][]string
 
 	// Idle is how long the conversation may be silent before everything the agent
-	// may do ends. A message of the parent starts it again, with a new look of the
+	// may do ends. Messages of its subagents count too. A message of the parent starts it again, with a new look of the
 	// permission agent. 0 is no limit.
 	Idle time.Duration
 	Now  func() time.Time // time.Now if nil
+	// Subagents returns the sessions that have this one as their parent.
+	Subagents func() []*Session
 
 	heard   int             // messages of the parent when Policy was written
 	blocked map[string]int  // request to the messages of the parent when it was refused
@@ -87,6 +100,22 @@ func (s *Session) Authorize(ctx context.Context, req decider.RequestInfo) bool {
 	return (s.UseParent || s.allows(ctx, req)) && s.Parent.Authorize(ctx, req)
 }
 
+// below returns when the subagents, and those below them, had a message.
+func (s *Session) below() []time.Time {
+	if s.Subagents == nil {
+		return nil
+	}
+	var times []time.Time
+	for _, sub := range s.Subagents() {
+		turns, _ := sub.Conversation()
+		for _, turn := range turns {
+			times = append(times, turn.At)
+		}
+		times = append(times, sub.below()...)
+	}
+	return times
+}
+
 // allows decides by the conversation. Most requests need no permission agent.
 //
 // The goal follows the conversation. When the parent has written since the
@@ -94,11 +123,12 @@ func (s *Session) Authorize(ctx context.Context, req decider.RequestInfo) bool {
 // so that what belonged to an earlier goal ends.
 func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	turns, facts := s.Conversation()
+	below := s.below()
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now
 	}
-	if expired(turns, s.Idle, now()) {
+	if expired(turns, below, s.Idle, now()) {
 		return false
 	}
 	heard := 0
@@ -116,7 +146,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if at, ok := s.blocked[string(id)]; ok && at == heard {
 		return false // the parent said nothing new
 	}
-	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, Compact(turns, s.Idle)), len(turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
+	verdict, err := s.Agent.Judge(ctx, Explorer{s.screened(ctx, Compact(turns, s.Idle, below...)), len(turns), facts, s.Configured, s.Model != nil}, s.Goal, s.Policy, req)
 	if err != nil {
 		return false // not remembered
 	}
