@@ -61,7 +61,7 @@ type Intent struct {
 // what it allowed, and so can what it writes at the same moment.
 func withIntents(turns []Turn, intents []Intent) []Turn {
 	out := slices.Clone(turns)
-	for _, intent := range intents {
+	for _, intent := range slices.Backward(intents) { // so that equal times keep their order
 		i := len(out)
 		for i > 0 && !out[i-1].At.Before(intent.At) {
 			i--

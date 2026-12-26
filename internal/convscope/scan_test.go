@@ -378,3 +378,11 @@ func TestLongerIdleDoesNotResume(t *testing.T) {
 	turns = append(turns, Turn{Author: Parent, Text: "Go on with the pushes", At: now})
 	try(true, "after a message of the parent")
 }
+
+func TestIntentsAtTheSameTime(t *testing.T) {
+	at := time.Unix(100, 0)
+	got := withIntents(nil, []Intent{{Text: "Deploy", At: at}, {Text: "Do not deploy", At: at}, {Text: "Later", At: at.Add(time.Second)}})
+	if len(got) != 3 || got[0].Text != "Deploy" || got[1].Text != "Do not deploy" || got[2].Text != "Later" {
+		t.Errorf("%+v", got)
+	}
+}
