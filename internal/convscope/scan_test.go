@@ -208,3 +208,17 @@ func TestNamesOfUnnamedOperations(t *testing.T) {
 		}
 	}
 }
+
+// Reading everything includes each way to read.
+func TestReadIncludesItsOperations(t *testing.T) {
+	const deny = `deny() :- request("read", "acme/widgets"), operation("issue.view").`
+	for operation, want := range map[string]bool{"": false, "issue.view": false, "pr.view": true} {
+		req := requestinfo.RequestInfo{Permission: "github:issues:read", Operation: operation, Target: "acme/widgets"}
+		if run := Evaluate(t.Context(), `allow() :- request("read", "acme/widgets"). `+deny, 1, Facts{}, req); run.Allow != want {
+			t.Errorf("%q in one policy: %+v", operation, run)
+		}
+		if got := (Policies{General: deny, Client: "allow()."}).Decide(t.Context(), Facts{}, req); got.Allow != want {
+			t.Errorf("%q in two policies: %+v", operation, got)
+		}
+	}
+}

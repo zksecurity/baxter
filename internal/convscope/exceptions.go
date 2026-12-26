@@ -198,6 +198,9 @@ func partExcluded(clauses []ast.Clause, c call) bool {
 // ruledOut reports whether a condition of clause is false for all parts of c, when atom is
 // about them. Parts only add arguments, so what c has is the same in each.
 func ruledOut(clause ast.Clause, atom ast.Atom, c call) bool {
+	if atom.Predicate.Symbol != "request" {
+		return false
+	}
 	known := map[ast.Variable]string{}
 	for i, value := range c.asked()[:min(len(c.args)+1, len(atom.Args))] {
 		if v, ok := atom.Args[i].(ast.Variable); ok && v.Symbol != "_" && value != "" {
@@ -256,6 +259,9 @@ func (c call) asked() []string {
 // isPart reports whether atom can be about a part of what c asks for.
 func isPart(atom ast.Atom, c call) bool {
 	asked := c.asked()
+	if atom.Predicate.Symbol == "operation" {
+		return c.op == "read" && c.exact == "read" // a request to read everything
+	}
 	if atom.Predicate.Symbol != "request" {
 		return false
 	}
