@@ -25,6 +25,11 @@ type runCall func(call) (allow, deny bool, err error)
 // deniesPart reports whether a program denies a call or a part of it, whether or not it
 // would allow it. So a deny also counts for what another policy allows.
 func deniesPart(c call, clauses []ast.Clause, run runCall) (bool, error) {
+	if c, ok := c.whole(); ok {
+		if _, deny, err := run(c); err != nil || deny {
+			return true, err
+		}
+	}
 	predicates := denials(clauses)
 	for _, part := range append([]call{c}, c.parts()...) {
 		if _, deny, err := run(part); err != nil || deny || dependsOnPart(clauses, part, predicates) {
@@ -84,6 +89,11 @@ func dependsOnPart(clauses []ast.Clause, c call, predicates map[ast.PredicateSym
 //   - It is not if there is an exception for it, or for a part of it.
 func permits(c call, clauses []ast.Clause, run runCall) (allow, deny bool, err error) {
 	allow, deny, err = run(c)
+	if whole, ok := c.whole(); ok && err == nil && !deny {
+		var allowWhole bool
+		allowWhole, deny, err = run(whole)
+		allow = allow || allowWhole
+	}
 	if err != nil || deny {
 		return false, deny, err
 	}
@@ -139,9 +149,63 @@ func (c call) wider() []call {
 	return nil
 }
 
+// whole returns the call that c is a part of, although it does not leave out arguments: one
+// version of a Lambda function is a part of the function.
+func (c call) whole() (call, bool) {
+	if c.op != "aws" || c.arg(0) != "lambda" {
+		return c, false
+	}
+	args, found := slices.Clone(c.args), false
+	for i, arg := range args {
+		// arn:aws:lambda:region:account:function:name:version
+		if parts := strings.Split(arg, ":"); len(parts) == 8 && parts[5] == "function" {
+			args[i], found = strings.Join(parts[:7], ":"), true
+		}
+	}
+	return newCall(c.op, args...), found
+}
+
+// apiParts returns what a request to the API of GitHub can do that has its own operation.
+func apiParts(method, route string) []call {
+	repository, rest := repositoryIn(route)
+	if method == "GET" || method == "HEAD" {
+		if repository != "" {
+			return []call{newCall("read", repository)}
+		}
+		return nil
+	}
+	first, _, _ := strings.Cut(rest, "/")
+	ops := map[string][]string{
+		"git":        {"git.push", "git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag"},
+		"releases":   {"git.create_tag"},
+		"issues":     {"issue.create", "issue.comment", "pr.comment", "pr.edit"},
+		"actions":    {"run.rerun", "workflow.dispatch"},
+		"dispatches": {"workflow.dispatch"},
+		"pulls":      {"pr.create", "pr.edit", "pr.comment"},
+		"labels":     {}, "milestones": {}, "statuses": {}, "check-runs": {}, "check-suites": {}, "deployments": {}, "subscription": {},
+	}[first]
+	if first == "pulls" && (strings.HasSuffix(rest, "/merge") || strings.HasSuffix(rest, "/update-branch")) {
+		ops = []string{"git.push"}
+	}
+	if ops == nil { // such as contents and merges, the repository itself, or GraphQL
+		for _, op := range operations {
+			if op.Service == "GitHub" || op.Service == "GitHub Project" && repository == "" {
+				ops = append(ops, op.Op)
+			}
+		}
+	}
+	var parts []call
+	for _, op := range ops {
+		parts = append(parts, newCall(op, repository))
+	}
+	return parts
+}
+
 // parts returns the calls of other operations that c includes.
 func (c call) parts() []call {
 	switch c.op {
+	case "github.api":
+		return apiParts(c.arg(0), c.arg(1))
 	case "ssh.exec":
 		if c.arg(2) == "" {
 			return []call{newCall("ssh.sftp", c.arg(0), c.arg(1))}

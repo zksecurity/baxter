@@ -50,7 +50,7 @@ func TestCalls(t *testing.T) {
 		`error: no operation for "hcloud:new "`:                     {Permission: "hcloud:new", Target: "staging"},
 		`error: no operation for "new:thing "`:                      {Permission: "new:thing", Target: "x"},
 		`error: no operation for "github:issues:write issue.close"`: {Permission: "github:issues:write", Operation: "issue.close", Target: "acme/widgets"},
-		`error: secret.redeem does not say on what`:                 {Permission: "token:redeem"},
+		`secret.redeem`:                                             {Permission: "token:redeem"},
 		`error: the path is not written in the usual way`:           {Permission: "github:full", Operation: "PUT api.github.com/repos/a/b/../c/merge"},
 	} {
 		c, err := callOf(req)

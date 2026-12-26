@@ -53,7 +53,7 @@ var operations = []Operation{
 	{"sign.tag", nil, "Signing", "Sign Tags", "Sign a git tag as the owner. It does not say for which repository.", true},
 	{"ssh.exec", []string{"Host", "Account", "Command"}, "SSH", "Run", "Run the command on the host as this account. A shell has no command, and can run any. Compare a command only as a whole: a pattern such as \"ls .*\" also matches \"ls; rm x\".", true},
 	{"ssh.sftp", []string{"Host", "Account"}, "SSH", "Transfer Files", "Read and write files on the host as this account.", true},
-	{"aws", []string{"Service", "Action", "Region", "Resource"}, "AWS", "Use", "One IAM action, such as s3, GetObject, eu-west-1, arn:aws:s3:::logs/app.txt. Resource is an ARN, and is missing if the action is for the whole account, such as s3, ListAllMyBuckets. Without any argument it is everything that the AWS role can do.", true},
+	{"aws", []string{"Service", "Action", "Region", "Resource", "Function"}, "AWS", "Use", "One IAM action, such as s3, GetObject, eu-west-1, arn:aws:s3:::logs/app.txt. Resource is an ARN, and is missing if the action is for the whole account, such as s3, ListAllMyBuckets. Function is the ARN of the Lambda function that an event source is connected to. Without any argument it is everything that the AWS role can do.", true},
 	{"cloudflare", []string{"Scope", "Zone", "Method", "Path"}, "Cloudflare", "Use Scope", `Use the Cloudflare scope on the zone, or on the whole account if Zone is "account". Method and Path are of the API request.`, true},
 	{"hcloud.read", []string{"Project", "Path"}, "Hetzner Cloud", "Read", "Read in the project. Path is of the API request, such as /v1/servers.", false},
 	{"hcloud.write", []string{"Project", "Method", "Path", "Label"}, "Hetzner Cloud", "Change", "Create (POST /v1/servers), change and delete (DELETE /v1/servers/7) servers and other resources in the project. Label is key=value if the access is only for resources that have it.", true},
@@ -111,7 +111,9 @@ func callOf(req requestinfo.RequestInfo) (call, error) {
 	if slices.Contains(c.args, "") {
 		return c, errOneThing // only the last ones can be left out
 	}
-	if len(op.Args) > 0 && len(c.args) == 0 && req.Permission != aws.PermFull {
+	// Baxter keeps the reference of a stored secret to itself. Without it, the request is for all.
+	stored := op.Service == "Stored Secret"
+	if len(op.Args) > 0 && len(c.args) == 0 && !stored && req.Permission != aws.PermFull {
 		return c, fmt.Errorf("%s does not say on what", c.op)
 	}
 	if c.exact == "" {
@@ -155,7 +157,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		if !plainPath(route) {
 			return call{}, errPath
 		}
-		return c("github.api", method, route)
+		return c("github.api", method, lowerRepositoryIn(route))
 	}
 	switch {
 	case isRead(op):
@@ -167,7 +169,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		if strings.Contains(req.Branch+req.Tag, "*") {
 			return call{}, errOneThing
 		}
-		if req.Branch+req.Tag == "" {
+		if (req.Branch == "") == (req.Tag == "") {
 			return call{}, errOneThing
 		}
 		switch {
@@ -247,11 +249,8 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 			return call{}, errOneThing
 		}
 		service, action, _ := strings.Cut(strings.TrimPrefix(perm, "aws:"), ":")
-		resource := req.AWSResource
-		if req.AWSFunctionARN != "" { // an event source that is connected to a function
-			resource += " " + req.AWSFunctionARN
-		}
-		return c("aws", service, action, req.AWSRegion, resource)
+		// The function itself is its latest version.
+		return c("aws", service, action, req.AWSRegion, strings.TrimSuffix(req.AWSResource, ":$LATEST"), strings.TrimSuffix(req.AWSFunctionARN, ":$LATEST"))
 	}
 	if scope, ok := strings.CutPrefix(perm, cloudflare.PermissionPrefix); ok {
 		return c("cloudflare", scope, target, req.Method, req.Path)
@@ -280,6 +279,30 @@ func hetznerArgs(kind string, req requestinfo.RequestInfo) []string {
 		return []string{project, req.Path}
 	}
 	return []string{project, req.Method, req.Path, strings.TrimSuffix(label, "]")}
+}
+
+// repositoryIn returns the repository that a path of the GitHub API is about, or "", and the
+// rest of the path.
+func repositoryIn(route string) (repository, rest string) {
+	parts := strings.SplitN(route, "/", 5) // host, repos, owner, name, rest
+	if len(parts) < 4 || parts[1] != "repos" {
+		return "", ""
+	}
+	if len(parts) == 5 {
+		rest = parts[4]
+	}
+	return parts[2] + "/" + parts[3], rest
+}
+
+// lowerRepositoryIn writes the repository in a path in lower case. GitHub takes any.
+func lowerRepositoryIn(route string) string {
+	repository, _ := repositoryIn(route)
+	if repository == "" {
+		return route
+	}
+	host, _, _ := strings.Cut(route, "/")
+	prefix := host + "/repos/"
+	return prefix + strings.ToLower(repository) + route[len(prefix)+len(repository):]
 }
 
 // plainPath reports whether a path is written in the usual way. An API may take another

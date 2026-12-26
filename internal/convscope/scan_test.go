@@ -266,3 +266,51 @@ func TestAWSRequestIsForOneThing(t *testing.T) {
 		}
 	}
 }
+
+// A deny() counts for the same thing under another name, and for another way to do it.
+func TestDenyInAnotherWay(t *testing.T) {
+	const function = "arn:aws:lambda:eu-west-1:123456789012:function:prod"
+	invoke := func(arn string) requestinfo.RequestInfo {
+		return requestinfo.RequestInfo{Permission: "aws:lambda:InvokeFunction", AWSRegion: "eu-west-1", AWSResource: arn}
+	}
+	api := func(operation string) requestinfo.RequestInfo {
+		return requestinfo.RequestInfo{Permission: "github:full", Operation: operation}
+	}
+	const denyFunction = `deny() :- request("aws", "lambda", _, _, "` + function + `").`
+	const denyMain = `deny() :- request("git.push", "acme/widgets", "main").`
+	for _, tc := range []struct {
+		deny string
+		req  requestinfo.RequestInfo
+		want bool // allowed
+	}{
+		{denyFunction, invoke(function), false},
+		{denyFunction, invoke(function + ":$LATEST"), false},
+		{denyFunction, invoke(function + ":7"), false},
+		{denyFunction, invoke(function + "-old"), true},
+		{`deny() :- request("aws", "lambda", _, _, "` + function + `:7").`, invoke(function + ":7"), false},
+		{`deny() :- request("aws", "lambda", _, _, _, "` + function + `").`, requestinfo.RequestInfo{Permission: "aws:lambda:CreateEventSourceMapping", AWSRegion: "eu-west-1", AWSResource: "arn:q", AWSFunctionARN: function + ":7"}, false},
+
+		{`deny() :- request("github.api", "PUT", "api.github.com/repos/acme/widgets/pulls/7/merge").`, api("PUT api.github.com/repos/Acme/Widgets/pulls/7/merge"), false},
+		{denyMain, api("PATCH api.github.com/repos/acme/widgets/git/refs/heads/main"), false},
+		{denyMain, api("PUT api.github.com/repos/acme/widgets/contents/a.txt"), false},
+		{denyMain, api("PUT api.github.com/repos/acme/widgets/pulls/7/merge"), false},
+		{denyMain, api("DELETE api.github.com/repos/acme/widgets"), false},
+		{denyMain, api("POST api.github.com/graphql"), false},
+		{denyMain, api("POST api.github.com/repos/acme/widgets/issues/7/comments"), true},
+		{denyMain, api("GET api.github.com/repos/acme/widgets/git/refs/heads/main"), true},
+		{denyMain, api("PATCH api.github.com/repos/acme/other/git/refs/heads/main"), true},
+		{`deny() :- request("read", "acme/widgets").`, api("GET api.github.com/repos/acme/widgets/contents/a.txt"), false},
+		{`deny() :- request("git.push", "acme/widgets", "main").`, requestinfo.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main", Tag: "x"}, false},
+
+		{`deny() :- request("secret.redeem", "bxref:stored/a").`, requestinfo.RequestInfo{Permission: "token:redeem"}, false},
+		{`deny() :- request("secret.raw").`, requestinfo.RequestInfo{Permission: "token:redeem"}, true},
+	} {
+		if err := Check(tc.deny); err != nil {
+			t.Errorf("%s: %v", tc.deny, err)
+		}
+		got := Policies{General: tc.deny, Client: "allow()."}.Decide(t.Context(), Facts{}, tc.req)
+		if one := Evaluate(t.Context(), "allow(). "+tc.deny, 1, Facts{}, tc.req); got.Allow != tc.want || one.Allow != tc.want {
+			t.Errorf("%s\n%s %s%s: %+v, in one policy %t %s", tc.deny, tc.req.Permission, tc.req.Operation, tc.req.AWSResource, got, one.Allow, one.Error)
+		}
+	}
+}
