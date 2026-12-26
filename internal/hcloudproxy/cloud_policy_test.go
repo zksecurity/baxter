@@ -842,6 +842,41 @@ func TestPostCheckCoversServerAttachments(t *testing.T) {
 	}
 }
 
+// So does a foreign server that joins the network, or an address moved to one.
+func TestPostCheckCoversWriteAttachments(t *testing.T) {
+	dev := map[string]string{"env": "dev"}
+	for _, tc := range []struct {
+		name, path, body string
+		collection       string
+		id               int64
+		extra            map[string]any
+	}{
+		{"network member", "/servers/10/actions/attach_to_network", `{"network":60}`,
+			"/networks", 60, map[string]any{"servers": []any{int64(12)}}},
+		{"address", "/primary_ips/40/actions/change_dns_ptr", `{"ip":"203.0.113.10","dns_ptr":"a.example.com"}`,
+			"/primary_ips", 40, map[string]any{"assignee_id": int64(12)}},
+	} {
+		h := newTestHarness(t)
+		tok, _, _ := h.grantToken(pi("hcloud:write", "staging[env=dev]"))
+		h.logBuf.Reset()
+		mustForward(t, h, "POST", cl+tc.path, tok, tc.body)
+		if strings.Contains(h.logBuf.String(), "hcloud_post_dispatch_scope_mismatch") {
+			t.Errorf("%s: alert without a change: %s", tc.name, h.logBuf.String())
+		}
+		h.api.mu.Lock()
+		h.api.onRequest = func(r *http.Request, _ *MatchedRoute) {
+			if r.Method == http.MethodPost {
+				h.api.seed("staging", tc.collection, tc.id, "changed", dev, tc.extra)
+			}
+		}
+		h.api.mu.Unlock()
+		mustForward(t, h, "POST", cl+tc.path, tok, tc.body)
+		if !strings.Contains(h.logBuf.String(), "hcloud_post_dispatch_scope_mismatch") {
+			t.Errorf("%s: no alert", tc.name)
+		}
+	}
+}
+
 func TestProjectTokenUsesOnlyTheAuthorizedPair(t *testing.T) {
 	h := newTestHarness(t)
 	ctx := t.Context()

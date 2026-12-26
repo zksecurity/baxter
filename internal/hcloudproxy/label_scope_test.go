@@ -603,6 +603,128 @@ func TestDangerousServerActionsCheckAttachedResources(t *testing.T) {
 	}
 }
 
+// A label-scoped grant does not change what connects a resource in scope to one
+// outside it, nor join a network that has such members.
+func TestScopedWritesCheckAttachedResources(t *testing.T) {
+	h := newTestHarness(t)
+	dev := map[string]string{"env": "dev"}
+	seed := func(collection string, id int64, extra map[string]any) {
+		h.api.seed("staging", collection, id, fmt.Sprintf("res-%d", id), dev, extra)
+	}
+	foreignIP := map[string]any{"public_net": map[string]any{"ipv4": map[string]any{"id": int64(41)}, "ipv6": nil}}
+	seed("/networks", 1701, map[string]any{"servers": []any{int64(10), int64(12)}})
+	seed("/networks", 1702, map[string]any{"load_balancers": []any{int64(71)}})
+	seed("/networks", 1703, map[string]any{"expose_routes_to_vswitch": true})
+	seed("/networks", 1704, map[string]any{"servers": []any{int64(10)}, "load_balancers": []any{int64(70)}})
+	seed("/networks", 1705, map[string]any{"servers": nil})
+	seed("/volumes", 1711, map[string]any{"server": int64(10)})
+	seed("/floating_ips", 1721, map[string]any{"server": int64(12)})
+	seed("/floating_ips", 1722, map[string]any{"server": int64(10)})
+	seed("/primary_ips", 1731, map[string]any{"assignee_id": int64(12)})
+	seed("/primary_ips", 1732, map[string]any{"assignee_id": int64(10)})
+	seed("/servers", 1741, foreignIP)
+	seed("/load_balancers", 1751, foreignIP)
+	seed("/load_balancers", 1752, map[string]any{"targets": []any{map[string]any{"type": "server", "server": map[string]any{"id": int64(12)}}}})
+
+	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	var probes []probe
+	for _, n := range []struct {
+		name, id, want string
+	}{
+		{"foreign server", "1701", "deny"},
+		{"foreign load balancer", "1702", "deny"},
+		{"vSwitch", "1703", "deny"},
+		{"members missing", "1705", "deny"},
+		{"own members", "1704", "allow"},
+	} {
+		body := `{"network":` + n.id + `}`
+		probes = append(probes,
+			probe{"server create: " + n.name, "POST", cl + "/servers", `{"name":"s","image":82,"networks":[` + n.id + `]}`, n.want},
+			probe{"server create, two networks: " + n.name, "POST", cl + "/servers", `{"name":"s","image":82,"networks":[60,` + n.id + `]}`, n.want},
+			probe{"lb create: " + n.name, "POST", cl + "/load_balancers", `{"name":"l","network":` + n.id + `}`, n.want},
+			probe{"server attach: " + n.name, "POST", cl + "/servers/10/actions/attach_to_network", body, n.want},
+			probe{"server detach: " + n.name, "POST", cl + "/servers/10/actions/detach_from_network", body, "allow"},
+			probe{"server alias ips: " + n.name, "POST", cl + "/servers/10/actions/change_alias_ips", `{"network":` + n.id + `,"alias_ips":["10.0.0.9"]}`, n.want},
+			probe{"lb attach: " + n.name, "POST", cl + "/load_balancers/70/actions/attach_to_network", body, n.want},
+			probe{"lb detach: " + n.name, "POST", cl + "/load_balancers/70/actions/detach_from_network", body, "allow"},
+		)
+	}
+	ptr := `{"ip":"203.0.113.10","dns_ptr":"a.example.com"}`
+	runProbes(t, h, tok, append(probes, []probe{
+		{"resize foreign-attached volume", "POST", cl + "/volumes/22/actions/resize", `{"size":20}`, "deny"},
+		{"resize own volume", "POST", cl + "/volumes/1711/actions/resize", `{"size":20}`, "allow"},
+		{"floating ip ptr, foreign server", "POST", cl + "/floating_ips/1721/actions/change_dns_ptr", ptr, "deny"},
+		{"floating ip ptr, own server", "POST", cl + "/floating_ips/1722/actions/change_dns_ptr", ptr, "allow"},
+		{"primary ip ptr, foreign server", "POST", cl + "/primary_ips/1731/actions/change_dns_ptr", ptr, "deny"},
+		{"primary ip ptr, own server", "POST", cl + "/primary_ips/1732/actions/change_dns_ptr", ptr, "allow"},
+		{"server ptr, primary ip without label", "POST", cl + "/servers/1741/actions/change_dns_ptr", ptr, "allow"},
+		{"lb ptr, primary ip without label", "POST", cl + "/load_balancers/1751/actions/change_dns_ptr", ptr, "allow"},
+		{"lb ptr, foreign target", "POST", cl + "/load_balancers/1752/actions/change_dns_ptr", ptr, "deny"},
+		{"auto_delete on, foreign server", "PUT", cl + "/primary_ips/1731", `{"auto_delete":true}`, "deny"},
+		{"auto_delete off, foreign server", "PUT", cl + "/primary_ips/1731", `{"name":"n","auto_delete":false}`, "deny"},
+		{"auto_delete, own server", "PUT", cl + "/primary_ips/1732", `{"auto_delete":true}`, "allow"},
+		// These change only the resource itself.
+		{"rename foreign-attached primary ip", "PUT", cl + "/primary_ips/1731", `{"name":"n"}`, "allow"},
+		{"rename foreign-attached volume", "PUT", cl + "/volumes/22", `{"name":"n"}`, "allow"},
+		{"rename shared network", "PUT", cl + "/networks/1701", `{"name":"n"}`, "allow"},
+	}...))
+
+	danger, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	inNetwork := func(id, network int64) {
+		seed("/servers", id, map[string]any{"private_net": []any{map[string]any{"network": network}}})
+	}
+	inNetwork(1761, 1701)
+	inNetwork(1762, 1703)
+	inNetwork(1763, 1704)
+	runProbes(t, h, danger, []probe{
+		{"rescue in network with foreign server", "POST", cl + "/servers/1761/actions/enable_rescue", ``, "deny"},
+		{"rescue in vSwitch network", "POST", cl + "/servers/1762/actions/enable_rescue", ``, "deny"},
+		{"rescue in own network", "POST", cl + "/servers/1763/actions/enable_rescue", ``, "allow"},
+		{"protection of shared network", "POST", cl + "/networks/1701/actions/change_protection", `{"delete":false}`, "allow"},
+	})
+	if _, code, resp := h.forwarded("POST", cl+"/servers/1761/actions/enable_rescue", danger, ``); code != http.StatusForbidden || strings.Contains(resp, "12") {
+		t.Errorf("shared network refusal = %d %s, want 403 that does not name the foreign server", code, resp)
+	}
+}
+
+// Joining a network coupled to a Robot vSwitch needs unscoped hcloud:dangerous,
+// also with a project-wide write grant.
+func TestJoiningVSwitchNetworkNeedsDangerous(t *testing.T) {
+	h := newTestHarness(t)
+	h.api.seed("staging", "/networks", 1801, "vswitch", nil, map[string]any{"subnets": []any{map[string]any{"type": "vswitch", "vswitch_id": int64(4711)}}})
+	probes := func(network, want string) []probe {
+		body := `{"network":` + network + `}`
+		return []probe{
+			{"server create", "POST", cl + "/servers", `{"name":"s","image":82,"networks":[` + network + `]}`, want},
+			{"server create, two networks", "POST", cl + "/servers", `{"name":"s","image":82,"networks":[61,` + network + `]}`, want},
+			{"lb create", "POST", cl + "/load_balancers", `{"name":"l","network":` + network + `}`, want},
+			{"server attach", "POST", cl + "/servers/12/actions/attach_to_network", body, want},
+			{"server detach", "POST", cl + "/servers/12/actions/detach_from_network", body, "allow"},
+			{"server alias ips", "POST", cl + "/servers/12/actions/change_alias_ips", `{"network":` + network + `,"alias_ips":["10.0.0.9"]}`, want},
+			{"lb attach", "POST", cl + "/load_balancers/71/actions/attach_to_network", body, want},
+			{"lb detach", "POST", cl + "/load_balancers/71/actions/detach_from_network", body, "allow"},
+		}
+	}
+	write := credservice.PairInput{Permission: "hcloud:write", Target: "staging"}
+	all, _, _ := h.grantToken(write)
+	scoped, _, _ := h.grantToken(write, credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	danger, _, _ := h.grantToken(write, credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+	runProbes(t, h, all, probes("1801", "deny"))
+	runProbes(t, h, scoped, probes("1801", "deny"))
+	runProbes(t, h, danger, probes("1801", "allow"))
+	runProbes(t, h, all, probes("60", "allow"))
+
+	// Many networks are looked up with one list, not one request each.
+	ids := make([]string, 500)
+	for i := range ids {
+		ids[i] = fmt.Sprint(100000 + i)
+	}
+	w, _, _ := h.forwarded("POST", cl+"/servers", all, `{"name":"s","image":82,"networks":[`+strings.Join(ids, ",")+`]}`)
+	if n := h.api.preflightGETs(); n > 5 || w != nil {
+		t.Errorf("unknown networks: %d GETs, forwarded=%v", n, w != nil)
+	}
+}
+
 // Absent or malformed attachment evidence fails closed.
 func TestIncompleteUpstreamEvidenceFailsClosed(t *testing.T) {
 	h := newTestHarness(t)

@@ -33,15 +33,9 @@ func checkServerDeleteDeps(
 	if pErr != nil {
 		return pErr
 	}
-	var primaryIPs []int64
-	for _, family := range []string{"ipv4", "ipv6"} {
-		id, has, pErr := optionalUpstreamRefID(pub, family, "server public_net")
-		if pErr != nil {
-			return pErr
-		}
-		if has {
-			primaryIPs = append(primaryIPs, id)
-		}
+	primaryIPs, pErr := serverPrimaryIPIDs(pub)
+	if pErr != nil {
+		return pErr
 	}
 	floatingIPs, pErr := requiredUpstreamIDList(pub, "floating_ips", "server public_net")
 	if pErr != nil {
@@ -113,6 +107,20 @@ func checkServerDeleteDeps(
 	return nil
 }
 
+func serverPrimaryIPIDs(publicNet map[string]any) ([]int64, *policyError) {
+	var primaryIPs []int64
+	for _, family := range []string{"ipv4", "ipv6"} {
+		id, has, pErr := optionalUpstreamRefID(publicNet, family, "server public_net")
+		if pErr != nil {
+			return nil, pErr
+		}
+		if has {
+			primaryIPs = append(primaryIPs, id)
+		}
+	}
+	return primaryIPs, nil
+}
+
 func serverNetworkIDs(fetched map[string]any) ([]int64, *policyError) {
 	privateNet, pErr := requiredUpstreamArray(fetched, "private_net", "server")
 	if pErr != nil {
@@ -145,42 +153,149 @@ func serverAttachmentDenied(pErr *policyError, resType, effect string) *policyEr
 	}
 }
 
-// attachmentRule says how a dangerous operation treats what is attached to its
-// target: either check verifies it, or noCheck gives the reason why it need not.
+// attachmentCheck verifies what is attached to fetched, the target of a request
+// with the given body.
+type attachmentCheck func(ctx context.Context, fetched, body map[string]any, granted []LabelRequirement, resolver *scopeResolver) *policyError
+
+// attachmentRule says how an operation treats what is attached to its target:
+// either check verifies it, or noCheck gives the reason why it need not.
 type attachmentRule struct {
-	check   func(ctx context.Context, fetched map[string]any, granted []LabelRequirement, resolver *scopeResolver) *policyError
+	check   attachmentCheck
 	noCheck string
 }
 
-// dangerousAttachmentRules has one entry per dangerous server operation. One
-// without an entry is refused under a label-scoped grant.
-var dangerousAttachmentRules = map[string]attachmentRule{
-	"server:attach_iso":        {check: checkServerAccessDeps},
-	"server:change_protection": {noCheck: "only sets flags of the server; deleting or rebuilding it checks what is attached"},
-	"server:create_image":      {noCheck: "copies the server's own disk, not its volumes"},
-	"server:disable_backup":    {noCheck: "deletes backups, which belong to the server"},
-	"server:enable_backup":     {noCheck: "copies the server's own disk, not its volumes"},
-	"server:enable_rescue":     {check: checkServerAccessDeps},
-	"server:rebuild":           {check: checkServerAccessDeps},
-	"server:request_console":   {check: checkServerAccessDeps},
-	"server:reset_password":    {check: checkServerAccessDeps},
+const (
+	noCheckOwnFields  = "only changes fields of the resource itself"
+	noCheckProtection = "only sets flags of the resource; deleting or rebuilding it checks what is attached"
+	noCheckPower      = "only changes the state of the server itself"
+	noCheckReference  = "affects only the resource named in the body, which is checked with the other references"
+	noCheckStorageBox = "a storage box is attached to nothing; its snapshots and subaccounts belong to it"
+)
+
+// attachmentRules has one entry per action, dangerous operation and update of
+// an existing resource. One without an entry is refused under a label-scoped
+// grant. Deletes always check what is attached.
+var attachmentRules = map[string]attachmentRule{
+	"certificate:retry":  {noCheck: "only repeats a failed issuance or renewal; load balancers keep using the same certificate"},
+	"certificate:update": {noCheck: noCheckOwnFields},
+
+	"firewall:apply_to_resources":    {noCheck: noCheckReference},
+	"firewall:remove_from_resources": {noCheck: noCheckReference},
+	"firewall:set_rules":             {check: checkAttached("firewall")},
+	"firewall:update":                {noCheck: noCheckOwnFields},
+
+	"floating_ip:assign":            {check: checkAttached("floating_ip")},
+	"floating_ip:change_dns_ptr":    {check: checkAttached("floating_ip")},
+	"floating_ip:change_protection": {noCheck: noCheckProtection},
+	"floating_ip:unassign":          {check: checkAttached("floating_ip")},
+	"floating_ip:update":            {noCheck: noCheckOwnFields},
+
+	"image:change_protection": {noCheck: noCheckProtection},
+	"image:update":            {noCheck: noCheckOwnFields},
+
+	// Changing a load balancer changes the traffic of all its targets.
+	"load_balancer:add_service":              {check: checkAttached("load_balancer")},
+	"load_balancer:add_target":               {check: checkAttached("load_balancer")},
+	"load_balancer:attach_to_network":        {check: checkAttached("load_balancer")},
+	"load_balancer:change_algorithm":         {check: checkAttached("load_balancer")},
+	"load_balancer:change_dns_ptr":           {check: checkAttached("load_balancer")},
+	"load_balancer:change_protection":        {noCheck: noCheckProtection},
+	"load_balancer:change_type":              {check: checkAttached("load_balancer")},
+	"load_balancer:delete_service":           {check: checkAttached("load_balancer")},
+	"load_balancer:detach_from_network":      {check: checkAttached("load_balancer")},
+	"load_balancer:disable_public_interface": {check: checkAttached("load_balancer")},
+	"load_balancer:enable_public_interface":  {check: checkAttached("load_balancer")},
+	"load_balancer:remove_target":            {check: checkAttached("load_balancer")},
+	"load_balancer:update":                   {noCheck: noCheckOwnFields},
+	"load_balancer:update_service":           {check: checkAttached("load_balancer")},
+
+	"network:add_route":         {check: checkAttached("network")},
+	"network:add_subnet":        {check: checkAttached("network")},
+	"network:change_ip_range":   {check: checkAttached("network")},
+	"network:change_protection": {noCheck: noCheckProtection},
+	"network:delete_route":      {check: checkAttached("network")},
+	"network:delete_subnet":     {check: checkAttached("network")},
+	"network:update":            {noCheck: "changes the name and labels; expose_routes_to_vswitch needs unscoped hcloud:dangerous"},
+
+	"placement_group:update": {noCheck: noCheckOwnFields},
+
+	"primary_ip:assign":            {check: checkAttached("primary_ip")},
+	"primary_ip:change_dns_ptr":    {check: checkAttached("primary_ip")},
+	"primary_ip:change_protection": {noCheck: noCheckProtection},
+	"primary_ip:unassign":          {check: checkAttached("primary_ip")},
+	"primary_ip:update":            {check: checkPrimaryIPUpdate},
+
+	"server:add_to_placement_group":      {noCheck: noCheckReference},
+	"server:attach_iso":                  {check: checkServerAccessDeps},
+	"server:attach_to_network":           {noCheck: noCheckReference},
+	"server:change_alias_ips":            {noCheck: noCheckReference},
+	"server:change_dns_ptr":              {noCheck: "names the address the server itself uses; Hetzner creates Primary IPs without labels"},
+	"server:change_protection":           {noCheck: noCheckProtection},
+	"server:change_type":                 {noCheck: noCheckPower},
+	"server:create_image":                {noCheck: "copies the server's own disk, not its volumes"},
+	"server:detach_from_network":         {noCheck: "leaving a network affects only the server itself"},
+	"server:detach_iso":                  {noCheck: noCheckPower},
+	"server:disable_backup":              {noCheck: "deletes backups, which belong to the server"},
+	"server:disable_rescue":              {noCheck: noCheckPower},
+	"server:enable_backup":               {noCheck: "copies the server's own disk, not its volumes"},
+	"server:enable_rescue":               {check: checkServerAccessDeps},
+	"server:poweroff":                    {noCheck: noCheckPower},
+	"server:poweron":                     {noCheck: noCheckPower},
+	"server:reboot":                      {noCheck: noCheckPower},
+	"server:rebuild":                     {check: checkServerAccessDeps},
+	"server:remove_from_placement_group": {check: checkServerPlacementGroup},
+	"server:request_console":             {check: checkServerAccessDeps},
+	"server:reset":                       {noCheck: noCheckPower},
+	"server:reset_password":              {check: checkServerAccessDeps},
+	"server:shutdown":                    {noCheck: noCheckPower},
+	"server:update":                      {noCheck: noCheckOwnFields},
+
+	"ssh_key:update": {noCheck: noCheckOwnFields},
+
+	"volume:attach":            {check: checkAttached("volume")},
+	"volume:change_protection": {noCheck: noCheckProtection},
+	"volume:detach":            {check: checkAttached("volume")},
+	"volume:resize":            {check: checkAttached("volume")},
+	"volume:update":            {noCheck: noCheckOwnFields},
+
+	"storage_box:change_protection":                    {noCheck: noCheckStorageBox},
+	"storage_box:change_type":                          {noCheck: noCheckStorageBox},
+	"storage_box:disable_snapshot_plan":                {noCheck: noCheckStorageBox},
+	"storage_box:enable_snapshot_plan":                 {noCheck: noCheckStorageBox},
+	"storage_box:reset_password":                       {noCheck: noCheckStorageBox},
+	"storage_box:rollback_snapshot":                    {noCheck: noCheckStorageBox},
+	"storage_box:update":                               {noCheck: noCheckStorageBox},
+	"storage_box:update_access_settings":               {noCheck: noCheckStorageBox},
+	"storage_box_snapshot:update":                      {noCheck: noCheckStorageBox},
+	"storage_box_subaccount:change_home_directory":     {noCheck: noCheckStorageBox},
+	"storage_box_subaccount:create":                    {noCheck: noCheckStorageBox},
+	"storage_box_subaccount:reset_subaccount_password": {noCheck: noCheckStorageBox},
+	"storage_box_subaccount:update":                    {noCheck: noCheckStorageBox},
+	"storage_box_subaccount:update_access_settings":    {noCheck: noCheckStorageBox},
 }
 
-// checkDangerousAttachments applies the rule of a dangerous server operation.
-// Other resource types have no rules yet.
-func checkDangerousAttachments(
+func attachmentRuleKey(rt Route) string {
+	op := rt.Action
+	if op == "" {
+		op = "create"
+		if rt.Class == ClassModify {
+			op = "update"
+		}
+	}
+	return rt.ResourceType + ":" + op
+}
+
+// checkAttachmentRule applies the attachment rule of an operation.
+func checkAttachmentRule(
 	ctx context.Context,
 	rt Route,
-	fetched map[string]any,
+	fetched, body map[string]any,
 	granted []LabelRequirement,
 	resolver *scopeResolver,
 ) *policyError {
-	if rt.ResourceType != "server" {
-		return nil
-	}
-	rule := dangerousAttachmentRules[rt.ResourceType+":"+rt.Action]
+	rule := attachmentRules[attachmentRuleKey(rt)]
 	if rule.check != nil {
-		return rule.check(ctx, fetched, granted, resolver)
+		return rule.check(ctx, fetched, body, granted, resolver)
 	}
 	if rule.noCheck == "" {
 		return &policyError{
@@ -193,30 +308,66 @@ func checkDangerousAttachments(
 	return nil
 }
 
+// checkAttached requires everything attached to the target to be in scope.
+func checkAttached(resourceType string) attachmentCheck {
+	return func(ctx context.Context, fetched, _ map[string]any, granted []LabelRequirement, resolver *scopeResolver) *policyError {
+		return checkExistingAttachments(ctx, resourceType, fetched, granted, resolver, false)
+	}
+}
+
+// checkPrimaryIPUpdate checks the server of a Primary IP only for auto_delete,
+// which decides whether the server loses its address for good.
+func checkPrimaryIPUpdate(ctx context.Context, fetched, body map[string]any, granted []LabelRequirement, resolver *scopeResolver) *policyError {
+	if _, ok := body["auto_delete"]; !ok {
+		return nil
+	}
+	return checkExistingAttachments(ctx, "primary_ip", fetched, granted, resolver, false)
+}
+
+// checkServerPlacementGroup: leaving a placement group changes that group, so
+// it must be in scope too (R2).
+func checkServerPlacementGroup(ctx context.Context, fetched, _ map[string]any, granted []LabelRequirement, resolver *scopeResolver) *policyError {
+	id, has, pErr := optionalUpstreamRefID(fetched, "placement_group", "server")
+	if pErr != nil || !has {
+		return pErr
+	}
+	_, pErr = resolver.verifyIDsInScope(ctx, "placement_group", []int64{id}, granted)
+	return pErr
+}
+
 // checkServerAccessDeps is for operations that give control of the running
 // system: root can read and change every attached volume and reach every
-// private network, so these must be in scope. The other attachments (IPs,
-// firewalls, load balancers, placement group) hold no data of their own and
-// cannot be changed from inside the server.
-func checkServerAccessDeps(
-	ctx context.Context,
-	fetched map[string]any,
-	granted []LabelRequirement,
-	resolver *scopeResolver,
-) *policyError {
+// member of its private networks, so these must be in scope. The other
+// attachments (IPs, firewalls, load balancers, placement group) hold no data
+// of their own and cannot be changed from inside the server.
+func checkServerAccessDeps(ctx context.Context, fetched, _ map[string]any, granted []LabelRequirement, resolver *scopeResolver) *policyError {
 	volumes, pErr := requiredUpstreamIDList(fetched, "volumes", "server")
 	if pErr != nil {
 		return pErr
 	}
-	networks, pErr := serverNetworkIDs(fetched)
+	networkIDs, pErr := serverNetworkIDs(fetched)
 	if pErr != nil {
 		return pErr
 	}
 	if _, pErr := resolver.verifyIDsInScope(ctx, "volume", volumes, granted); pErr != nil {
 		return serverAttachmentDenied(pErr, "volume", "this action would give access to it")
 	}
-	if _, pErr := resolver.verifyIDsInScope(ctx, "network", networks, granted); pErr != nil {
+	networks, pErr := resolver.verifyIDsInScope(ctx, "network", networkIDs, granted)
+	if pErr != nil {
 		return serverAttachmentDenied(pErr, "network", "this action would give access to it")
+	}
+	for _, network := range networks {
+		if pErr := checkExistingAttachments(ctx, "network", network, granted, resolver, false); pErr != nil {
+			if pErr.status == http.StatusForbidden {
+				// The caller may have no read access, so name no resource.
+				return &policyError{
+					status:  http.StatusForbidden,
+					reason:  auditlog.DenialCrossResourceDenied,
+					message: "server is in a network with a Robot vSwitch or with members outside grant scope; this action would give access to them",
+				}
+			}
+			return pErr
+		}
 	}
 	return nil
 }

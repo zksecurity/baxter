@@ -201,8 +201,8 @@ func postDispatchScopeCheck(
 			add(rt.ResourceType, primaryID, pErr.reason)
 		} else if pErr := checkExistingAttachments(ctx, rt.ResourceType, obj, granted, resolver, false); pErr != nil {
 			add(rt.ResourceType, primaryID, pErr.reason)
-		} else if rt.Class == ClassDangerous {
-			if pErr := checkDangerousAttachments(ctx, rt, obj, granted, resolver); pErr != nil {
+		} else if rt.Class != ClassCreate && !rt.DNSRoute {
+			if pErr := checkAttachmentRule(ctx, rt, obj, nil, granted, resolver); pErr != nil {
 				add(rt.ResourceType, primaryID, pErr.reason)
 			}
 		}
@@ -228,8 +228,18 @@ func postDispatchScopeCheck(
 	}
 	sort.Strings(resTypes)
 	for _, resType := range resTypes {
-		if _, pErr := resolver.verifyIDsInScope(ctx, resType, col.idsFor(resType), granted); pErr != nil {
+		objs, pErr := resolver.verifyIDsInScope(ctx, resType, col.idsFor(resType), granted)
+		if pErr != nil {
 			add(resType, pErr.resourceID, pErr.reason)
+			continue
+		}
+		if resType != "network" || rt.Action == actionLeaveNetwork {
+			continue
+		}
+		for id, obj := range objs {
+			if pErr := checkExistingAttachments(ctx, resType, obj, granted, resolver, false); pErr != nil {
+				add(resType, strconv.FormatInt(id, 10), pErr.reason)
+			}
 		}
 	}
 	for _, ref := range col.images {

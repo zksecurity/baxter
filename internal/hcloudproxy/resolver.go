@@ -308,6 +308,42 @@ func (r *scopeResolver) verifyIDsInScope(
 	return verified, nil
 }
 
+// networksByID returns the networks with these IDs whatever their labels: one
+// with a GET, several from the list of all networks.
+func (r *scopeResolver) networksByID(ctx context.Context, ids []int64) ([]map[string]any, *policyError) {
+	const notFound = "referenced network not found"
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	meta := cloudResourceMeta["network"]
+	if len(ids) == 1 {
+		obj, err := r.getSingle(ctx, meta.collectionPath, strconv.FormatInt(ids[0], 10), meta.wrapperKey)
+		if err != nil {
+			return nil, mapUpstreamFetchError(err, auditlog.DenialCrossResourceDenied, notFound)
+		}
+		return []map[string]any{obj}, nil
+	}
+	items, err := r.client.ListResources(ctx, meta.collectionPath, meta.listKey, url.Values{})
+	if err != nil {
+		return nil, mapUpstreamFetchError(err, auditlog.DenialCrossResourceDenied, notFound)
+	}
+	byID := make(map[int64]map[string]any, len(items))
+	for _, item := range items {
+		if id, ok, err := extractOptionalPositiveInt(item, "id"); err == nil && ok {
+			byID[id] = item
+		}
+	}
+	networks := make([]map[string]any, 0, len(ids))
+	for _, id := range ids {
+		obj, ok := byID[id]
+		if !ok {
+			return nil, &policyError{status: http.StatusForbidden, reason: auditlog.DenialCrossResourceDenied, message: notFound}
+		}
+		networks = append(networks, obj)
+	}
+	return networks, nil
+}
+
 // verifySSHKeysInScope verifies every referenced SSH key (by ID or name) is
 // owned by the grant's label scope using a paginated label_selector list
 // (or a single cached GET when only one ID is referenced).

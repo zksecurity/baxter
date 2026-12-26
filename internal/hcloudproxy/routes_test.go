@@ -151,45 +151,31 @@ func TestRouteMatcherRejectsTraversalAndUnknown(t *testing.T) {
 	}
 }
 
-func TestAllCloudClassActionsExplicitlyReviewed(t *testing.T) {
+// Every action, dangerous operation and update of an existing resource needs
+// an attachment check or a reason why it has none.
+func TestOperationsHaveAttachmentRule(t *testing.T) {
 	seen := make(map[string]bool)
 	for _, list := range [][]Route{CloudRoutes, HetznerRoutes} {
 		for _, rt := range list {
-			if rt.Class != ClassAction || rt.DNSRoute {
+			if rt.DNSRoute || len(rt.IDParams) == 0 {
 				continue
 			}
-			key := rt.ResourceType + ":" + rt.Action
+			switch rt.Class {
+			case ClassAction, ClassDangerous, ClassModify:
+			default:
+				continue
+			}
+			key := attachmentRuleKey(rt)
 			seen[key] = true
-			if !reviewedCloudActions[key] {
-				t.Errorf("ClassAction route %s %s (%s) is missing from reviewedCloudActions allowlist", rt.Method, rt.Template, key)
+			rule := attachmentRules[key]
+			if (rule.check != nil) == (strings.TrimSpace(rule.noCheck) != "") {
+				t.Errorf("route %s %s (%s) needs either a check or a noCheck reason in attachmentRules", rt.Method, rt.Template, key)
 			}
 		}
 	}
-	for key := range reviewedCloudActions {
+	for key := range attachmentRules {
 		if !seen[key] {
-			t.Errorf("stale entry %q in reviewedCloudActions allowlist has no matching ClassAction route", key)
-		}
-	}
-}
-
-// Every dangerous server operation needs an attachment check or a reason why
-// it has none.
-func TestDangerousServerOperationsHaveAttachmentRule(t *testing.T) {
-	seen := make(map[string]bool)
-	for _, rt := range CloudRoutes {
-		if rt.Class != ClassDangerous || rt.ResourceType != "server" {
-			continue
-		}
-		key := rt.ResourceType + ":" + rt.Action
-		seen[key] = true
-		rule := dangerousAttachmentRules[key]
-		if (rule.check != nil) == (strings.TrimSpace(rule.noCheck) != "") {
-			t.Errorf("dangerous route %s %s (%s) needs either a check or a noCheck reason in dangerousAttachmentRules", rt.Method, rt.Template, key)
-		}
-	}
-	for key := range dangerousAttachmentRules {
-		if !seen[key] {
-			t.Errorf("stale entry %q in dangerousAttachmentRules has no matching dangerous route", key)
+			t.Errorf("stale entry %q in attachmentRules has no matching route", key)
 		}
 	}
 }

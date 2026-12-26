@@ -452,7 +452,7 @@ func evaluateDangerous(
 		if pErr != nil {
 			return nil, pErr
 		}
-		if pErr := checkDangerousAttachments(ctx, rt, obj, dangerLabels, resolver); pErr != nil {
+		if pErr := checkAttachmentRule(ctx, rt, obj, bodyObj, dangerLabels, resolver); pErr != nil {
 			return nil, pErr
 		}
 		if pErr := verifyCollectedRefs(ctx, resolver, rt, bodyObj, col, dangerLabels); pErr != nil {
@@ -592,6 +592,15 @@ func evaluateWrite(
 		return nil, pErr
 	}
 
+	// 7. Using a network coupled to a Robot vSwitch needs unscoped
+	//    hcloud:dangerous like coupling it. Under a label-scoped grant
+	//    verifyCollectedRefs refuses such a network. Leaving one is allowed.
+	if caps.writeAll && !dangerAll && rt.Action != actionLeaveNetwork {
+		if pErr := checkReferencedVSwitch(ctx, resolver, col.idsFor("network")); pErr != nil {
+			return nil, pErr
+		}
+	}
+
 	if caps.writeAll {
 		if !hasBody {
 			return nil, nil
@@ -657,7 +666,7 @@ func evaluateWrite(
 				message: "modify operation requires a JSON body",
 			}
 		}
-		_, existingLabels, pErr := resolver.fetchAndVerifyLabels(ctx, rt.ResourcePath, matched.PrimaryID, rt.WrapperKey, granted)
+		obj, existingLabels, pErr := resolver.fetchAndVerifyLabels(ctx, rt.ResourcePath, matched.PrimaryID, rt.WrapperKey, granted)
 		if pErr != nil {
 			return nil, pErr
 		}
@@ -679,6 +688,9 @@ func evaluateWrite(
 			}
 		}
 		if pErr := verifyCollectedRefs(ctx, resolver, rt, bodyObj, col, granted); pErr != nil {
+			return nil, pErr
+		}
+		if pErr := checkAttachmentRule(ctx, rt, obj, bodyObj, granted, resolver); pErr != nil {
 			return nil, pErr
 		}
 		return pinAndMarshal(ctx, resolver, bodyObj, col)
@@ -765,6 +777,9 @@ func checkManagedCertificateDNS(ctx context.Context, caps grantCapabilities, res
 
 // verifyCollectedRefs enforces EVERY reference collected by validateAndCollectBody
 // through one generic mechanism (Items 1, 2, 3, 10; F1, F2, F10; Astra 1, 3, 7).
+// actionLeaveNetwork opens nothing, and nobody should be kept in a network.
+const actionLeaveNetwork = "detach_from_network"
+
 func verifyCollectedRefs(
 	ctx context.Context,
 	resolver *scopeResolver,
@@ -833,8 +848,10 @@ func verifyCollectedRefs(
 		}
 		// Defense-in-depth (F13): when attaching existing volumes or primary IPs during
 		// server/LB create, also verify they are not currently attached to an out-of-scope server.
-		if (rt.ResourceType == "server" || rt.ResourceType == "load_balancer") &&
-			(resType == "volume" || resType == "primary_ip") {
+		// A server or load balancer in a network reaches its other members, so
+		// these must be in scope as well, except to leave it.
+		if rt.Action != actionLeaveNetwork && (rt.ResourceType == "server" || rt.ResourceType == "load_balancer") &&
+			(resType == "volume" || resType == "primary_ip" || resType == "network") {
 			for _, obj := range verifiedObjs {
 				if pErr := checkExistingAttachments(ctx, resType, obj, granted, resolver, false); pErr != nil {
 					return pErr
@@ -846,58 +863,6 @@ func verifyCollectedRefs(
 	return nil
 }
 
-// reviewedCloudActions is the explicit allowlist of non-dangerous Cloud ClassAction
-// routes handled by checkActionScope (Astra 2: no implicit default-allow).
-var reviewedCloudActions = map[string]bool{
-	"certificate:retry":                      true,
-	"firewall:apply_to_resources":            true,
-	"firewall:remove_from_resources":         true,
-	"firewall:set_rules":                     true,
-	"floating_ip:assign":                     true,
-	"floating_ip:change_dns_ptr":             true,
-	"floating_ip:unassign":                   true,
-	"load_balancer:add_service":              true,
-	"load_balancer:add_target":               true,
-	"load_balancer:attach_to_network":        true,
-	"load_balancer:change_algorithm":         true,
-	"load_balancer:change_dns_ptr":           true,
-	"load_balancer:change_type":              true,
-	"load_balancer:delete_service":           true,
-	"load_balancer:detach_from_network":      true,
-	"load_balancer:disable_public_interface": true,
-	"load_balancer:enable_public_interface":  true,
-	"load_balancer:remove_target":            true,
-	"load_balancer:update_service":           true,
-	"network:add_route":                      true,
-	"network:add_subnet":                     true,
-	"network:change_ip_range":                true,
-	"network:delete_route":                   true,
-	"network:delete_subnet":                  true,
-	"primary_ip:assign":                      true,
-	"primary_ip:change_dns_ptr":              true,
-	"primary_ip:unassign":                    true,
-	"server:add_to_placement_group":          true,
-	"server:attach_to_network":               true,
-	"server:change_alias_ips":                true,
-	"server:change_dns_ptr":                  true,
-	"server:change_type":                     true,
-	"server:detach_from_network":             true,
-	"server:detach_iso":                      true,
-	"server:disable_rescue":                  true,
-	"server:poweroff":                        true,
-	"server:poweron":                         true,
-	"server:reboot":                          true,
-	"server:remove_from_placement_group":     true,
-	"server:reset":                           true,
-	"server:shutdown":                        true,
-	"volume:attach":                          true,
-	"volume:detach":                          true,
-	"volume:resize":                          true,
-	"storage_box:change_type":                true,
-	"storage_box:disable_snapshot_plan":      true,
-	"storage_box:enable_snapshot_plan":       true,
-}
-
 func checkActionScope(
 	ctx context.Context,
 	rt Route,
@@ -907,15 +872,6 @@ func checkActionScope(
 	granted []LabelRequirement,
 	resolver *scopeResolver,
 ) *policyError {
-	if !reviewedCloudActions[rt.ResourceType+":"+rt.Action] {
-		return &policyError{
-			status:  http.StatusForbidden,
-			reason:  auditlog.DenialUnclassifiedAction,
-			refused: true,
-			message: "action is not in the reviewed policy allowlist",
-		}
-	}
-
 	// First run generic reference verification on all body fields.
 	if pErr := verifyCollectedRefs(ctx, resolver, rt, body, col, granted); pErr != nil {
 		return pErr
@@ -932,163 +888,75 @@ func checkActionScope(
 		return nil
 	}
 
-	switch rt.ResourceType {
-	case "server":
-		switch rt.Action {
-		case "add_to_placement_group":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
-			}
-			if _, ok, err := extractOptionalPositiveInt(body, "placement_group"); err != nil || !ok {
-				return badCrossResourceBody(errors.New("placement_group id is required"))
-			}
-		case "attach_to_network", "detach_from_network", "change_alias_ips":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
-			}
-			if _, ok, err := extractOptionalPositiveInt(body, "network"); err != nil || !ok {
-				return badCrossResourceBody(errors.New("network id is required"))
-			}
-		case "remove_from_placement_group":
-			// Leaving a placement group changes that group, so it must be in
-			// scope too (R2).
-			pgID, has, pErr := optionalUpstreamRefID(fetched, "placement_group", "server")
-			if pErr != nil {
-				return pErr
-			}
-			if has {
-				if _, pErr := resolver.verifyIDsInScope(ctx, "placement_group", []int64{pgID}, granted); pErr != nil {
-					return pErr
-				}
-			}
-		case "change_dns_ptr", "change_type", "detach_iso", "disable_rescue",
-			"poweroff", "poweron", "reboot", "reset", "shutdown":
-			// Primary server label already verified; no additional cross-resource targets.
+	switch rt.ResourceType + ":" + rt.Action {
+	case "server:add_to_placement_group":
+		if pErr := requireBody(); pErr != nil {
+			return pErr
+		}
+		if _, ok, err := extractOptionalPositiveInt(body, "placement_group"); err != nil || !ok {
+			return badCrossResourceBody(errors.New("placement_group id is required"))
 		}
 
-	case "volume":
-		switch rt.Action {
-		case "attach":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
-			}
-			// Verify the volume is not currently attached to an out-of-scope server (F13 / Astra 7).
-			if pErr := checkExistingAttachments(ctx, "volume", fetched, granted, resolver, false); pErr != nil {
-				return pErr
-			}
-			_, hasServer, _ := extractOptionalPositiveInt(body, "server")
-			rawAssig, hasAssignee := body["assignee"]
-			if !hasServer && (!hasAssignee || rawAssig == nil) {
-				return badCrossResourceBody(errors.New("volume attach requires server or assignee"))
-			}
-		case "detach":
-			return checkExistingAttachments(ctx, "volume", fetched, granted, resolver, false)
-		case "resize":
-			// Primary volume label already verified.
+	case "server:attach_to_network", "server:detach_from_network", "server:change_alias_ips",
+		"load_balancer:attach_to_network", "load_balancer:detach_from_network":
+		if pErr := requireBody(); pErr != nil {
+			return pErr
+		}
+		if _, ok, err := extractOptionalPositiveInt(body, "network"); err != nil || !ok {
+			return badCrossResourceBody(errors.New("network id is required"))
 		}
 
-	case "floating_ip":
-		switch rt.Action {
-		case "assign":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
-			}
-			return checkExistingAttachments(ctx, "floating_ip", fetched, granted, resolver, false)
-		case "unassign":
-			return checkExistingAttachments(ctx, "floating_ip", fetched, granted, resolver, false)
-		case "change_dns_ptr":
-			// Primary floating IP label already verified.
+	case "volume:attach":
+		if pErr := requireBody(); pErr != nil {
+			return pErr
+		}
+		_, hasServer, _ := extractOptionalPositiveInt(body, "server")
+		rawAssig, hasAssignee := body["assignee"]
+		if !hasServer && (!hasAssignee || rawAssig == nil) {
+			return badCrossResourceBody(errors.New("volume attach requires server or assignee"))
 		}
 
-	case "primary_ip":
-		switch rt.Action {
-		case "assign":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
+	case "primary_ip:assign":
+		if pErr := requireBody(); pErr != nil {
+			return pErr
+		}
+		aType, hasType, err := extractOptionalString(body, "assignee_type")
+		if err != nil || !hasType || aType != "server" {
+			return &policyError{
+				status:  http.StatusForbidden,
+				reason:  auditlog.DenialCrossResourceDenied,
+				message: "primary_ip assign requires assignee_type=server",
 			}
-			if pErr := checkExistingAttachments(ctx, "primary_ip", fetched, granted, resolver, false); pErr != nil {
-				return pErr
-			}
-			aType, hasType, err := extractOptionalString(body, "assignee_type")
-			if err != nil || !hasType || aType != "server" {
-				return &policyError{
-					status:  http.StatusForbidden,
-					reason:  auditlog.DenialCrossResourceDenied,
-					message: "primary_ip assign requires assignee_type=server",
-				}
-			}
-			if _, hasID, err := extractOptionalPositiveInt(body, "assignee_id"); err != nil || !hasID {
-				return badCrossResourceBody(errors.New("primary_ip assign requires positive assignee_id"))
-			}
-		case "unassign":
-			return checkExistingAttachments(ctx, "primary_ip", fetched, granted, resolver, false)
-		case "change_dns_ptr":
-			// Primary IP label already verified.
+		}
+		if _, hasID, err := extractOptionalPositiveInt(body, "assignee_id"); err != nil || !hasID {
+			return badCrossResourceBody(errors.New("primary_ip assign requires positive assignee_id"))
 		}
 
-	case "firewall":
-		switch rt.Action {
-		case "apply_to_resources":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
-			}
-			if raw, ok := body["apply_to"]; !ok || raw == nil {
-				return badCrossResourceBody(errors.New("apply_to is required"))
-			}
-		case "remove_from_resources":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
-			}
-			if raw, ok := body["remove_from"]; !ok || raw == nil {
-				return badCrossResourceBody(errors.New("remove_from is required"))
-			}
-		case "set_rules":
-			return checkExistingAttachments(ctx, "firewall", fetched, granted, resolver, false)
+	case "firewall:apply_to_resources":
+		if pErr := requireBody(); pErr != nil {
+			return pErr
+		}
+		if raw, ok := body["apply_to"]; !ok || raw == nil {
+			return badCrossResourceBody(errors.New("apply_to is required"))
 		}
 
-	case "network":
-		switch rt.Action {
-		case "add_route", "delete_route", "add_subnet", "delete_subnet", "change_ip_range":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
-			}
-			// Every attached server and load balancer on the network must be in scope,
-			// and the network must not be coupled to a Robot vSwitch (Item 4 / Astra 2).
-			return checkExistingAttachments(ctx, "network", fetched, granted, resolver, false)
+	case "firewall:remove_from_resources":
+		if pErr := requireBody(); pErr != nil {
+			return pErr
+		}
+		if raw, ok := body["remove_from"]; !ok || raw == nil {
+			return badCrossResourceBody(errors.New("remove_from is required"))
 		}
 
-	case "load_balancer":
-		switch rt.Action {
-		case "attach_to_network", "detach_from_network":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
-			}
-			if _, ok, err := extractOptionalPositiveInt(body, "network"); err != nil || !ok {
-				return badCrossResourceBody(errors.New("network id is required"))
-			}
-			return checkExistingAttachments(ctx, "load_balancer", fetched, granted, resolver, false)
-		case "add_target", "remove_target":
-			if pErr := requireBody(); pErr != nil {
-				return pErr
-			}
-			// The named target is verified above. Adding or removing one also
-			// changes how much traffic the other targets get.
-			return checkExistingAttachments(ctx, "load_balancer", fetched, granted, resolver, false)
-		case "add_service", "update_service", "delete_service",
-			"change_algorithm", "change_type", "change_dns_ptr",
-			"disable_public_interface", "enable_public_interface":
-			// Existing targets on a shared balancer must all be in scope (Astra 3).
-			return checkExistingAttachments(ctx, "load_balancer", fetched, granted, resolver, false)
-		}
-
-	case "certificate":
-		switch rt.Action {
-		case "retry":
-			// Managed certificate DNS authorization already enforced in evaluateWrite.
+	case "floating_ip:assign",
+		"network:add_route", "network:delete_route", "network:add_subnet", "network:delete_subnet", "network:change_ip_range",
+		"load_balancer:add_target", "load_balancer:remove_target":
+		if pErr := requireBody(); pErr != nil {
+			return pErr
 		}
 	}
 
-	return nil
+	return checkAttachmentRule(ctx, rt, fetched, body, granted, resolver)
 }
 
 // checkExistingAttachments verifies that every resource currently attached to,
@@ -1163,7 +1031,7 @@ func checkExistingAttachments(
 			return &policyError{
 				status:  http.StatusForbidden,
 				reason:  auditlog.DenialCrossResourceDenied,
-				message: "network attached to a Robot vSwitch cannot be modified or deleted under a label-scoped grant",
+				message: "network attached to a Robot vSwitch cannot be used, modified or deleted under a label-scoped grant",
 			}
 		}
 		srvIDs, pErr := requiredUpstreamIDList(fetched, "servers", "network")
@@ -1418,7 +1286,7 @@ func checkFetchedLoadBalancerTargets(
 	return pErr
 }
 
-func checkFetchedLoadBalancerDeleteDeps(
+func checkLoadBalancerPrimaryIPs(
 	ctx context.Context,
 	fetched map[string]any,
 	granted []LabelRequirement,
@@ -1447,10 +1315,19 @@ func checkFetchedLoadBalancerDeleteDeps(
 			pipIDs = append(pipIDs, id)
 		}
 	}
-	if _, pErr := resolver.verifyIDsInScope(ctx, "primary_ip", pipIDs, granted); pErr != nil {
+	_, pErr = resolver.verifyIDsInScope(ctx, "primary_ip", pipIDs, granted)
+	return pErr
+}
+
+func checkFetchedLoadBalancerDeleteDeps(
+	ctx context.Context,
+	fetched map[string]any,
+	granted []LabelRequirement,
+	resolver *scopeResolver,
+) *policyError {
+	if pErr := checkLoadBalancerPrimaryIPs(ctx, fetched, granted, resolver); pErr != nil {
 		return pErr
 	}
-
 	privateNet, pErr := requiredUpstreamArray(fetched, "private_net", "load_balancer")
 	if pErr != nil {
 		return pErr
@@ -1469,6 +1346,28 @@ func checkFetchedLoadBalancerDeleteDeps(
 	}
 	if _, pErr := resolver.verifyIDsInScope(ctx, "network", netIDs, granted); pErr != nil {
 		return pErr
+	}
+	return nil
+}
+
+// checkReferencedVSwitch refuses networks coupled to a Robot vSwitch.
+func checkReferencedVSwitch(ctx context.Context, resolver *scopeResolver, ids []int64) *policyError {
+	networks, pErr := resolver.networksByID(ctx, ids)
+	if pErr != nil {
+		return pErr
+	}
+	for _, network := range networks {
+		hasVSwitch, pErr := networkHasVSwitch(network)
+		if pErr != nil {
+			return pErr
+		}
+		if hasVSwitch {
+			return &policyError{
+				status:  http.StatusForbidden,
+				reason:  auditlog.DenialVSwitchDangerous,
+				message: "using a network attached to a Robot vSwitch requires unscoped hcloud:dangerous grant",
+			}
+		}
 	}
 	return nil
 }
