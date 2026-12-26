@@ -51,7 +51,9 @@ type Session struct {
 	Conversation func() ([]Turn, Facts)
 
 	Agent PermissionAgent
-	Model Model // for covers() in a policy; without it a policy cannot use covers()
+	// Model is for covers() in a policy. It is off by default: without it covers()
+	// does not exist. A model sees no more of a request than the rules do.
+	Model Model
 	// Screen is optional. What it flags does not reach Agent.
 	Screen Screen
 	Log    func(Run) // gets the inputs of every run
