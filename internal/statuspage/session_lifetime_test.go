@@ -1,6 +1,9 @@
 package statuspage
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -74,6 +77,86 @@ func TestUISessionReloadShortensLiveSessions(t *testing.T) {
 	// New sign-ins get the new maximum as their cookie lifetime.
 	if ck := old.signIn(); ck.MaxAge != int(4*time.Hour/time.Second) {
 		t.Fatalf("cookie MaxAge after reload = %d, want %d", ck.MaxAge, int(4*time.Hour/time.Second))
+	}
+}
+
+// TestUISessionReloadKeepsEndedSessionsEnded checks that a longer lifetime
+// extends live sessions but not one that ended under the old lifetime and was
+// not looked up since, whichever limit ended it.
+func TestUISessionReloadKeepsEndedSessionsEnded(t *testing.T) {
+	short := config.UISessionLifetime{Idle: time.Hour, Max: 3 * time.Hour}
+	long := config.UISessionLifetime{Idle: 24 * time.Hour, Max: 30 * 24 * time.Hour}
+	for _, tc := range []struct {
+		name           string
+		lastUse, after time.Duration // offsets from sign-in
+		live           bool
+	}{
+		{"live", 0, 59 * time.Minute, true},
+		{"idle", 0, time.Hour, false},
+		{"max", 150 * time.Minute, 3 * time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newSessionClock(t, WithSessionLifetime(short))
+			start := c.now
+			for d := time.Duration(0); d <= tc.lastUse; d += 50 * time.Minute {
+				if !c.use(start, d) {
+					t.Fatalf("session ended %v after sign-in", d)
+				}
+			}
+			c.now = start.Add(tc.after)
+			c.h.SetSessionLifetime(long)
+			if got := c.use(start, tc.after); got != tc.live {
+				t.Fatalf("session live after the reload = %v, want %v", got, tc.live)
+			}
+		})
+	}
+}
+
+// TestUISessionReloadReadsClockUnderLock ends a session while the reload
+// waits for the session lock. The reload must not judge it by an older time.
+func TestUISessionReloadReadsClockUnderLock(t *testing.T) {
+	c := newSessionClock(t)
+	locked := false
+	c.h.now = func() time.Time {
+		if locked = !c.h.sessMu.TryLock(); !locked {
+			c.h.sessMu.Unlock()
+		}
+		return c.now
+	}
+	c.h.SetSessionLifetime(config.UISessionLifetime{Idle: time.Hour, Max: time.Hour})
+	if !locked {
+		t.Fatal("the reload read the clock before it held the session lock")
+	}
+}
+
+// TestConcurrencyReloadKeepsEndedSessionsEnded looks up an ended session
+// while a reload raises the lifetime. No lookup may find it live.
+func TestConcurrencyReloadKeepsEndedSessionsEnded(t *testing.T) {
+	c := newSessionClock(t, WithSessionLifetime(config.UISessionLifetime{Idle: time.Hour, Max: time.Hour}))
+	for range 50 {
+		c.h.SetSessionLifetime(config.UISessionLifetime{Idle: time.Hour, Max: time.Hour})
+		c.cookie = c.signIn()
+		c.now = c.now.Add(time.Hour)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				r := httptest.NewRequest(http.MethodGet, "https://ui.example.com/", nil)
+				r.AddCookie(c.cookie)
+				<-start
+				for range 5 {
+					if _, ok := c.h.authenticatedSession(r); ok {
+						t.Error("ended session is live again during the reload")
+					}
+				}
+			})
+		}
+		wg.Go(func() {
+			<-start
+			c.h.SetSessionLifetime(config.UISessionLifetime{Idle: 24 * time.Hour, Max: 24 * time.Hour})
+		})
+		close(start)
+		wg.Wait()
 	}
 }
 

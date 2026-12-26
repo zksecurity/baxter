@@ -153,17 +153,20 @@ func checkSessionLifetime(lt config.UISessionLifetime) {
 
 // SetSessionLifetime replaces the sign-in session lifetime, as a config
 // reload does. It applies to existing sessions at once: sessions now past
-// the new idle timeout or maximum end. Cookies already issued keep their
-// Max-Age; the server refuses them once the session has ended.
+// the new idle timeout or maximum end, and sessions that had ended under the
+// old ones stay ended. Cookies already issued keep their Max-Age; the server
+// refuses them once the session has ended.
 func (h *Handler) SetSessionLifetime(lt config.UISessionLifetime) {
 	checkSessionLifetime(lt)
-	now := h.now().UTC()
 	h.sessMu.Lock()
 	defer h.sessMu.Unlock()
-	h.sessionLifetime = lt
-	for k := range h.sessions {
-		h.liveSessionLocked(k, now)
+	now := h.now().UTC() // under the lock, so no session ends while waiting for it
+	for k, s := range h.sessions {
+		if !now.Before(s.expiresAt(h.sessionLifetime)) || !now.Before(s.expiresAt(lt)) {
+			delete(h.sessions, k)
+		}
 	}
+	h.sessionLifetime = lt
 }
 
 // Handler serves the owner/approver listener: OIDC UI login (/login,
