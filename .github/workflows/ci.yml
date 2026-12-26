@@ -143,7 +143,15 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Run tests with race detector
-        run: go test -race ./...
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/race-tests.log"
+          go test -race ./... 2>&1 | tee "$log" && exit 0
+          # Name the failures on the page of the run, not only in the log.
+          grep -E '^ *--- FAIL|^FAIL|^panic:|DATA RACE|^ +[a-z0-9_]+_test\.go:[0-9]+:' "$log" |
+            head -n 40 | cut -c1-300 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' |
+            sed 's/^/::error title=Failed tests::/'
+          exit 1
 
       - name: Stop target OpenSSH server
         if: always()
