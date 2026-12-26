@@ -43,3 +43,22 @@ func TestFullRoleSelection(t *testing.T) {
 		t.Error("accepted a different signing service")
 	}
 }
+
+// An ARN in a path is one segment, with its slashes encoded. In a key of S3 they are the same.
+func TestFullRoleKeepsEncodedSlashes(t *testing.T) {
+	cfg := Config{FullRoleARN: "arn:aws:iam::123456789012:role/baxter-full"}
+	for path, want := range map[string]string{
+		"eks/us-east-1/tags/arn%3Aaws%3Aeks%3Aus-east-1%3A1%3Acluster%2Fdev": "/tags/arn%3Aaws%3Aeks%3Aus-east-1%3A1%3Acluster%2Fdev",
+		"eks/us-east-1/tags/arn:aws:eks:us-east-1:1:cluster%2fdev":           "/tags/arn%3Aaws%3Aeks%3Aus-east-1%3A1%3Acluster%2Fdev",
+		"eks/us-east-1/clusters/dev/node-groups":                             "/clusters/dev/node-groups",
+		"s3/us-east-1/bucket/a%2Fb%20c":                                      "/bucket/a/b%20c",
+	} {
+		c, err := cfg.ParseCall(nativeRequest("GET", path, ""))
+		if err != nil {
+			t.Fatal(path, err)
+		}
+		if got := c.request.URL.EscapedPath(); got != want {
+			t.Errorf("%s became %s, want %s", path, got, want)
+		}
+	}
+}

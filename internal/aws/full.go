@@ -51,6 +51,13 @@ func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
 	}
 	host, region := ep.resolve(parts[1])
 	path := "/" + parts[2]
+	rawPath := httpbinding.EscapePath(path, false)
+	if ep.signer != "s3" {
+		var ok bool
+		if rawPath, ok = escapeSegments(r.URL.EscapedPath(), ProxyRoute+parts[0]+"/"+parts[1]+"/"); !ok {
+			return nil, errRequest
+		}
+	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return nil, errRequest
@@ -61,7 +68,7 @@ func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
 			return nil, errRequest
 		}
 	}
-	req := &http.Request{Method: r.Method, URL: &url.URL{Scheme: "https", Host: host, Path: path, RawPath: httpbinding.EscapePath(path, false), RawQuery: query.Encode()}, Header: make(http.Header)}
+	req := &http.Request{Method: r.Method, URL: &url.URL{Scheme: "https", Host: host, Path: path, RawPath: rawPath, RawQuery: query.Encode()}, Header: make(http.Header)}
 	for k, vs := range r.Header {
 		name := http.CanonicalHeaderKey(k)
 		switch name {
@@ -104,6 +111,24 @@ func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
 		c.hash = hex.EncodeToString(sum[:])
 	}
 	return c, nil
+}
+
+// escapeSegments writes the rest of a path the way the signer does, and keeps a slash that is
+// part of a segment.
+func escapeSegments(escaped, prefix string) (string, bool) {
+	rest, ok := strings.CutPrefix(escaped, prefix)
+	if !ok {
+		return "", false
+	}
+	segments := strings.Split(rest, "/")
+	for i, s := range segments {
+		plain, err := url.PathUnescape(s)
+		if err != nil {
+			return "", false
+		}
+		segments[i] = httpbinding.EscapePath(plain, true)
+	}
+	return "/" + strings.Join(segments, "/"), true
 }
 
 // Operation excludes paths, query strings, headers and bodies.

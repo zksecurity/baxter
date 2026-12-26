@@ -67,7 +67,9 @@ func (relay *ToolRelay) startAWS(ctx context.Context, opts SessionOptions, paren
 			return
 		}
 		path, err := aws.ProxyPath(service, region, r.URL.Path)
-		if err != nil {
+		// Outside S3, an encoded slash is part of a name, such as an ARN.
+		rawPath, rawErr := aws.ProxyPath(service, region, r.URL.EscapedPath())
+		if err != nil || rawErr != nil {
 			aws.WriteProxyError(w, service, http.StatusBadRequest, "Unsupported AWS service or region. See bx docs aws.")
 			return
 		}
@@ -76,7 +78,7 @@ func (relay *ToolRelay) startAWS(ctx context.Context, opts SessionOptions, paren
 			aws.WriteProxyError(w, service, http.StatusForbidden, FormatClientError(err))
 			return
 		}
-		r.URL.Path, r.URL.RawPath = path, ""
+		r.URL.Path, r.URL.RawPath = path, rawPath
 		r.Header.Set("User-Agent", BinaryName+"/"+buildinfo.Version)
 		dest.ServeHTTP(w, r)
 	}))
