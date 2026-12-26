@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/zksecurity/baxter/internal/decider"
 )
@@ -164,5 +165,50 @@ func TestAuthorFromT3(t *testing.T) {
 		if got := AuthorFromT3(tc.by, tc.source); got != tc.want {
 			t.Errorf("%s/%s: %s, want %s", tc.by, tc.source, got, tc.want)
 		}
+	}
+}
+
+// After a silence nothing is allowed, whatever the agent writes, until the
+// parent writes.
+func TestIdle(t *testing.T) {
+	start := time.Date(2026, 12, 25, 19, 0, 0, 0, time.UTC)
+	now := start
+	calls := 0
+	var turns []Turn
+	s := Session{Parent: anything, Idle: time.Hour, Now: func() time.Time { return now },
+		Conversation: func() ([]Turn, Facts) { return turns, testFacts },
+		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+			calls++
+			return Verdict{Policy: `allow() :- request("git.push", _, "dev").`}, nil
+		})}
+	for _, tc := range []struct {
+		after time.Duration // since the step before
+		say   Author
+		want  bool
+		calls int
+	}{
+		{0, "", false, 0}, // nobody asked for anything
+		{0, Parent, true, 1},
+		{59 * time.Minute, "", true, 1},
+		{0, Child, true, 1}, // it works, so the time starts again
+		{59 * time.Minute, Child, true, 1},
+		{59 * time.Minute, Other, true, 1},
+		{61 * time.Minute, "", false, 1},
+		{0, Child, false, 1}, // it cannot wake itself up
+		{time.Minute, Child, false, 1},
+		{time.Minute, Parent, true, 2},
+		{time.Minute, Child, true, 2},
+	} {
+		now = now.Add(tc.after)
+		if tc.say != "" {
+			turns = append(turns, Turn{Author: tc.say, Text: "text", At: now})
+		}
+		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != tc.want || calls != tc.calls {
+			t.Errorf("at %s, %q: %t after %d calls, want %t after %d", now.Sub(start), tc.say, got, calls, tc.want, tc.calls)
+		}
+	}
+	turns = append(turns, Turn{Author: Parent, Text: "no time"})
+	if s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")) {
+		t.Error("a message without a time was taken as new")
 	}
 }

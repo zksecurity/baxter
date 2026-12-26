@@ -35,6 +35,11 @@ parent writes something new, it looks again before the old policy is used, so th
 scope follows the goal. So the model is called when the parent has said something new, and
 once for each new request that the policy does not settle.
 
+When nobody has written anything for `Idle`, such as 6 hours, everything the agent may do
+ends. Only a message of the parent starts it again, with a new look at the conversation.
+Broad access ("request broad permissions to the repo") lasts until such a pause. The
+times come from the chat server.
+
 `Compact` shortens a long conversation without a model. The parent's messages stay word
 for word, with the message before each, which a "yes" answers, and the last 10 turns.
 Other messages are left out, and long texts of the agent are cut in the middle. A yes to
