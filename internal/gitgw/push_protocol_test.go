@@ -756,7 +756,7 @@ func TestParsePushCommandsByteCap(t *testing.T) {
 		pack := bytes.Repeat([]byte("P"), len(hdr)*16)
 		cr := &countingReader{r: bytes.NewReader(append([]byte(hdr), pack...))}
 
-		got, err := parsePushCommandsWithLimit(cr, len(hdr))
+		got, err := parsePushCommandsWithLimit(cr, len(hdr), nil)
 		if err != nil {
 			t.Fatalf("parsePushCommandsWithLimit(exact=%d): %v", len(hdr), err)
 		}
@@ -783,7 +783,7 @@ func TestParsePushCommandsByteCap(t *testing.T) {
 		pack := []byte("PACK-unbounded-tail")
 		cr := &countingReader{r: bytes.NewReader(append([]byte(hdr), pack...))}
 
-		got, err := parsePushCommandsWithLimit(cr, len(hdr))
+		got, err := parsePushCommandsWithLimit(cr, len(hdr), nil)
 		if err != nil {
 			t.Fatalf("parsePushCommandsWithLimit(exact+opts=%d): %v", len(hdr), err)
 		}
@@ -848,7 +848,7 @@ func TestParsePushCommandsByteCap(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				cr := &countingReader{r: strings.NewReader(tc.input)}
-				_, err := parsePushCommandsWithLimit(cr, tc.limit)
+				_, err := parsePushCommandsWithLimit(cr, tc.limit, nil)
 				if !errors.Is(err, ErrPushCommandListTooLarge) {
 					t.Fatalf("err = %v, want ErrPushCommandListTooLarge", err)
 				}
@@ -862,7 +862,7 @@ func TestParsePushCommandsByteCap(t *testing.T) {
 	t.Run("truncated_within_cap_remains_malformed", func(t *testing.T) {
 		cmd1 := testPktLine(zero40 + " " + oidA + " refs/heads/agent/alice/a\x00report-status\n")
 		for _, limit := range []int{len(cmd1), len(cmd1) + 1, len(cmd1) + 2, len(cmd1) + 3, len(cmd1) + 4} {
-			if _, err := parsePushCommandsWithLimit(strings.NewReader(cmd1), limit); !errors.Is(err, ErrPushMalformedPktLine) {
+			if _, err := parsePushCommandsWithLimit(strings.NewReader(cmd1), limit, nil); !errors.Is(err, ErrPushMalformedPktLine) {
 				t.Fatalf("limit=%d truncated err = %v, want ErrPushMalformedPktLine", limit, err)
 			}
 		}
@@ -894,7 +894,7 @@ func TestParsePushCommandsByteCap(t *testing.T) {
 		b.WriteString("0000")
 		hdr := b.String()
 
-		got, err := parsePushCommandsWithLimit(strings.NewReader(hdr), len(hdr))
+		got, err := parsePushCommandsWithLimit(strings.NewReader(hdr), len(hdr), nil)
 		if err != nil {
 			t.Fatalf("parsePushCommandsWithLimit: %v", err)
 		}
@@ -902,7 +902,7 @@ func TestParsePushCommandsByteCap(t *testing.T) {
 			t.Fatalf("RawBytes len=%d, want %d matching input", len(got.RawBytes), len(hdr))
 		}
 		allocs := testing.AllocsPerRun(2, func() {
-			if _, err := parsePushCommandsWithLimit(strings.NewReader(hdr), len(hdr)); err != nil {
+			if _, err := parsePushCommandsWithLimit(strings.NewReader(hdr), len(hdr), nil); err != nil {
 				t.Fatalf("parsePushCommandsWithLimit: %v", err)
 			}
 		})
@@ -965,7 +965,7 @@ func TestPushCommandListRetainedMemory(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 
-	got, err := parsePushCommandsWithLimit(src, maxPushCommandBytes)
+	got, err := parsePushCommandsWithLimit(src, maxPushCommandBytes, nil)
 	if err != nil {
 		t.Fatalf("parsePushCommandsWithLimit(~40 MiB): %v", err)
 	}

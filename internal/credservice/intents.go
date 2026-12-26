@@ -937,7 +937,17 @@ func (c *memoryCore) revokeAllSessionIntentsLocked(s *sessionState) {
 	s.intentOrder = nil
 }
 
-// RevokeIntent revokes an active intent from the owner UI.
+// revokeIntentGrantsLocked ends every grant issued under it.
+func (c *memoryCore) revokeIntentGrantsLocked(s *sessionState, it *intentState) {
+	for _, g := range s.grants {
+		if g.autoIntentID == it.id {
+			c.revokeGrantLocked(g)
+		}
+	}
+}
+
+// RevokeIntent revokes an active intent from the owner UI, and the grants
+// issued under it. Replacing an intent leaves its grants running instead.
 func (c *memoryCore) RevokeIntent(ctx context.Context, sessionID, intentID, actorUsername string, actorGroups []string) error {
 	c.mu.Lock()
 	defer c.unlockAsync()
@@ -966,6 +976,7 @@ func (c *memoryCore) RevokeIntent(ctx context.Context, sessionID, intentID, acto
 		return ErrNotAuthorized
 	}
 	c.revokeIntentLocked(s, it)
+	c.revokeIntentGrantsLocked(s, it)
 	c.pruneSessionLocked(s, c.now().UTC())
 	c.queueInfoLocked("intent_revoked", "session", sessionID, "intent", intentID, "actor", actorUsername)
 	return nil

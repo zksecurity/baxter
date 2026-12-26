@@ -120,6 +120,7 @@ var (
 	DenialPreflightInvalidResource  = defineDenial("preflight_invalid_resource")
 	DenialPrivateAddress            = defineDenial("private_address")
 	DenialProjectMismatch           = defineDenial("project_mismatch")
+	DenialPushCommandListTimeout    = defineDenial("push_command_list_timeout")
 	DenialPushCommandListTooLarge   = defineDenial("push_command_list_too_large")
 	DenialRateLimited               = defineDenial("rate_limited")
 	DenialReadNotGranted            = defineDenial("read_not_granted")
