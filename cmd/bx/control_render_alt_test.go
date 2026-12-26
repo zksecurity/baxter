@@ -388,6 +388,7 @@ func TestCapabilitiesRenderRealFixtureCatalogPlaceholdersAndSyntax(t *testing.T)
 		"hetzner:storage:write":      "hetzner:storage:write=<project>",
 		"hetzner:storage:dangerous":  "hetzner:storage:dangerous=<project>",
 		"aws:assume":                 "aws:assume=<template>",
+		"aws:s3:GetObject":           "aws:s3:GetObject=<region>@<arn>",
 		"cloudflare:dns-edit":        "cloudflare:dns-edit=<zone or account>",
 		"cloudflare:workers":         "cloudflare:workers=<zone or account>",
 	}
@@ -428,6 +429,8 @@ func TestCapabilitiesRenderRealFixtureCatalogPlaceholdersAndSyntax(t *testing.T)
 			"<project>", "prod",
 			"<zone>", "example.com",
 			"<template>", "example-role",
+			"<region>", "us-east-1",
+			"<arn>", "arn:aws:s3:::example-bucket/object",
 			"<zone or account>", cfVal,
 		)
 		return r.Replace(spec)
@@ -621,6 +624,11 @@ func TestAddRefusesCatalogPlaceholdersBeforeGateway(t *testing.T) {
 		{name: "label", args: []string{"hcloud:write=staging[<label>=dev]"}, want: "<label>"},
 		{name: "value", args: []string{"hcloud:write=staging[env=<value>]"}, want: "<value>"},
 		{name: "template", args: []string{"aws:assume=<template>"}, want: "<template>"},
+		{name: "aws_region", args: []string{"aws:ec2:DescribeInstances=<region>"}, want: "<region>"},
+		{name: "aws_arn", args: []string{"aws:s3:GetObject=us-east-1@<arn>"}, want: "<arn>"},
+		{name: "aws_source", args: []string{"aws:lambda:CreateEventSourceMapping=us-east-1@<source-arn>@x"}, want: "<source-arn>"},
+		{name: "aws_mapping", args: []string{"aws:lambda:UpdateEventSourceMapping=us-east-1@<mapping-arn>"}, want: "<mapping-arn>"},
+		{name: "aws_function", args: []string{"aws:lambda:CreateEventSourceMapping=us-east-1@x@<function-arn>"}, want: "<function-arn>"},
 		{name: "zone_or_account", args: []string{"cloudflare:dns-edit=<zone or account>"}, want: "<zone or account>"},
 		{name: "target", args: []string{"custom:perm=<target>"}, want: "<target>"},
 		{name: "second_pair", args: []string{"sign:commit", "github:contents:write=acme/widgets@<branch-pattern>"}, want: "<branch-pattern>"},

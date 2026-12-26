@@ -12,7 +12,7 @@ from botocore.endpoint_provider import EndpointProvider
 from botocore.loaders import create_loader
 
 SCRIPTS = Path(__file__).resolve().parent
-AWS = SCRIPTS.parent / "internal" / "aws"
+AWS = SCRIPTS.parent / "internal" / "awsrelay"
 PINS = (SCRIPTS / "aws-oracle-requirements.txt").read_text()
 if not re.search(rf"^botocore=={re.escape(botocore.__version__)} ", PINS, re.M):
     raise SystemExit("Install scripts/aws-oracle-requirements.txt with --require-hashes")

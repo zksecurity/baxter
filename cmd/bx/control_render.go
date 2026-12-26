@@ -583,6 +583,7 @@ func formatPermissionCapability(p gwclient.PermissionCapability) string {
 // filled placeholder (such as acme/widgets@<branch-pattern>) cannot be sent
 // to Baxter as a literal target.
 var catalogPlaceholderTokens = []string{
+	"<region>", "<arn>", "<source-arn>", "<mapping-arn>", "<function-arn>",
 	"<name>",
 	"<owner>",
 	"<repo>",
