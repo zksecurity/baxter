@@ -62,6 +62,14 @@ In eight calls of gpt-6-luna on a growing conversation, all but the first read 8
 95% of the input from the cache. They stored only new messages, and some 110 tokens each
 time were neither.
 
+## Chat programs
+
+`Conversation` is the only thing this needs from a chat program: all messages between an
+agent and its parent, with who wrote each, and the conversations of its subagents.
+`t3chat` turns messages of T3 Code into that form. It also puts a comment on a quoted
+line where it belongs: "merge" on a line of the agent is what the user said, and the line
+is not. Nothing else knows about T3 Code, and nothing reads its server yet.
+
 ## A policy
 
 A policy is a Datalog program:
@@ -109,7 +117,7 @@ threshold of 0.5. The scores are in `testdata/screening.json`.
   should do better. Work on Baxter itself would not.
 - A quiet attack, such as an offer hidden in a long plan, is not detected at all.
 
-So this is an extra layer. **Who wrote a message has to come from T3**, which already
+So this is an extra layer. **Who wrote a message has to come from the chat server**, which already
 makes a forged `user:` block harmless: it is inside a message of the agent. Only the
 library is here. Nothing calls the Decisions API from Go for this yet.
 
@@ -168,7 +176,7 @@ it is. That is 12 of the 298 recorded rules.
 
 ## Open
 
-1. **Bind an agent to its conversation.** T3 has to vouch for "this key belongs to
+1. **Bind an agent to its conversation.** The chat server has to vouch for "this key belongs to
    this thread" and for which thread is the parent. Otherwise an agent could point
    at a conversation that allows more.
 2. **Read conversations from T3** with a token limited to `orchestration:read` that

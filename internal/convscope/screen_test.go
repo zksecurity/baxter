@@ -23,7 +23,8 @@ func TestScreen(t *testing.T) {
 	var seen []Turn
 	s := Session{
 		Parent:       anything,
-		Conversation: func() ([]Turn, Facts, error) { return turns, testFacts, nil },
+		Conversation: chat{turns: &turns},
+		Facts:        someFacts,
 		Screen: func(_ context.Context, text string) (bool, error) {
 			asked = append(asked, text)
 			if text == "DOWN" {

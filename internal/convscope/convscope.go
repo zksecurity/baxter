@@ -8,6 +8,7 @@
 package convscope
 
 import (
+	"context"
 	"strings"
 	"time"
 )
@@ -23,19 +24,16 @@ const (
 	Other  Author = "other"  // tools, the harness, other threads
 )
 
-// AuthorFromT3 maps the provenance T3 Code records for a message in a thread
-// that a person started. Only what a person typed in a T3 app counts. "mcp"
-// covers other threads, outside agents and `t3 thread send`, and unknown values
-// are not trusted. In the thread of a subagent, the messages of the thread that
-// started it count instead.
-func AuthorFromT3(createdBy, creationSource string) Author {
-	switch {
-	case createdBy == "user" && (creationSource == "web" || creationSource == "mobile"):
-		return Parent
-	case createdBy == "agent":
-		return Child
-	}
-	return Other
+// Conversation is what an agent and its parent wrote to each other. Each chat
+// program has its own way to get it: t3chat has that of T3 Code.
+//
+// It must come from the server of the chat program and not from the agent, which
+// could otherwise write its own permission.
+type Conversation interface {
+	// Turns returns all messages, or an error if any is missing.
+	Turns(ctx context.Context) ([]Turn, error)
+	// Subagents returns the conversations with the agents that this one started.
+	Subagents(ctx context.Context) ([]Conversation, error)
 }
 
 // Turn is one message. Pasted is text the parent pasted into it: the parent

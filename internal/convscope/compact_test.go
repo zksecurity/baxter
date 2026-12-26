@@ -95,7 +95,7 @@ func TestConversationChanges(t *testing.T) {
 	turns := []Turn{{Author: Parent, Text: "Merge to dev"}, {Author: Child, Text: "ok"}}
 	var failed error
 	calls := 0
-	s := Session{Parent: anything, Conversation: func() ([]Turn, Facts, error) { return turns, testFacts, failed },
+	s := Session{Parent: anything, Conversation: chat{turns: &turns, err: &failed}, Facts: someFacts,
 		Agent: judgeFunc(func(e Explorer, _ decider.RequestInfo) (Verdict, error) {
 			calls++
 			if e.Turns[len(e.Turns)-1].Text == "Merge to dev" {

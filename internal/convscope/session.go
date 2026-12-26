@@ -61,10 +61,9 @@ type Session struct {
 	// a person it means everything the policy of that person allows.
 	UseParent bool
 
-	// Conversation returns the messages between the agent and its parent, and
-	// what Baxter knows about the agent.
-	// It returns all messages or an error, and an error refuses the request.
-	Conversation func() ([]Turn, Facts, error)
+	Conversation Conversation
+	// Facts returns what Baxter knows about the agent.
+	Facts func() Facts
 
 	Agent PermissionAgent
 	// Model is for covers() in a policy. It is off by default: without it covers()
@@ -83,8 +82,6 @@ type Session struct {
 	// it. 0 is no limit.
 	Idle time.Duration
 	Now  func() time.Time // time.Now if nil
-	// Subagents returns the sessions that have this one as their parent.
-	Subagents func() []*Session
 
 	heard   string            // what the parent had said when Policy was written
 	blocked map[string]string // request to what the parent had said when it was refused
@@ -101,21 +98,17 @@ func (s *Session) Authorize(ctx context.Context, req decider.RequestInfo) bool {
 	return (s.UseParent || s.allows(ctx, req)) && s.Parent.Authorize(ctx, req)
 }
 
-// below returns when the subagents, and those below them, had a message.
-func (s *Session) below() []time.Time {
-	if s.Subagents == nil {
-		return nil
-	}
+// activity returns when the subagents, and those below them, had a message. What
+// cannot be read does not count.
+func activity(ctx context.Context, c Conversation) []time.Time {
 	var times []time.Time
-	for _, sub := range s.Subagents() {
-		turns, _, err := sub.Conversation()
-		if err != nil {
-			continue
-		}
+	subagents, _ := c.Subagents(ctx)
+	for _, sub := range subagents {
+		turns, _ := sub.Turns(ctx)
 		for _, turn := range turns {
 			times = append(times, turn.At)
 		}
-		times = append(times, sub.below()...)
+		times = append(times, activity(ctx, sub)...)
 	}
 	return times
 }
@@ -126,11 +119,12 @@ func (s *Session) below() []time.Time {
 // policy was made, the permission agent looks again before the policy is used,
 // so that what belonged to an earlier goal ends.
 func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
-	turns, facts, err := s.Conversation()
+	turns, err := s.Conversation.Turns(ctx)
 	if err != nil {
 		return false
 	}
-	below := s.below()
+	facts := s.Facts()
+	below := activity(ctx, s.Conversation)
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now

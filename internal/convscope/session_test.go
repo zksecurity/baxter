@@ -11,6 +11,24 @@ import (
 
 var anything = Person{Policy: Everything}
 
+// chat is a Conversation for tests.
+type chat struct {
+	turns *[]Turn
+	below []Conversation
+	err   *error
+}
+
+func (c chat) Turns(context.Context) ([]Turn, error) {
+	if c.err != nil && *c.err != nil {
+		return nil, *c.err
+	}
+	return *c.turns, nil
+}
+
+func (c chat) Subagents(context.Context) ([]Conversation, error) { return c.below, nil }
+
+func someFacts() Facts { return testFacts }
+
 type judgeFunc func(Explorer, decider.RequestInfo) (Verdict, error)
 
 func (f judgeFunc) Judge(_ context.Context, e Explorer, _, _ string, req decider.RequestInfo) (Verdict, error) {
@@ -26,7 +44,7 @@ func TestSessionFollowsTheGoal(t *testing.T) {
 		return answer, nil
 	})}
 	var turns []Turn
-	s.Parent, s.Conversation = anything, func() ([]Turn, Facts, error) { return turns, testFacts, nil }
+	s.Parent, s.Conversation, s.Facts = anything, chat{turns: &turns}, someFacts
 	try := func(step string, want bool, wantCalls int, ref string) {
 		t.Helper()
 		before := calls
@@ -61,7 +79,7 @@ func TestBlock(t *testing.T) {
 	calls := 0
 	turns := []Turn{{Author: Parent, Text: "Fix issue 41"}}
 	policy := `block() :- request("git.push", _, "main"). allow() :- request("git.push", _, "dev").`
-	s := Session{Parent: anything, Conversation: func() ([]Turn, Facts, error) { return turns, testFacts, nil },
+	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts,
 		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
 			calls++
 			return Verdict{Policy: policy}, nil
@@ -93,7 +111,7 @@ func TestBlock(t *testing.T) {
 func TestSessionFailsClosed(t *testing.T) {
 	turns := []Turn{{Author: Parent, Text: "Fix issue 41"}}
 	calls := 0
-	s := Session{Parent: anything, Conversation: func() ([]Turn, Facts, error) { return turns, testFacts, nil }, Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
+	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
 		calls++
 		switch calls {
 		case 1:
@@ -120,9 +138,7 @@ func TestParents(t *testing.T) {
 		}
 	}
 	child := func(parent Principal, refs string) *Session {
-		return &Session{Parent: parent, Agent: policy(refs), Conversation: func() ([]Turn, Facts, error) {
-			return []Turn{{Author: Parent, Text: "task"}}, testFacts, nil
-		}}
+		return &Session{Parent: parent, Agent: policy(refs), Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "task"}}}, Facts: someFacts}
 	}
 	helper := func(parent Principal) *Session { return &Session{Parent: parent, UseParent: true} }
 
@@ -157,20 +173,6 @@ func TestParents(t *testing.T) {
 	}
 }
 
-func TestAuthorFromT3(t *testing.T) {
-	for _, tc := range []struct {
-		by, source string
-		want       Author
-	}{
-		{"user", "web", Parent}, {"user", "mobile", Parent}, {"user", "mcp", Other}, {"user", "provider", Other},
-		{"user", "", Other}, {"agent", "mcp", Child}, {"system", "server", Other}, {"", "web", Other},
-	} {
-		if got := AuthorFromT3(tc.by, tc.source); got != tc.want {
-			t.Errorf("%s/%s: %s, want %s", tc.by, tc.source, got, tc.want)
-		}
-	}
-}
-
 // After a silence nothing is allowed, whatever the agent writes, until the
 // parent writes.
 func TestIdle(t *testing.T) {
@@ -179,7 +181,7 @@ func TestIdle(t *testing.T) {
 	calls := 0
 	var turns []Turn
 	s := Session{Parent: anything, Idle: time.Hour, Now: func() time.Time { return now },
-		Conversation: func() ([]Turn, Facts, error) { return turns, testFacts, nil },
+		Conversation: chat{turns: &turns}, Facts: someFacts,
 		Agent: judgeFunc(func(Explorer, decider.RequestInfo) (Verdict, error) {
 			calls++
 			return Verdict{Policy: `allow() :- request("git.push", _, "dev").`}, nil
@@ -244,10 +246,9 @@ func TestSubagentsKeepTheParentActive(t *testing.T) {
 		"the person writes":     {append(at(0), at(20)...), at(0, 7, 20), at(20), 21, true},
 	} {
 		now := start.Add(time.Duration(tc.now * float64(time.Hour)))
-		session := func(parent Principal, turns []Turn, idle time.Duration, below ...*Session) *Session {
+		session := func(parent Principal, turns []Turn, idle time.Duration, below ...Conversation) *Session {
 			return &Session{Parent: parent, Idle: idle, Now: func() time.Time { return now },
-				Conversation: func() ([]Turn, Facts, error) { return turns, testFacts, nil },
-				Subagents:    func() []*Session { return below },
+				Conversation: chat{turns: &turns, below: below}, Facts: someFacts,
 				Agent: judgeFunc(func(e Explorer, _ decider.RequestInfo) (Verdict, error) {
 					for _, turn := range e.Turns {
 						if !turn.At.IsZero() {
@@ -259,8 +260,8 @@ func TestSubagentsKeepTheParentActive(t *testing.T) {
 		}
 		// Only the agent has a limit here, to see its part.
 		subsub := session(nil, tc.subsub, 0)
-		sub := session(nil, tc.sub, 0, subsub)
-		agent := session(anything, tc.agent, DefaultIdle, sub)
+		sub := session(nil, tc.sub, 0, subsub.Conversation)
+		agent := session(anything, tc.agent, DefaultIdle, sub.Conversation)
 		sub.Parent, subsub.Parent = agent, sub
 		if got := subsub.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != tc.want {
 			t.Errorf("%s: %t", name, got)
