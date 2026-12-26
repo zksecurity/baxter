@@ -45,10 +45,17 @@ the chat server.
 Broad access ("request broad permissions to the repo") lasts for the rest of the
 conversation, until the parent narrows it.
 
-`Compact` shortens a long conversation without a model. The parent's messages stay word
-for word, with the message before each, which a "yes" answers, and the last 10 turns.
-Other messages are left out, and long texts of the agent are cut in the middle. A yes to
-something the agent said much earlier can therefore be unclear, and is then refused.
+`Compact` selects what the permission agent reads, so that the agent cannot argue its
+case. Space is rarely the problem: messages without tool calls mostly fit in 100k tokens. Every message of the parent stays word
+for word, and before each come the last three messages, one of which it may answer. The rest is left
+out. A yes to something the agent said much earlier can therefore be unclear, and is then
+refused. If the messages cannot all be read, or are too many, the answer is no.
+
+`Prompt` orders all this for the cache of the provider, which needs the same bytes from
+the start: the instructions (the same for all agents), the settings of the agent, the
+conversation, and last what differs each time, such as the request. The conversation only
+grows at its end, and only when the parent writes. So a second look at a request reads
+everything but the last part from the cache.
 
 ## A policy
 

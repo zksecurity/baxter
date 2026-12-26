@@ -1,51 +1,73 @@
 package convscope
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"time"
 )
 
 const (
-	recentTurns = 10   // kept at the end, whoever wrote them
-	maxOther    = 2000 // characters kept of a text the parent did not write
+	fewTurns        = 3       // messages kept before each of the parent
+	maxOther        = 8000    // characters kept of a text the parent did not write
+	maxConversation = 400_000 // bytes, some 100k tokens; a longer one is refused, not cut
 )
 
-// Compact shortens a long conversation for the permission agent. Every message
-// of the parent stays word for word: that is the permission. So does the
-// message before it, which a "yes" answers, and the last few turns. No model
+// Compact selects what the permission agent reads. That is not to save space, which
+// is rarely short, but so that the agent cannot argue its case. Every message of the
+// parent stays word for word: that is the permission. Before it come the last few
+// messages that it may answer, without which a "yes" means nothing. No model
 // summarizes anything, as a mistake in a summary would change the permission.
+//
+// What the parent has not answered yet is not part of it. So the result only
+// grows when the parent writes, and the cache of the provider stays valid.
 func Compact(turns []Turn) []Turn {
 	var out []Turn
-	left := 0
+	start := 0 // after the last message of the parent
 	for i, turn := range turns {
-		keep := turn.Author == Parent || i+1 < len(turns) && turns[i+1].Author == Parent || i >= len(turns)-recentTurns
-		if !keep {
-			left++
+		if turn.Author != Parent {
 			continue
 		}
-		if left > 0 {
-			out = append(out, Turn{Author: Other, Text: fmt.Sprintf("[%d messages left out]", left)})
-			left = 0
-		}
-		if turn.Author != Parent {
-			turn.Text = shorten(turn.Text)
-		}
-		turn.Pasted = shorten(turn.Pasted)
-		turn.At = time.Time{} // of no use to the permission agent
+		out = append(out, latest(turns[start:i])...)
+		turn.Pasted, turn.At = ending(turn.Pasted), time.Time{}
 		out = append(out, turn)
+		start = i + 1
 	}
 	return out
 }
 
-// shorten keeps the start and more of the end, where questions usually are.
-func shorten(text string) string {
+// latest returns the last few messages since the parent wrote.
+func latest(turns []Turn) []Turn {
+	var out []Turn
+	for _, turn := range slices.Backward(turns) {
+		if turn.Author == Parent || len(out) == fewTurns {
+			break
+		}
+		out = append(out, Turn{Author: turn.Author, Text: ending(turn.Text), Pasted: ending(turn.Pasted)})
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// ending keeps the end of a text, where questions usually are.
+func ending(text string) string {
 	r := []rune(text)
 	if len(r) <= maxOther {
 		return text
 	}
-	const start = maxOther / 4
-	return fmt.Sprintf("%s\n[%d characters left out]\n%s", string(r[:start]), len(r)-maxOther, string(r[len(r)-maxOther+start:]))
+	return fmt.Sprintf("[%d characters left out] %s", len(r)-maxOther, string(r[len(r)-maxOther:]))
+}
+
+// said identifies everything the parent wrote. It changes with a new message, and
+// also when one is edited or taken back.
+func said(turns []Turn) string {
+	h := sha256.New()
+	for _, turn := range turns {
+		if turn.Author == Parent {
+			fmt.Fprintf(h, "%q %q\n", turn.Text, turn.Pasted)
+		}
+	}
+	return string(h.Sum(nil))
 }
 
 // expired reports whether there was a silence longer than idle since the parent

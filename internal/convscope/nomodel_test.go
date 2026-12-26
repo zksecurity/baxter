@@ -46,7 +46,7 @@ func TestModelTurnedOff(t *testing.T) {
 	s := &Session{
 		Parent:       Person{Policy: Everything},
 		Model:        func(context.Context, string, decider.RequestInfo) (bool, error) { return true, nil },
-		Conversation: func() ([]Turn, Facts) { return []Turn{{Author: Parent, Text: "Push to dev"}}, testFacts },
+		Conversation: func() ([]Turn, Facts, error) { return []Turn{{Author: Parent, Text: "Push to dev"}}, testFacts, nil },
 	}
 	s.Agent = judgeFunc(func(e Explorer, _ decider.RequestInfo) (Verdict, error) {
 		told = append(told, e.Decisions)

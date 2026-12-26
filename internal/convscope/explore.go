@@ -16,6 +16,7 @@ import (
 // It shows no more than the working agent can see with `bx caps --full`.
 type Explorer struct {
 	Turns      []Turn // see Compact
+	Latest     []Turn // what the agent wrote after them
 	Total      int    // turns in the whole conversation
 	Facts      Facts
 	Configured map[string][]string // by kind, such as "repositories"
