@@ -2,6 +2,7 @@ package credservice
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -180,5 +181,68 @@ func TestAWSTransferOutlivesControlDeadline(t *testing.T) {
 	stop()
 	if w.read.After(time.Now()) || w.write.After(time.Now().Add(2*time.Second)) {
 		t.Errorf("deadlines after the end: %s, %s", w.read, w.write)
+	}
+}
+
+// A refused request does not become a question about the full role when it has an option that
+// Baxter does not know. The decider would not see what the request is about.
+func TestRefusedAWSRequestIsNotWidened(t *testing.T) {
+	var asked atomic.Int32
+	decider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		probability := 0.01
+		if strings.Contains(string(body), aws.PermFull) {
+			asked.Add(1)
+			probability = 0.99
+		}
+		_, _ = io.WriteString(w, openAIApproveAtJSON("gpt-6-luna", probability))
+	}))
+	defer decider.Close()
+	issuer := stsfake.NewServer(t, time.Now, func(*http.Request, stsfake.Call) bool { return true })
+	var sent atomic.Int32
+	provider := awsRoundTrip(func(*http.Request) (*http.Response, error) {
+		sent.Add(1)
+		return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Body: http.NoBody}, nil
+	})
+	cfg := intentTestConfig(t, decider.URL+"/v1/decisions")
+	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", FullRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1",
+		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
+	cfg.CredentialGroups["aws"] = []string{aws.PermFull, "aws:s3:DeleteObject us-east-1@arn:aws:s3:::secret-bucket/*"}
+	cfg.Access["aws"] = &config.AccessEntry{Principals: []string{"user:alice"}, Auto: true}
+	m, _, _ := newIntentTestManager(t, cfg, decider.Client(), nil)
+	peer, id := enrollTestPeer(t, m)
+	intent, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Look after the AWS account"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveIntentForTest(t, m, intent.RequestID, "alice")
+	h := m.AgentHandler(map[string]AgentOperation{aws.ProxyRoute: m.AWSOperation(provider)})
+	request := func(method, path string, header ...string) int {
+		r := httptest.NewRequestWithContext(t.Context(), method, enrolled.Origin+aws.ProxyRoute+path, nil)
+		if len(header) > 0 {
+			r.Header.Set(header[0], header[1])
+		}
+		r.TLS = peer.TLS
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	const object = "s3/us-east-1/secret-bucket/crown-jewel"
+	for name, code := range map[string]int{
+		"as it is":       request("DELETE", object),
+		"unknown header": request("DELETE", object, "X-Amz-Request-Payer", "requester"),
+		"unknown query":  request("DELETE", object+"?x=1"),
+	} {
+		if code != http.StatusForbidden {
+			t.Errorf("%s: HTTP %d", name, code)
+		}
+	}
+	if asked.Load() != 0 || sent.Load() != 0 {
+		t.Errorf("asked %d times about the full role, sent %d requests", asked.Load(), sent.Load())
+	}
+	// A service without scoped actions can only use the full role, so that is the question.
+	if code := request("GET", "iam/us-east-1/"); code != http.StatusNoContent || asked.Load() != 1 {
+		t.Errorf("another service: HTTP %d, asked %d times", code, asked.Load())
 	}
 }

@@ -54,7 +54,13 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 				pair = grants.Pair{Permission: aws.PermFull}
 				ctx = context.WithValue(ctx, toolOperationKey{}, toolOperation{name: call.Operation()})
 			}
-			auth, err := c.Authorize(ctx, identity, pair)
+			authCtx := ctx
+			if call.Unscoped {
+				// The decider would only see the method and the host. An option that Baxter
+				// does not know must not turn a refused request into this question.
+				authCtx = WithoutAutoDecide(ctx)
+			}
+			auth, err := c.Authorize(authCtx, identity, pair)
 			if err != nil && cfg.FullRoleARN != "" && s.Permission != aws.PermFull {
 				// A scoped refusal must never initiate a broader automatic decision.
 				full := grants.Pair{Permission: aws.PermFull}

@@ -101,7 +101,9 @@ any credential issuance allowed by IAM. Baxter keeps the signing session on
 the server and reuses it for this agent's grant. A scoped call uses its own
 role when authorized. A scoped refusal can use existing full access or
 standing access. It never triggers a broader intent decision or retries
-an AWS denial with a different role.
+an AWS denial with a different role. For S3, EC2, STS, SQS and Lambda, an
+intent never leads to `aws:full`, also not for an action or option without
+a scoped permission. Ask for it with `bx add aws:full`.
 
 The full role supports standard SigV4 requests to commercial AWS endpoints
 in the pinned SDK catalog. Custom hosts, endpoint discovery, SigV4a,

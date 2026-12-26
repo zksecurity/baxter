@@ -12,6 +12,9 @@ import (
 	"github.com/aws/smithy-go/encoding/httpbinding"
 )
 
+// scopedServices are those that parseScoped reads.
+var scopedServices = map[string]bool{"s3": true, "ec2": true, "sts": true, "sqs": true, "lambda": true}
+
 // ParseCall prefers a scoped action. Preserve the bytes consumed by the
 // bounded API parsers for an unmodeled call. S3 uploads stay streaming.
 func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
@@ -72,7 +75,8 @@ func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
 		}
 		req.Header[name] = vs
 	}
-	c := &Call{request: req, service: ep.signer, region: region, Scope: Scope{Permission: PermFull}}
+	c := &Call{request: req, service: ep.signer, region: region, Scope: Scope{Permission: PermFull},
+		Unscoped: cfg.RoleARN != "" && scopedServices[parts[0]]}
 	if ep.signer == "s3" && r.ContentLength >= 0 {
 		if r.ContentLength > 5<<30 {
 			return nil, errRequest

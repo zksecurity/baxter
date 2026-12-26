@@ -50,6 +50,11 @@ type Call struct {
 	service    string
 	region     string
 	hash       string
+
+	// Unscoped says that this service has scoped actions, and that the request is
+	// none of them, or one with an option that Baxter does not know. A narrow
+	// request that was refused can be made to look like this.
+	Unscoped bool
 }
 
 // parseScoped recognizes CLI and SDK requests. The upstream authority and the
