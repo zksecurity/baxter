@@ -356,5 +356,10 @@ What the program that uses this has to make sure of:
 4. **Facts that are missing**: time, results of CI, and an identity for each use, so
    that uses can be counted.
 5. **"Yes" to a plan**: does it cover everything in the plan?
-6. **Check on every use**, before existing grants and the `github:full` fallback.
-7. **Real conversations** instead of invented ones, then in shadow next to intents.
+6. **Check on every use**, before existing grants.
+7. **No `github:full`.** There is no permission for the whole account: a request without an
+   operation of its own is `github.api` with its method and path, and is decided alone. For
+   GraphQL the path is always `/graphql`, so a rule for it would allow everything. Such a
+   request has to name the fields that it reads or changes, and is refused otherwise. HTTPS Git
+   has to become the same operations as over SSH.
+8. **Real conversations** instead of invented ones, then in shadow next to intents.
