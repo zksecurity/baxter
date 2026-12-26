@@ -80,6 +80,9 @@ func (e Explorer) message(turn Turn) string {
 	} else {
 		out += barred(turn.Text)
 	}
+	if turn.Cited != "" {
+		out += header("quoted") + barred(turn.Cited)
+	}
 	if turn.Pasted != "" {
 		out += header("pasted") + barred(turn.Pasted)
 	}

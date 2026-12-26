@@ -124,6 +124,8 @@ func (c call) wider() []call {
 		return []call{newCall("ssh.exec", c.arg(0), c.arg(1))} // a shell
 	case "secret.use":
 		return []call{newCall("secret.raw", c.arg(0))}
+	case "project.read":
+		return []call{newCall("project.write", c.arg(0))}
 	case "hcloud.read":
 		return []call{newCall("hcloud.write", c.arg(0), "GET", c.arg(1))}
 	case "storage.read":
@@ -145,6 +147,8 @@ func (c call) parts() []call {
 		}
 	case "secret.raw":
 		return []call{newCall("secret.use", c.arg(0))}
+	case "project.write":
+		return []call{newCall("project.read", c.arg(0))}
 	case "hcloud.write", "storage.write":
 		if method := c.arg(1); method == "" || method == "GET" {
 			return []call{newCall(strings.TrimSuffix(c.op, "write")+"read", c.arg(0), c.arg(2))}

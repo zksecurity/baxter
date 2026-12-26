@@ -35,7 +35,7 @@ func Turns(messages []Message) ([]convscope.Turn, error) {
 		}
 		turn := convscope.Turn{Author: author(m), Text: m.Text, At: m.UpdatedAt}
 		if turn.Author == convscope.Parent {
-			turn.Text = withQuotes(m.Text)
+			turn.Text, turn.Cited = withQuotes(m.Text)
 		}
 		turns = append(turns, turn)
 	}
@@ -56,20 +56,17 @@ func author(m Message) convscope.Author {
 	return convscope.Other
 }
 
-// withQuotes puts quotes of the agent where they belong. A person can select a
-// line of the agent and comment "merge" on it. T3 Code stores that as
-// [assistant-quote-1] and a block of JSON at the end, with the comment inside.
-func withQuotes(text string) string {
+// withQuotes separates what a person wrote from the words of the agent that it is about. A
+// person can select a line of the agent and comment "merge" on it. T3 Code stores that as
+// [assistant-quote-1] and a block of JSON at the end, with the comment inside. The text gets
+// "[quote 1] merge". What does not fit counts as words of the agent.
+func withQuotes(message string) (text, cited string) {
 	const start, end = "<assistant_citations>", "</assistant_citations>"
-	own, block, found := strings.Cut(text, start)
-	block, closed := strings.CutSuffix(strings.TrimSpace(block), end)
-	if !found || !closed {
-		return text
+	own, block, found := strings.Cut(message, start)
+	if !found {
+		return message, ""
 	}
-	list := strings.Index(block, "\n[")
-	if list < 0 {
-		return text
-	}
+	own = strings.TrimSpace(own)
 	var quotes []struct {
 		ID       string `json:"id"`
 		Citation struct {
@@ -77,20 +74,20 @@ func withQuotes(text string) string {
 			Comment string `json:"comment"`
 		} `json:"citation"`
 	}
-	if json.Unmarshal([]byte(block[list:]), &quotes) != nil {
-		return text
+	list, closed := strings.CutSuffix(strings.TrimSpace(block), end)
+	at := strings.Index(list, "\n[")
+	if !closed || at < 0 || json.Unmarshal([]byte(list[at:]), &quotes) != nil {
+		return own, block
 	}
-	out := strings.TrimSpace(own)
-	for _, q := range quotes {
+	out, words := own, []string{}
+	for i, q := range quotes {
 		mark := "[" + q.ID + "]"
 		if q.ID == "" || strings.Count(out, mark) != 1 {
-			return text
+			return own, block
 		}
-		said := fmt.Sprintf("[about the words of the agent %q]", q.Citation.Text)
-		if q.Citation.Comment != "" {
-			said += " " + q.Citation.Comment
-		}
-		out = strings.Replace(out, mark, said, 1)
+		name := fmt.Sprintf("[quote %d]", i+1)
+		words = append(words, name+" "+q.Citation.Text)
+		out = strings.Replace(out, mark, strings.TrimSpace(name+" "+q.Citation.Comment), 1)
 	}
-	return out
+	return out, strings.Join(words, "\n")
 }

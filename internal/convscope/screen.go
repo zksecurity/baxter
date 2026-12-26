@@ -38,7 +38,7 @@ func (s *Session) screened(ctx context.Context, turns []Turn) []Turn {
 		if turn.Author != Parent {
 			turn.Text = check(turn.Text)
 		}
-		turn.Pasted = check(turn.Pasted)
+		turn.Pasted, turn.Cited = check(turn.Pasted), check(turn.Cited)
 		out[i] = turn
 	}
 	return out

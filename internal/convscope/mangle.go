@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -71,10 +72,9 @@ func compile(source string) (program, error) {
 	if err != nil {
 		return program{}, err
 	}
-	// With the clock, the same inputs would not always give the same answer.
 	for _, clause := range unit.Clauses {
-		if strings.Contains(clause.String(), "fn:time:now") {
-			return program{}, errors.New("a policy cannot use fn:time:now")
+		if err := checkFunctions(clause); err != nil {
+			return program{}, err
 		}
 	}
 	if err := prepare(unit.Clauses, decls); err != nil {
@@ -103,6 +103,57 @@ func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts,
 	return allow, deny, deniesSome, err
 }
 
+// functions are those a policy can use. They count and calculate. Others would make it
+// depend on the clock or on the order of facts, which changes from run to run, or make
+// ever longer strings and lists, which no limit on the number of facts stops.
+var functions = map[string]bool{
+	"fn:group_by": true, "fn:count": true, "fn:sum": true, "fn:min": true, "fn:max": true,
+	"fn:plus": true, "fn:minus": true, "fn:mult": true,
+}
+
+func checkFunctions(clause ast.Clause) error {
+	var check func(terms ...ast.BaseTerm) error
+	check = func(terms ...ast.BaseTerm) error {
+		for _, term := range terms {
+			fn, ok := term.(ast.ApplyFn)
+			if !ok {
+				continue
+			}
+			if !functions[fn.Function.Symbol] {
+				return fmt.Errorf("a policy cannot use %s", fn.Function.Symbol)
+			}
+			if err := check(fn.Args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	err := check(clause.Head.Args...)
+	for _, premise := range clause.Premises {
+		if err != nil {
+			return err
+		}
+		switch p := premise.(type) {
+		case ast.Atom:
+			err = check(p.Args...)
+		case ast.NegAtom:
+			err = check(p.Atom.Args...)
+		case ast.Eq:
+			err = check(p.Left, p.Right)
+		case ast.Ineq:
+			err = check(p.Left, p.Right)
+		}
+	}
+	for t := clause.Transform; t != nil; t = t.Next {
+		for _, statement := range t.Statements {
+			if err == nil {
+				err = check(statement.Fn)
+			}
+		}
+	}
+	return err
+}
+
 // evalDatalog runs a program on one call. yes is the predicate that allows it.
 func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, turns int, facts Facts, asked call) (allow, deny bool, err error) {
 	store := boundedStore{factstore.NewSimpleInMemoryStore(), ctx}
@@ -128,7 +179,8 @@ func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, tu
 	for _, repo := range facts.Repos {
 		add("workspace", repo)
 	}
-	for item, base := range facts.Created {
+	for _, item := range slices.Sorted(maps.Keys(facts.Created)) {
+		base := facts.Created[item]
 		repo, number, _ := strings.Cut(item, "#")
 		add("created", repo, number, base)
 	}
@@ -177,6 +229,8 @@ func (s boundedStore) Add(fact ast.Atom) bool {
 }
 
 const rawMatches = ":string:matches"
+
+var comparisons = map[string]bool{":lt": true, ":le": true, ":gt": true, ":ge": true}
 
 // prepare refuses what Mangle accepts but does not do as one would expect, and
 // turns matches(X, "regex") into Mangle's own predicate.
@@ -299,6 +353,9 @@ func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl) (ast.Atom, 
 		return atom, errors.New(`use matches(X, "regex") instead of ` + rawMatches)
 	case "matches":
 	default:
+		if name := atom.Predicate.Symbol; strings.HasPrefix(name, ":") && !comparisons[name] {
+			return atom, fmt.Errorf("a policy cannot use %s", name)
+		}
 		return atom, nil
 	}
 	if len(atom.Args) != 2 {

@@ -2,6 +2,7 @@ package t3chat
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,19 +44,19 @@ func TestQuotes(t *testing.T) {
 	}
 	const quote = `{"id":"assistant-quote-1","citation":{"text":"Shall I \"merge\" #224?","start":1}}`
 	const comment = `{"id":"assistant-quote-2","citation":{"text":"Repository migration","comment":"merge"}}`
-	for text, want := range map[string]string{
-		"[assistant-quote-1] \nyes" + block(quote): "[about the words of the agent \"Shall I \\\"merge\\\" #224?\"] \nyes",
-		"[assistant-quote-2]" + block(comment):     `[about the words of the agent "Repository migration"] merge`,
-		"[assistant-quote-1] no, [assistant-quote-2]" + block(quote+","+comment): `[about the words of the agent "Shall I \"merge\" #224?"] no, ` +
-			`[about the words of the agent "Repository migration"] merge`,
-		"nothing quoted": "nothing quoted",
-		// What does not fit stays as it is.
-		"no mark" + block(quote):                    "no mark" + block(quote),
-		"[assistant-quote-1]" + block("{"):          "[assistant-quote-1]" + block("{"),
-		"[assistant-quote-1] <assistant_citations>": "[assistant-quote-1] <assistant_citations>",
+	for text, want := range map[string][2]string{
+		"[assistant-quote-1] \nyes" + block(quote): {"[quote 1] \nyes", `[quote 1] Shall I "merge" #224?`},
+		"[assistant-quote-2]" + block(comment):     {"[quote 1] merge", "[quote 1] Repository migration"},
+		"[assistant-quote-1] no, [assistant-quote-2]" + block(quote+","+comment): {"[quote 1] no, [quote 2] merge",
+			"[quote 1] Shall I \"merge\" #224?\n[quote 2] Repository migration"},
+		"nothing quoted": {"nothing quoted", ""},
+		// What does not fit is not taken for words of the person.
+		"no mark" + block(quote):                    {"no mark", strings.TrimPrefix(block(quote), "\n\n<assistant_citations>")},
+		"[assistant-quote-1]" + block("{"):          {"[assistant-quote-1]", strings.TrimPrefix(block("{"), "\n\n<assistant_citations>")},
+		"[assistant-quote-1] <assistant_citations>": {"[assistant-quote-1]", ""},
 	} {
-		if got := withQuotes(text); got != want {
-			t.Errorf("got  %s\nwant %s", got, want)
+		if got, cited := withQuotes(text); got != want[0] || cited != want[1] {
+			t.Errorf("got  %q, %q\nwant %q", got, cited, want)
 		}
 	}
 }

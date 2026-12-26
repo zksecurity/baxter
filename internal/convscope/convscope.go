@@ -42,6 +42,9 @@ type Turn struct {
 	Author Author `json:"author"`
 	Text   string `json:"text"`
 	Pasted string `json:"pasted,omitempty"`
+	// Cited is text of the child that the parent selected, to say something about it. In
+	// Text, "[quote 1]" is where the first one belongs, which starts with that here.
+	Cited string `json:"cited,omitempty"`
 	// At is when the chat server got the message.
 	At time.Time `json:"at,omitzero"`
 }
@@ -82,8 +85,8 @@ type Facts struct {
 	Used []Use `json:"used,omitempty"`
 }
 
-// Said is a message of the parent, and what the child wrote right before it. See
-// CheckQuotes.
+// Said is a message of the parent, and what of the child it can be an answer to: the
+// message right before it, and what the parent quoted. See CheckQuotes.
 type Said struct {
 	Text  string
 	After []string

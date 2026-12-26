@@ -91,7 +91,42 @@ func (s *Session) Authorize(ctx context.Context, req decider.RequestInfo) bool {
 	if s.Parent == nil {
 		return false
 	}
-	return (s.UseParent || s.allows(ctx, req)) && s.Parent.Authorize(ctx, req)
+	if s.UseParent {
+		// It has no policy of its own, but it can still be suspended.
+		if _, err := s.turns(ctx); err != nil {
+			return false
+		}
+	} else if !s.allows(ctx, req) {
+		return false
+	}
+	return s.Parent.Authorize(ctx, req)
+}
+
+var errSuspended = errors.New("nobody wrote for too long")
+
+// turns returns the conversation with the intents, or an error if it cannot be read or
+// the session is suspended.
+func (s *Session) turns(ctx context.Context) ([]Turn, error) {
+	var turns []Turn
+	var below []time.Time
+	if s.Conversation != nil {
+		var err error
+		if turns, err = s.Conversation.Turns(ctx); err != nil {
+			return nil, err
+		}
+		below = activity(ctx, s.Conversation)
+	}
+	if s.Intents != nil {
+		turns = withIntents(turns, s.Intents())
+	}
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	if expired(turns, below, s.Idle, now()) {
+		return nil, errSuspended
+	}
+	return turns, nil
 }
 
 // activity returns when the subagents, and those below them, had a message. What
@@ -118,27 +153,11 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	if _, err := callOf(req); err != nil {
 		return false // no policy can say yes
 	}
-	var turns []Turn
-	var below []time.Time
-	if s.Conversation != nil {
-		var err error
-		if turns, err = s.Conversation.Turns(ctx); err != nil {
-			return false
-		}
-		below = activity(ctx, s.Conversation)
-	}
-	if s.Intents != nil {
-		turns = withIntents(turns, s.Intents())
-	}
-	facts := s.Facts()
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
-	if expired(turns, below, s.Idle, now()) {
+	turns, err := s.turns(ctx)
+	if err != nil {
 		return false
 	}
-	said, heard := Saids(turns), heardFrom(turns)
+	facts, heard := s.Facts(), heardFrom(turns)
 	if s.Policy != "" && s.heard == heard {
 		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Deny {
 			return run.Allow
@@ -157,9 +176,10 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 	}
 	explore := Explorer{Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
 		Total: len(turns), Facts: facts, Configured: s.Configured, Key: s.key}
+	said := Saids(explore.Turns) // a message that was taken out is no reason either
 	size := 0
 	for _, turn := range explore.Turns {
-		size += len(turn.Text) + len(turn.Pasted)
+		size += len(turn.Text) + len(turn.Pasted) + len(turn.Cited)
 	}
 	if size > maxConversation {
 		return false // leaving out words of the parent could widen the permission
@@ -188,7 +208,7 @@ func (s *Session) allows(ctx context.Context, req decider.RequestInfo) bool {
 			}
 		}
 		if err != nil {
-			if try == 1 {
+			if try == 1 || err.Error() == errTimeout.Error() {
 				return false // not remembered
 			}
 			problems = append(problems, err.Error())

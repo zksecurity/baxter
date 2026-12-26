@@ -173,7 +173,7 @@ func unproven(r rule, said []Said) string {
 			}
 			found = true
 			sources = append(sources, s)
-			enough = enough || !onlyAgrees(s.Text) || len(s.After) == 0
+			enough = enough || !onlyAgrees(s.Text)
 		}
 		if !found {
 			return fmt.Sprintf("has a quote that the user did not write: %q. Give the exact words, %d characters or more, or a whole message", q.Text, shortQuote)

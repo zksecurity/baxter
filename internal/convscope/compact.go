@@ -3,7 +3,9 @@ package convscope
 import (
 	"crypto/sha256"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -29,7 +31,7 @@ func Compact(turns []Turn) []Turn {
 			continue
 		}
 		out = append(out, latest(turns[start:i])...)
-		turn.Pasted, turn.At = ending(turn.Pasted), time.Time{}
+		turn.Pasted, turn.Cited, turn.At = ending(turn.Pasted), ending(turn.Cited), time.Time{}
 		out = append(out, turn)
 		start = i + 1
 	}
@@ -58,26 +60,33 @@ func ending(text string) string {
 	return fmt.Sprintf("[%d characters left out] %s", len(r)-maxOther, string(r[len(r)-maxOther:]))
 }
 
-// Saids returns the messages of the parent, without what it pasted, each with
-// the messages of the child that it may answer. It is never nil.
+// Saids returns the messages of the parent, without what it pasted or quoted, each with
+// what it can be an answer to. It is never nil.
+//
+// That is only the last message before it: with one in between, a "yes" would be for that
+// one. If a message was taken out there, it is for nothing.
 func Saids(turns []Turn) []Said {
 	out := []Said{}
-	start := 0
 	for i, turn := range turns {
 		if turn.Author != Parent {
 			continue
 		}
-		said := Said{Text: turn.Text}
-		for _, before := range turns[max(start, i-fewTurns):i] {
-			if before.Author == Child {
-				said.After = append(said.After, before.Text)
-			}
+		said := Said{Text: strings.TrimSpace(citeMark.ReplaceAllString(turn.Text, ""))}
+		if i > 0 && turns[i-1].Author == Child && turns[i-1].Text != removed {
+			said.After = append(said.After, leftOut.ReplaceAllString(turns[i-1].Text, ""))
+		}
+		if turn.Cited != "" && turn.Cited != removed {
+			said.After = append(said.After, turn.Cited)
 		}
 		out = append(out, said)
-		start = i + 1
 	}
 	return out
 }
+
+var (
+	citeMark = regexp.MustCompile(`\[quote \d+\]`)
+	leftOut  = regexp.MustCompile(`^\[\d+ characters left out\] `) // see ending
+)
 
 // heardFrom identifies everything the parent wrote. It changes with a new message, and
 // also when one is edited or taken back.
@@ -85,7 +94,7 @@ func heardFrom(turns []Turn) string {
 	h := sha256.New()
 	for _, turn := range turns {
 		if turn.Author == Parent {
-			fmt.Fprintf(h, "%q %q\n", turn.Text, turn.Pasted)
+			fmt.Fprintf(h, "%q %q %q\n", turn.Text, turn.Pasted, turn.Cited)
 		}
 	}
 	return string(h.Sum(nil))

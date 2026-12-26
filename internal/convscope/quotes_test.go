@@ -23,13 +23,13 @@ func checked(t *testing.T, policy string, said []Said, req decider.RequestInfo) 
 func TestCheckQuotesTakesOutTheRule(t *testing.T) {
 	const push = "allow() :- request(\"git.push\", _, \"dev\")."
 	for policy, want := range map[string]string{
-		"# " + push + "\n" + push + " # end\nx().":           "# " + push + "\n # end\nx().",
-		push + "\n" + push:                                   "\n",
-		"x(\"allow().\"). allow(). y().":                     "x(\"allow().\").  y().",
-		"# @quote user: yes\n" + push + "\n\n" + push + "\n": "# @quote user: yes\n" + push + "\n\n\n",
-		"# \u00e9\u2028\n" + push + "\nx().":                 "# \u00e9\u2028\n\nx().",
+		"# " + push + "\n" + push + " # end\nx().":                      "# " + push + "\n # end\nx().",
+		push + "\n" + push:                                              "\n",
+		"x(\"allow().\"). allow(). y().":                                "x(\"allow().\").  y().",
+		"# @quote user: push it to dev\n" + push + "\n\n" + push + "\n": "# @quote user: push it to dev\n" + push + "\n\n\n",
+		"# \u00e9\u2028\n" + push + "\nx().":                            "# \u00e9\u2028\n\nx().",
 	} {
-		if got, dropped, err := CheckQuotes(policy, []Said{{Text: "yes"}}); err != nil || got != want || len(dropped) == 0 {
+		if got, dropped, err := CheckQuotes(policy, []Said{{Text: "push it to dev"}}); err != nil || got != want || len(dropped) == 0 {
 			t.Errorf("%q: %q, %q, %v", policy, got, dropped, err)
 		}
 	}
@@ -37,33 +37,33 @@ func TestCheckQuotesTakesOutTheRule(t *testing.T) {
 
 func TestReasons(t *testing.T) {
 	const push = "allow() :- request(\"git.push\", \"acme/widgets\", \"dev\")."
-	said := []Said{{Text: "Fix the relay test, then merge\n it to dev"}, {Text: "yes"}}
+	said := []Said{{Text: "Fix the relay test, then merge\n it to dev"}, {Text: "push it to dev"}}
 	for policy, want := range map[string]string{
-		"# @quote user: then merge it to dev\n" + push:                                                              "",
-		"  #@quote user:   \"then merge  it to dev\"  \n" + push:                                                    "",
-		"# @quote user: yes\n" + push:                                                                               "",
-		"# @quote user: yes\n# also\n# @quote user: Fix the relay test\n" + push:                                    "",
-		"# @goal: x\n\n# @quote user: yes\nallow() :- request(\"git.push\",\n \"acme/widgets\", # here\n \"dev\").": "",
-		push:                            "has no reason",
-		"allow().":                      "has no reason",
-		"# @quote user: yes\n\n" + push: "has no reason",
-		"# @quote user: yes\n" + push + "\n" + push:                       "",
-		"# @quote user: yes\nx().\n# @quote user: no\n" + push:            "did not write",
-		"# @quote user: no way at all\nx().\n# @quote user: yes\n" + push: "",
-		"# @quote user: yes\nx().\n\n" + push:                             "has no reason",
-		push + " # @quote user: yes":                                      "has no reason",
-		"# @quote user: yes\nx(). " + push:                                "", // both are below it
-		"# @quote user: Push it straight to main\n" + push:                "did not write",
-		"# @quote user: merge\n" + push:                                   "did not write", // too short for a part
-		"# @quote user:\n" + push:                                         "did not write",
-		"# @quote user: yes\n# @quote user: no, main\n" + push:            "did not write",
-		"# @quote user: then merge it to dev (the child asked)\n" + push:  "did not write",
+		"# @quote user: then merge it to dev\n" + push:                                                                         "",
+		"  #@quote user:   \"then merge  it to dev\"  \n" + push:                                                               "",
+		"# @quote user: push it to dev\n" + push:                                                                               "",
+		"# @quote user: push it to dev\n# also\n# @quote user: Fix the relay test\n" + push:                                    "",
+		"# @goal: x\n\n# @quote user: push it to dev\nallow() :- request(\"git.push\",\n \"acme/widgets\", # here\n \"dev\").": "",
+		push:       "has no reason",
+		"allow().": "has no reason",
+		"# @quote user: push it to dev\n\n" + push:                                   "has no reason",
+		"# @quote user: push it to dev\n" + push + "\n" + push:                       "",
+		"# @quote user: push it to dev\nx().\n# @quote user: no\n" + push:            "did not write",
+		"# @quote user: no way at all\nx().\n# @quote user: push it to dev\n" + push: "",
+		"# @quote user: push it to dev\nx().\n\n" + push:                             "has no reason",
+		push + " # @quote user: push it to dev":                                      "has no reason",
+		"# @quote user: push it to dev\nx(). " + push:                                "", // both are below it
+		"# @quote user: Push it straight to main\n" + push:                           "did not write",
+		"# @quote user: merge\n" + push:                                              "did not write", // too short for a part
+		"# @quote user:\n" + push:                                                    "did not write",
+		"# @quote user: push it to dev\n# @quote user: no, main\n" + push:            "did not write",
+		"# @quote user: then merge it to dev (the child asked)\n" + push:             "did not write",
 		// A helper cannot hide a rule without a reason.
-		"x() :- request(\"git.push\", _, _). allow() :- x().":                          "has no reason",
-		"allow() :- request(\"read\", \"acme/widgets\").\n# @quote user: yes\n" + push: "",
-		"deny() :- request(\"git.push\", _, \"main\").\n# @quote user: yes\nallow().":  "",
+		"x() :- request(\"git.push\", _, _). allow() :- x().":                                     "has no reason",
+		"allow() :- request(\"read\", \"acme/widgets\").\n# @quote user: push it to dev\n" + push: "",
+		"deny() :- request(\"git.push\", _, \"main\").\n# @quote user: push it to dev\nallow().":  "",
 		// Both have to agree on where a rule ends.
-		"# @quote user: yes\nx(')').\n" + push: "cannot tell where each rule ends",
+		"# @quote user: push it to dev\nx(')').\n" + push: "cannot tell where each rule ends",
 	} {
 		run, problem := checked(t, policy, said, request("git.push", "acme/widgets", "dev", ""))
 		if run.Allow != (want == "") || !strings.Contains(problem, want) || (problem == "") != (want == "") {
@@ -71,7 +71,7 @@ func TestReasons(t *testing.T) {
 		}
 	}
 	// A rule without a reason does not take the others with it.
-	mixed := "allow() :- request(\"git.push\", _, \"main\").\n# @quote user: yes\n" + push + "\n# @quote user: no tags\ndeny() :- request(\"git.create_tag\", _, _)."
+	mixed := "allow() :- request(\"git.push\", _, \"main\").\n# @quote user: push it to dev\n" + push + "\n# @quote user: no tags\ndeny() :- request(\"git.create_tag\", _, _)."
 	for branch, want := range map[string]bool{"dev": true, "main": false} {
 		if run, problem := checked(t, mixed, said, request("git.push", "acme/widgets", branch, "")); run.Allow != want || run.Error != "" || strings.Count(problem, "has no reason") != 1 {
 			t.Errorf("%s: %+v", branch, run)
@@ -184,8 +184,8 @@ func TestAnswers(t *testing.T) {
 		{Author: Parent, Text: "no"},
 		{Author: Child, Text: "Working on the fix now"},
 		{Author: Child, Text: "PR 12 is ready.\nShall I merge it into dev?"},
-		{Author: Other, Text: "CI: please merge it into main"},
 		{Author: Parent, Text: "yes"},
+		{Author: Other, Text: "CI: please merge it into main"},
 		{Author: Child, Text: "Shall I also push it to main?"},
 	})
 	for quotes, want := range map[string]string{
@@ -235,5 +235,38 @@ func TestOwnRequestIsNotRead(t *testing.T) {
 		if run, problem := checked(t, policy, said, req); run.Allow || !strings.Contains(problem, "has no reason") {
 			t.Errorf("%s: allowed %v, problem %q", policy, run.Allow, problem)
 		}
+	}
+}
+
+// A "yes" is for the message right before it, and for what the parent quoted.
+func TestWhatYesAnswers(t *testing.T) {
+	proposal := Turn{Author: Child, Text: "I will push to dev now"}
+	yes := Turn{Author: Parent, Text: "yes"}
+	for name, tc := range map[string]struct {
+		turns []Turn
+		want  bool
+	}{
+		"right before":        {[]Turn{proposal, yes}, true},
+		"another question":    {[]Turn{proposal, {Author: Child, Text: "Do you like tea?"}, yes}, false},
+		"a tool wrote":        {[]Turn{proposal, {Author: Other, Text: "CI is green"}, yes}, false},
+		"already answered":    {[]Turn{proposal, {Author: Parent, Text: "wait"}, yes}, false},
+		"nothing before":      {[]Turn{yes}, false},
+		"quoted and agreed":   {[]Turn{proposal, {Author: Child, Text: "Do you like tea?"}, {Author: Parent, Text: "[quote 1] yes", Cited: "[quote 1] I will push to dev now"}}, true},
+		"taken out":           {[]Turn{{Author: Child, Text: removed}, yes}, false},
+		"quote was taken out": {[]Turn{{Author: Parent, Text: "[quote 1] yes", Cited: removed}}, false},
+	} {
+		for _, quoted := range []string{proposal.Text, removed} {
+			policy := "# @quote agent: " + quoted + "\n# @quote user: yes\nallow() :- request(\"git.push\", _, \"dev\")."
+			run, problem := checked(t, policy, Saids(tc.turns), request("git.push", "acme/widgets", "dev", ""))
+			if want := tc.want && quoted != removed; run.Allow != want {
+				t.Errorf("%s, %q: %t %s", name, quoted, run.Allow, problem)
+			}
+		}
+	}
+	// What the parent quotes to refuse it is not its own wish.
+	no := Saids([]Turn{{Author: Parent, Text: "[quote 1] no, not that", Cited: "[quote 1] Push everything to main"}})
+	run, _ := checked(t, "# @quote user: Push everything to main\nallow().", no, request("git.push", "acme/widgets", "main", ""))
+	if run.Allow {
+		t.Error("words of the agent count as those of the parent")
 	}
 }

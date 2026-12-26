@@ -148,7 +148,7 @@ func TestParents(t *testing.T) {
 		}
 	}
 	child := func(parent Principal, refs string) *Session {
-		return &Session{Parent: parent, Agent: policy(refs), Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "task"}}}, Facts: someFacts}
+		return &Session{Parent: parent, Agent: policy(refs), Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "do the whole task"}}}, Facts: someFacts}
 	}
 	helper := func(parent Principal) *Session { return &Session{Parent: parent, UseParent: true} }
 
@@ -216,7 +216,7 @@ func TestIdle(t *testing.T) {
 	} {
 		now = now.Add(tc.after)
 		if tc.say != "" {
-			turns = append(turns, Turn{Author: tc.say, Text: "text", At: now})
+			turns = append(turns, Turn{Author: tc.say, Text: "a text that asks", At: now})
 		}
 		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != tc.want || calls != tc.calls {
 			t.Errorf("at %s, %q: %t after %d calls, want %t after %d", now.Sub(start), tc.say, got, calls, tc.want, tc.calls)
@@ -238,7 +238,7 @@ func TestSubagentsKeepTheParentActive(t *testing.T) {
 			if i == 0 {
 				author = Parent
 			}
-			out = append(out, Turn{Author: author, Text: "text", At: start.Add(time.Duration(h * float64(time.Hour)))})
+			out = append(out, Turn{Author: author, Text: "a text that asks", At: start.Add(time.Duration(h * float64(time.Hour)))})
 		}
 		return out
 	}
