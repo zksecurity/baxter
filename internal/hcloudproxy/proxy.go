@@ -21,6 +21,7 @@ import (
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/membudget"
 	"github.com/zksecurity/baxter/internal/tokenproxy"
 )
 
@@ -42,6 +43,13 @@ const (
 	// in memory (pre-flight policy lookups and record-scoped DNS zone
 	// projection).
 	maxBufferedResponseBytes int64 = 64 << 20
+
+	// maxBodiesBytes limits the request bodies of all agents, and maxAgentBodiesBytes those of
+	// one. The buffer of the largest body has twice its size.
+	maxBodiesBytes      = 512 << 20
+	maxAgentBodiesBytes = 192 << 20
+	// maxBodyReadTime is how long an agent may take to send a body.
+	maxBodyReadTime = 5 * time.Minute
 )
 
 var (
@@ -124,6 +132,9 @@ type Handler struct {
 	mu        sync.Mutex
 	transport *http.Transport
 
+	bodies       membudget.Budget // request bodies in memory
+	bodyReadTime time.Duration
+
 	projectLocks sync.Map // project name -> chan struct{} (capacity 1)
 }
 
@@ -152,6 +163,8 @@ func NewHandler(auth HetznerAuthorizer, log *auditlog.Logger, opts ...Option) *H
 		matcher:              defaultRouteMatcher,
 		maxBodyBytes:         maxRequestBodyBytes,
 		maxBufferedRespBytes: maxBufferedResponseBytes,
+		bodies:               membudget.Budget{Total: maxBodiesBytes, PerAgent: maxAgentBodiesBytes},
+		bodyReadTime:         maxBodyReadTime,
 		preflightContext: func(ctx context.Context) (context.Context, context.CancelFunc) {
 			return context.WithTimeout(ctx, defaultPreflightWait)
 		},
@@ -605,13 +618,31 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// all other upstream responses stream unbounded.
 	var rawBody []byte
 	if r.Body != nil && r.Body != http.NoBody {
+		// The policy looks at the whole body. Without a deadline and a limit for all requests,
+		// agents could fill the memory with bodies that they do not finish.
+		body := io.Reader(r.Body)
+		if r.Method == http.MethodGet || r.Method == http.MethodDelete {
+			body = io.LimitReader(body, 4096) // it has to be empty, see evaluatePolicy
+		}
+		memory := h.bodies.For(authRes.SessionID)
+		defer memory.Release()
+		_ = rc.SetReadDeadline(time.Now().Add(h.bodyReadTime))
 		setOnRevoke(func() { _ = rc.SetReadDeadline(time.Now()) })
-		bodyBytes, readErr := io.ReadAll(r.Body)
+		bodyBytes, readErr := memory.ReadAll(body)
 		setOnRevoke(nil)
+		if readErr == nil && !authRes.ExpiresAt.IsZero() {
+			_ = rc.SetReadDeadline(time.Time{})
+		}
 		if readErr != nil {
 			if grantRevoked.Load() || deadlineExpired.Load() || isGrantCanceled(authRes) {
 				h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 				writeGrantEnded(w)
+				return
+			}
+			if errors.Is(readErr, membudget.ErrBusy) {
+				_ = rc.SetReadDeadline(time.Now())
+				h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialLimitReached, http.StatusServiceUnavailable)
+				http.Error(w, "too many large requests at once; try again later", http.StatusServiceUnavailable)
 				return
 			}
 			var maxBytesErr *http.MaxBytesError
