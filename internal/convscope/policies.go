@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -199,9 +200,9 @@ func checkUsed(clauses []ast.Clause) error {
 	return nil
 }
 
-// contradiction returns an error if the policy denies a request that one of its rules allows by
-// name, such as with a deny() for all but some commands. deny() would win, and the permission
-// agent would not hear of that request again.
+// contradiction returns an error if the policy denies what one of its own rules allows, such
+// as with a deny() for all but some commands. deny() would win, and the permission
+// agent would not hear of that request again. A deny() for a part of what a rule allows is fine.
 func contradiction(ctx context.Context, source string, turns int, facts Facts) error {
 	policy, err := compile(source, facts.Agent)
 	if err != nil {
@@ -216,28 +217,123 @@ func contradiction(ctx context.Context, source string, turns int, facts Facts) e
 			if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) == 0 {
 				continue
 			}
-			var args []string
-			for _, term := range atom.Args {
-				if c, ok := term.(ast.Constant); ok && c.Type == ast.StringType {
-					if text, err := c.StringValue(); err == nil {
-						args = append(args, text)
-					}
+			denied, passed := 0, 0
+			for _, c := range examples(clause, atom) {
+				run, cancel := context.WithTimeout(ctx, policyTimeout)
+				allow, deny, err := evalDatalog(run, "allow", policy.info, turns, facts, c)
+				cancel()
+				switch {
+				case err != nil || !allow && len(c.args)+1 == len(atom.Args):
+					// The rule has another condition.
+				case deny:
+					denied++
+				default:
+					passed++
 				}
 			}
-			if len(args) != len(atom.Args) || ctx.Err() != nil {
-				continue
-			}
-			c := newCall(args[0])
-			c.args = args[1:]
-			run, cancel := context.WithTimeout(ctx, policyTimeout)
-			_, deny, err := evalDatalog(run, "allow", policy.info, turns, facts, c)
-			cancel()
-			if err == nil && deny {
-				return fmt.Errorf("a deny() rule also matches %s, which another rule allows. Remove that deny(), or make it name exactly what the parent forbids", atom)
+			if denied > 0 && passed == 0 {
+				return fmt.Errorf("a deny() rule also matches %s, which another rule allows. A deny() that leaves out the last arguments is about all of them. Remove it, or make it name exactly what the parent forbids", atom)
 			}
 		}
 	}
 	return nil
+}
+
+// examples returns requests that a rule with this atom is about. They end before the first
+// argument that can be anything, as a deny() for some of its values is no contradiction.
+func examples(clause ast.Clause, atom ast.Atom) []call {
+	is, _, err := settle(clause)
+	if err != nil {
+		return nil
+	}
+	calls := make([]call, exampleTexts)
+	for i, term := range atom.Args {
+		texts := make([]string, exampleTexts)
+		if text, ok := words(is.of(term)); ok {
+			for j := range texts {
+				texts[j] = text
+			}
+		} else if pattern, ok := patternOf(clause, term); ok {
+			for j := range texts {
+				texts[j] = exampleOf(pattern, j)
+			}
+		} else if i == 0 {
+			return nil
+		} else {
+			break
+		}
+		for j, text := range texts {
+			if i == 0 {
+				calls[j] = newCall(text)
+			} else {
+				calls[j].args = append(calls[j].args, text)
+			}
+		}
+	}
+	return calls
+}
+
+// patternOf returns the first pattern that a rule compares a variable with.
+func patternOf(clause ast.Clause, term ast.BaseTerm) (*syntax.Regexp, bool) {
+	v, ok := term.(ast.Variable)
+	if !ok || v.Symbol == "_" {
+		return nil, false
+	}
+	for _, premise := range clause.Premises {
+		atom, ok := premise.(ast.Atom)
+		if !ok || atom.Predicate.Symbol != rawMatches || !atom.Args[0].Equals(v) {
+			continue
+		}
+		if pattern, ok := words(atom.Args[1]); ok {
+			re, err := syntax.Parse(pattern, syntax.Perl)
+			return re, err == nil
+		}
+	}
+	return nil, false
+}
+
+// exampleTexts is the number of texts that are tried for a pattern.
+const exampleTexts = 3
+
+// exampleOf returns a text that a pattern matches, a different one for each n if it can. For
+// a pattern with a condition such as \b, the text may not match.
+func exampleOf(re *syntax.Regexp, n int) string {
+	repeat := func(count int) string { return strings.Repeat(exampleOf(re.Sub[0], n), count) }
+	switch re.Op {
+	case syntax.OpLiteral:
+		return string(re.Rune)
+	case syntax.OpCharClass:
+		// Not the first of all, which can be a control character.
+		for _, r := range []rune{'a', '7', 'k', 'Z', '-'}[n:] {
+			for i := 0; i+1 < len(re.Rune); i += 2 {
+				if re.Rune[i] <= r && r <= re.Rune[i+1] {
+					return string(r)
+				}
+			}
+		}
+		if len(re.Rune) > 0 {
+			return string(re.Rune[0])
+		}
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return []string{"x", "7", "k"}[n]
+	case syntax.OpCapture:
+		return exampleOf(re.Sub[0], n)
+	case syntax.OpStar, syntax.OpQuest:
+		return repeat(min(n, 1))
+	case syntax.OpPlus:
+		return repeat(1 + n)
+	case syntax.OpRepeat:
+		return repeat(re.Min)
+	case syntax.OpAlternate:
+		return exampleOf(re.Sub[n%len(re.Sub)], n)
+	case syntax.OpConcat:
+		var text strings.Builder
+		for _, sub := range re.Sub {
+			text.WriteString(exampleOf(sub, n))
+		}
+		return text.String()
+	}
+	return ""
 }
 
 // Denies reports whether a policy has a deny().

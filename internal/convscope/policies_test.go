@@ -306,6 +306,18 @@ func TestContradiction(t *testing.T) {
 		`deny() :- request("ssh.exec").`:                                                         true,
 		`ok("w"). deny() :- request("ssh.exec", "staging", "readonly", C), !ok(C).`:              true,
 		`allow() :- request("git.push", "a/b", "dev"). deny() :- request("git.push", "a/b", _).`: true,
+
+		// A deny() for a part.
+		`allow() :- request("git.push", "a/b"). deny() :- request("git.push", "a/b", "main").`:                                        false,
+		`allow() :- request("git.push", "a/b", B), matches(B, "x/.*"). deny() :- request("git.push", "a/b", "x/main").`:               false,
+		`allow() :- request("git.push", "a/b", B), matches(B, "x/.*"). deny() :- request("git.push", "a/b", B), !matches(B, "x/.*").`: false,
+		`allow() :- request("hcloud", "p"). deny() :- request("hcloud", "p", M), M != "GET".`:                                         false,
+		// Another condition of the rule.
+		`allow() :- request("pr.comment", "a/b", N), created("a/b", N, _). deny() :- request("pr.comment", "a/b", N), !created("a/b", N, _).`: false,
+		// All of it, for texts that a pattern matches.
+		`allow() :- request("git.push", "a/b", B), matches(B, "x/.*"). deny() :- request("git.push", "a/b").`:                                                          true,
+		`allow() :- request("hcloud", "p", M, _), M = "GET". deny() :- request("hcloud", "p").`:                                                                        true,
+		`allow() :- request("hcloud", "p", "GET", P), matches(P, "/v1/servers/[0-9]+(/actions)?"). deny() :- request("hcloud", "p", _, P), P != "/v1/servers/[0-9]+".`: true,
 	} {
 		if err := contradiction(t.Context(), uptime+deny, 0, Facts{}); (err != nil) != bad {
 			t.Errorf("%s\n%v", deny, err)
