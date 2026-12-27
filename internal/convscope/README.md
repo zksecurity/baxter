@@ -217,6 +217,8 @@ A policy that allows a request allows each part of it (`exceptions.go`). So
 
 - an exception counts for wider requests too: who denies one bucket also stops a
   request for everything in AWS, and the agent has to ask for the buckets it needs;
+- an exception for `hcloud.write` with the method `GET` is one for `hcloud.read` too, as both
+  are the same request. One for `hcloud.write` without a method is only about changes;
 - who may run any command may also copy files, and who may change a project may read it.
 
 `TestAskingForLess` checks this with random policies. The other direction does not hold: a

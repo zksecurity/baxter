@@ -21,7 +21,11 @@ func TestPolicies(t *testing.T) {
 		}
 		return req
 	}
+	read := func(permission, path string) requestinfo.RequestInfo {
+		return requestinfo.RequestInfo{Permission: permission, Target: "ci", Method: "GET", Path: path}
+	}
 	const (
+		readCI   = `allow() :- request("hcloud.read", "ci").`
 		noMain   = `deny() :- request("git.push", "acme/widgets", "main").`
 		readDNS  = `allow() :- request("cloudflare", "dns-read").`
 		autoAcme = `auto() :- request(_, Repo), matches(Repo, "acme/.*").`
@@ -52,6 +56,17 @@ func TestPolicies(t *testing.T) {
 		{"manual deny", Policies{Client: pushAll, Manual: noMain}, push("main"), Decision{Deny: true, By: "manual"}},
 		{"a deny of a part", Policies{General: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Deny: true, By: "general"}},
 		{"a deny of another part", Policies{General: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server("POST"), Decision{Allow: true, By: "manual"}},
+		// Reading is also a change with the method GET.
+		{"a deny of the same", Policies{Client: `deny() :- request("hcloud.write", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Deny: true, By: "client"}},
+		{"a deny of the same, later", Policies{Client: readCI, Manual: `deny() :- request("hcloud.write", _, M), M = "GET".`}, read("hcloud:read", "/v1/servers"), Decision{Deny: true, By: "manual"}},
+		{"a deny of the same in one policy", Policies{Client: readCI + `deny() :- request("hcloud.write", "ci"). deny() :- request(_, "ci", "GET", P), matches(P, "/v1/s.*").`}, read("hcloud:read", "/v1/servers"), Decision{Deny: true, By: "client"}},
+		{"a deny of a part of the same", Policies{Client: `deny() :- request("hcloud.write", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", ""), Decision{Deny: true, By: "client"}},
+		{"a deny of the same in storage", Policies{Client: `deny() :- request("storage.write", "ci", "GET", "/v1/storage_boxes").`, Manual: `allow() :- request("storage.read", "ci").`}, read("hetzner:storage:read", "/v1/storage_boxes"), Decision{Deny: true, By: "client"}},
+		{"a deny of another path", Policies{Client: `deny() :- request("hcloud.write", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", "/v1/volumes"), Decision{Allow: true, By: "manual"}},
+		{"a deny of all changes", Policies{Client: `deny() :- request("hcloud.write", "ci"). deny() :- request("hcloud.write", _, "DELETE").`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Allow: true, By: "manual"}},
+		{"a deny of all but reading", Policies{Client: `deny() :- request("hcloud.write", "ci"). deny() :- request("hcloud.write", "ci", M), M != "GET".`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Allow: true, By: "manual"}},
+		{"a deny of changes with a label", Policies{Client: `deny() :- request("hcloud.write", _, _, _, "env=db").`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Allow: true, By: "manual"}},
+		{"a deny of a secret itself", Policies{Client: `deny() :- request("secret.raw", "x").`, Manual: `allow() :- request("secret.use", "x").`}, requestinfo.RequestInfo{Permission: "token:use", Target: "x@https://a.b"}, Decision{Allow: true, By: "manual"}},
 		// What one policy does not allow is no deny for another.
 		{"an exception of allow", Policies{Client: `allow() :- request("hcloud.write", "ci", M, P), !volumes(). volumes() :- request("hcloud.write", "ci", _, "/v1/volumes").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Allow: true, By: "manual"}},
 	} {

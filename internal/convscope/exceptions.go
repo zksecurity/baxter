@@ -36,7 +36,55 @@ func deniesPart(c call, clauses []ast.Clause, run runCall) (bool, error) {
 			return true, err
 		}
 	}
-	return false, nil
+	return deniesSame(c, clauses, run)
+}
+
+// same returns c as a call of another operation that is for exactly the same: reading is also
+// a change with the method GET.
+func (c call) same() (call, bool) {
+	switch c.op {
+	case "hcloud.read", "storage.read":
+		return newCall(strings.TrimSuffix(c.op, "read")+"write", c.arg(0), "GET", c.arg(1)), true
+	}
+	return c, false
+}
+
+// deniesSame reports whether a program denies c, or a part of it, as the other operation that
+// is for the same. Only a rule that looks at the method counts: a deny() for all changes in a
+// project is not about reading. The other way round is in parts.
+func deniesSame(c call, clauses []ast.Clause, run runCall) (bool, error) {
+	same, ok := c.same()
+	if !ok {
+		return false, nil
+	}
+	predicates := denials(clauses)
+	if !slices.ContainsFunc(clauses, func(clause ast.Clause) bool {
+		return predicates[clause.Head.Predicate] && slices.ContainsFunc(clause.Premises, func(premise ast.Term) bool {
+			atom, ok := premise.(ast.Atom)
+			return ok && looksAtMethod(atom, same) && !ruledOut(clause, atom, same)
+		})
+	}) {
+		return false, nil
+	}
+	_, deny, err := run(same)
+	return deny || dependsOnPart(clauses, same, predicates), err
+}
+
+// looksAtMethod reports whether atom can be about c and gives the method, the second argument
+// after the operation.
+func looksAtMethod(atom ast.Atom, c call) bool {
+	if atom.Predicate.Symbol != "request" || len(atom.Args) < 3 {
+		return false
+	}
+	if v, ok := atom.Args[2].(ast.Variable); ok && v.Symbol == "_" {
+		return false
+	}
+	for i, want := range c.asked()[:min(len(c.args)+1, len(atom.Args))] {
+		if text, ok := words(atom.Args[i]); ok && text != want {
+			return false
+		}
+	}
+	return true
 }
 
 // denials returns the predicates that deny() depends on.
@@ -114,6 +162,9 @@ func permits(c call, clauses []ast.Clause, run runCall) (allow, deny bool, err e
 			return false, false, err
 		}
 	}
+	if deny, err := deniesSame(c, clauses, run); err != nil || deny {
+		return false, false, err
+	}
 	return true, false, nil
 }
 
@@ -130,6 +181,9 @@ func newCall(op string, args ...string) call { return call{op: op, args: trimmed
 // wider returns the calls of other operations, or in other words, that can do all that c
 // can.
 func (c call) wider() []call {
+	if same, ok := c.same(); ok {
+		return []call{same}
+	}
 	switch c.op {
 	case "ssh.sftp":
 		return []call{newCall("ssh.exec", c.arg(0), c.arg(1))} // a shell
@@ -137,10 +191,6 @@ func (c call) wider() []call {
 		return []call{newCall("secret.raw", c.arg(0))}
 	case "project.read":
 		return []call{newCall("project.write", c.arg(0))}
-	case "hcloud.read":
-		return []call{newCall("hcloud.write", c.arg(0), "GET", c.arg(1))}
-	case "storage.read":
-		return []call{newCall("storage.write", c.arg(0), "GET", c.arg(1))}
 	case "cloudflare":
 		if c.arg(1) != "account" {
 			return []call{newCall("cloudflare", c.arg(0), "account", c.arg(2), c.arg(3))}
