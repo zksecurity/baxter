@@ -94,13 +94,13 @@ type (
 // these are closed sets.
 type Known struct {
 	// Accounts are the login accounts configured on the requested SSH host.
-	Accounts []string
+	Accounts []string `json:"accounts,omitempty"`
 	// Secrets are the configured secrets.
-	Secrets []string
+	Secrets []string `json:"secrets,omitempty"`
 	// Hosts are the configured SSH hosts.
-	Hosts []string
+	Hosts []string `json:"hosts,omitempty"`
 	// Projects are the configured Hetzner Cloud projects.
-	Projects []string
+	Projects []string `json:"projects,omitempty"`
 }
 
 // Options carries per-rule decision options.

@@ -192,7 +192,9 @@ func (d *OpenAIDecider) fastCheck(ctx context.Context, request string, info Requ
 			"type": answerPredicate, "name": questionInjection, "instructions": d.injectionQuestion,
 		}},
 	}
+	start := time.Now()
 	respBody, err := d.post(ctx, d.endpoint, payload)
+	Record(ctx, start, Call{Model: d.model}, respBody, err)
 	if err != nil {
 		return fastAnswer{}, err
 	}
@@ -320,7 +322,9 @@ func (d *OpenAIDecider) slowCheck(ctx context.Context, request string) (Choice, 
 		Reasoning: responsesReasoning{Effort: d.effort},
 		Input:     []responsesMessage{{Role: roleUser, Content: d.prompt + slowCheckRequestHeading + request + slowCheckAnswerFormat}},
 	}
+	start := time.Now()
 	respBody, err := d.post(ctx, d.slowCheckEndpoint, payload)
+	Record(ctx, start, Call{Model: d.slowCheckModel, Effort: d.effort}, respBody, err)
 	if err != nil {
 		return "", "", err
 	}

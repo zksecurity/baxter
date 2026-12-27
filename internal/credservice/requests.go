@@ -3,6 +3,7 @@ package credservice
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -23,6 +24,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/logtext"
 	"github.com/zksecurity/baxter/internal/requestid"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/termtext"
@@ -1332,6 +1334,7 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 		c.indexGrantLocked(s, g)
 		c.scheduleGrantExpiryLocked(g, now)
 		c.queueInfoLocked("grant_auto_approved", append(append([]any{"session", s.id, "grant", gid, "client", s.client}, g.termLogArgs()...), g.capabilityLogArgs()...)...)
+		c.auditGrantDetailLocked(s.id, g)
 
 		entries[i].grantID = gid
 		if j == 0 {
@@ -1425,6 +1428,7 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 				args = append(args, submittedIntentLogArgs(existing.intent)...)
 			}
 			c.queueInfoLocked("request_updated", args...)
+			c.auditRequestDetailLocked(s, existing)
 		}
 		c.cleanupEvictedIDLocked(recID, now)
 		rec := c.recordAddLocked(req.Identity, recID, entries, existing, now)
@@ -1490,6 +1494,7 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 	} else {
 		c.queueInfoLocked("request_created", "session", s.id, "request", recID)
 	}
+	c.auditRequestDetailLocked(s, pr)
 	res.Status, res.RequestID, res.PendingID = RequestPending, rec.id, pr.id
 	res.ApproveURL = c.approvalURLLocked(pr.id)
 	res.Pairs, res.Lifetime, res.Refresh, res.ExpiresAt = pr.pairs, pr.lifetime, pr.refresh, pr.expiresAt
@@ -1587,4 +1592,50 @@ func (c *memoryCore) clearPending(ctx context.Context, identity Identity) (clear
 	slices.Sort(res.CanceledRequestIDs)
 	c.pruneSessionLocked(s, now)
 	return res, nil
+}
+
+// auditRequestDetailLocked records at debug level what a request asks a person for, and the
+// intents that are active. With the answer of the person, it tells what a decision on the
+// same access should have been.
+func (c *memoryCore) auditRequestDetailLocked(s *sessionState, pr *pendingRequest) {
+	if !c.audit.debugEnabled() {
+		return
+	}
+	pairs, err := pairsJSON(pr.pairs)
+	if err != nil {
+		return
+	}
+	args := []any{"session", s.id, "request", pr.id, "client", s.client,
+		"intents", slices.Sorted(maps.Keys(s.intents)), "pairs", pairs}
+	if it := pr.intent; it != nil {
+		text, err := logtext.JSON(it.text) // unlike the intent_text of request_created, exactly as written
+		if err != nil {
+			return
+		}
+		args = append(args, "intent", it.intentID, "text", text)
+	}
+	c.queueDebugLocked("request_detail", args...)
+}
+
+// auditGrantDetailLocked records at debug level what a grant gives. A person may approve only a
+// part of a request.
+func (c *memoryCore) auditGrantDetailLocked(sessionID string, g *grantState) {
+	if !c.audit.debugEnabled() {
+		return
+	}
+	if pairs, err := pairsJSON(g.pairs); err == nil {
+		c.queueDebugLocked("grant_detail", "session", sessionID, "grant", g.id, "pairs", pairs)
+	}
+}
+
+func pairsJSON(pairs []grants.Pair) (json.RawMessage, error) {
+	type access struct {
+		Permission string `json:"permission"`
+		Target     string `json:"target"`
+	}
+	out := []access{}
+	for _, p := range pairs {
+		out = append(out, access{p.Permission, p.Target.String()})
+	}
+	return logtext.JSON(out)
 }

@@ -371,6 +371,7 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 		c.scheduleGrantExpiryLocked(g, now)
 		expiresAt = g.expiry()
 		c.queueInfoLocked("grant_auto_approved", append([]any{"session", s.id, "grant", g.id, "client", s.client}, g.termLogArgs()...)...)
+		c.auditGrantDetailLocked(s.id, g)
 	}
 	s.lastUsedAt.record(now)
 	c.queueInfoLocked("secret_stored", "principal_id", owner, "ref", id, "redeem_grant", grantIDs[0], "delete_grant", grantIDs[1], "client", client)

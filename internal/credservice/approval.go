@@ -732,6 +732,7 @@ func (c *memoryCore) ApproveRequest(ctx context.Context, requestID, actorUsernam
 			"request", pr.id,
 			"client", s.client,
 		}, g.termLogArgs()...), g.capabilityLogArgs()...)...)
+		c.auditGrantDetailLocked(pr.sessionID, g)
 		if t := item.pair.Target; t.Kind == grants.TargetStoredSecret {
 			// Who shared what with whom; never the description or value.
 			c.queueInfoLocked("stored_secret_shared", "session", pr.sessionID, "grant", grantID,

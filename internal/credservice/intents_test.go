@@ -1593,10 +1593,10 @@ func TestDecisionDetailOmitsPrivateFields(t *testing.T) {
 			var buf bytes.Buffer
 			audit := newAuditEmitter(auditlog.New(&buf, 10, auditlog.WithLevel(slog.LevelDebug)))
 			c := memoryCore{audit: audit}
-			c.auditDecisionDetailLocked("session", "client", "intent", AutoDecisionApprove, request, decider.Result{Approved: true})
+			c.auditDecisionDetailLocked("session", "client", "intent", "decision", AutoDecisionApprove, decider.Input{Request: request}, "", decider.Result{Approved: true}, nil, 0)
 			audit.enqueue(c.pendingAudit...)
 			audit.drain()
-			if !strings.Contains(buf.String(), request.Permission) || strings.Contains(buf.String(), "private-") {
+			if !strings.Contains(buf.String(), request.Permission) || strings.Contains(buf.String(), "private-") || !strings.Contains(buf.String(), `"omitted":["`) {
 				t.Fatalf("unexpected debug log: %s", buf.String())
 			}
 			if request.Workflow != nil && !strings.Contains(buf.String(), `"ref":"dev"`) {

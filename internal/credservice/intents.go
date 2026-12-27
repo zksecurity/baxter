@@ -1,6 +1,7 @@
 package credservice
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/buildinfo"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/decider"
@@ -197,6 +199,7 @@ const (
 )
 
 type decisionDetails struct {
+	id                   string // of the decision, also when it is used again
 	injectionProbability float64
 	model                string
 	// confidence is the fast check's confidence when the fast check settled
@@ -1390,6 +1393,9 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, intentID, permis
 		"decided_by", string(decidedBy),
 		"decision", string(decision),
 	}
+	if details.id != "" {
+		args = append(args, "decision_id", details.id)
+	}
 	if details.explanation == decider.ReasonPossibleInjection {
 		args = append(args, "injection_probability", details.injectionProbability)
 		fallback = config.AutoFallbackRefuse
@@ -1419,14 +1425,18 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, intentID, permis
 }
 
 // auditDecisionDetailLocked records the request and both checks at debug
-// level. The intent text was logged separately at submission. Workflow
-// inputs and agent-supplied stored secret descriptions stay out of logs.
-func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, intentID string, label AutoDecisionLabel, request decider.RequestInfo, res decider.Result) {
+// level: with the intent text, which was logged at submission, all that is
+// needed to decide it again. Workflow inputs and agent-supplied stored
+// secret descriptions stay out of logs, and "omitted" then says so.
+func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, intentID, decisionID string, label AutoDecisionLabel, in decider.Input, method config.AutoMethod, res decider.Result, calls []decider.Call, took time.Duration) {
 	if !c.audit.debugEnabled() {
 		return
 	}
-	if secretpolicy.IsStoredPermission(request.Permission) {
+	request := in.Request
+	var omitted []string
+	if secretpolicy.IsStoredPermission(request.Permission) && request.Description != "" {
 		request.Description = ""
+		omitted = append(omitted, "description")
 	}
 	if len(request.Workflow) != 0 {
 		var metadata struct {
@@ -1437,8 +1447,20 @@ func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, intentID strin
 			return
 		}
 		request.Workflow, _ = json.Marshal(metadata)
+		omitted = append(omitted, "workflow inputs")
 	}
 	requestJSON, err := logtext.JSON(request)
+	if err != nil {
+		return
+	}
+	known, err := logtext.JSON(in.Known)
+	if err != nil {
+		return
+	}
+	if calls == nil {
+		calls = []decider.Call{} // a policy settled it
+	}
+	made, err := logtext.JSON(calls)
 	if err != nil {
 		return
 	}
@@ -1446,13 +1468,22 @@ func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, intentID strin
 		"session", sessionID,
 		"client", client,
 		"intent", intentID,
+		"decision_id", decisionID,
 		"decision", string(label),
 		"decider_request", requestJSON,
+		"known", known,
+		"calls", made,
+		"ms", took.Milliseconds(),
+		"version", buildinfo.Version,
+		"method", string(cmp.Or(method, config.AutoMethodDecide)),
 		"approved", res.Approved,
 		"stage", string(res.Stage),
 		"tier", string(res.Tier),
 		"min_confidence", res.Threshold,
 		"injection_probability", res.InjectionProbability,
+	}
+	if len(omitted) > 0 {
+		args = append(args, "omitted", omitted)
 	}
 	if res.Checks != "" {
 		args = append(args, "checks", res.Checks)
@@ -1515,6 +1546,7 @@ func classifyDecisionAuditLabel(res decider.Result, err error) AutoDecisionLabel
 }
 
 type autoDecisionGrantMeta struct {
+	decisionID     string
 	intentID       string
 	intentApprover string
 	approverGroups []string
@@ -1586,6 +1618,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		"grant", grantID,
 		"client", s.client,
 		"intent", meta.intentID,
+		"decision_id", meta.decisionID,
 		"model", meta.model,
 	}
 	if confCopy != nil {
@@ -1594,6 +1627,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 	args = append(args, g.termLogArgs()...)
 	args = append(args, g.capabilityLogArgs()...)
 	c.queueInfoLocked("grant_auto_approved", args...)
+	c.auditGrantDetailLocked(s.id, g)
 
 	if t := ps.pair.Target; t.Kind == grants.TargetStoredSecret {
 		owner := ""
@@ -1701,6 +1735,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 				ps.spec = updated
 			}
 			meta := autoDecisionGrantMeta{
+				decisionID:     cached.id,
 				intentID:       it.id,
 				intentApprover: it.approvedBy,
 				approverGroups: it.approverGroups,
@@ -1771,6 +1806,10 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			return nil, errLiveGrantLimit
 		}
 
+		decisionID, err := generateRandomID("dec_")
+		if err != nil {
+			return nil, err
+		}
 		if !byPolicy {
 			it.callTimes = append(it.callTimes, now)
 		}
@@ -1805,7 +1844,12 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 		} else {
 			c.usage.record(config.DeciderCredentialName, now)
 		}
-		res, callErr := decClient.Decide(ctx, input, opts)
+		decideCtx, trace, start := ctx, &decider.Trace{}, time.Now()
+		if c.audit.debugEnabled() {
+			decideCtx = decider.WithTrace(ctx, trace)
+		}
+		res, callErr := decClient.Decide(decideCtx, input, opts)
+		took := time.Since(start)
 
 		c.mu.Lock()
 		releaseFlight := func() {
@@ -1835,13 +1879,13 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			v := *res.Confidence
 			confCopy = &v
 		}
-		details := decisionDetails{model: res.Model, confidence: confCopy, explanation: res.Reason, injectionProbability: res.InjectionProbability, stage: res.Stage}
+		details := decisionDetails{id: decisionID, model: res.Model, confidence: confCopy, explanation: res.Reason, injectionProbability: res.InjectionProbability, stage: res.Stage}
 		auditFallback := pol.Fallback
 		if callErr == nil && res.Approved {
 			auditFallback = ""
 		}
 		c.auditAutoDecisionLocked(sessionID, sessionClient, intentID, pair.Permission, pair.Target.String(), DecidedByDecider, label, details, auditFallback)
-		c.auditDecisionDetailLocked(sessionID, sessionClient, intentID, label, input.Request, res)
+		c.auditDecisionDetailLocked(sessionID, sessionClient, intentID, decisionID, label, input, pol.Method, res, trace.Calls, took)
 
 		if cfg != c.cfg {
 			releaseFlight()
@@ -1933,6 +1977,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 		}, now)
 		delete(itNow.denyCache, key)
 		meta := autoDecisionGrantMeta{
+			decisionID:     decisionID,
 			intentID:       itNow.id,
 			intentApprover: itNow.approvedBy,
 			approverGroups: itNow.approverGroups,

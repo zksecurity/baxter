@@ -6,6 +6,8 @@ package permagent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/convscope"
+	"github.com/zksecurity/baxter/internal/decider"
 	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 	"github.com/zksecurity/baxter/internal/secret"
 )
@@ -41,7 +44,7 @@ type message struct {
 	Content []part `json:"content"`
 }
 
-func (m *Model) Judge(ctx context.Context, explore convscope.Explorer, goal, policy string, req requestinfo.RequestInfo) (convscope.Verdict, error) {
+func (m *Model) Judge(ctx context.Context, explore convscope.Explorer, goal, policy string, req requestinfo.RequestInfo) (_ convscope.Verdict, err error) {
 	prompt, err := explore.Prompt(goal, policy, req)
 	if err != nil {
 		return convscope.Verdict{}, err
@@ -65,6 +68,10 @@ func (m *Model) Judge(ctx context.Context, explore convscope.Explorer, goal, pol
 	if err != nil {
 		return convscope.Verdict{}, err
 	}
+	version := sha256.Sum256([]byte(prompt.Shared))
+	record := decider.Call{Model: m.Name, Effort: m.Effort, Prompt: hex.EncodeToString(version[:6])}
+	var data []byte
+	defer func(ctx context.Context, start time.Time) { decider.Record(ctx, start, record, data, err) }(ctx, time.Now())
 	ctx, cancel := context.WithTimeout(ctx, modelTimeout)
 	defer cancel()
 	call, err := http.NewRequestWithContext(ctx, http.MethodPost, m.Endpoint, bytes.NewReader(body))
@@ -81,7 +88,7 @@ func (m *Model) Judge(ctx context.Context, explore convscope.Explorer, goal, pol
 	if resp.StatusCode/100 != 2 {
 		return convscope.Verdict{}, fmt.Errorf("the model answered with HTTP %d", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxModelResponse+1))
+	data, err = io.ReadAll(io.LimitReader(resp.Body, maxModelResponse+1))
 	if err != nil || len(data) > maxModelResponse {
 		return convscope.Verdict{}, errors.New("the answer of the model is not whole")
 	}
@@ -106,5 +113,6 @@ func (m *Model) Judge(ctx context.Context, explore convscope.Explorer, goal, pol
 	if strings.TrimSpace(text.String()) == "" {
 		return convscope.Verdict{}, errors.New("the model gave no answer")
 	}
-	return convscope.ParseVerdict(text.String()), nil
+	record.Answer = text.String()
+	return convscope.ParseVerdict(record.Answer), nil
 }
