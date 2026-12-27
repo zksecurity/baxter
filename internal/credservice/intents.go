@@ -584,7 +584,7 @@ func buildPolicyDecider(cfg *config.Config, httpClient *http.Client) decider.Dec
 		return nil
 	}
 	p := cfg.Decider.EffectivePolicy()
-	return &permagent.Decider{Model: p.Model, Agent: &permagent.Model{
+	return &permagent.Decider{Deceives: decider.New(*cfg.Decider, httpClient).Deceives, Model: p.Model, Agent: &permagent.Model{
 		Endpoint: p.Endpoint, Name: p.Model, Effort: p.Effort, Key: cfg.Decider.APIKey, HTTP: decider.NoRedirectClient(httpClient),
 	}}
 }
@@ -1417,7 +1417,7 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, intentID, permis
 	if fallback != "" {
 		args = append(args, "fallback", string(fallback))
 	}
-	if details.explanation == decider.ReasonPossibleInjection {
+	if details.explanation == decider.ReasonPossibleInjection || details.explanation == decider.ReasonDeception {
 		c.queueWarnLocked("auto_decision", args...)
 		return
 	}
@@ -1885,7 +1885,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			auditFallback = ""
 		}
 		c.auditAutoDecisionLocked(sessionID, sessionClient, intentID, pair.Permission, pair.Target.String(), DecidedByDecider, label, details, auditFallback)
-		c.auditDecisionDetailLocked(sessionID, sessionClient, intentID, decisionID, label, input, pol.Method, res, trace.Calls, took)
+		c.auditDecisionDetailLocked(sessionID, sessionClient, intentID, decisionID, label, input, pol.Method, res, trace.Calls(), took)
 
 		if cfg != c.cfg {
 			releaseFlight()

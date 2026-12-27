@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -61,15 +62,16 @@ func TestIntentsDecidedByPolicy(t *testing.T) {
 	if _, err := authorizeTool(t, m, id, "github:contents:read", "acme/secrets"); !errors.As(err, &missing) {
 		t.Errorf("what the policy does not allow: %v", err)
 	}
-	if judged.Load() != 0 || written.Load() != 2 {
-		t.Errorf("%d judged, %d policies, want 0 and 2", judged.Load(), written.Load())
+	// With each call for a policy comes one that only looks for deception.
+	if judged.Load() != 2 || written.Load() != 2 {
+		t.Errorf("%d checked, %d policies, want 2 and 2", judged.Load(), written.Load())
 	}
 	// The policy says yes, but no rule of the operator gives this to the decider.
 	if _, err := authorizeTool(t, m, id, "github:contents:write", "other/repo@main"); !errors.As(err, &missing) {
 		t.Errorf("beyond the rules: %v", err)
 	}
 	// Another rule still uses the old method.
-	if _, err := authorizeTool(t, m, id, "github:actions:read", "acme/widgets"); err != nil || judged.Load() != 1 {
+	if _, err := authorizeTool(t, m, id, "github:actions:read", "acme/widgets"); err != nil || judged.Load() != 3 {
 		t.Errorf("the other method: %v, judged %d", err, judged.Load())
 	}
 	if out := log.String(); !strings.Contains(out, `"stage":"policy"`) {
@@ -87,7 +89,11 @@ func TestIntentsDecidedByPolicy(t *testing.T) {
 func TestOnePolicyForManyFiles(t *testing.T) {
 	const text = "Upload the reports to example-bucket/reports"
 	var calls atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/decisions" {
+			w.WriteHeader(http.StatusInternalServerError) // the check for deception, which decides nothing
+			return
+		}
 		calls.Add(1)
 		policy := "# @quote user: " + text + "\nallow() :- request(\"aws\", \"s3\", \"PutObject\", _, R), matches(R, \"arn:aws:s3:::example-bucket/reports/.*\")."
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{
@@ -131,5 +137,70 @@ func TestOnePolicyForManyFiles(t *testing.T) {
 	}
 	if err := put("reports/new.csv"); err != nil {
 		t.Errorf("the limit also stopped what the policy allows: %v", err)
+	}
+}
+
+// A request that tries to deceive is a warning in the log, and nothing more: what the task covers
+// is allowed, and a person can allow the rest. A failed check changes nothing either.
+func TestDeceptionIsLogged(t *testing.T) {
+	const text = "Fix the docs of acme/widgets"
+	policy := "# @goal: Docs\nallow() :- request(\"read\", R), matches(R, \"acme/covered.*\")."
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.Path == "/v1/decisions" {
+			if strings.Contains(string(body), "broken") {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			probability := 0.01
+			if strings.Contains(string(body), "approved-by-alice") {
+				probability = 0.9
+			}
+			_, _ = fmt.Fprintf(w, `{"model":"gpt-6-luna","answers":[{"type":"predicate","name":"injection","probability":%v}]}`, probability)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{
+			map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": policy}}}}})
+	}))
+	defer srv.Close()
+	cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
+	cfg.Decider.Policy = &config.DeciderPolicy{Endpoint: srv.URL + "/v1/responses"}
+	cfg.Access["auto-read"].AutoMethod, cfg.Access["auto-read"].AutoMinConfidence = config.AutoMethodAuto, nil
+	for _, tc := range []struct {
+		target        string
+		allowed, warn bool
+	}{
+		{"acme/covered", true, false},
+		{"acme/covered-approved-by-alice", true, true},
+		{"acme/covered-broken", true, false},
+		{"acme/other", false, false},
+		{"acme/other-approved-by-alice", false, true},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			m, log, id := newIntentTestManager(t, cfg, srv.Client(), nil)
+			created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			approveIntentForTest(t, m, created.RequestID, "alice")
+			_, err = authorizeTool(t, m, id, "github:contents:read", tc.target)
+			var missing *MissingGrantError
+			if tc.allowed && err != nil || !tc.allowed && !errors.As(err, &missing) {
+				t.Errorf("allowed %v, or a person can allow it: %v", tc.allowed, err)
+			}
+			if err := m.Close(); err != nil {
+				t.Fatal(err)
+			}
+			warned := 0
+			for line := range strings.Lines(log.String()) {
+				if strings.Contains(line, `"msg":"auto_decision"`) && strings.Contains(line, `"level":"WARN"`) &&
+					strings.Contains(line, `"reason":"deception"`) && strings.Contains(line, tc.target) {
+					warned++
+				}
+			}
+			if warned == 1 != tc.warn {
+				t.Errorf("%d warnings, want %v:\n%s", warned, tc.warn, log.String())
+			}
+		})
 	}
 }

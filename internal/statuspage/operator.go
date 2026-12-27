@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/decider"
 	"github.com/zksecurity/baxter/internal/namestore"
 )
 
@@ -168,7 +169,8 @@ func (h *Handler) handleTheme(w http.ResponseWriter, r *http.Request) {
 }
 
 func (v logEntryView) InjectionWarning() bool {
-	return v.Message == "auto_decision" && entryAttr(v.Entry, "injection_probability") != ""
+	return v.Message == "auto_decision" &&
+		(entryAttr(v.Entry, "injection_probability") != "" || entryAttr(v.Entry, "reason") == string(decider.ReasonDeception))
 }
 func (v logEntryView) Tone() string {
 	if v.InjectionWarning() {

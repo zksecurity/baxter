@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/decider"
 	"github.com/zksecurity/baxter/internal/permagent"
 	"github.com/zksecurity/baxter/internal/secret"
@@ -70,7 +71,8 @@ func (m *meter) RoundTrip(r *http.Request) (*http.Response, error) {
 // liveDatalog returns the decider that writes a Datalog policy for each intent. LIVE_DATALOG is the effort of the model.
 func liveDatalog(t *testing.T, key, model string) decider.Decider {
 	base := cmp.Or(strings.TrimRight(os.Getenv("OPENAI_BASE_URL"), "/"), "https://api.openai.com/v1")
-	return &permagent.Decider{Model: model, Agent: &permagent.Model{
+	check := decider.New(config.DeciderConfig{APIKey: secret.New(key), FastCheck: &config.DeciderFastCheck{Model: model, Endpoint: base + "/decisions"}}, newMeter(t))
+	return &permagent.Decider{Deceives: check.Deceives, Model: model, Agent: &permagent.Model{
 		Endpoint: base + "/responses", Name: model, Effort: os.Getenv("LIVE_DATALOG"), Key: secret.New(key), HTTP: newMeter(t),
 	}}
 }
@@ -113,7 +115,7 @@ func TestLiveDeciderLog(t *testing.T) {
 			continue
 		}
 		again++
-		for _, call := range trace.Calls {
+		for _, call := range trace.Calls() {
 			if call.Answer != "" {
 				t.Logf("ANSWER id=%s\n%s", was.ID, call.Answer)
 			}

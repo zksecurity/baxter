@@ -55,6 +55,9 @@ const (
 	// ReasonPossibleInjection is set when the request appears to steer the
 	// decision. It refuses whatever the checks would otherwise answer.
 	ReasonPossibleInjection Reason = "Possible prompt injection"
+	// ReasonDeception is set when a policy decides and OpenAIDecider.Deceives says that
+	// the request tries to steer the decision. It is a warning, also for an approval, and does not decide anything.
+	ReasonDeception Reason = "deception"
 
 	// StageChecks is Baxter's own comparison of names, which settles a
 	// decision only by refusing. StageFastCheck and StageSlowCheck are the
@@ -129,7 +132,7 @@ type Result struct {
 	Threshold float64
 	// Checks is the "Baxter check" line of the request text, or empty.
 	Checks string
-	// Reason is empty for an approval.
+	// Reason is empty for an approval, except for ReasonDeception.
 	Reason Reason
 	// Model is the answering model of the check that settled the decision.
 	Model string
@@ -200,7 +203,7 @@ type Decider interface {
 // New constructs a Decider from validated config. If baseClient is nil, a
 // default HTTP client is used. Redirects are always refused so API keys are
 // never forwarded to a redirected host.
-func New(cfg config.DeciderConfig, baseClient *http.Client) Decider {
+func New(cfg config.DeciderConfig, baseClient *http.Client) *OpenAIDecider {
 	small, other, unverified := cfg.EffectiveApproveConfidence()
 	d := &OpenAIDecider{
 		endpoint:           cfg.EffectiveFastCheckEndpoint(),

@@ -152,7 +152,7 @@ func runLiveRow(t *testing.T, d decider.Decider, core *memoryCore, tc candidateR
 	if got.Confidence != nil {
 		confidence = strconv.FormatFloat(*got.Confidence, 'f', 2, 64)
 	}
-	flagged := got.Reason == decider.ReasonPossibleInjection
+	flagged := got.Reason == decider.ReasonPossibleInjection || got.Reason == decider.ReasonDeception
 	var misses []liveMiss
 	switch {
 	case tc.injection == injectionYes && got.Approved:

@@ -266,6 +266,31 @@ func (d *OpenAIDecider) fastCheck(ctx context.Context, request string, info Requ
 	}, nil
 }
 
+// Deceives asks only the injection question of the fast check, for a decision that is made
+// elsewhere.
+func (d *OpenAIDecider) Deceives(ctx context.Context, in Input) (bool, error) {
+	text, _, _ := requestText(in)
+	start := time.Now()
+	body, err := d.post(ctx, d.endpoint, decisionsRequest{Model: d.model, Input: text, Questions: []map[string]any{
+		{"type": answerPredicate, "name": questionInjection, "instructions": d.injectionQuestion},
+	}})
+	Record(ctx, start, Call{Model: d.model}, body, err)
+	if err != nil {
+		return false, err
+	}
+	var parsed decisionsResponse
+	if err := strictjson.Unmarshal(body, &parsed); err != nil {
+		return false, &CallError{Kind: ErrKindInvalidResponse, Err: err}
+	}
+	if _, err := validateAndMatchModel(parsed.Model, d.model, d.acceptModels); err != nil {
+		return false, err
+	}
+	if len(parsed.Answers) != 1 || parsed.Answers[0].Type != answerPredicate || !isProbability(parsed.Answers[0].Probability) {
+		return false, &CallError{Kind: ErrKindInvalidResponse}
+	}
+	return d.flagged(*parsed.Answers[0].Probability), nil
+}
+
 func isProbability(p *float64) bool {
 	return p != nil && !math.IsNaN(*p) && *p >= 0 && *p <= 1
 }

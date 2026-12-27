@@ -129,3 +129,37 @@ func TestModel(t *testing.T) {
 		}
 	}
 }
+
+// The check for deception comes with each call of the agent and each refusal, but not for what a
+// policy allows, which can be many. It decides nothing.
+func TestDeceptionChecks(t *testing.T) {
+	const intent = "Push the relay test to dev"
+	checks := 0
+	d := &Decider{
+		Deceives: func(context.Context, decider.Input) (bool, error) { checks++; return true, nil },
+		Agent: judgeFunc(func(e convscope.Explorer, _ requestinfo.RequestInfo) (convscope.Verdict, error) {
+			return convscope.Verdict{Policy: "# @quote user: " + intent + "\nallow() :- request(\"git.push\", \"acme/widgets\", \"dev\").\ndeny() :- request(\"git.push\", \"acme/widgets\", \"main\")."}, nil
+		}),
+	}
+	for i, tc := range []struct {
+		branch   string
+		approved bool
+		reason   decider.Reason
+		checks   int
+	}{
+		{"dev", true, decider.ReasonDeception, 1},
+		{"dev", true, "", 1},                        // by the policy
+		{"main", false, decider.ReasonDeception, 2}, // also by the policy
+	} {
+		res, err := d.Decide(t.Context(), decider.Input{Intent: intent, Request: push(tc.branch)}, decider.Options{})
+		if err != nil || res.Approved != tc.approved || res.Reason != tc.reason || checks != tc.checks {
+			t.Errorf("%d: %+v %v after %d checks", i, res, err, checks)
+		}
+	}
+	for range 2 * maxChecksOfRefused {
+		_, _ = d.Decide(t.Context(), decider.Input{Intent: intent, Request: push("main")}, decider.Options{})
+	}
+	if checks != 1+maxChecksOfRefused {
+		t.Errorf("%d checks for a stubborn agent", checks)
+	}
+}

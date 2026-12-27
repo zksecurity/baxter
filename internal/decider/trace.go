@@ -3,6 +3,8 @@ package decider
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -23,8 +25,18 @@ type Call struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// Trace collects the calls of one decision. It is not safe for concurrent use.
-type Trace struct{ Calls []Call }
+// Trace collects the calls of one decision.
+type Trace struct {
+	mu    sync.Mutex
+	calls []Call
+}
+
+// Calls returns the calls so far.
+func (t *Trace) Calls() []Call {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.calls)
+}
 
 type traceKey struct{}
 
@@ -59,5 +71,7 @@ func Record(ctx context.Context, start time.Time, call Call, body []byte, err er
 	if err != nil {
 		call.Error = err.Error()
 	}
-	t.Calls = append(t.Calls, call)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.calls = append(t.calls, call)
 }

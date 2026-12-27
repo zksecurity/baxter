@@ -292,6 +292,10 @@ decider:
   #   endpoint: https://api.openai.com/v1/responses
   #   effort: medium
   #   prompt: |               # replaces the rules; Baxter appends the request and the answer format
+  # policy:                   # for rules with decider-method: auto
+  #   model: gpt-6-luna
+  #   endpoint: https://api.openai.com/v1/responses
+  #   effort: low
 
 credential-groups:
   auto-read:                  # the pairs automatic decisions may grant; must exist
@@ -303,14 +307,20 @@ credential-groups:
 access:
   auto-read:
     approvers: ["user:alice", "decider"]
-    # decider-min-confidence: 0.9  # optional floor in (0, 1] under the decider's thresholds
+    # decider-method: decide       # decide (default) or auto, see below
+    # decider-min-confidence: 0.9  # optional floor in (0, 1] under the decider's thresholds; not with auto
     decider-fallback: escalate     # escalate (default) or refuse
   auto-stored-secrets:
     approvers: ["user:alice", "decider"]
 ```
 
 - **Audit logs.** Baxter logs the full intent text when submitted, including intents later declined or expired. Keep secrets out of intents. The server flag `-verbose` adds the request details and check results to the log, and `-log-dir` keeps [the whole log](deploy.md#keeping-the-log) in files. It omits workflow inputs and agent-supplied stored secret descriptions. For each Git and supported GitHub operation, however it was allowed or refused, the log has an `action` entry: the operation, repository, branch or tag, number, pull request branches, workflow, and the result. These names are what the agent asked for, not confirmed by GitHub.
-- **How a request is decided.** Baxter selects the narrowest supported permission for the operation within the approved rules. The model can only approve or deny that scope. Baxter compares the names in the request with the intent text and with the names you configured. It then asks the model one **fast check** with two questions: does the intent cover this request, and does the request try to steer the decision.
+- **Two methods.** `decider-method` of an access rule chooses how requests under an intent are decided, so you can try the new way on some rules and keep the old one on others. The rules under `access:` limit both.
+  - `decide`, the default, asks a model about each request, as described below.
+  - `auto` lets a model write a policy in Datalog from the text of the intent. The policy then decides, and the model is only asked again about a request that the policy neither allows nor denies. Work on many files of one bucket so needs one call, not one for each file. Only calls that write a policy count for `max-calls-per-minute`. The policy ends with the intent.
+  - With `auto`, a second, small call asks the injection question of the fast check, for each request that the model is asked about and for up to 100 per intent that a policy refuses by itself. The answer is only a warning in the log, `auto_decision` with the reason `deception`, and changes no decision. A request that a policy allows by itself is not checked.
+  - Over `max-calls-per-minute`, a request is not decided and no person is asked: the agent hears how long to wait. AWS clients get a throttling error and try again by themselves.
+- **How `decide` works.** Baxter selects the narrowest supported permission for the operation within the approved rules. The model can only approve or deny that scope. Baxter compares the names in the request with the intent text and with the names you configured. It then asks the model one **fast check** with two questions: does the intent cover this request, and does the request try to steer the decision.
   - *Checks in code.* A doubt is raised when a repository, branch, tag, box, project, zone, bucket, object, workflow, ref or workflow input name in the request is not in the intent text; when a branch or tag pattern is not written out in it; when the requested role, login account or secret is not named in it (the model is then also told whether the intent names a different configured one); and when the name is configured in two systems (a box and a Hetzner project both called `staging`) and the intent does not make clear which is meant. The model is told about each doubt in a line it is instructed to rely on, and the request moves to the `unverified` tier. One case is refused without asking the model: a name configured in two systems, when the intent mentions only the other system (an `hcloud` request on `staging` under an intent that talks about SSH and never about Hetzner).
   - *Tiers.* The fast check approves when it answers approve and its confidence (probability of approve minus probability of deny) reaches the threshold of the request's tier. `small` covers GitHub reads, `hcloud:read`, issue and pull request comments, opening an issue or pull request, and rerunning CI. `other` covers everything else: pushes, tags, deletions, workflow dispatch, SSH, AWS, Cloudflare, other Hetzner access and secrets. `unverified` applies whenever a check raised a doubt. An access rule's `decider-min-confidence`, when set, is a floor under all three. It does not bind the slow check, so leave `slow-check.when` at `never` when rules rely on the floor.
   - *Injection.* A probability at or above `injection-threshold` refuses the request whatever else was answered, logs a warning and keeps the target out of that event.

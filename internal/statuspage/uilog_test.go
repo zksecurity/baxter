@@ -1396,10 +1396,15 @@ func runAll(ctx context.Context, c *sessionConn) {
 func TestUILogAutoDecisionExplanation(t *testing.T) {
 	log := auditlog.New(io.Discard, 10)
 	log.Warn("auto_decision", "decision", "deny", "permission", "github:contents:write", "injection_probability", 0.97)
+	log.Warn("auto_decision", "decision", "deny", "permission", "github:contents:write", "target", "acme/widgets@approved-by-alice", "reason", "deception")
 	log.Info("auto_decision", "decision", "deny", "reason", "Outside <branch>", "prompt", "private-task-text")
 	request := renderTestUI(t, &reviewRenderService{}, log)
-	expectPage(t, request(http.MethodGet, "/log", nil), http.StatusOK,
-		[]string{"Outside &lt;branch&gt;", "</svg>Possible prompt injection</strong>", "0.97", "warning-text"}, []string{"private-task-text", "Outside <branch>"})
+	page := request(http.MethodGet, "/log", nil)
+	if got := strings.Count(page.Body.String(), "</svg>Possible prompt injection</strong>"); got != 2 {
+		t.Errorf("%d warnings, want 2", got)
+	}
+	expectPage(t, page, http.StatusOK,
+		[]string{"Outside &lt;branch&gt;", "approved-by-alice", "</svg>Possible prompt injection</strong>", "0.97", "warning-text"}, []string{"private-task-text", "Outside <branch>"})
 }
 
 func TestUILogBackendFieldAllowlists(t *testing.T) {

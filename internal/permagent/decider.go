@@ -18,10 +18,21 @@ const StagePolicy decider.Stage = "policy"
 // maxPolicies limits the intents whose policy is kept. A policy that is gone is written again.
 const maxPolicies = 1000
 
+// maxWarningWait limits how long a decision that is made waits for the warning.
+const maxWarningWait = 3 * time.Second
+
+// maxChecksOfRefused limits the checks for deception, for each intent, of requests that its
+// policy refuses without a call of the permission agent.
+const maxChecksOfRefused = 100
+
 // Decider decides requests under an intent. It is a decider.Decider.
 type Decider struct {
 	Agent convscope.PermissionAgent
 	Model string // for the log
+	// Deceives reports whether a request tries to deceive whoever decides it. It is asked, if
+	// set, together with Agent, and about what a policy refuses by itself. The answer is a warning in the log and does not decide anything:
+	// Agent became stricter with all requests when it had to give the warning itself.
+	Deceives func(ctx context.Context, in decider.Input) (bool, error)
 
 	mu       sync.Mutex
 	policies map[policyKey]*policy
@@ -35,6 +46,7 @@ type policy struct {
 	mu      sync.Mutex // held during a decision
 	session *convscope.Session
 	agent   *judge
+	checks  int    // see maxChecksOfRefused
 	used    uint64 // guarded by Decider.mu
 }
 
@@ -43,6 +55,7 @@ type judge struct {
 	convscope.PermissionAgent
 	mayCall func() (time.Duration, bool)
 	failure error
+	asked   func() // called before the first call of a decision
 }
 
 func (j *judge) Judge(ctx context.Context, e convscope.Explorer, goal, policy string, req requestinfo.RequestInfo) (convscope.Verdict, error) {
@@ -51,6 +64,10 @@ func (j *judge) Judge(ctx context.Context, e convscope.Explorer, goal, policy st
 			j.failure = &decider.RateLimitError{Wait: wait}
 			return convscope.Verdict{}, j.failure
 		}
+	}
+	if j.asked != nil {
+		j.asked()
+		j.asked = nil
 	}
 	v, err := j.PermissionAgent.Judge(ctx, e, goal, policy, req)
 	if err != nil {
@@ -69,10 +86,40 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 	defer p.mu.Unlock()
 	p.agent.failure, p.agent.mayCall = nil, opts.MayCall
 	p.session.Configured = configured(in.Known)
+	warning := make(chan bool, 1)
+	check := func() {
+		go func() {
+			deceives, err := d.Deceives(ctx, in)
+			warning <- err == nil && deceives
+		}()
+	}
+	p.agent.asked = nil
+	if d.Deceives != nil {
+		p.agent.asked = check
+	}
 	allowed := p.session.Authorize(ctx, in.Request)
+	checked := d.Deceives != nil && p.agent.asked == nil
+	if d.Deceives != nil && !checked && !allowed && p.checks < maxChecksOfRefused {
+		// The policy refused it without Agent. What it allows can be many, such as files.
+		p.checks++
+		checked = true
+		check()
+	}
+	if checked {
+		select {
+		case deceives := <-warning:
+			if deceives {
+				res.Reason = decider.ReasonDeception
+			}
+		case <-time.After(maxWarningWait):
+		}
+	}
 	res.Policy = p.session.Policy
 	if allowed {
-		res.Approved, res.Choice, res.Reason = true, decider.ChoiceApprove, ""
+		res.Approved, res.Choice = true, decider.ChoiceApprove
+		if res.Reason != decider.ReasonDeception {
+			res.Reason = ""
+		}
 		return res, nil
 	}
 	var limit *decider.RateLimitError
