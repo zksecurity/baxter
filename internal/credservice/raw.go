@@ -94,7 +94,7 @@ func (c *memoryCore) serveRawRedeem(w http.ResponseWriter, r *http.Request, iden
 		pairs[i] = pair
 	}
 
-	body, problem, status, err := c.redeemRaw(r.Context(), identity, in, pairs)
+	body, backing, problem, status, err := c.redeemRaw(r.Context(), identity, in, pairs)
 	defer clear(body[:cap(body)])
 	if err != nil {
 		return writeOperationError(w, err)
@@ -103,25 +103,23 @@ func (c *memoryCore) serveRawRedeem(w http.ResponseWriter, r *http.Request, iden
 		return writeControlProblem(w, status, problem)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(body); err == nil {
-		_ = http.NewResponseController(w).Flush()
-	}
-	return http.StatusOK
+	live, cancel := BindContext(r.Context(), backing...)
+	defer cancel()
+	return deliverJSON(live, w, body)
 }
 
 // redeemRaw resolves every selector against the same snapshot. Neither
 // encoding nor a failed validation can spend a grant. Once committed, a
-// failed write does not return uses or allow an implicit retry.
-func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRedeemInput, pairs []grants.Pair) ([]byte, apiProblem, int, error) {
+// failed write does not return uses or allow an implicit retry. backing ends
+// with the grants that the values came from, also when a secret is deleted.
+// A grant that spent its last use here is not among them.
+func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRedeemInput, pairs []grants.Pair) (body []byte, backing []context.Context, problem apiProblem, status int, err error) {
 	c.mu.Lock()
 	defer c.unlock()
 
 	now := c.now().UTC()
 	if err := c.checkIdentityLocked(identity, now); err != nil {
-		return nil, apiProblem{}, 0, err
+		return nil, nil, apiProblem{}, 0, err
 	}
 	s := c.active[identity.ID()]
 	if s != nil && !c.pruneSessionLocked(s, now) {
@@ -141,12 +139,12 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 			g := c.storedGrantLocked(s, secretpolicy.PermTokenRedeem, item.Stored, now)
 			if g == nil && s != nil {
 				if err := gwcompat.Check(ctx); err != nil {
-					return nil, apiProblem{}, 0, err
+					return nil, nil, apiProblem{}, 0, err
 				}
 				var err error
 				g, err = c.tryAutoDecideImplicitLocked(ctx, s, pairs[i], repoBinding{}, "")
 				if err != nil {
-					return nil, apiProblem{}, 0, err
+					return nil, nil, apiProblem{}, 0, err
 				}
 				now = c.now().UTC()
 				sec = c.stored[item.Stored]
@@ -165,7 +163,7 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 			missing := c.storedNoAccessLocked(identity, secretpolicy.PermTokenRedeem, item.Stored)
 			if !in.AllowMissing {
 				missing.Pairs = []PairIssue{{Index: i, Code: missing.Code, Message: missing.Message}}
-				return nil, missing, http.StatusForbidden, nil
+				return nil, nil, missing, http.StatusForbidden, nil
 			}
 			result.Error = &missing
 			continue
@@ -183,20 +181,20 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 				var err error
 				if s == nil {
 					if s, err = c.startSlotLocked(identity, now, slotForGrant); err != nil {
-						return nil, apiProblem{}, 0, err
+						return nil, nil, apiProblem{}, 0, err
 					}
 				}
 				if g, err = c.addStandingLocked(s, st, repoBinding{}, "", now); err != nil {
-					return nil, apiProblem{}, 0, err
+					return nil, nil, apiProblem{}, 0, err
 				}
 			} else if s != nil {
 				if err := gwcompat.Check(ctx); err != nil {
-					return nil, apiProblem{}, 0, err
+					return nil, nil, apiProblem{}, 0, err
 				}
 				var err error
 				g, err = c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, "")
 				if err != nil {
-					return nil, apiProblem{}, 0, err
+					return nil, nil, apiProblem{}, 0, err
 				}
 				if g != nil {
 					now = c.now().UTC()
@@ -214,34 +212,34 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 		}
 		if !in.AllowMissing {
 			missing.Pairs = []PairIssue{{Index: i, Code: missing.Code, Message: missing.Message}}
-			return nil, missing, http.StatusForbidden, nil
+			return nil, nil, missing, http.StatusForbidden, nil
 		}
 		result.Error = &missing
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, apiProblem{}, 0, err
+		return nil, nil, apiProblem{}, 0, err
 	}
 	if err := gwcompat.Check(ctx); err != nil {
-		return nil, apiProblem{}, 0, err
+		return nil, nil, apiProblem{}, 0, err
 	}
 	// Re-verify chosen grants and stored secrets before reading any stored
 	// secret value bytes, since an implicit decider call on a later item may
 	// have released c.mu while a secret was deleted or a grant revoked.
 	now = c.now().UTC()
 	if err := c.checkIdentityLocked(identity, now); err != nil {
-		return nil, apiProblem{}, 0, err
+		return nil, nil, apiProblem{}, 0, err
 	}
 	if (len(chosen) > 0 || len(storedChosen) > 0) && !now.Before(s.deadline) {
-		return nil, apiProblem{}, 0, errOperationFenced
+		return nil, nil, apiProblem{}, 0, errOperationFenced
 	}
 	for g := range chosen {
 		if !c.isGrantLiveLocked(g, now) {
-			return nil, apiProblem{}, 0, errOperationFenced
+			return nil, nil, apiProblem{}, 0, errOperationFenced
 		}
 	}
 	for g, sec := range storedChosen {
 		if !c.isGrantLiveLocked(g, now) || c.stored[sec.id] != sec {
-			return nil, apiProblem{}, 0, errOperationFenced
+			return nil, nil, apiProblem{}, 0, errOperationFenced
 		}
 	}
 
@@ -261,7 +259,7 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 		if result.Error != nil {
 			encodedItem, err = strictjson.Marshal(result)
 			if err != nil {
-				return nil, apiProblem{Code: errcode.InternalError, Message: "Baxter could not encode the raw response."}, http.StatusInternalServerError, nil
+				return nil, nil, apiProblem{Code: errcode.InternalError, Message: "Baxter could not encode the raw response."}, http.StatusInternalServerError, nil
 			}
 		} else if item.Stored != "" {
 			tok := storedValues[i]
@@ -270,13 +268,13 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 				return rawSizeFailure()
 			}
 			if !utf8.Valid(tok) || bytes.IndexByte(tok, 0) >= 0 {
-				return nil, apiProblem{Code: errcode.InvalidRawValue, Message: "A stored secret cannot be delivered as an environment value."}, http.StatusInternalServerError, nil
+				return nil, nil, apiProblem{Code: errcode.InvalidRawValue, Message: "A stored secret cannot be delivered as an environment value."}, http.StatusInternalServerError, nil
 			}
 			sum += len(tok)
 			encodedItem, err = encodeStoredRedeemItem(i, tok)
 			if err != nil {
 				clear(encodedItem[:cap(encodedItem)])
-				return nil, apiProblem{Code: errcode.InternalError, Message: "Baxter could not encode the raw response."}, http.StatusInternalServerError, nil
+				return nil, nil, apiProblem{Code: errcode.InternalError, Message: "Baxter could not encode the raw response."}, http.StatusInternalServerError, nil
 			}
 		} else {
 			value := c.cfg.Secrets[pairs[i].Target.Secret].Value.Reveal()
@@ -285,13 +283,13 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 				return rawSizeFailure()
 			}
 			if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
-				return nil, apiProblem{Code: errcode.InvalidRawValue, Message: "A raw secret cannot be delivered as an environment value."}, http.StatusInternalServerError, nil
+				return nil, nil, apiProblem{Code: errcode.InvalidRawValue, Message: "A raw secret cannot be delivered as an environment value."}, http.StatusInternalServerError, nil
 			}
 			sum += len(value) // Every item consumes environment space, including aliases.
 			result.Value = &value
 			encodedItem, err = strictjson.Marshal(result)
 			if err != nil {
-				return nil, apiProblem{Code: errcode.InternalError, Message: "Baxter could not encode the raw response."}, http.StatusInternalServerError, nil
+				return nil, nil, apiProblem{Code: errcode.InternalError, Message: "Baxter could not encode the raw response."}, http.StatusInternalServerError, nil
 			}
 		}
 
@@ -308,23 +306,23 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 	encoded.writeString("]}")
 
 	if err := ctx.Err(); err != nil {
-		return nil, apiProblem{}, 0, err
+		return nil, nil, apiProblem{}, 0, err
 	}
 	now = c.now().UTC()
 	if err := c.checkIdentityLocked(identity, now); err != nil {
-		return nil, apiProblem{}, 0, err
+		return nil, nil, apiProblem{}, 0, err
 	}
 	if (len(chosen) > 0 || len(storedChosen) > 0) && !now.Before(s.deadline) {
-		return nil, apiProblem{}, 0, errOperationFenced
+		return nil, nil, apiProblem{}, 0, errOperationFenced
 	}
 	for g := range chosen {
 		if !c.isGrantLiveLocked(g, now) {
-			return nil, apiProblem{}, 0, errOperationFenced
+			return nil, nil, apiProblem{}, 0, errOperationFenced
 		}
 	}
 	for g, sec := range storedChosen {
 		if !c.isGrantLiveLocked(g, now) || c.stored[sec.id] != sec {
-			return nil, apiProblem{}, 0, errOperationFenced
+			return nil, nil, apiProblem{}, 0, errOperationFenced
 		}
 	}
 	for g := range chosen {
@@ -336,12 +334,14 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 			s.lastUsedAt.record(now)
 		} else {
 			g.use(s, now)
+			backing = append(backing, g.ctx)
 		}
 		c.queueInfoLocked("raw_redeemed", "principal_id", identity.ID(), "grant", g.id, "client", identity.principal().Client())
 	}
 	for g, sec := range storedChosen {
 		// A redemption is a use: it restarts the grant's idle timeout.
 		g.use(s, now)
+		backing = append(backing, g.ctx)
 		sec.lastUsedAt = now
 		c.queueInfoLocked("stored_secret_redeemed", "principal_id", identity.ID(), "grant", g.id, "ref", sec.id, "owner", sec.creatorID, "client", identity.principal().Client())
 	}
@@ -354,7 +354,7 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 		}
 	}
 	committed = true
-	return encoded.buf, apiProblem{}, http.StatusOK, nil
+	return encoded.buf, backing, apiProblem{}, http.StatusOK, nil
 }
 
 // wipeBuffer clears replaced backing arrays whenever growth reallocates so
@@ -413,8 +413,8 @@ func encodeStoredRedeemItem(index int, value []byte) ([]byte, error) {
 	return buf, nil
 }
 
-func rawSizeFailure() ([]byte, apiProblem, int, error) {
-	return nil, apiProblem{
+func rawSizeFailure() ([]byte, []context.Context, apiProblem, int, error) {
+	return nil, nil, apiProblem{
 		Code: errcode.RawSizeLimit, Message: "The raw values exceed a per-item, combined, or response byte limit.",
 	}, http.StatusRequestEntityTooLarge, nil
 }

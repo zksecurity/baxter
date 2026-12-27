@@ -115,10 +115,13 @@ func JSONAgentOperation[I, O any](maxRequest, maxResult int64,
 		if int64(len(body)) > maxResult {
 			return writeControlError(w, http.StatusBadGateway, errcode.ResultTooLarge, "The result exceeds Baxter limit.", nil)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(body)
-		return http.StatusOK
+		live := r.Context()
+		for _, auth := range fence.auths {
+			bound, cancel := auth.BindContext(live)
+			defer cancel()
+			live = bound
+		}
+		return deliverJSON(live, w, body)
 	}
 }
 
