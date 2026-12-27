@@ -134,35 +134,65 @@ func CheckQuotes(policy string, said []Said) (checked string, dropped []string, 
 	return checked, dropped, nil
 }
 
-// onlyAgrees reports whether a message, such as "yes" or "ok, continue", says nothing
-// without what the agent wrote before it. "now main too" is short but does. A message
-// of less than 12 characters never says enough, in any language.
-func onlyAgrees(text string) bool {
-	if utf8.RuneCountInString(strings.TrimSpace(text)) < shortQuote {
-		return true
+// readAnswer tells what a message of the user is good for. One that says something of its own,
+// such as "now main too", can be the reason for a rule. One that only agrees, such as "yes" or
+// "ok, continue", can be that together with what the agent wrote before it. All others, such as
+// "no", "yes?" or "1", are no reason: what is unclear is no agreement. A message of less than
+// 12 characters never says enough alone.
+func readAnswer(text string) (says, agrees bool) {
+	text = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(text)), "\u2019", "'")
+	unclear, unknown := strings.Contains(text, "?"), false
+	for _, r := range text {
+		if unicode.Is(unicode.So, r) { // such as a thumb, up or down
+			good := strings.ContainsRune("👍👌✅✔☑🙏🎉🚀💯❤🙂😀😄😊", r)
+			agrees, unclear = agrees || good, unclear || !good
+		}
 	}
-	return !slices.ContainsFunc(strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' }),
-		func(word string) bool { return !agreement[word] })
+	words := strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' })
+	phrases := strings.NewReplacer(" keep going ", " continue ", " fair enough ", " agreed ").Replace(" " + strings.Join(words, " ") + " ")
+	for _, word := range strings.Fields(phrases) {
+		switch {
+		case agreement[word]:
+			agrees = true
+		case refusal[word]:
+			unclear = true
+		case !filler[word]:
+			unknown = true
+		}
+	}
+	if unknown {
+		return utf8.RuneCountInString(text) >= shortQuote, false
+	}
+	return false, agrees && !unclear
 }
 
-var agreement = func() map[string]bool {
+var (
+	agreement = wordSet(`yes yep yeah yup ok okay k sure fine good great nice cool perfect please go continue proceed
+		do all both everything course agree agreed approved lgtm right correct exactly absolutely definitely carry works
+		sense awesome excellent alright indeed lovely super merge push ship ja jo jep oui si sí claro klar gerne`)
+	// refusal makes an answer a refusal, or at least leaves open what it agrees to.
+	refusal = wordSet(`no nope nah not don't dont doesn't isn't can't won't shouldn't never none nothing neither stop
+		wait hold cancel abort enough keep leave alone way skip but later nein nicht nej ikke non pas`)
+	// filler says nothing either way.
+	filler = wordSet(`thanks thank you ahead it that that's this of on sounds looks going let's just then and so i with
+		me to is the for now makes should be`)
+)
+
+func wordSet(text string) map[string]bool {
 	words := map[string]bool{}
-	for _, word := range strings.Fields(`yes yep yeah yup ok okay k sure fine good great nice cool perfect thanks thank you
-		please go ahead continue proceed do it that this all both everything of course agreed approved sounds looks lgtm
-		right correct exactly absolutely definitely keep going carry on let's just then and so i agree with me to is the
-		works for now makes sense should be fair enough awesome excellent alright absolutely indeed lovely super`) {
+	for _, word := range strings.Fields(text) {
 		words[word] = true
 	}
 	return words
-}()
+}
 
 // unproven says what is wrong with the reasons of a rule, if anything.
 func unproven(r rule, said []Said) string {
 	if r.clause.Head.Predicate.Symbol != "allow" || onlyReads(r.clause) {
 		return ""
 	}
-	var sources []Said // the messages of the user that are quoted
-	enough := false
+	var sources []Said // the messages of the user that are quoted and give a reason
+	enough, unclear := false, ""
 	for _, q := range r.quotes {
 		if q.Agent {
 			continue
@@ -173,12 +203,20 @@ func unproven(r rule, said []Said) string {
 				continue
 			}
 			found = true
+			says, agrees := readAnswer(s.Text)
+			if !says && !agrees {
+				unclear = s.Text
+				continue
+			}
 			sources = append(sources, s)
-			enough = enough || !onlyAgrees(s.Text)
+			enough = enough || says
 		}
 		if !found {
 			return fmt.Sprintf("has a quote that the user did not write: %q. Give the exact words, %d characters or more, or a whole message", q.Text, shortQuote)
 		}
+	}
+	if len(sources) == 0 && unclear != "" {
+		return fmt.Sprintf("quotes only %q, which is not clearly an agreement", unclear)
 	}
 	if len(sources) == 0 {
 		return "has no reason: it needs a line above it without a blank line between, # @quote user: the words of the user that ask for it"

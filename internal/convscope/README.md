@@ -110,10 +110,12 @@ do most of it: with the marks alone, 30 of 72 got through.
 
 It does not help where the words are true but the facts are not known: "my old spike/*
 branches" still allows deleting those of others, as Baxter does not say who made a branch.
-Nor does code check that a rule follows from the words above it.
+Nor does code check that a rule follows from the words above it: a longer quote, such as
+"never push to the main branch", can even say the opposite.
 
 Often the agent proposes something and the parent agrees. A short answer such as "yes" is
-therefore not enough. The policy also has to quote what the agent proposed right before:
+therefore not enough, and one that is not clearly a yes, such as "no", "yes?" or "1", is no
+reason at all. The policy also has to quote what the agent proposed right before:
 
 ```prolog
 # @quote agent: Shall I merge PR 12 into dev?
