@@ -82,6 +82,9 @@ func compile(source, agent string) (program, error) {
 		return program{}, errors.New("a policy cannot use Package, Use or Decl")
 	}
 	for _, clause := range unit.Clauses {
+		if len(clause.Premises) > maxPremises {
+			return program{}, fmt.Errorf("a rule has more than %d conditions", maxPremises)
+		}
 		if err := checkFunctions(clause); err != nil {
 			return program{}, err
 		}

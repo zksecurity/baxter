@@ -12,7 +12,12 @@ import (
 
 const (
 	maxPolicyBytes = 32 << 10
-	policyTimeout  = 500 * time.Millisecond // a policy takes about 1 ms, but the machine can be busy
+	// maxPremises limits the conditions of one rule. Mangle goes through them without looking
+	// at the time, for each fact, so a policy that was given up could go on for seconds.
+	maxPremises = 64
+	// maxWorkflow limits what a request to start a workflow can have. GitHub takes 64 KiB.
+	maxWorkflow   = 128 << 10
+	policyTimeout = 500 * time.Millisecond // a policy takes about 1 ms, but the machine can be busy
 )
 
 // Run is everything that went into one decision, for the log. Replay gives the
@@ -41,6 +46,10 @@ func Evaluate(ctx context.Context, source string, turns int, facts Facts, req re
 // evaluate is Evaluate for another predicate than allow(), such as auto().
 func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, req requestinfo.RequestInfo) Run {
 	// The caller can change its own later, but not what is logged for Replay.
+	if len(req.Workflow) > maxWorkflow {
+		req.Workflow = nil
+		return Run{Policy: source, Request: req, Facts: facts, Turns: turns, Error: "the inputs of the workflow are too long"}
+	}
 	facts.Repos, facts.Created, facts.Used = slices.Clone(facts.Repos), maps.Clone(facts.Created), slices.Clone(facts.Used)
 	req.Workflow = slices.Clone(req.Workflow)
 	run := Run{Policy: source, Request: req, Facts: facts, Turns: turns}

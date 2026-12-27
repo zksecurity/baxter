@@ -62,6 +62,9 @@ Baxter gives these facts:
 - `used(Op, A, B, Turn, Id)`: what the agent has done that is hard to undo
 - `workspace(Repo)` and `turns(N)`
 
+The policy stays as it is until the parent writes again, also when `created`, `used` or `turns`
+change meanwhile. So a permission that depends on them needs that as a condition of its rule.
+
 Turn, Id and N are numbers, without quotes. The rest are strings, also `"41"`.
 
 Document the policy as in the example, so that a person can read what is allowed and why:

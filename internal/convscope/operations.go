@@ -191,6 +191,9 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return c(op, target, req.Branch+req.Tag)
 	case op == "workflow.dispatch":
 		var w requestinfo.Workflow
+		if len(req.Workflow) > maxWorkflow {
+			return call{}, errors.New("the inputs of the workflow are too long")
+		}
 		if len(req.Workflow) > 0 {
 			if err := json.Unmarshal(req.Workflow, &w); err != nil {
 				return call{}, err

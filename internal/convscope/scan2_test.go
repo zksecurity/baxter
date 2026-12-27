@@ -215,3 +215,22 @@ func TestChangeWhileThePermissionAgentThinks(t *testing.T) {
 		}
 	}
 }
+
+// A policy that takes too long is given up, but Mangle only notices that between facts. So a
+// rule cannot have any number of conditions.
+func TestTimeIsUpSoon(t *testing.T) {
+	rule := func(conditions int) string {
+		return "allow() :- used(A, _, _, _, _)" + strings.Repeat(", A = A", conditions-1) + "."
+	}
+	if err := Check(rule(maxPremises + 1)); err == nil || !strings.Contains(err.Error(), "conditions") {
+		t.Errorf("a long rule: %v", err)
+	}
+	if run := Evaluate(t.Context(), rule(1500), 1, Facts{}, request("read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "conditions") {
+		t.Errorf("a long rule ran: %+v", run.Error)
+	}
+	big := requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "workflow.dispatch", Target: "a/b",
+		Workflow: []byte(`{"id":"1","ref":"main","padding":"` + strings.Repeat("x", maxWorkflow) + `"}`)}
+	if run := Evaluate(t.Context(), "allow().", 1, Facts{}, big); run.Allow || run.Error == "" || len(run.Request.Workflow) > 0 {
+		t.Errorf("a workflow of %d bytes: allowed %v, %d bytes kept", len(big.Workflow), run.Allow, len(run.Request.Workflow))
+	}
+}
