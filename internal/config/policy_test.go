@@ -25,15 +25,15 @@ func TestPolicies(t *testing.T) {
 			t.Errorf("got %v, want %s", err, tc.want)
 		}
 	}
-	// Rules that a model decides need one.
+	// Rules that a model decides need one, and others do not.
 	const model = "decider:\n  api-key: key\n"
-	for _, rule := range []string{"auto", "decide"} {
-		client := "    policy: |\n      " + rule + "() :- request(\"git.push\", \"acme/widgets\").\n"
-		if err := add("", client); err == nil || !strings.Contains(err.Error(), rule+"() needs a model") {
-			t.Errorf("%s() without a decider: %v", rule, err)
+	for rule, needs := range map[string]bool{"auto": true, "approval": false} {
+		client := "    policy: |\n      " + rule + "(\"user:alice\") :- request(\"git.push\", \"acme/widgets\").\n"
+		if err := add("", client); (err != nil) != needs || needs && !strings.Contains(err.Error(), "auto(...) needs a model") {
+			t.Errorf("%s without a decider: %v", rule, err)
 		}
 		if err := add(model, client); err != nil {
-			t.Errorf("%s() with a decider: %v", rule, err)
+			t.Errorf("%s with a decider: %v", rule, err)
 		}
 	}
 	// v0.9.0-rc.1 had one for all clients. Left out silently, its denies would be gone.

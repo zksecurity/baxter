@@ -1,6 +1,7 @@
 package convscope
 
 import (
+	"codeberg.org/TauCeti/mangle-go/ast"
 	"context"
 	"errors"
 	"maps"
@@ -39,11 +40,13 @@ var errTimeout = errors.New("the policy took too long")
 // Evaluate runs a policy on one request. It starts afresh each time. Its only
 // inputs are the request and the facts. An error does not allow.
 func Evaluate(ctx context.Context, source string, facts Facts, req requestinfo.RequestInfo) Run {
-	return evaluate(ctx, "allow", source, facts, req)
+	return evaluate(ctx, allowed, source, facts, req)
 }
 
-// evaluate is Evaluate for another predicate than allow(), such as auto().
-func evaluate(ctx context.Context, yes, source string, facts Facts, req requestinfo.RequestInfo) Run {
+var allowed = ast.NewAtom("allow")
+
+// evaluate is Evaluate for another fact than allow(), such as approval("user:alice").
+func evaluate(ctx context.Context, yes ast.Atom, source string, facts Facts, req requestinfo.RequestInfo) Run {
 	// The caller can change its own later, but not what is logged for Replay.
 	if len(req.Workflow) > maxWorkflow {
 		req.Workflow = nil

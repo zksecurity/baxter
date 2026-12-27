@@ -95,7 +95,7 @@ func compile(source, agent string) (program, error) {
 	return program{unit.Clauses, info}, err
 }
 
-func runDatalog(ctx context.Context, yes, source string, facts Facts, req requestinfo.RequestInfo) (allow, deny, deniesSome bool, err error) {
+func runDatalog(ctx context.Context, yes ast.Atom, source string, facts Facts, req requestinfo.RequestInfo) (allow, deny, deniesSome bool, err error) {
 	policy, err := compile(source, facts.Agent)
 	if err != nil {
 		return false, false, false, err
@@ -150,8 +150,8 @@ func checkFunctions(clause ast.Clause) error {
 	return nil
 }
 
-// evalDatalog runs a program on one call. yes is the predicate that allows it.
-func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, facts Facts, asked call) (allow, deny bool, err error) {
+// evalDatalog runs a program on one call. yes is the fact that allows it.
+func evalDatalog(ctx context.Context, yes ast.Atom, info *analysis.ProgramInfo, facts Facts, asked call) (allow, deny bool, err error) {
 	store := boundedStore{factstore.NewSimpleInMemoryStore(), ctx}
 	add := func(predicate string, args ...any) {
 		terms := make([]ast.BaseTerm, len(args))
@@ -188,7 +188,7 @@ func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, fa
 	if err != nil {
 		return false, false, err
 	}
-	return store.FactStore.Contains(ast.NewAtom(yes)), store.FactStore.Contains(ast.NewAtom("deny")), nil
+	return store.FactStore.Contains(yes), store.FactStore.Contains(ast.NewAtom("deny")), nil
 }
 
 // boundedStore stops an evaluation when ctx ends. Mangle itself does not look
@@ -241,8 +241,12 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 			return errors.New("write deny() instead of block()")
 		case head.Symbol == "matches":
 			return errors.New("matches is given by Baxter and cannot be defined")
-		case (head.Symbol == "allow" || head.Symbol == "auto" || head.Symbol == "decide" || head.Symbol == "deny") && head.Arity != 0:
+		case (head.Symbol == "allow" || head.Symbol == "deny") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
+		case head.Symbol == "auto" || head.Symbol == "approval":
+			if _, ok := personIn(clause); !ok {
+				return fmt.Errorf(`%s names one person or group, such as %s("user:alice") or %s("idp:ops")`, clause.Head, head.Symbol, head.Symbol)
+			}
 		}
 		if err := noAgentName(clause, clause.Head.Args...); err != nil {
 			return err
@@ -278,6 +282,31 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 		}
 	}
 	return lowerNames(clauses)
+}
+
+// personIn returns who a rule for auto(...) or approval(...) names.
+func personIn(clause ast.Clause) (string, bool) {
+	if len(clause.Head.Args) != 1 {
+		return "", false
+	}
+	person, ok := words(clause.Head.Args[0])
+	kind, name, _ := strings.Cut(person, ":")
+	return person, ok && (kind == "user" || kind == "idp") && name != "" && strings.TrimSpace(name) == name
+}
+
+// peopleIn returns whom the rules for a predicate name, each once.
+func peopleIn(source, predicate string) []string {
+	unit, err := parse.Unit(strings.NewReader(source))
+	if err != nil {
+		return nil
+	}
+	var people []string
+	for _, clause := range unit.Clauses {
+		if person, ok := personIn(clause); ok && clause.Head.Predicate.Symbol == predicate && !slices.Contains(people, person) {
+			people = append(people, person)
+		}
+	}
+	return people
 }
 
 // noAgentName refuses {agent} where it would stand for itself.

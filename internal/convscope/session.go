@@ -225,6 +225,9 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		if s.LogDropped != nil && len(problems) > 0 {
 			s.LogDropped(problems)
 		}
+		if err == nil {
+			err = noPeople(policy)
+		}
 		if err == nil && try == 0 {
 			// A deny() for all but some is common. It would also settle what the policy should allow.
 			err = contradiction(ctx, policy, facts)

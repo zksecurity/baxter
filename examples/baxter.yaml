@@ -99,7 +99,7 @@ clients:
     #   allow() :- request("secret.redeem", Ref), matches(Ref, "bxref:stored/{agent}/.*").
     #   allow() :- request("secret.delete", Ref), matches(Ref, "bxref:stored/{agent}/.*").
     #   # The permission agent decides the rest of acme from the conversation.
-    #   auto() :- request(_, Repo), matches(Repo, "acme/.*").
+    #   auto("user:alice") :- request(_, Repo), matches(Repo, "acme/.*").
   codex:
     # Unique SHA-256 digest for a second client. Each enrollment stays bound to its client.
     token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000002"

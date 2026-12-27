@@ -141,6 +141,18 @@ func TestSessionFailsClosed(t *testing.T) {
 }
 
 // The same rule holds at every level, from the operator's rules down.
+// The permission agent does not say who decides.
+func TestPermissionAgentNamesNobody(t *testing.T) {
+	turns, problem := []Turn{{Author: Parent, Text: "Push to dev"}}, ""
+	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Agent: judgeFunc(func(e Explorer, _ requestinfo.RequestInfo) (Verdict, error) {
+		problem = e.Problem
+		return Verdict{Policy: "allow() :- request(\"read\"). approval(\"user:alice\") :- request(\"git.push\")."}, nil
+	})}
+	if s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")) || s.Policy != "" || !strings.Contains(problem, "only the configuration") {
+		t.Errorf("policy %q, problem %q", s.Policy, problem)
+	}
+}
+
 func TestParents(t *testing.T) {
 	policy := func(refs string) judgeFunc {
 		return func(Explorer, requestinfo.RequestInfo) (Verdict, error) {

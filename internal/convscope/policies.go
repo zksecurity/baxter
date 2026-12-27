@@ -23,25 +23,22 @@ type Policies struct {
 	Manual string
 }
 
-// Decision is what Policies say about a request.
-// The zero value refuses, unless a person approves it.
+// Decision is what Policies say about a request. The zero value refuses.
 type Decision struct {
 	Allow bool
-	// Auto lets the permission agent decide from the conversation.
-	Auto bool
-	// Decide lets a model judge this one request from the intent, without a policy.
-	Decide bool
-	Deny   bool   // also what a person approved
-	By     string // the policy that decided: "client" or "manual"
-	Error  string
+	Deny  bool   // also what a person approved
+	By    string // the policy that decided: "client" or "manual"
+	// Auto are the people from whose words the permission agent decides, and Approval those who
+	// can approve the request, such as "user:alice" and "idp:ops". Both are only for what is
+	// neither allowed nor denied.
+	Auto, Approval []string
+	Error          string
 }
 
 // Decide combines the policies. One that allows is enough, and one that denies a part of
 // the request is enough to refuse, whatever another one allows. Access is only given: what
-// no rule covers is refused, a model judges only what decide() of the configuration gives it,
-// and the permission agent decides only what auto() of the
-// configuration gives it. A policy with an error refuses everything, as it may have a deny
-// that cannot be read.
+// no rule covers is refused, and also nobody can approve it. A policy with an error refuses
+// everything, as it may have a deny that cannot be read.
 func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.RequestInfo) Decision {
 	var decided Decision
 	for _, policy := range []struct{ by, source string }{{"client", p.Client}, {"manual", p.Manual}} {
@@ -53,21 +50,23 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.Reque
 			return Decision{Deny: true, By: policy.by, Error: run.Error}
 		}
 		if run.Allow && !decided.Allow {
-			decided = Decision{Allow: true, By: policy.by}
+			decided.Allow, decided.By = true, policy.by
 		}
-		if !decided.Allow && policy.by != "manual" {
-			// Both can be true. Then the permission agent goes first.
-			for _, rule := range []struct {
-				name string
-				is   *bool
-			}{{"auto", &decided.Auto}, {"decide", &decided.Decide}} {
-				run := evaluate(ctx, rule.name, policy.source, facts, req)
-				if run.Error != "" {
-					return Decision{Deny: true, By: policy.by, Error: run.Error}
-				}
-				if run.Allow {
-					*rule.is, decided.By = true, policy.by
-				}
+	}
+	if decided.Allow || p.Client == "" {
+		return decided
+	}
+	for _, rule := range []struct {
+		name string
+		who  *[]string
+	}{{"auto", &decided.Auto}, {"approval", &decided.Approval}} {
+		for _, person := range peopleIn(p.Client, rule.name) {
+			run := evaluate(ctx, ast.NewAtom(rule.name, ast.String(person)), p.Client, facts, req)
+			if run.Error != "" {
+				return Decision{Deny: true, By: "client", Error: run.Error}
+			}
+			if run.Allow {
+				*rule.who, decided.By = append(*rule.who, person), "client"
 			}
 		}
 	}
@@ -84,24 +83,29 @@ func (p Policies) Check() error {
 		if err := Check(policy.source); err != nil {
 			return fmt.Errorf("%s policy: %w", policy.by, err)
 		}
-		for _, name := range []string{"auto", "decide"} {
-			if policy.by == "manual" && defines(policy.source, name) {
-				return fmt.Errorf("manual policy: only the configuration can have %s()", name)
+		if policy.by == "manual" {
+			if err := noPeople(policy.source); err != nil {
+				return fmt.Errorf("manual policy: %w", err)
 			}
 		}
 	}
 	return nil
 }
 
-// NeedsModel returns the first kind of rule in a policy that a model has to decide, such as
-// "decide()", or "" if there is none.
-func NeedsModel(source string) string {
-	for _, name := range []string{"auto", "decide"} {
+// NeedsModel reports whether a policy has a rule that a model has to decide.
+func NeedsModel(source string) bool { return defines(source, "auto") }
+
+// Approvers returns everyone who can approve something under a policy of the configuration.
+func Approvers(source string) []string { return peopleIn(source, "approval") }
+
+// noPeople refuses a policy that says who decides. Only the configuration can do that.
+func noPeople(source string) error {
+	for _, name := range []string{"auto", "approval"} {
 		if defines(source, name) {
-			return name + "()"
+			return fmt.Errorf("only the configuration can have %s(...)", name)
 		}
 	}
-	return ""
+	return nil
 }
 
 func defines(source, predicate string) bool {
@@ -155,7 +159,7 @@ func Check(source string) error {
 			c.args = append(c.args, "a/b")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), policyTimeout)
-		_, _, err := evalDatalog(ctx, "allow", policy.info, Facts{}, c)
+		_, _, err := evalDatalog(ctx, allowed, policy.info, Facts{}, c)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("a request for %s: %w", op.Op, err)
@@ -166,7 +170,7 @@ func Check(source string) error {
 
 // checkUsed refuses a predicate that no decision needs, such as blok().
 func checkUsed(clauses []ast.Clause) error {
-	used := map[string]bool{"allow": true, "auto": true, "decide": true, "deny": true}
+	used := map[string]bool{"allow": true, "auto": true, "approval": true, "deny": true}
 	for changed := true; changed; {
 		changed = false
 		for _, clause := range clauses {
@@ -187,14 +191,14 @@ func checkUsed(clauses []ast.Clause) error {
 	decides := false
 	for _, clause := range clauses {
 		name := clause.Head.Predicate.Symbol
-		decides = decides || name == "allow" || name == "auto" || name == "decide" || name == "deny"
+		decides = decides || name == "allow" || name == "auto" || name == "approval" || name == "deny"
 	}
 	if !decides {
-		return errors.New("the policy has no allow(), auto(), decide() or deny()")
+		return errors.New("the policy has no allow(), auto(...), approval(...) or deny()")
 	}
 	for _, clause := range clauses {
 		if name := clause.Head.Predicate.Symbol; !used[name] {
-			return fmt.Errorf("%s is never used by allow(), auto(), decide() or deny()", name)
+			return fmt.Errorf("%s is never used by allow(), auto(...), approval(...) or deny()", name)
 		}
 	}
 	return nil
@@ -220,7 +224,7 @@ func contradiction(ctx context.Context, source string, facts Facts) error {
 			denied, passed := 0, 0
 			for _, c := range examples(clause, atom) {
 				run, cancel := context.WithTimeout(ctx, policyTimeout)
-				allow, deny, err := evalDatalog(run, "allow", policy.info, facts, c)
+				allow, deny, err := evalDatalog(run, allowed, policy.info, facts, c)
 				cancel()
 				switch {
 				case err != nil || !allow && len(c.args)+1 == len(atom.Args):

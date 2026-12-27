@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/config"
-	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/errcode"
+	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
@@ -148,8 +148,8 @@ func TestBadPolicyRefused(t *testing.T) {
 	for policy, want := range map[string]string{
 		`allow() :- request("git.pusch", "acme/widgets").`: "git.pusch",
 		`allow( :-`: "line 1",
-		`auto() :- request("read", "acme/widgets").`:   "auto()",
-		`decide() :- request("read", "acme/widgets").`: "decide()",
+		`auto("user:alice") :- request("read", "acme/widgets").`:     "only the configuration can have auto(...)",
+		`approval("user:alice") :- request("read", "acme/widgets").`: "only the configuration can have approval(...)",
 		"# nothing": "",
 	} {
 		var invalid *intentValidationError

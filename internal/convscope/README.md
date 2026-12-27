@@ -147,10 +147,17 @@ which this replaces.
   DNS, but never pushing to `main`;
 - the **manual** one, which the agent asked for and a person approved.
 
-A policy of the configuration has three kinds of rules: `allow()` gives access without
-looking at the conversation, `auto()` lets the permission agent decide from the
-conversation, and `deny()` refuses, also what a person approved. Access is only given: what
-no rule covers needs a person.
+A policy of the configuration has four kinds of rules:
+
+- `allow()` gives access.
+- `auto("user:alice")` lets the permission agent decide from what Alice said. The permission agent
+  itself does not know who that is.
+- `approval("user:alice")` lets Alice approve it. More rules name more people, and one of them
+  is enough. `"idp:ops"` is a group. With an `auto` for the same request, it is for what the
+  permission agent does not allow.
+- `deny()` refuses, also what a person approved.
+
+Access is only given: what no rule covers is refused, and nobody can approve it.
 
 ```yaml
 clients:
@@ -163,7 +170,10 @@ clients:
       allow() :- request("hcloud", _, "GET").
 
       # Everyday work, if the conversation asks for it.
-      auto() :- request(_, Repo), matches(Repo, "acme/.*").
+      auto("user:alice") :- request(_, Repo), matches(Repo, "acme/.*").
+
+      # Deleting servers there needs a yes to exactly that.
+      approval("user:alice") :- request("hcloud", "ci", "DELETE").
 ```
 
 One that allows is enough. One that denies a part of the request refuses it, whatever
