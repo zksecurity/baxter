@@ -73,11 +73,14 @@ func Saids(turns []Turn) []Said {
 		}
 		said := Said{Text: strings.TrimSpace(citeMark.ReplaceAllString(turn.Text, ""))}
 		if i > 0 && turns[i-1].Author == Child && turns[i-1].Text != removed {
-			said.After = append(said.After, leftOut.ReplaceAllString(turns[i-1].Text, ""))
+			said.After = append(said.After, turns[i-1].Text)
 		}
 		if turn.Cited != "" && turn.Cited != removed {
 			said.After = append(said.After, turn.Cited)
 		}
+		// What was left out can turn the rest around, such as "Do not". So an answer to a
+		// message that is not whole is no agreement: the parent has to say it in its own words.
+		said.After = slices.DeleteFunc(said.After, leftOut.MatchString)
 		out = append(out, said)
 	}
 	return out

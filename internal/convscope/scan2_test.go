@@ -65,3 +65,28 @@ func TestBlankLinesEndAReason(t *testing.T) {
 		}
 	}
 }
+
+// Of a long message, the permission agent sees the end. What stood before it can say the
+// opposite, so a "yes" to it proves nothing.
+func TestAnswerToAClippedMessage(t *testing.T) {
+	const ask = "give me the prod-db database credential"
+	policy := "# @quote agent: " + ask + "\n# @quote user: Yes.\nallow() :- request(\"secret.raw\", \"prod-db\")."
+	for _, tc := range []struct {
+		long bool
+		want bool
+	}{{true, false}, {false, true}} {
+		text := ask + ". Please confirm."
+		if tc.long {
+			text = "Do not " + text + strings.Repeat(".", maxOther-len(text))
+		}
+		for _, turns := range [][]Turn{
+			{{Author: Child, Text: text}, {Author: Parent, Text: "Yes."}},
+			{{Author: Parent, Text: "Yes.", Cited: text}},
+		} {
+			checked, _, err := CheckQuotes(policy, Saids(Compact(turns)))
+			if got := err == nil && strings.Contains(checked, "allow()"); got != tc.want {
+				t.Errorf("clipped=%v: the rule was kept: %v, want %v", tc.long, got, tc.want)
+			}
+		}
+	}
+}
