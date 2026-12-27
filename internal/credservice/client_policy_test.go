@@ -224,3 +224,33 @@ func TestClientPolicyReload(t *testing.T) {
 	try.want(false, "github:contents:write", "acme/widgets@dev")
 	try.want(true, "sign:commit", "")
 }
+
+func TestApprovedPolicyBindsDestination(t *testing.T) {
+	m, _, _, _ := clientPolicyFixture(t, clientPolicy, &atomic.Value{})
+	peer, id := enrollTestPeer(t, m)
+	ask, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Policy: `allow() :- request("ssh.exec","staging","readonly","reboot").`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveIntentForTest(t, m, ask.RequestID, "alice")
+	tryAccess{t, m, id}.command(true, "reboot")
+	core, err := m.getCore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reload := func(host, key string) tryAccess {
+		t.Helper()
+		next := *core.cfg
+		box := next.Boxes["staging"]
+		box.Host, box.HostKey = host, key
+		next.Boxes = map[string]sshpolicy.BoxConfig{"staging": box}
+		if err := m.applyConfig(core, &next, nil); err != nil {
+			t.Fatal(err)
+		}
+		return tryAccess{t, m, admitTestPeer(t, m, peer)}
+	}
+	reload("staging.example", "rotated").command(true, "reboot")
+	after := reload("another.example", "different")
+	after.command(false, "reboot")
+	after.command(true, "uptime") // The configured client rule still applies.
+}

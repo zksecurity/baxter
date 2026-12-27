@@ -147,6 +147,12 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity cr
 		host = "other"
 		return proxyRefusal(w, http.StatusForbidden, errcode.GithubProxyHost, wire.ErrHost.Error())
 	}
+	// Never let an upstream override the HTTP method seen by a policy.
+	for name := range r.Header {
+		if strings.EqualFold(name, "X-HTTP-Method-Override") || strings.EqualFold(name, "X-HTTP-Method") || strings.EqualFold(name, "X-Method-Override") {
+			return proxyRefusal(w, http.StatusBadRequest, errcode.InvalidRequest, "GitHub request method overrides are not allowed.")
+		}
+	}
 	method = r.Header.Get(wire.MethodHeader)
 	target, err := url.ParseRequestURI(r.Header.Get(wire.TargetHeader))
 	if err != nil || target.IsAbs() || target.Host != "" || !strings.HasPrefix(target.Path, "/") ||

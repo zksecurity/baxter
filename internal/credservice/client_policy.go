@@ -102,7 +102,8 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	}
 	v := verdict{allowed: own.Allow}
 	for _, it := range allowing {
-		reaches := client != "" && own.Approval && cfg.IsOwner(it.approvedBy) && pair.Target.Kind != grants.TargetStoredSecret ||
+		reaches := client != "" && own.Approval && cfg.IsOwner(it.approvedBy) && pair.Target.Kind != grants.TargetStoredSecret &&
+			it.approvedCfg != nil && !pairReachChanged(pair, it.approvedCfg, cfg) ||
 			client == "" && c.policyReachesLocked(it, termsFor(s, pair))
 		if s.intents[it.id] == it && it.isLive(now) && reaches {
 			v.by = it

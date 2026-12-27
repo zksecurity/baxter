@@ -340,3 +340,18 @@ func TestGitHubProxyTerminalOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubRefusesMethodOverrides(t *testing.T) {
+	// An empty authority would panic on authorization. Refuse before that.
+	s := NewService(proxyTestAuthority{}, auditlog.New(io.Discard, 10))
+	for _, header := range []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			r := scopedRequest(t, method, "/user/repos", "")
+			r.Header.Set(header, "DELETE")
+			w := httptest.NewRecorder()
+			if got := s.serveProxy(w, r, credservice.Identity{}); got != http.StatusBadRequest || w.Header().Get(wire.ErrorHeader) != errcode.InvalidRequest.String() {
+				t.Errorf("%s %s: %d %s", method, header, got, w.Body)
+			}
+		}
+	}
+}
