@@ -136,3 +136,34 @@ func TestGrantsWithFlagsAreRefused(t *testing.T) {
 		}
 	}
 }
+
+// Without the operation, a value can be an HTTP method, which has upper case. A deny() must not
+// fail for it because names are compared in lower case.
+func TestMethodsKeepTheirCase(t *testing.T) {
+	post := requestinfo.RequestInfo{Permission: "github:full", Operation: "POST api.github.com/repos/acme/widgets/labels"}
+	for _, tc := range []struct{ name, policy, problem string }{
+		{"pattern in lower case", `deny() :- request(Op, M), matches(Op, "github\\.api"), !matches(M, "post"). allow().`, "HTTP method"},
+		{"pattern in upper case", `deny() :- request(Op, M), matches(Op, "github\\.api"), !matches(M, "GET"). allow().`, ""},
+		{"pattern for a name", `deny() :- request(_, M), matches(M, "Acme/.*|POST"). allow().`, ""},
+		{"through another predicate", `guard("POST"). guard(X) :- workspace(X). deny() :- request(Op, X), guard(X), matches(Op, "github\\.api"). allow().`, ""},
+	} {
+		err := Check(tc.policy)
+		if tc.problem != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.problem) {
+				t.Errorf("%s: %v, want %q", tc.name, err, tc.problem)
+			}
+		} else if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if run := Evaluate(t.Context(), tc.policy, 1, Facts{Repos: []string{"Acme/Widgets"}}, post); run.Allow {
+			t.Errorf("%s: a denied POST was allowed", tc.name)
+		}
+	}
+	// Names still match in any case.
+	push := requestinfo.RequestInfo{Permission: "github:contents:write", Operation: "git.push", Target: "Acme/Widgets", Branch: "dev"}
+	for _, policy := range []string{`deny() :- request(_, R), matches(R, "ACME/.*"). allow().`, `deny() :- request(_, "ACME/Widgets"). allow().`} {
+		if run := Evaluate(t.Context(), policy, 1, Facts{}, push); run.Allow || run.Error != "" {
+			t.Errorf("%s: allowed=%v %s", policy, run.Allow, run.Error)
+		}
+	}
+}

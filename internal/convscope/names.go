@@ -1,7 +1,9 @@
 package convscope
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -176,9 +178,17 @@ func lowerNames(clauses []ast.Clause) error {
 		for i, premise := range clause.Premises {
 			switch p := premise.(type) {
 			case ast.Atom:
-				clause.Premises[i] = anyCase(p, vars)
+				atom, err := anyCase(p, vars)
+				if err != nil {
+					return err
+				}
+				clause.Premises[i] = atom
 			case ast.NegAtom:
-				p.Atom = anyCase(p.Atom, vars)
+				atom, err := anyCase(p.Atom, vars)
+				if err != nil {
+					return err
+				}
+				p.Atom = atom
 				clause.Premises[i] = p
 			case ast.Eq:
 				p.Left, p.Right = compared(p.Left, p.Right)
@@ -192,17 +202,31 @@ func lowerNames(clauses []ast.Clause) error {
 	return nil
 }
 
-// anyCase lets a pattern for a name in lower case have any.
-func anyCase(atom ast.Atom, vars map[ast.Variable]kinds) ast.Atom {
+// anyCase lets a pattern for a name in lower case have any. A value that can also be an HTTP
+// method, which has upper case, must not match only because of that.
+func anyCase(atom ast.Atom, vars map[ast.Variable]kinds) (ast.Atom, error) {
 	if atom.Predicate.Symbol != rawMatches {
-		return atom
+		return atom, nil
 	}
 	v, _ := atom.Args[0].(ast.Variable)
 	if !ignoresCase(vars[v]) {
-		return atom
+		return atom, nil
 	}
 	pattern, _ := words(atom.Args[1])
-	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(`\A(?is:`+strings.TrimPrefix(pattern, anchored)))
+	loose := `\A(?is:` + strings.TrimPrefix(pattern, anchored)
+	if vars[v][kindFirst] {
+		exact, err1 := regexp.Compile(pattern)
+		any, err2 := regexp.Compile(loose)
+		if err := errors.Join(err1, err2); err != nil {
+			return atom, err
+		}
+		for _, method := range methods {
+			if any.MatchString(method) && !exact.MatchString(method) {
+				return atom, fmt.Errorf("%s can be a name or an HTTP method such as %s: name the operation, or write methods in upper case", v.Symbol, method)
+			}
+		}
+	}
+	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(loose)), nil
 }
 
 // ignoresCase reports whether a pattern for one of k can have any case.
@@ -216,8 +240,10 @@ func lowered(term ast.BaseTerm, k kinds) ast.BaseTerm {
 	if !ok || c.Type != ast.StringType {
 		return term
 	}
-	first := k[kindFirst] && !slices.Contains(methods, c.Symbol) && !strings.HasPrefix(c.Symbol, "bxref:")
-	if k.has(lowerCase) || first {
+	if k[kindFirst] && (slices.Contains(methods, c.Symbol) || strings.HasPrefix(c.Symbol, "bxref:")) {
+		return term
+	}
+	if k.has(lowerCase) || k[kindFirst] {
 		return ast.String(strings.ToLower(c.Symbol))
 	}
 	return term
