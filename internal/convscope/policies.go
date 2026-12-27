@@ -28,11 +28,9 @@ type Decision struct {
 	Allow bool
 	Deny  bool   // also what a person approved
 	By    string // the policy that decided: "client" or "manual"
-	// Intent are the people from whose approved intents the permission agent decides, and Approval
-	// those who can approve the request, such as "user:alice" and "idp:ops". Both are only for
-	// what is neither allowed nor denied.
-	Intent, Approval []string
-	Error            string
+	// Auto asks the policy agent. Approval permits an owner-approved policy.
+	Auto, Approval bool
+	Error          string
 }
 
 // Decide combines the policies. One that allows is enough, and one that denies a part of
@@ -40,37 +38,42 @@ type Decision struct {
 // no rule covers is refused, and also nobody can approve it. A policy with an error refuses
 // everything, as it may have a deny that cannot be read.
 func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.RequestInfo) Decision {
-	var decided Decision
-	for _, policy := range []struct{ by, source string }{{"client", p.Client}, {"manual", p.Manual}} {
-		if policy.source == "" {
-			continue
-		}
-		run := Evaluate(ctx, policy.source, facts, req)
+	var d Decision
+	if p.Client != "" {
+		run := Evaluate(ctx, p.Client, facts, req)
 		if run.Error != "" || run.DeniesSome {
-			return Decision{Deny: true, By: policy.by, Error: run.Error}
+			return Decision{Deny: true, By: "client", Error: run.Error}
 		}
-		if run.Allow && !decided.Allow {
-			decided.Allow, decided.By = true, policy.by
-		}
-	}
-	if decided.Allow || p.Client == "" {
-		return decided
-	}
-	for _, rule := range []struct {
-		name string
-		who  *[]string
-	}{{"intent", &decided.Intent}, {"approval", &decided.Approval}} {
-		for _, person := range peopleIn(p.Client, rule.name) {
-			run := evaluate(ctx, ast.NewAtom(rule.name, ast.String(person)), p.Client, facts, req)
-			if run.Error != "" {
-				return Decision{Deny: true, By: "client", Error: run.Error}
+		if run.Allow {
+			d.Allow, d.By = true, "client"
+		} else {
+			for _, rule := range []struct {
+				name string
+				yes  *bool
+			}{{"auto", &d.Auto}, {"approval", &d.Approval}} {
+				if !defines(p.Client, rule.name) {
+					continue
+				}
+				r := evaluate(ctx, ast.NewAtom(rule.name), p.Client, facts, req)
+				if r.Error != "" {
+					return Decision{Deny: true, By: "client", Error: r.Error}
+				}
+				if r.Allow {
+					*rule.yes, d.By = true, "client"
+				}
 			}
-			if run.Allow {
-				*rule.who, decided.By = append(*rule.who, person), "client"
-			}
 		}
 	}
-	return decided
+	if p.Manual != "" {
+		run := Evaluate(ctx, p.Manual, facts, req)
+		if run.Error != "" || run.DeniesSome {
+			return Decision{Deny: true, By: "manual", Error: run.Error}
+		}
+		if run.Allow && (p.Client == "" || d.Approval) {
+			return Decision{Allow: true, By: "manual"}
+		}
+	}
+	return d
 }
 
 // Check returns the first problem of the policies, for when Baxter starts, loads a new
@@ -84,7 +87,7 @@ func (p Policies) Check() error {
 			return fmt.Errorf("%s policy: %w", policy.by, err)
 		}
 		if policy.by == "manual" {
-			if err := noPeople(policy.source); err != nil {
+			if err := onlyDecisions(policy.source); err != nil {
 				return fmt.Errorf("manual policy: %w", err)
 			}
 		}
@@ -93,19 +96,16 @@ func (p Policies) Check() error {
 }
 
 // NeedsModel reports whether a policy has a rule that a model has to decide.
-func NeedsModel(source string) bool { return defines(source, "intent") }
+func NeedsModel(source string) bool { return defines(source, "auto") }
 
-// Approvers returns everyone who can approve something under a policy of the configuration.
-func Approvers(source string) []string { return peopleIn(source, "approval") }
+// AllowsApproval reports whether any requests may go to the owner.
+func AllowsApproval(source string) bool { return defines(source, "approval") }
 
-// IntentApprovers returns everyone whose approved intents count under a policy of the configuration.
-func IntentApprovers(source string) []string { return peopleIn(source, "intent") }
-
-// noPeople refuses a policy that says who decides. Only the configuration can do that.
-func noPeople(source string) error {
-	for _, name := range []string{"intent", "approval"} {
+// onlyDecisions refuses a policy that chooses how to decide. Only the configuration can do that.
+func onlyDecisions(source string) error {
+	for _, name := range []string{"auto", "approval"} {
 		if defines(source, name) {
-			return fmt.Errorf("only the configuration can have %s(...)", name)
+			return fmt.Errorf("only the configuration can have %s()", name)
 		}
 	}
 	return nil
@@ -173,7 +173,7 @@ func Check(source string) error {
 
 // checkUsed refuses a predicate that no decision needs, such as blok().
 func checkUsed(clauses []ast.Clause) error {
-	used := map[string]bool{"allow": true, "intent": true, "approval": true, "deny": true}
+	used := map[string]bool{"allow": true, "auto": true, "approval": true, "deny": true}
 	for changed := true; changed; {
 		changed = false
 		for _, clause := range clauses {
@@ -194,14 +194,14 @@ func checkUsed(clauses []ast.Clause) error {
 	decides := false
 	for _, clause := range clauses {
 		name := clause.Head.Predicate.Symbol
-		decides = decides || name == "allow" || name == "intent" || name == "approval" || name == "deny"
+		decides = decides || name == "allow" || name == "auto" || name == "approval" || name == "deny"
 	}
 	if !decides {
-		return errors.New("the policy has no allow(), intent(...), approval(...) or deny()")
+		return errors.New("the policy has no allow(), auto(), approval() or deny()")
 	}
 	for _, clause := range clauses {
 		if name := clause.Head.Predicate.Symbol; !used[name] {
-			return fmt.Errorf("%s is never used by allow(), intent(...), approval(...) or deny()", name)
+			return fmt.Errorf("%s is never used by allow(), auto(), approval() or deny()", name)
 		}
 	}
 	return nil

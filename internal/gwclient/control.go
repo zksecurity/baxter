@@ -415,6 +415,7 @@ type CapabilitiesResponse struct {
 	SignCommitRequiresIntent bool                       `json:"sign_commit_requires_intent,omitempty"`
 	SignTagRequiresIntent    bool                       `json:"sign_tag_requires_intent,omitempty"`
 	HasAutoRules             bool                       `json:"has_auto_rules,omitempty"`
+	Policy                   string                     `json:"policy,omitempty"`
 	CommitIdentity           *CommitIdentityCapability  `json:"commit_identity,omitzero"`
 	Lifetimes                LifetimesCapability        `json:"lifetimes"`
 	Agent                    *AgentCapability           `json:"agent,omitzero"`

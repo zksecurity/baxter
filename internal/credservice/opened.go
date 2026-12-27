@@ -63,7 +63,7 @@ func (c *memoryCore) decideCallLocked(ctx context.Context, s *sessionState, pair
 		return nil, ErrAccessDenied
 	}
 	now := c.now().UTC()
-	g := c.findImplicitLiveGrantLocked(op.grantScope(), s, pair, 0, cloudflareResource, now)
+	g := c.findImplicitLiveGrantLocked(op, s, pair, 0, cloudflareResource, now)
 	if g == nil {
 		var err error
 		if g, err = c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, cloudflareResource); err != nil {

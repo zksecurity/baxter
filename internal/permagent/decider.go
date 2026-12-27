@@ -40,7 +40,7 @@ type Decider struct {
 }
 
 // policyKey says what a policy was written from. Two agents never share one.
-type policyKey struct{ agent, intent string }
+type policyKey struct{ agent, scope string }
 
 type policy struct {
 	mu      sync.Mutex // held during a decision
@@ -81,11 +81,21 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 	if _, _, _, err := convscope.NameRequest(in.Request); err != nil {
 		return res, nil // no policy can allow it
 	}
+	if in.Scope == "" && (len(in.Messages) > 0 || in.Conversation != nil) {
+		return res, errors.New("missing policy scope")
+	}
 	p := d.policy(in)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.agent.failure, p.agent.mayCall = nil, opts.MayCall
 	p.session.Configured = configured(in.Known)
+	p.session.Conversation = in.Conversation
+	messages := slices.Clone(in.Messages)
+	if in.Scope == "" && in.Intent != "" {
+		// Standalone decisions in the evaluation tools have a single message.
+		messages = []convscope.Intent{{Text: in.Intent}}
+	}
+	p.session.Intents = func() []convscope.Intent { return messages }
 	warning := make(chan bool, 1)
 	check := func() {
 		go func() {
@@ -140,7 +150,11 @@ func (d *Decider) policy(in decider.Input) *policy {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.uses++
-	key := policyKey{in.Request.AgentID, in.Intent}
+	scope := in.Scope
+	if scope == "" {
+		scope = in.Intent
+	}
+	key := policyKey{in.Request.AgentID, scope}
 	p := d.policies[key]
 	if p == nil {
 		if len(d.policies) >= maxPolicies {
@@ -153,16 +167,13 @@ func (d *Decider) policy(in decider.Input) *policy {
 			}
 			delete(d.policies, oldest)
 		}
-		// The intent is all that the person said. Baxter ends it, so it does not end here.
-		intent := []convscope.Intent{{Text: in.Intent, At: time.Unix(0, 0)}}
 		agent := &judge{PermissionAgent: d.Agent}
 		facts := convscope.Facts{Agent: in.Request.AgentID}
 		p = &policy{agent: agent, session: &convscope.Session{
-			Parent:  convscope.Person{Policy: convscope.Everything},
-			Intents: func() []convscope.Intent { return intent },
-			Facts:   func() convscope.Facts { return facts },
-			Agent:   agent,
-			Whole:   true, // the grant is for all of the permission
+			Parent: convscope.Person{Policy: convscope.Everything},
+			Facts:  func() convscope.Facts { return facts },
+			Agent:  agent,
+			Whole:  in.Scope == "",
 		}}
 		if d.policies == nil {
 			d.policies = map[policyKey]*policy{}

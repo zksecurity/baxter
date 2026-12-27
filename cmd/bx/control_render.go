@@ -284,6 +284,7 @@ func printReleaseResponse(w io.Writer, res gwclient.ReleaseResponse) {
 func printCapabilities(w io.Writer, caps gwclient.CapabilitiesResponse) {
 	fmt.Fprintf(w, "name: %s\n", gwclient.SanitizeDisplayText(caps.Name))
 	fmt.Fprintf(w, "client: %s\n", gwclient.SanitizeDisplayText(caps.Client))
+	printClientPolicy(w, caps.Policy)
 	printCapabilityList(w, caps.Capabilities, true)
 	fmt.Fprintf(w, "principal_id: %s\n", gwclient.SanitizeDisplayText(caps.PrincipalID))
 	if caps.BranchPrefix != "" {

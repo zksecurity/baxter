@@ -13,6 +13,7 @@ import (
 // agent's client sees, the agent's access grouped by capability, the live
 // grants requested pair by pair, and the standing access rules.
 type capsSummary struct {
+	Policy           string                           `json:"policy,omitempty"`
 	Name             string                           `json:"name"`
 	Client           string                           `json:"client"`
 	Capabilities     []gwclient.CapabilityDescription `json:"capabilities"`
@@ -29,7 +30,7 @@ func summarizeCapabilities(caps gwclient.CapabilitiesResponse) capsSummary {
 		summaryCaps[i] = c
 	}
 	out := capsSummary{
-		Name: caps.Name, Client: caps.Client,
+		Name: caps.Name, Client: caps.Client, Policy: caps.Policy,
 		Capabilities:     summaryCaps,
 		CapabilityAccess: caps.CapabilityAccess,
 		LiveGrants:       individualGrants(caps.LiveGrants, caps.CapabilityAccess),
@@ -183,7 +184,18 @@ func printAccess(w io.Writer, caps gwclient.CapabilitiesResponse, full bool) {
 func printCapabilitySummary(w io.Writer, caps gwclient.CapabilitiesResponse) {
 	fmt.Fprintf(w, "name: %s\n", gwclient.SanitizeDisplayText(caps.Name))
 	fmt.Fprintf(w, "client: %s\n", gwclient.SanitizeDisplayText(caps.Client))
+	printClientPolicy(w, caps.Policy)
 	printCapabilityList(w, caps.Capabilities, false)
 	printAccess(w, caps, false)
 	printRuleSummaries(w, "standing", caps.Standing)
+}
+
+func printClientPolicy(w io.Writer, policy string) {
+	if policy == "" {
+		return
+	}
+	fmt.Fprintln(w, "policy:")
+	for _, line := range strings.Split(strings.TrimSuffix(policy, "\n"), "\n") {
+		fmt.Fprintf(w, "  %s\n", gwclient.SanitizeDisplayText(line))
+	}
 }

@@ -60,7 +60,6 @@ var operatorUILogEvents = map[string]struct{}{
 	"grant_revoked_policy_change":    {},
 	"intent_approved":                {},
 	"intent_cache_cleared":           {},
-	"intent_replaced":                {},
 	"intent_revoked":                 {},
 	"intent_revoked_policy_change":   {},
 	"session_revoked":                {},

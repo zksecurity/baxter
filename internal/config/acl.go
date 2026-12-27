@@ -980,6 +980,9 @@ func (c *Config) rulesForGroup(groupName string) []CredentialRule {
 // HasBuiltinPermission reports whether (username, groups) is granted a built-in
 // Baxter permission ("gateway:sessions" or "gateway:revoke") via `access:` (§5.7).
 func (c *Config) HasBuiltinPermission(perm, username string, groups []string) bool {
+	if c.Owner != "" {
+		return c.IsOwner(username)
+	}
 	if username == "" {
 		return false
 	}
@@ -1004,6 +1007,9 @@ func (c *Config) HasBuiltinPermission(perm, username string, groups []string) bo
 // CanAccessUI reports whether (username, groups) appears in any `access:` list
 // (any credential group or built-in Baxter permission) (§5.7, §10b).
 func (c *Config) CanAccessUI(username string, groups []string) bool {
+	if c.Owner != "" {
+		return c.IsOwner(username)
+	}
 	if username == "" {
 		return false
 	}

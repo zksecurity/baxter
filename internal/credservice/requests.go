@@ -935,6 +935,9 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 	if len(req.Pairs) > maxPairsPerRequest {
 		return nil, ErrTooManyPairs
 	}
+	if len(req.Pairs) != 0 && cfg.ClientPolicy(req.Identity.Client()) != "" {
+		return nil, &intentValidationError{code: errcode.PermissionDenied, status: http.StatusForbidden, message: "A policy decides about this client, so there is no bx add. For what the policy lets a person approve, run bx request --policy <file> (see bx docs policy)."}
+	}
 	var normalizedIntentText string
 	var intentSpec pairGrantSpec
 	if req.Intent != nil {
@@ -957,7 +960,11 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 			}
 		}
 		if normalizedIntentText != "" && !cfg.HasIntentApprover(req.Identity.Client()) {
-			return nil, &intentValidationError{code: errcode.PermissionDenied, status: http.StatusForbidden, message: "Intents are disabled for this client. Use bx add for individual permissions."}
+			message := "Intents are disabled for this client. Use bx add for individual permissions."
+			if cfg.ClientPolicy(req.Identity.Client()) != "" {
+				message = "Approved messages are disabled for this client. See bx caps for its policy."
+			}
+			return nil, &intentValidationError{code: errcode.PermissionDenied, status: http.StatusForbidden, message: message}
 		}
 		intentLifetime := req.Intent.Lifetime
 		if intentLifetime == "" {
@@ -1098,7 +1105,10 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 			}
 		}
 	}
-	if req.Intent != nil && normalizedIntentText == "" && s != nil && c.policyCountLocked(s, now) >= maxPoliciesPerIdentity {
+	if req.Intent != nil && s != nil && normalizedIntentText != "" && len(approvedMessages(s, &pendingIntent{text: normalizedIntentText}, now)) >= MaxActiveIntentsPerIdentity {
+		return nil, &intentValidationError{code: errcode.LimitReached, status: http.StatusTooManyRequests, message: "This agent has 16 active messages. End the exchange with bx intent rm before starting another."}
+	}
+	if req.Intent != nil && req.Intent.Policy != "" && s != nil && c.policyCountLocked(s, now) >= maxPoliciesPerIdentity {
 		return nil, &intentValidationError{code: errcode.LimitReached, status: http.StatusTooManyRequests, message: "This identity has 16 policies. End one with bx intent rm, or ask for one policy that has all of it."}
 	}
 	heldGrants := make([]*grantState, len(specs))

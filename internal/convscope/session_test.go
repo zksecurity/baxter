@@ -146,7 +146,7 @@ func TestPermissionAgentNamesNobody(t *testing.T) {
 	turns, problem := []Turn{{Author: Parent, Text: "Push to dev"}}, ""
 	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Agent: judgeFunc(func(e Explorer, _ requestinfo.RequestInfo) (Verdict, error) {
 		problem = e.Problem
-		return Verdict{Policy: "allow() :- request(\"read\"). approval(\"user:alice\") :- request(\"git.push\")."}, nil
+		return Verdict{Policy: "allow() :- request(\"read\"). approval() :- request(\"git.push\")."}, nil
 	})}
 	if s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")) || s.Policy != "" || !strings.Contains(problem, "only the configuration") {
 		t.Errorf("policy %q, problem %q", s.Policy, problem)
@@ -330,7 +330,7 @@ func TestIntents(t *testing.T) {
 	if !allowed("dev") || !allowed("fix") {
 		t.Error("the message and the intent do not both count")
 	}
-	if len(seen) != 3 || seen[2].Author != Parent || !strings.Contains(Explorer{Key: "k"}.message(seen[2]), "=== k parent ===\nPush") {
+	if len(seen) != 3 || seen[2].Author != Parent || !strings.Contains(Explorer{Key: "k"}.message(seen[2]), "=== k user ===\nPush") {
 		t.Errorf("%+v", seen)
 	}
 	turns = append(turns, Turn{Author: Parent, Text: "Wait with dev", At: at(4)})

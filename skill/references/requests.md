@@ -302,3 +302,5 @@ and reports the minimum version. Ask the human to upgrade `bx`.
 | `client_cert_forbidden` | `bx init` presented a client certificate, which enrollment refuses. Upgrade `bx`. |
 | `invalid_issuer_spki` | `bx` sent a malformed issuer pin. Upgrade `bx`. |
 | `signing_failed`, `reservation_failed` | Baxter could not issue the certificate or reserve the name. Retry later; tell the human if it persists. |
+
+A refusal can include `ask`. Follow its advice. If the owner can approve a policy, use `bx request --policy <file>`. If the task has changed, use `bx intent` to send a follow-up for approval.

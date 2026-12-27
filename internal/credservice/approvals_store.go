@@ -90,10 +90,15 @@ func (c *memoryCore) snapshotLocked() []savedSession {
 // Include the effective signer and identity even when the configuration
 // was constructed directly without a YAML source.
 func (c *memoryCore) approvalDigestLocked() [32]byte {
+	policies := map[string]string{}
+	for name, client := range c.cfg.Clients {
+		policies[name] = client.Policy
+	}
 	data, _ := json.Marshal(struct {
-		Source                  [32]byte
-		SigningKey, Name, Email string
-	}{c.cfg.SourceDigest(), c.signingPubKey, c.cfg.GitHub.Identity.Name, c.cfg.GitHub.Identity.Email})
+		Source                         [32]byte
+		SigningKey, Name, Email, Owner string
+		Policies                       map[string]string
+	}{c.cfg.SourceDigest(), c.signingPubKey, c.cfg.GitHub.Identity.Name, c.cfg.GitHub.Identity.Email, c.cfg.Owner, policies})
 	return sha256.Sum256(data)
 }
 

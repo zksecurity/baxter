@@ -241,14 +241,10 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 			return errors.New("write deny() instead of block()")
 		case head.Symbol == "matches":
 			return errors.New("matches is given by Baxter and cannot be defined")
-		case (head.Symbol == "allow" || head.Symbol == "deny") && head.Arity != 0:
+		case (head.Symbol == "allow" || head.Symbol == "deny" || head.Symbol == "auto" || head.Symbol == "approval") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
-		case head.Symbol == "auto":
-			return errors.New("auto is for conversations, which Baxter does not read yet. For approved intents, write intent(\"user:alice\")")
-		case head.Symbol == "intent" || head.Symbol == "approval":
-			if _, ok := personIn(clause); !ok {
-				return fmt.Errorf(`%s names one person or group, such as %s("user:alice") or %s("idp:ops")`, clause.Head, head.Symbol, head.Symbol)
-			}
+		case head.Symbol == "intent":
+			return errors.New("write auto() and configure the sources of user messages on the policy agent")
 		}
 		if err := noAgentName(clause, clause.Head.Args...); err != nil {
 			return err
@@ -284,31 +280,6 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 		}
 	}
 	return lowerNames(clauses)
-}
-
-// personIn returns who a rule for intent(...) or approval(...) names.
-func personIn(clause ast.Clause) (string, bool) {
-	if len(clause.Head.Args) != 1 {
-		return "", false
-	}
-	person, ok := words(clause.Head.Args[0])
-	kind, name, _ := strings.Cut(person, ":")
-	return person, ok && (kind == "user" || kind == "idp") && name != "" && strings.TrimSpace(name) == name
-}
-
-// peopleIn returns whom the rules for a predicate name, each once.
-func peopleIn(source, predicate string) []string {
-	unit, err := parse.Unit(strings.NewReader(source))
-	if err != nil {
-		return nil
-	}
-	var people []string
-	for _, clause := range unit.Clauses {
-		if person, ok := personIn(clause); ok && clause.Head.Predicate.Symbol == predicate && !slices.Contains(people, person) {
-			people = append(people, person)
-		}
-	}
-	return people
 }
 
 // noAgentName refuses {agent} where it would stand for itself.

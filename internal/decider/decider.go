@@ -28,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/secret"
@@ -77,6 +78,13 @@ const (
 // Baxter enforces the rule ceiling and all lifetime, refresh,
 // and redemption-budget constraints itself.
 type Input struct {
+	// Scope identifies an authenticated source history. It is local to Baxter.
+	// Messages are user-approved drafts, in approval order. Only a trusted
+	// integration may supply a Conversation. Neither comes from the request.
+	Scope        string                 `json:"-"`
+	Messages     []convscope.Intent     `json:"-"`
+	Conversation convscope.Conversation `json:"-"`
+
 	Intent  string      `json:"intent"`
 	Request RequestInfo `json:"request"`
 	// Known feeds the comparisons Baxter makes in code. It is not sent to

@@ -1,0 +1,202 @@
+package credservice
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
+)
+
+func messageFixture(t *testing.T, now func() time.Time, judge func([]string) string) (*Manager, Identity) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/decisions" {
+			_, _ = w.Write([]byte(openAIApproveAtJSON("gpt-6-luna", 0.95)))
+			return
+		}
+		var body struct {
+			Input []struct{ Content []struct{ Text string } }
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Input) != 2 || len(body.Input[1].Content) < 3 {
+			t.Error("bad policy request", err)
+			return
+		}
+		parts := body.Input[1].Content
+		var texts []string
+		for _, p := range parts[1 : len(parts)-1] {
+			texts = append(texts, strings.TrimSpace(p.Text))
+		}
+		for _, s := range []string{"# Conversation", "The agent wrote since", "@quote agent", "user:alice", "the parent", "the child"} {
+			if strings.Contains(parts[0].Text+body.Input[0].Content[0].Text+parts[len(parts)-1].Text, s) {
+				t.Errorf("intent-only prompt contains %q", s)
+			}
+		}
+		answer := judge(texts)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": answer}}}}})
+	}))
+	t.Cleanup(server.Close)
+	cfg := intentTestConfig(t, server.URL+"/v1/decisions")
+	cfg.Owner = "alice"
+	cfg.Decider.Policy = &config.DeciderPolicy{Endpoint: server.URL + "/v1/responses"}
+	cfg.Clients = map[string]config.ClientConfig{enrolled.Client: {TokenHash: config.HashClientToken(enrolled.Token), Policy: `auto() :- request("git.push", "acme/widgets"). deny() :- request("git.push", "acme/widgets", "main").`}}
+	m, _, id := newIntentTestManager(t, cfg, server.Client(), now)
+	return m, id
+}
+
+const firstMessage = "Push the fixes to dev and test"
+const followUp = "Now only push to staging"
+const firstPolicy = `# @goal: Push the fixes
+# @quote user: Push the fixes to dev and test
+allow() :- request("git.push", "acme/widgets", "dev").`
+const nextPolicy = `# @goal: Push to staging
+# @quote user: Now only push to staging
+allow() :- request("git.push", "acme/widgets", "staging").`
+
+func TestApprovedMessagesAmendPolicy(t *testing.T) {
+	var calls atomic.Int64
+	m, id := messageFixture(t, nil, func(texts []string) string {
+		switch n := calls.Add(1); n {
+		case 1, 2:
+			if !reflect.DeepEqual(texts, []string{firstMessage}) {
+				t.Errorf("draft was sent: %q", texts)
+			}
+			if n == 1 {
+				return firstPolicy
+			}
+			return firstPolicy + "\n" + `allow() :- request("git.push", "acme/widgets", "test").`
+		default:
+			if !reflect.DeepEqual(texts, []string{firstMessage, followUp}) {
+				t.Errorf("history %q", texts)
+			}
+			return nextPolicy
+		}
+	})
+	try := tryAccess{t, m, id}
+	push := func(ok bool, branch string) {
+		t.Helper()
+		try.want(ok, "github:contents:write", "acme/widgets@"+branch)
+	}
+	submit := func(text string) *CreateIntentResult {
+		it, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it
+	}
+	one := submit(firstMessage)
+	push(false, "dev")
+	if calls.Load() != 0 {
+		t.Fatal("the model saw a pending message")
+	}
+	approveIntentForTest(t, m, one.RequestID, "alice")
+	g, err := authorizeTool(t, m, id, "github:contents:write", "acme/widgets@dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := submit(followUp)
+	push(true, "test") // the policy did not cover it, so the model may amend it
+	push(true, "dev")
+	push(false, "main") // explicit deny is final
+	if calls.Load() != 2 {
+		t.Fatalf("got %d calls, want 2", calls.Load())
+	}
+	view, err := m.ReviewRequest(t.Context(), two.RequestID, "alice", nil)
+	if err != nil || view.Intent == nil || !reflect.DeepEqual(view.Intent.Previous, []ApprovedMessage{{one.IntentID, firstMessage}}) {
+		t.Fatalf("previous messages %+v, %v", view, err)
+	}
+	approveIntentForTest(t, m, two.RequestID, "alice")
+	if !isClosed(g.Done) {
+		t.Fatal("earlier grant survived the new message")
+	}
+	push(false, "dev")
+	push(true, "staging")
+	if calls.Load() != 3 {
+		t.Fatalf("expected a single new policy, got %d calls", calls.Load())
+	}
+	list, err := m.ListIntents(t.Context(), id)
+	if err != nil || len(list.Intents) != 2 {
+		t.Fatalf("history %+v %v", list, err)
+	}
+	if _, err := m.DeleteIntent(t.Context(), id, two.IntentID); err != nil {
+		t.Fatal(err)
+	}
+	push(false, "dev")
+	push(false, "staging")
+	if calls.Load() != 3 {
+		t.Fatal("agent could remove the qualification and recover the original access")
+	}
+}
+
+func TestUserMessageReopensRefusal(t *testing.T) {
+	m, id := messageFixture(t, nil, func(texts []string) string {
+		if len(texts) == 1 {
+			return "refuse"
+		}
+		return nextPolicy
+	})
+	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
+	try := tryAccess{t, m, id}
+	try.want(false, "github:contents:write", "acme/widgets@staging")
+	askPolicy(t, m, id, CreateIntentInput{Text: followUp})
+	try.want(true, "github:contents:write", "acme/widgets@staging")
+}
+
+func TestMessageDuringDecision(t *testing.T) {
+	started, finish := make(chan struct{}), make(chan struct{})
+	m, id := messageFixture(t, nil, func(texts []string) string {
+		if len(texts) == 1 {
+			close(started)
+			<-finish
+			return firstPolicy
+		}
+		return nextPolicy
+	})
+	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
+	pair := concPair(t, "github:contents:write", "acme/widgets@dev")
+	result := make(chan error, 1)
+	go func() {
+		_, err := m.Authorize(WithGitHubOperation(t.Context(), "git.push", nil), id, pair)
+		result <- err
+	}()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatal("no decision", err)
+	case <-time.After(5 * time.Second):
+		close(finish)
+		t.Fatal("no decision")
+	}
+	askPolicy(t, m, id, CreateIntentInput{Text: followUp})
+	close(finish)
+	if err := <-result; err == nil {
+		t.Fatal("stale policy granted access")
+	}
+	tryAccess{t, m, id}.want(false, "github:contents:write", "acme/widgets@dev")
+}
+
+func TestMessageReviewStaleAfterExpiry(t *testing.T) {
+	now, advance := reviewTestClock()
+	m, id := messageFixture(t, now, func([]string) string { return firstPolicy })
+	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage, Lifetime: "30s"})
+	pending, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: followUp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := m.ReviewRequest(t.Context(), pending.RequestID, "alice", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advance(time.Minute)
+	ctx := WithActorIdentity(viewApproveCtx(t.Context(), view), "https://idp.example.com", "alice")
+	if _, err := m.ApproveRequest(ctx, pending.RequestID, "alice", nil); !errors.Is(err, ErrApprovalTermsChanged) {
+		t.Fatalf("stale review: %v", err)
+	}
+}

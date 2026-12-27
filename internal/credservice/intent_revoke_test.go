@@ -49,12 +49,12 @@ func TestRevokeIntentEndsItsGrants(t *testing.T) {
 		return ids
 	}
 
-	// The grant of a replaced intent is not of the one that is revoked.
+	// A new message ends the previous decision even before revocation.
 	approve("Read acme/app")
 	kept := use("github:contents:read")
 	second := approve("Read the CI logs of acme/app")
 	ended := use("github:actions:read")
-	if kept == ended || len(live()) != 2 {
+	if kept == ended || len(live()) != 1 || live()[0] != ended {
 		t.Fatalf("live grants before: %v", live())
 	}
 	core.mu.Lock()
@@ -69,28 +69,24 @@ func TestRevokeIntentEndsItsGrants(t *testing.T) {
 	if err := mgr.RevokeIntent(ctx, snap.Sessions[0].ID, second.IntentID, "alice", nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := live(); len(got) != 1 || got[0] != kept {
-		t.Fatalf("live grants after: %v, want only %s", got, kept)
+	if got := live(); len(got) != 0 {
+		t.Fatalf("live grants after: %v, want none", got)
 	}
 	if !g.revoked {
 		t.Fatal("grant was not revoked")
 	}
-	if _, err := authorizeTool(t, mgr, id, "github:actions:read", "acme/app"); err == nil {
-		t.Fatal("agent can still use the access of the revoked intent")
-	}
-
 	// The same holds when the agent removes its intent. It could otherwise keep the access
 	// and leave nothing to revoke.
 	third := approve("Look at the pull requests of acme/app")
 	use("github:actions:read")
-	if len(live()) != 2 {
+	if len(live()) != 1 {
 		t.Fatalf("live grants of the third intent: %v", live())
 	}
 	if _, err := mgr.DeleteIntent(t.Context(), id, third.IntentID); err != nil {
 		t.Fatal(err)
 	}
-	if got := live(); len(got) != 1 || got[0] != kept {
-		t.Fatalf("live grants after removing it: %v, want only %s", got, kept)
+	if got := live(); len(got) != 0 {
+		t.Fatalf("live grants after removing it: %v, want none", got)
 	}
 }
 

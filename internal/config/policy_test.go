@@ -27,9 +27,9 @@ func TestPolicies(t *testing.T) {
 	}
 	// Rules that a model decides need one, and others do not.
 	const model = "decider:\n  api-key: key\n"
-	for rule, needs := range map[string]bool{"intent": true, "approval": false} {
-		client := "    policy: |\n      " + rule + "(\"user:alice\") :- request(\"git.push\", \"acme/widgets\").\n"
-		if err := add("", client); (err != nil) != needs || needs && !strings.Contains(err.Error(), "intent(...) needs a model") {
+	for rule, needs := range map[string]bool{"auto": true, "approval": false} {
+		client := "    policy: |\n      " + rule + "() :- request(\"git.push\", \"acme/widgets\").\n"
+		if err := add("", client); (err != nil) != needs || needs && !strings.Contains(err.Error(), "auto() needs a model") {
 			t.Errorf("%s without a decider: %v", rule, err)
 		}
 		if err := add(model, client); err != nil {

@@ -20,9 +20,9 @@ const clientPolicy = `
 	allow() :- request("read", R), matches(R, "acme/.*").
 	allow() :- request("ssh.exec", "staging", "readonly", "uptime").
 	allow() :- request("github.api", "GET", "api.github.com/user").
-	intent("user:alice") :- request("git.push", "acme/widgets").
-	approval("user:alice") :- request("git.push", R, _), matches(R, "acme/.*").
-	approval("user:bob") :- request("ssh.exec", "staging").
+	auto() :- request("git.push", "acme/widgets").
+	approval() :- request("git.push", R, _), matches(R, "acme/.*").
+	approval() :- request("ssh.exec", "staging").
 	deny() :- request("git.push", "acme/widgets", "main").`
 
 // clientPolicyFixture has a client that its policy decides. The access rules would give it everything.
@@ -42,6 +42,7 @@ func clientPolicyFixture(t *testing.T, policy string, answer *atomic.Value) (*Ma
 	}))
 	t.Cleanup(srv.Close)
 	cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
+	cfg.Owner = "alice"
 	cfg.Decider.Policy = &config.DeciderPolicy{Endpoint: srv.URL + "/v1/responses"}
 	cfg.CredentialGroups = map[string][]string{"all": {"github:contents:read *", "github:contents:write *", "ssh:staging:readonly:exec staging", "sign:commit"}}
 	cfg.Access = map[string]*config.AccessEntry{
@@ -114,44 +115,43 @@ func TestClientPolicyAllows(t *testing.T) {
 // A policy that a person approved gives what the policy of the client lets this person approve.
 func TestClientPolicyApproval(t *testing.T) {
 	const ask = `allow() :- request("git.push", R, _), matches(R, ".*/.*"). allow() :- request("ssh.exec", "staging").`
-	for who, bob := range map[string]bool{"alice": false, "bob": true} {
-		m, _, id, _ := clientPolicyFixture(t, clientPolicy, &atomic.Value{})
-		created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Policy: ask})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := m.ReviewRequest(t.Context(), created.RequestID, "mallory", nil); !errors.Is(err, ErrNotAuthorized) {
-			t.Errorf("someone who is not in the policy: %v", err)
-		}
-		try := tryAccess{t, m, id}
-		try.want(false, "github:contents:write", "acme/widgets@dev")
-		approveIntentForTest(t, m, created.RequestID, who)
-		try.want(!bob, "github:contents:write", "acme/widgets@dev")
-		try.want(false, "github:contents:write", "acme/widgets@main") // denied
-		try.want(false, "github:contents:write", "other/repo@dev")    // nobody can approve it
-		try.command(bob, "reboot")
+	m, _, id, _ := clientPolicyFixture(t, clientPolicy, &atomic.Value{})
+	created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Policy: ask})
+	if err != nil {
+		t.Fatal(err)
 	}
+	if _, err := m.ReviewRequest(t.Context(), created.RequestID, "mallory", nil); !errors.Is(err, ErrNotAuthorized) {
+		t.Errorf("not the owner: %v", err)
+	}
+	try := tryAccess{t, m, id}
+	try.want(false, "github:contents:write", "acme/widgets@dev")
+	approveIntentForTest(t, m, created.RequestID, "alice")
+	try.want(true, "github:contents:write", "acme/widgets@dev")
+	try.want(false, "github:contents:write", "acme/widgets@main")
+	try.want(false, "github:contents:write", "other/repo@dev")
+	try.command(true, "reboot")
 }
 
-// The permission agent decides only where intent(...) names who approved the intent.
 func TestClientPolicyIntent(t *testing.T) {
-	const text = "Push the fix to acme/widgets and acme/other"
-	for who, want := range map[string]bool{"alice": true, "bob": false} {
-		var answer atomic.Value
-		answer.Store("# @goal: Fix\n# @quote user: Push the fix to acme/widgets\nallow() :- request(\"git.push\", R, _), matches(R, \"acme/.*\").")
-		m, _, id, calls := clientPolicyFixture(t, clientPolicy+` intent("user:bob") :- request("sign.commit").`, &answer)
-		created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text})
-		if err != nil {
-			t.Fatal(err)
-		}
-		approveIntentForTest(t, m, created.RequestID, who)
-		try := tryAccess{t, m, id}
-		try.want(want, "github:contents:write", "acme/widgets@dev")
-		try.want(false, "github:contents:write", "acme/widgets@main")
-		try.want(false, "github:contents:write", "acme/other@dev") // its intent does not count there
-		if (calls.Load() != 0) != want {
-			t.Errorf("%s: asked the model %d times", who, calls.Load())
-		}
+	var answer atomic.Value
+	answer.Store(`# @goal: Fix
+# @quote user: Push the fix to acme/widgets
+allow() :- request("git.push", R, _), matches(R, "acme/.*").`)
+	m, _, id, calls := clientPolicyFixture(t, clientPolicy, &answer)
+	created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Push the fix to acme/widgets and acme/other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ReviewRequest(t.Context(), created.RequestID, "bob", nil); !errors.Is(err, ErrNotAuthorized) {
+		t.Errorf("not the owner: %v", err)
+	}
+	approveIntentForTest(t, m, created.RequestID, "alice")
+	try := tryAccess{t, m, id}
+	try.want(true, "github:contents:write", "acme/widgets@dev")
+	try.want(false, "github:contents:write", "acme/widgets@main")
+	try.want(false, "github:contents:write", "acme/other@dev")
+	if calls.Load() != 1 {
+		t.Errorf("asked the model %d times", calls.Load())
 	}
 }
 
@@ -175,7 +175,7 @@ func TestClientPolicyAdmitsPush(t *testing.T) {
 		`allow() :- request("git.delete_branch", "acme/widgets", B), matches(B, "agent/{agent}/.*").`:    true,
 		`allow() :- request("git.push", "acme/other", "dev").`:                                           false,
 		`allow() :- request("read").`:                                                                    false,
-		`approval("user:alice") :- request("git.push").`:                                                 false,
+		`approval() :- request("git.push").`:                                                             false,
 	} {
 		m, _, id, _ := clientPolicyFixture(t, policy+` allow() :- request("sign.commit").`, &atomic.Value{})
 		signed, err := authorizeTool(t, m, id, "sign:commit", "") // an SSH connection has a session
@@ -211,7 +211,7 @@ func TestClientPolicyReload(t *testing.T) {
 	}
 	next := *core.cfg
 	client := next.Clients[enrolled.Client]
-	client.Policy = `allow() :- request("sign.commit"). approval("user:bob") :- request("git.push").`
+	client.Policy = `allow() :- request("sign.commit"). approval() :- request("git.push", "other/repo").`
 	next.Clients = map[string]config.ClientConfig{enrolled.Client: client}
 	if err := m.applyConfig(core, &next, nil); err != nil {
 		t.Fatal(err)
@@ -221,6 +221,6 @@ func TestClientPolicyReload(t *testing.T) {
 	}
 	try := tryAccess{t, m, admitTestPeer(t, m, peer)}
 	try.want(false, "github:contents:read", "acme/widgets")
-	try.want(false, "github:contents:write", "acme/widgets@dev") // Alice approved it, and only Bob can now
+	try.want(false, "github:contents:write", "acme/widgets@dev")
 	try.want(true, "sign:commit", "")
 }

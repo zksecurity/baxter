@@ -39,10 +39,8 @@ const (
 	maxLoggedIntentBytes = 5 * MaxIntentBytes
 	// DefaultIntentLifetime is the lifetime of an approved intent when omitted.
 	DefaultIntentLifetime = 4 * time.Hour
-	// MaxActiveIntentsPerIdentity is the maximum number of live approved
-	// intents held by an enrolled agent at one time (rule 165). Submitting a
-	// new intent while one is active creates a replacement request.
-	MaxActiveIntentsPerIdentity = 1
+	// 16 messages of at most 16 KiB fit in the policy agent's context.
+	MaxActiveIntentsPerIdentity = 16
 )
 
 // AutoDecideRateLimitError reports that an active intent's per-minute decider
@@ -112,15 +110,6 @@ func WithCommand(ctx context.Context, command string) context.Context {
 	op := operationFrom(ctx)
 	op.call.command = command
 	return context.WithValue(ctx, toolOperationKey{}, op)
-}
-
-// Only the specific write the decider saw may reuse an automatic approval.
-// Manual and standing grants retain the operator's configured scope.
-func (op toolOperation) grantScope() toolOperation {
-	if op.write || op.dispatch != "" {
-		return op
-	}
-	return toolOperation{call: op.call}
 }
 
 // WithGitHubWrite binds an automatic grant to the proxy's validated mutation.
@@ -346,13 +335,11 @@ type inflightDecision struct {
 }
 
 type pendingIntent struct {
-	intentID         string
-	text             string // empty for a policy alone
-	policy           string // or empty, see policies.go
-	replacesIntentID string
-	replacesText     string
-	spec             pairGrantSpec
-	ceiling          []config.RuleSummary
+	intentID string
+	text     string // empty for a policy alone
+	policy   string // or empty, see policies.go
+	spec     pairGrantSpec
+	ceiling  []config.RuleSummary
 }
 
 // submittedIntentLogArgs returns the audit fields recording a newly submitted
@@ -712,64 +699,19 @@ func parseIntentSpec(raw string, refresh *bool, lt config.GrantLifetime) (pairGr
 	return spec, nil
 }
 
-// replacedIntentLocked returns the live intent that an approval of next replaces. An agent has one
-// text at a time, with the policy that came with it. Policies alone add to it.
-func (c *memoryCore) replacedIntentLocked(s *sessionState, next *pendingIntent, now time.Time) *intentState {
+// approvedMessages is the exact history the owner is adding to. No draft is
+// part of it, and an approval is valid only for the history shown at review.
+func approvedMessages(s *sessionState, next *pendingIntent, now time.Time) []ApprovedMessage {
 	if s == nil || next.text == "" {
 		return nil
 	}
-	for i := len(s.intentOrder) - 1; i >= 0; i-- {
-		if it := s.intents[s.intentOrder[i]]; it != nil && it.text != "" && it.isLive(now) {
-			return it
+	var out []ApprovedMessage
+	for _, id := range s.intentOrder {
+		if it := s.intents[id]; it.isLive(now) && it.text != "" {
+			out = append(out, ApprovedMessage{id, it.text})
 		}
 	}
-	return nil
-}
-
-// clampGrantsToReplacedIntentLocked ensures every live grant issued under old
-// stays bounded by old's hard maximum (or expiry when no maxLifetime is set)
-// and can never outlive it or be extended by a replacement intent.
-func (c *memoryCore) clampGrantsToReplacedIntentLocked(s *sessionState, old *intentState, now time.Time) {
-	capTime := old.hardDeadline()
-	if capTime.IsZero() {
-		capTime = old.expiry()
-	}
-	if capTime.IsZero() {
-		return
-	}
-	for _, g := range s.grants {
-		if g == nil || g.revoked || g.autoIntentID != old.id {
-			continue
-		}
-		if !now.Before(capTime) {
-			c.revokeGrantLocked(g)
-			continue
-		}
-		maxFromApproval := capTime.Sub(g.approvedAt)
-		if maxFromApproval <= 0 {
-			c.revokeGrantLocked(g)
-			continue
-		}
-		changed := false
-		if g.maxLifetime == 0 || g.maxLifetime > maxFromApproval {
-			g.maxLifetime = maxFromApproval
-			changed = true
-		}
-		if g.accessDuration > maxFromApproval {
-			g.accessDuration = maxFromApproval
-			g.refreshable = false
-			changed = true
-		}
-		if g.expiry().After(capTime) {
-			g.refreshable = false
-			g.accessDuration = maxFromApproval
-			g.maxLifetime = maxFromApproval
-			changed = true
-		}
-		if changed {
-			c.scheduleGrantExpiryLocked(g, now)
-		}
-	}
+	return out
 }
 
 func (c *memoryCore) CreateIntent(ctx context.Context, identity Identity, in CreateIntentInput) (*CreateIntentResult, error) {
@@ -901,6 +843,16 @@ func (c *memoryCore) DeleteIntent(ctx context.Context, identity Identity, intent
 		return nil, ErrIntentNotFound
 	}
 	if it, ok := s.intents[intentID]; ok && it.isLive(now) {
+		// An untrusted agent cannot erase just a later restriction to recover
+		// earlier authority. It can forget the whole exchange.
+		if it.text != "" {
+			for _, other := range s.intents {
+				if other.text != "" && other != it {
+					c.revokeIntentLocked(s, other)
+					c.revokeIntentGrantsLocked(s, other)
+				}
+			}
+		}
 		c.revokeIntentLocked(s, it)
 		// Otherwise nobody could end them together with the intent any more.
 		c.revokeIntentGrantsLocked(s, it)
@@ -942,6 +894,7 @@ func (c *memoryCore) revokeIntentLocked(s *sessionState, it *intentState) {
 	}
 	if s != nil {
 		delete(s.intents, it.id)
+		c.messagesChangedLocked(s, it, true)
 		s.intentOrder = slices.DeleteFunc(s.intentOrder, func(id string) bool { return id == it.id })
 	}
 }
@@ -1000,6 +953,7 @@ func (c *memoryCore) pruneIntentsLocked(s *sessionState, now time.Time) {
 			it.cancel()
 		}
 		delete(s.intents, id)
+		c.messagesChangedLocked(s, it, true)
 		c.queueInfoLocked("intent_expired", "session", s.id, "intent", id, "client", s.client)
 	}
 	s.intentOrder = kept
@@ -1034,7 +988,7 @@ func (c *memoryCore) revokeIntentGrantsLocked(s *sessionState, it *intentState) 
 }
 
 // RevokeIntent revokes an active intent from the owner UI, and the grants
-// issued under it. Replacing an intent leaves its grants running instead.
+// issued under it. The next decision sees only the remaining messages.
 func (c *memoryCore) RevokeIntent(ctx context.Context, sessionID, intentID, actorUsername string, actorGroups []string) error {
 	c.mu.Lock()
 	defer c.unlockAsync()
@@ -1098,6 +1052,12 @@ func (c *memoryCore) ClearIntentCache(ctx context.Context, sessionID, intentID, 
 		return 0, ErrNotAuthorized
 	}
 	cleared := len(it.cache)
+	if it.text != "" && c.cfg.ClientPolicy(s.client) != "" {
+		if s.autoPolicy != "" {
+			cleared++
+		}
+		c.messagesChangedLocked(s, it, true)
+	}
 	it.cacheGen++
 	clear(it.cache)
 	clear(it.denyCache)
@@ -1106,38 +1066,6 @@ func (c *memoryCore) ClearIntentCache(ctx context.Context, sessionID, intentID, 
 }
 
 func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingRequest, ceiling []config.RuleSummary, actorUsername string, actorGroups []string, actorIssuer, actorSub string, now time.Time) *intentState {
-	var replacedID, replacedText string
-	for _, oldID := range slices.Clone(s.intentOrder) {
-		old := s.intents[oldID]
-		if old == nil || old.id == pr.intent.intentID || old.text == "" || pr.intent.text == "" {
-			continue
-		}
-		wasLive := old.isLive(now)
-		if wasLive {
-			replacedID = old.id
-			replacedText = old.text
-			c.clampGrantsToReplacedIntentLocked(s, old, now)
-		}
-		if old.expiryTimer != nil {
-			old.expiryTimer.Stop()
-			old.expiryTimer = nil
-		}
-		old.cancel()
-		old.cacheGen++
-		clear(old.cache)
-		clear(old.denyCache)
-		delete(s.intents, old.id)
-		s.intentOrder = slices.DeleteFunc(s.intentOrder, func(id string) bool { return id == old.id })
-		if wasLive {
-			c.queueInfoLocked("intent_replaced",
-				"session", s.id,
-				"intent", old.id,
-				"replaced_by", pr.intent.intentID,
-				"request", pr.id,
-				"actor", actorUsername,
-			)
-		}
-	}
 	itCtx, itCancel := newGrantContext(s.ctx)
 	it := &intentState{
 		id:              pr.intent.intentID,
@@ -1176,9 +1104,7 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 	c.scheduleIntentExpiryLocked(s, it, now)
 	c.dropPolicyGrantsLocked(s, it)
 	pr.intent.ceiling = slices.Clone(ceiling)
-	pr.intent.replacesIntentID = replacedID
-	pr.intent.replacesText = replacedText
-
+	c.messagesChangedLocked(s, it, false)
 	auditArgs := []any{
 		"session", s.id,
 		"intent", it.id,
@@ -1188,9 +1114,6 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 		"lifetime", grantval.FormatLifetime(it.accessDuration),
 		"refresh", it.refreshable,
 		"expires_at", expiresAt.UTC().Format(time.RFC3339Nano),
-	}
-	if replacedID != "" {
-		auditArgs = append(auditArgs, "replaces", replacedID)
 	}
 	if it.maxLifetime > 0 {
 		auditArgs = append(auditArgs,
@@ -1679,7 +1602,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		approverSub:           meta.approverSub,
 		autoIntentID:          meta.intentID,
 		byManualPolicy:        meta.manual,
-		operation:             ps.operation.grantScope(),
+		operation:             ps.operation,
 		autoModel:             meta.model,
 		byPolicy:              meta.byPolicy && ps.maxRedemptions == 0, // a new one would have a new budget
 		autoConfidence:        confCopy,
@@ -1768,6 +1691,9 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 	if byPolicy && !(countsAsUse(ctx) && allowsAutoDecide(ctx)) {
 		return nil, nil // a policy answers such a check too, but no model is asked
 	}
+	if byPolicy {
+		return c.decideFromMessagesLocked(ctx, s, pair, binding, cloudflareResource)
+	}
 	now := c.now().UTC()
 	unlocked := false
 	for {
@@ -1786,7 +1712,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			if isStored && c.stored[pair.Target.Secret] != stored {
 				return nil, nil
 			}
-			if existing := c.findImplicitLiveGrantLocked(operationFrom(ctx).grantScope(), s, pair, binding.id, cloudflareResource, now); existing != nil {
+			if existing := c.findImplicitLiveGrantLocked(operationFrom(ctx), s, pair, binding.id, cloudflareResource, now); existing != nil {
 				return existing, nil
 			}
 		}
@@ -2056,7 +1982,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 		}
 
 		// Re-check for a concurrent live grant before installing a new one.
-		if existing := c.findImplicitLiveGrantLocked(operationFrom(ctx).grantScope(), s, pair, binding.id, cloudflareResource, now); existing != nil {
+		if existing := c.findImplicitLiveGrantLocked(operationFrom(ctx), s, pair, binding.id, cloudflareResource, now); existing != nil {
 			releaseFlight()
 			return existing, nil
 		}
@@ -2124,7 +2050,7 @@ func (c *memoryCore) reconcileIntentsLocked(old, next *config.Config, now time.T
 			}
 			effective := config.IntersectCeilings(ceilingOf(it.approvedCfg, it.text, it.policy, s.client, it.approvedBy, it.approverGroups),
 				ceilingOf(next, it.text, it.policy, s.client, it.approvedBy, it.approverGroups))
-			if len(effective) == 0 {
+			if len(effective) == 0 || old.ClientPolicy(s.client) != next.ClientPolicy(s.client) || old.Owner != next.Owner {
 				c.revokeIntentLocked(s, it)
 				c.revokeIntentGrantsLocked(s, it)
 				c.queueWarnLocked("intent_revoked_policy_change", "session", s.id, "intent", id, "client", s.client, "reason", reasonConfigChanged.String())

@@ -391,7 +391,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		}
 	}
 	findGrant := func(s *sessionState, pair grants.Pair, now time.Time, repoID int64) *grantState {
-		return c.findOperationGrantLocked(s, pair, now, repoID, operationFrom(ctx).grantScope())
+		return c.findOperationGrantLocked(s, pair, now, repoID, operationFrom(ctx))
 	}
 	if admitPush {
 		findGrant = c.findGitPushGrantLocked
@@ -606,7 +606,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 			}
 		} else {
 			for _, pair := range pairs {
-				c.usePairLocked(s, pair, now, id, operationFrom(ctx).grantScope())
+				c.usePairLocked(s, pair, now, id, operationFrom(ctx))
 			}
 		}
 	}

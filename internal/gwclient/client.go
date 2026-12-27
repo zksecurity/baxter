@@ -19,6 +19,7 @@ import (
 	"github.com/zksecurity/baxter/internal/buildinfo"
 	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/errcode"
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/tlsutil"
 )
 
@@ -62,6 +63,8 @@ type GrantNeed struct {
 	RequiresIntent bool       `json:"requires_intent,omitzero"`
 	Standing       bool       `json:"standing,omitzero"`
 	Alternative    *GrantNeed `json:"alternative,omitempty"`
+	// Ask says what helps, if a policy decides about the client.
+	Ask grantval.Ask `json:"ask,omitzero"`
 }
 
 // ErrCertificateExpired indicates the local enrolled client certificate is

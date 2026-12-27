@@ -218,6 +218,8 @@ type CapabilitiesResult struct {
 	// HasAutoRules reports whether at least one approvable "decider" access
 	// rule applies to the requesting client.
 	HasAutoRules bool `json:"has_auto_rules,omitempty"`
+	// Policy decides about the client, if it has one. Then there are no rules.
+	Policy string `json:"policy,omitempty"`
 	// CommitIdentity is the author and committer identity of commits the
 	// Baxter signs (github.identity). Present only when signing is configured.
 	CommitIdentity *sshpolicy.CommitIdentityCapability `json:"commit_identity,omitzero"`
@@ -447,18 +449,23 @@ type ApprovePairView struct {
 	CapabilityDefID       string
 }
 
+// ApprovedMessage is a previous message shown when reviewing the next one.
+type ApprovedMessage struct {
+	ID   string
+	Text string
+}
+
 // ApproveIntentView holds the intent details rendered on `/approve/<request_id>`
 // for an intent approval request.
 type ApproveIntentView struct {
-	IntentID         string
-	Text             string
-	Policy           string
-	ReplacesIntentID string
-	ReplacesText     string
-	Lifetime         time.Duration
-	MaxLifetime      time.Duration
-	Refresh          bool
-	Ceiling          []config.RuleSummary
+	IntentID    string
+	Text        string
+	Policy      string
+	Previous    []ApprovedMessage
+	Lifetime    time.Duration
+	MaxLifetime time.Duration
+	Refresh     bool
+	Ceiling     []config.RuleSummary
 }
 
 // ApprovePageView holds all non-secret details rendered on `/approve/<request_id>` (§5.2 step 4).

@@ -150,11 +150,11 @@ which this replaces.
 A policy of the configuration has four kinds of rules:
 
 - `allow()` gives access.
-- `intent("user:alice")` lets the permission agent decide from an intent that Alice approved. The permission agent
-  itself does not know who that is.
-- `approval("user:alice")` lets Alice approve it. More rules name more people, and one of them
-  is enough. `"idp:ops"` is a group. With an `intent` for the same request, it is for what the
-  permission agent does not allow.
+- `auto()` lets the policy agent decide from the user's messages. Baxter checks who
+  approved a draft before adding it to those messages. The policy agent sees the words
+  without the owner's identity.
+- `approval()` lets the owner approve a Datalog policy for that request.
+  Where both rules apply, the owner can still approve a policy after an automatic refusal.
 - `deny()` refuses, also what a person approved.
 
 Access is only given: what no rule covers is refused, and nobody can approve it.
@@ -170,10 +170,10 @@ clients:
       allow() :- request("hcloud", _, "GET").
 
       # Everyday work, if the conversation asks for it.
-      intent("user:alice") :- request(_, Repo), matches(Repo, "acme/.*").
+      auto() :- request(_, Repo), matches(Repo, "acme/.*").
 
       # Deleting servers there needs a yes to exactly that.
-      approval("user:alice") :- request("hcloud", "ci", "DELETE").
+      approval() :- request("hcloud", "ci", "DELETE").
 ```
 
 One that allows is enough. One that denies a part of the request refuses it, whatever

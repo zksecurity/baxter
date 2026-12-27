@@ -34,6 +34,7 @@ var ErrInvalidDerivedTTL = errors.New("config: lifetimes.derived-ttl (how long a
 type Config struct {
 	sourceDigest [32]byte
 
+	Owner            string                               `yaml:"owner"`
 	Instance         string                               `yaml:"instance"`
 	Listen           ListenConfig                         `yaml:"listen"`
 	Agent            AgentConfig                          `yaml:"agent,omitempty"`

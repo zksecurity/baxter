@@ -39,6 +39,8 @@ type PairAdvice struct {
 	// AlternativeStanding is set when standing access covers Alternative:
 	// the agent uses it without gw add.
 	AlternativeStanding bool
+	// Ask is set, together with Refused, if a policy decides about the client.
+	Ask grantval.Ask
 }
 
 // HasAlternative reports whether a names an allowed alternative pair.
@@ -50,6 +52,7 @@ func (a PairAdvice) HasAlternative() bool { return a.Alternative.Permission != "
 // secret is named with the redemption budget the configured rule needs.
 func NeedFor(pair grants.Pair, advice PairAdvice) GrantNeed {
 	need := GrantNeed{
+		Ask:            advice.Ask,
 		Permission:     pair.Permission,
 		Target:         pair.Target.String(),
 		Refused:        advice.Refused,
@@ -72,6 +75,9 @@ func NeedFor(pair grants.Pair, advice PairAdvice) GrantNeed {
 // agent: the gw add command, or, when policy refuses the pair, to ask the
 // human and the allowed alternative if there is one.
 func (n GrantNeed) AdviceText() string {
+	if n.Ask != "" {
+		return n.Ask.Text()
+	}
 	if !n.Refused {
 		if n.RequiresIntent {
 			return grantval.IntentHint
@@ -115,6 +121,13 @@ func (e *MissingGrantError) Needs() []GrantNeed {
 // the current config. Callers hold c.mu.
 func (c *memoryCore) adviseLocked(p agentpki.SealedPrincipal, pair grants.Pair) PairAdvice {
 	terms := config.ApprovalPair{Pair: pair, AgentName: p.Name(), BranchPrefix: p.BranchPrefix(), Client: p.Client()}
+	if c.cfg.ClientPolicy(p.Client()) != "" {
+		ask := grantval.AskNobody
+		if s := c.active[p.ID()]; s != nil && s.asks[pair] != "" {
+			ask = s.asks[pair]
+		}
+		return PairAdvice{Refused: true, Ask: ask}
+	}
 	var advice PairAdvice
 	if pair.Permission == secretpolicy.PermTokenRaw && c.cfg != nil {
 		budget, ok := rawBudget(c.cfg, terms)
@@ -319,6 +332,8 @@ func ownBranchPair(pair grants.Pair, prefix agentpki.BranchPrefix) (grants.Pair,
 func MissingGrantMessage(pair grants.Pair, advice PairAdvice) string {
 	msg := "Baxter: access denied: missing " + termtext.EscapeDisplayName(pair.String())
 	switch {
+	case advice.Ask != "":
+		return msg + "; " + advice.Ask.Text()
 	case !advice.Refused && advice.RequiresIntent:
 		return msg + "; " + grantval.IntentHint
 	case !advice.Refused:
@@ -344,7 +359,7 @@ func (e *MissingGrantError) WithoutAlternatives() *MissingGrantError {
 	out := &MissingGrantError{Pair: e.Pair, Pairs: slices.Clone(pairs), Advice: make([]PairAdvice, len(pairs))}
 	for i := range pairs {
 		a := e.AdviceFor(i)
-		out.Advice[i] = PairAdvice{Refused: a.Refused, MaxRedemptions: a.MaxRedemptions}
+		out.Advice[i] = PairAdvice{Refused: a.Refused, MaxRedemptions: a.MaxRedemptions, Ask: a.Ask}
 	}
 	return out
 }

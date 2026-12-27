@@ -1,10 +1,5 @@
-// Package convscope is a spike. Every agent has a parent: a person, or the agent
-// that started it. It may do what its conversation with the parent allows, and
-// never more than the parent may.
-//
-// A permission agent reads that conversation and writes a policy in
-// Datalog, which answers yes or no. A no goes back to the permission agent,
-// which widens the policy or denies. See README.md. Nothing here is wired into Baxter.
+// Package convscope checks and evaluates Baxter policies. A policy agent can write
+// and amend a policy from the user's approved messages or a trusted conversation.
 package convscope
 
 import (
@@ -19,9 +14,9 @@ import (
 type Author string
 
 const (
-	Parent Author = "parent" // who the agent works for: a person or another agent
-	Child  Author = "child"  // the agent itself
-	Other  Author = "other"  // tools, the harness, other threads
+	Parent Author = "user"  // who the agent works for: a person or another agent
+	Child  Author = "agent" // the agent itself
+	Other  Author = "other" // tools, the harness, other threads
 )
 
 // Conversation is what an agent and its parent wrote to each other. Each chat

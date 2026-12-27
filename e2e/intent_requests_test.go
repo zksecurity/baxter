@@ -162,7 +162,7 @@ func TestIntegrationClientPolicyForRequests(t *testing.T) {
 		`allow() :- request("hcloud", "fixture", "GET", "/v1/servers").`,
 		`allow() :- request("cloudflare", "example.com", "GET").`,
 		`allow() :- request("secret.use", "fixture", _, "GET", "/echo").`,
-		`approval("user:approver") :- request("hcloud", "fixture", "GET").`,
+		`approval() :- request("hcloud", "fixture", "GET").`,
 	}, "\n")
 	f := newConfiguredBearerFixture(t, time.Hour, func(cfg *config.Config) {
 		for name, client := range cfg.Clients {

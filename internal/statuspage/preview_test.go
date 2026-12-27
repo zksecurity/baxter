@@ -306,8 +306,7 @@ func TestGenerateOperatorPreviews(t *testing.T) {
 		svc.view.PairViews = append(svc.view.PairViews, credservice.ApprovePairView{Pair: p, RepoFullName: "acme/widgets", RepoID: 101, AccessDuration: 12 * time.Hour, Refresh: true})
 	}
 	get("Intent-permissions", path)
-	intent.ReplacesIntentID = "int_old"
-	intent.ReplacesText = "Fix the flaky tests in acme/widgets."
+	intent.Previous = []credservice.ApprovedMessage{{ID: "int_old", Text: "Fix the flaky tests in acme/widgets."}}
 	get("Replace", path)
 	svc.view.Intent = nil
 	get("Main", path)

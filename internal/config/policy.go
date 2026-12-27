@@ -25,7 +25,7 @@ func (c *Config) validatePolicies() error {
 		}
 		// Without a model, these rules could never decide anything.
 		if convscope.NeedsModel(policy) && c.Decider == nil {
-			return fmt.Errorf("config: clients.%s.policy: intent(...) needs a model, but there is no decider", name)
+			return fmt.Errorf("config: clients.%s.policy: auto() needs a model, but there is no decider", name)
 		}
 	}
 	return nil
@@ -40,25 +40,24 @@ func (c *Config) ClientPolicy(client string) string {
 	return c.Clients[client].Policy
 }
 
-// PolicyApprover reports whether a person can approve something for client. For which requests,
-// only the policy itself says, for each of them.
-func (c *Config) PolicyApprover(client, username string, groups []string) bool {
-	return MatchesPrincipals(convscope.Approvers(c.ClientPolicy(client)), username, groups)
+// IsOwner checks the single authenticated username selected by the operator.
+func (c *Config) IsOwner(username string) bool {
+	return c != nil && c.Owner != "" && c.Owner == username
 }
 
-// policyCeiling stands for all that a policy lets the people in it give, if username is one of them. An
-// empty username is for any of them.
-func policyCeiling(client string, people []string, username string, groups []string) []RuleSummary {
-	if len(people) == 0 || username != "" && !MatchesPrincipals(people, username, groups) {
+func (c *Config) PolicyApprover(client, username string, _ []string) bool {
+	return c.IsOwner(username) && convscope.AllowsApproval(c.ClientPolicy(client))
+}
+
+func (c *Config) policyCeiling(client string, enabled bool, username string) []RuleSummary {
+	if !enabled || username != "" && !c.IsOwner(username) {
 		return nil
 	}
 	return []RuleSummary{{Permission: "what the policy of " + client + " allows"}}
 }
 
-// intentsByPolicy says how to decide from an intent that a person approved, if the policy of
-// client has an intent(...) for that person.
-func (c *Config) intentsByPolicy(client, username string, groups []string) (AutoPolicy, bool) {
-	if c.Decider == nil || !MatchesPrincipals(convscope.IntentApprovers(c.ClientPolicy(client)), username, groups) {
+func (c *Config) intentsByPolicy(client, username string, _ []string) (AutoPolicy, bool) {
+	if c.Decider == nil || !c.IsOwner(username) || !convscope.NeedsModel(c.ClientPolicy(client)) {
 		return AutoPolicy{}, false
 	}
 	return AutoPolicy{
@@ -84,7 +83,7 @@ func (c *Config) manualPaths(client string) []accessPath {
 // empty username it is for any approver.
 func (c *Config) PolicyCeiling(client, username string, groups []string) []RuleSummary {
 	if policy := c.ClientPolicy(client); policy != "" {
-		return policyCeiling(client, convscope.Approvers(policy), username, groups)
+		return c.policyCeiling(client, convscope.AllowsApproval(policy), username)
 	}
 	var out []RuleSummary
 	for _, p := range c.manualPaths(client) {

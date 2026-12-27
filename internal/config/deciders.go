@@ -833,7 +833,7 @@ func (c *Config) AutoCeiling(client string) []RuleSummary {
 		return nil
 	}
 	if policy := c.ClientPolicy(client); policy != "" {
-		return policyCeiling(client, convscope.IntentApprovers(policy), "", nil)
+		return c.policyCeiling(client, convscope.NeedsModel(policy), "")
 	}
 	return c.autoCeiling(client, func(*AccessEntry) bool { return true })
 }
@@ -846,7 +846,7 @@ func (c *Config) AutoCeilingForApprover(client, username string, groups []string
 		return nil
 	}
 	if policy := c.ClientPolicy(client); policy != "" {
-		return policyCeiling(client, convscope.IntentApprovers(policy), username, groups)
+		return c.policyCeiling(client, convscope.NeedsModel(policy), username)
 	}
 	return c.autoCeiling(client, func(entry *AccessEntry) bool {
 		return c.approverCoversAutoEntry(entry, username, groups)
@@ -879,7 +879,7 @@ func (c *Config) HasIntentApprover(client string) bool {
 		return false
 	}
 	if policy := c.ClientPolicy(client); policy != "" {
-		return len(convscope.IntentApprovers(policy)) != 0
+		return convscope.NeedsModel(policy)
 	}
 	hasRevoke := c.hasAnyRevokePrincipal()
 	for _, p := range c.clientPaths(client) {

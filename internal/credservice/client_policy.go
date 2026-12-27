@@ -5,17 +5,17 @@ import (
 	"slices"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/grants"
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 )
 
 // A client with a policy in the configuration is decided by it alone, request by request. The rules
 // under access: are not for it.
 //
 //   - allow() gives a grant for the request.
-//   - approval(Who) lets a policy that Who approved give one, see policies.go.
-//   - intent(Who) lets the permission agent decide from an intent that Who approved.
+//   - approval() lets a policy that the owner approved give one, see policies.go.
+//   - auto() lets the policy agent decide from user messages.
 //   - With none of these, or with deny(), the request is refused.
 
 // verdict is what the policies say about a request of an agent.
@@ -49,7 +49,7 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 		branchPrefix: s.principal.BranchPrefix(), agentName: s.principal.Name(), client: s.client}
 	request := c.buildDeciderInputLocked(&intentState{}, ps, s.principal.Name()).Request
 	facts := convscope.Facts{Agent: s.principal.Name()}
-	cfg := c.cfg
+	cfg, revision := c.cfg, s.revision
 	s.judging++ // keeps an authority that has nothing yet
 	c.unlock()
 
@@ -81,13 +81,16 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 		return verdict{}, ctx.Err()
 	case c.isClosedLocked():
 		return verdict{}, ErrClosed
-	case cfg != c.cfg:
+	case cfg != c.cfg || s.revision != revision:
 		return verdict{}, ErrConfigChanged
 	case c.sessionsByID[s.id] != s || !c.sessionValidLocked(s, now):
 		return verdict{}, ErrInvalidSession
 	}
 	if err := c.checkStreamStartLocked(ctx, now); err != nil {
 		return verdict{}, err
+	}
+	if client != "" {
+		s.rememberAsk(pair, own, now)
 	}
 	if own.Deny || denying != nil && denying.isLive(now) {
 		id := "policy:" + s.client
@@ -99,7 +102,7 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	}
 	v := verdict{allowed: own.Allow}
 	for _, it := range allowing {
-		reaches := client != "" && config.MatchesPrincipals(own.Approval, it.approvedBy, it.approverGroups) && pair.Target.Kind != grants.TargetStoredSecret ||
+		reaches := client != "" && own.Approval && cfg.IsOwner(it.approvedBy) && pair.Target.Kind != grants.TargetStoredSecret ||
 			client == "" && c.policyReachesLocked(it, termsFor(s, pair))
 		if s.intents[it.id] == it && it.isLive(now) && reaches {
 			v.by = it
@@ -109,11 +112,33 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	if client != "" {
 		v.intent = slices.ContainsFunc(s.intentOrder, func(id string) bool {
 			it := s.intents[id]
-			return it.isLive(now) && it.text != "" && config.MatchesPrincipals(own.Intent, it.approvedBy, it.approverGroups)
+			return it.isLive(now) && it.text != "" && own.Auto && cfg.IsOwner(it.approvedBy)
 		})
 		v.denied = !v.gives()
 	}
 	return v, nil
+}
+
+// maxAsks limits what an authority remembers for its messages.
+const maxAsks = 100
+
+// rememberAsk notes what helps if the request is refused.
+func (s *sessionState) rememberAsk(pair grants.Pair, own convscope.Decision, now time.Time) {
+	ask := grantval.AskNobody
+	hasIntent := slices.ContainsFunc(s.intentOrder, func(id string) bool { return s.intents[id].isLive(now) && s.intents[id].text != "" })
+	switch {
+	case own.Deny:
+	case own.Auto && !hasIntent:
+		ask = grantval.AskIntent
+	case own.Approval:
+		ask = grantval.AskPolicy
+	case own.Auto:
+		ask = grantval.AskNewIntent
+	}
+	if s.asks == nil || len(s.asks) >= maxAsks {
+		s.asks = map[grants.Pair]grantval.Ask{}
+	}
+	s.asks[pair] = ask
 }
 
 // admitsPushLocked reports whether the policy of the client can allow any push to a repository, before the

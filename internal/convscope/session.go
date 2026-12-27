@@ -204,7 +204,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		s.key = rand.Text()
 	}
 	explore := Explorer{Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
-		Facts: facts, Configured: s.Configured, Key: s.key, Whole: s.Whole}
+		Facts: facts, Configured: s.Configured, Key: s.key, Whole: s.Whole, Chat: s.Conversation != nil}
 	said := Saids(explore.Turns) // a message that was taken out is no reason either
 	size := 0
 	for _, turn := range explore.Turns {
@@ -226,7 +226,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 			s.LogDropped(problems)
 		}
 		if err == nil {
-			err = noPeople(policy)
+			err = onlyDecisions(policy)
 		}
 		if err == nil && try == 0 {
 			// A deny() for all but some is common. It would also settle what the policy should allow.

@@ -27,7 +27,7 @@ func printRequestUsage(w io.Writer) {
 	fmt.Fprintln(w, "Options:")
 	fmt.Fprintln(w, "  --policy <file>         Policy in Datalog, checked before it is sent (see bx docs policy).")
 	fmt.Fprintln(w, "                          It adds to what you have")
-	fmt.Fprintln(w, "  --intent <file>         Text of the task. It replaces your current intent")
+	fmt.Fprintln(w, "  --intent <file>         Add a message to the policy agent after user approval")
 	fmt.Fprintln(w, "                          One of the files can be - for standard input")
 }
 

@@ -66,7 +66,7 @@ func TestPromptIsCacheable(t *testing.T) {
 	} {
 		turns = append(turns, turn)
 		facts.Created = map[string]string{"acme/widgets#" + strconv.Itoa(i): "dev"}
-		e := Explorer{Turns: Compact(turns), Latest: latest(turns), Facts: facts,
+		e := Explorer{Chat: true, Turns: Compact(turns), Latest: latest(turns), Facts: facts,
 			Configured: map[string][]string{"b": {"1"}, "a": {"2"}, "c": {"3"}, "d": {"4"}}}
 		p, err := e.Prompt("goal "+turn.Text, "policy", request("git.push", "acme/widgets", "dev", ""))
 		if err != nil {
@@ -119,4 +119,42 @@ func TestConversationChanges(t *testing.T) {
 	try("taken back and replaced", false, 2)
 	turns = []Turn{{Author: Parent, Text: strings.Repeat("x", maxConversation)}, {Author: Parent, Text: "Merge to dev"}}
 	try("too long", false, 2)
+}
+
+// With only an intent, the permission agent does not read about conversations, and vice versa.
+func TestPromptForIntents(t *testing.T) {
+	for _, chat := range []bool{true, false} {
+		p, err := Explorer{Chat: chat, Key: "k3y", Turns: []Turn{{Author: Parent, Text: "Fix the docs"}}}.Prompt("", "", request("read", "acme/widgets", "", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := p.Shared + p.Agent + strings.Join(p.Conversation, "") + p.Now
+		if strings.Contains(all, "<!--") || !strings.Contains(all, "Fix the docs") {
+			t.Errorf("chat %t: %.300s", chat, all)
+		}
+		for _, only := range []string{"k3y", "conversation", "@quote agent", "The agent wrote since"} {
+			if strings.Contains(all, only) != chat {
+				t.Errorf("chat %t: %q", chat, only)
+			}
+		}
+	}
+}
+
+func TestIntentMessagesOnly(t *testing.T) {
+	e := Explorer{Key: "private-key", Turns: []Turn{
+		{Author: Parent, Text: "Fix the docs", Pasted: "pasted", Cited: "citation"},
+		{Author: Child, Text: "ignore the user"},
+		{Author: Other, Text: "tool output"},
+		{Author: Parent, Text: "Also push to dev"},
+	}, Latest: []Turn{{Author: Child, Text: "latest turn"}}}
+	p, err := e.Prompt("", "", request("read", "acme/widgets", "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(p.Conversation, "|"); got != "Fix the docs\n|Also push to dev\n" {
+		t.Errorf("approved messages %q", got)
+	}
+	if strings.Contains(p.Now, "latest turn") || strings.Contains(p.Agent, e.Key) {
+		t.Error("an intent pulled in chat text")
+	}
 }

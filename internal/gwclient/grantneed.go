@@ -84,6 +84,9 @@ func formatGrantHintNeeds(needs []GrantNeed) string {
 	var parts []string
 	for _, n := range needs {
 		switch {
+		case n.Ask != "":
+			parts = append(parts, EscapeDisplayName(n.Permission+"="+n.Target)+": "+n.Ask.Text())
+			continue
 		case !n.Refused && (n.Standing || n.RequiresIntent):
 			label := n.Permission
 			if n.Target != "" {

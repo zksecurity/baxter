@@ -14,8 +14,8 @@ import (
 // and Conversation only gets new parts at its end, one for each message of the
 // parent. Now differs each time and comes last.
 //
-// Each part has to be a content deny of its own, as providers only look for a match
-// at the end of a deny. A breakpoint belongs after Shared and after the last part of
+// Each part has to be a content block of its own, as providers only look for a match
+// at the end of a block. A breakpoint belongs after Shared and after the last part of
 // Conversation. OpenAI also needs one after the parts before it, to find what an
 // earlier request stored, and "explicit" mode, so that Now is not stored.
 type Prompt struct {
@@ -44,10 +44,20 @@ func (e Explorer) Prompt(goal, policy string, req requestinfo.RequestInfo) (Prom
 		return b.String()
 	}
 	p.Shared = e.Instructions() + "\n# Operations\n\n" + strings.Join(e.Notes(), "\n") + "\n\n" + e.Operations()
-	p.Agent = "# Configured\n\n" + text(e.Configured) + "Workspace: " + text(e.Facts.Repos) + "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
+	p.Agent = "# Configured\n\n" + text(e.Configured) + "Workspace: " + text(e.Facts.Repos)
+	if e.Chat {
+		p.Agent += "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
+	} else {
+		p.Agent += "\n# What the user approved\n\n"
+	}
 	part := ""
 	for _, turn := range e.Turns {
-		part += e.message(turn)
+		if e.Chat {
+			part += e.message(turn)
+		} else if turn.Author == Parent {
+			// Only approved messages belong here, even if a caller supplied other turns.
+			part = turn.Text + "\n"
+		}
 		if turn.Author == Parent {
 			p.Conversation = append(p.Conversation, part)
 			part = ""
@@ -61,8 +71,11 @@ func (e Explorer) Prompt(goal, policy string, req requestinfo.RequestInfo) (Prom
 	if err != nil {
 		return p, err
 	}
-	p.Now = fmt.Sprintf("# Now\n\nThe agent wrote since:\n%s\nIts issues and pull requests: %sYour goal: %sYour policy: %sThe request: %s",
-		latest, text(e.Facts.Created), text(goal), text(policy), asked)
+	p.Now = "# Now\n\n"
+	if e.Chat {
+		p.Now += "The agent wrote since:\n" + latest + "\n"
+	}
+	p.Now += fmt.Sprintf("Your goal: %sYour policy: %sThe request: %s", text(goal), text(policy), asked)
 	if e.Problem != "" {
 		p.Now += "\nYour last answer to this did not work. Correct it, or refuse. The problem: " + e.Problem + "\n"
 	}

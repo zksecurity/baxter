@@ -503,11 +503,11 @@ func newPermissionRow(pair grants.Pair, repoName string, scope []grants.Pair) (p
 }
 
 type intentApproveView struct {
-	Policy       string // in Datalog, or empty
-	Text         string
-	ReplacesText string
-	Term         grantTerm
-	Rules        []policyRule // of Policy
+	Policy   string // in Datalog, or empty
+	Text     string
+	Previous []credservice.ApprovedMessage
+	Term     grantTerm
+	Rules    []policyRule // of Policy
 }
 
 // policyRule is a rule of a policy in words. One that Baxter cannot put in words has only Code.
@@ -619,11 +619,11 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 			Lifetime: grantLifetime("", view.Intent.Lifetime, view.Intent.Refresh, view.Intent.MaxLifetime),
 		}
 		data.Intent = &intentApproveView{
-			Text:         view.Intent.Text,
-			Policy:       view.Intent.Policy,
-			Rules:        policyRules(view.Intent.Policy, view.Identity.Name),
-			ReplacesText: view.Intent.ReplacesText,
-			Term:         term,
+			Text:     view.Intent.Text,
+			Policy:   view.Intent.Policy,
+			Rules:    policyRules(view.Intent.Policy, view.Identity.Name),
+			Previous: view.Intent.Previous,
+			Term:     term,
 		}
 	}
 	if len(view.Pairs) == 0 {

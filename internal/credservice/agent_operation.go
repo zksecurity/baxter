@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/errcode"
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/strictjson"
 )
@@ -30,6 +31,8 @@ type GrantNeed struct {
 	RequiresIntent bool       `json:"requires_intent,omitzero"`
 	Standing       bool       `json:"standing,omitzero"`
 	Alternative    *GrantNeed `json:"alternative,omitempty"`
+	// Ask says what helps, if a policy decides about the client.
+	Ask grantval.Ask `json:"ask,omitzero"`
 }
 
 // AgentProblem describes a provider error using only agent-safe data.

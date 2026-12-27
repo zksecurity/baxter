@@ -175,12 +175,6 @@ func eventLabel(event string) string {
 		return "Automatic Decision"
 	case "intent_approved":
 		return "Approval"
-	case "intent_replaced":
-		return "Intent Replaced"
-	case "replaces":
-		return "Replaces"
-	case "replaced_by":
-		return "Replaced By"
 	case "intent_expired":
 		return "Intent Expired"
 	case "intent_revoked":
@@ -593,18 +587,19 @@ const approvePageHTML = `
   {{with .Intent}}
   <section class="card panel intent-panel" aria-labelledby="intent-heading">
     <div class="repo-heading">
-      <h2 id="intent-heading" class="repo-title"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>{{if .ReplacesText}}Replace Intent{{else if .Text}}Intent{{else}}Policy{{end}}</h2>
+      <h2 id="intent-heading" class="repo-title"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>{{if .Text}}Message to the policy agent{{else}}Policy{{end}}</h2>
       <div class="shared-lifetime">{{template "lifetime" .Term.Lifetime}}{{with .Term.Lifetime.Note}}<span class="term-inline">{{.}}</span>{{end}}</div>
     </div>
+    {{if .Text}}<p>The agent drafted this message. Approving it adds it to your instructions for this agent.</p>{{end}}
     {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
     {{with .Rules}}<ul class="policy-rules">{{range .}}
       <li><strong class="{{if .Deny}}event-deny{{else}}event-ok{{end}}">{{if .Deny}}Never{{else}}Allow{{end}}</strong> {{if .Words}}<bdi>{{.Words}}</bdi>{{else}}<code><bdi>{{.Code}}</bdi></code>{{end}}</li>{{end}}
     </ul>{{end}}
     {{with .Policy}}<pre class="intent-text policy-text" aria-label="Policy"><code><bdi>{{.}}</bdi></code></pre>{{end}}
-    {{with .ReplacesText}}
+    {{with .Previous}}
     <details class="current-intent">
-      <summary>Current Intent</summary>
-      <blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>
+      <summary>Earlier approved messages ({{len .}})</summary>
+      {{range .}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.Text}}</bdi></pre></blockquote>{{end}}
     </details>
     {{end}}
   </section>
@@ -725,7 +720,8 @@ const sessionsPageHTML = `
               </form>
               {{end}}
             </div>
-            {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
+            {{if .Text}}<p>The agent drafted this message. Approving it adds it to your instructions for this agent.</p>{{end}}
+    {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
     {{with .Policy}}<pre class="intent-text policy-text" aria-label="Policy"><code><bdi>{{.}}</bdi></code></pre>{{end}}
             {{if and .CanManage (gt .CachedDecisions 0)}}
             <div class="intent-actions">

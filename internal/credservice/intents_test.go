@@ -1175,11 +1175,11 @@ func TestUnifiedPendingIntentAndPairs(t *testing.T) {
 		t.Fatalf("expected ErrApprovalTermsChanged for stale review after append, got %v", err)
 	}
 
-	// Approving the mixed request atomically activates BOTH the intent (replacing the earlier active intent) and all 3 grants.
+	// Approving the mixed request atomically activates BOTH the next message and all 3 grants.
 	approveIntentForTest(t, mgr, mixedRes.RequestID, "alice")
 	intentsAfter, err := mgr.ListIntents(t.Context(), id)
-	if err != nil || len(intentsAfter.Intents) != 1 || intentsAfter.Intents[0].ID != mixedRes.IntentID {
-		t.Fatalf("ListIntents after mixed approval = %+v err=%v (want single intent %s)", intentsAfter, err, mixedRes.IntentID)
+	if err != nil || len(intentsAfter.Intents) != 2 || intentsAfter.Intents[1].ID != mixedRes.IntentID {
+		t.Fatalf("ListIntents after mixed approval = %+v err=%v (want second message %s)", intentsAfter, err, mixedRes.IntentID)
 	}
 	if n := liveGrantCount(); n != 3 {
 		t.Fatalf("LiveGrants after mixed approval = %d, want 3", n)
@@ -1228,8 +1228,8 @@ func TestUnifiedPendingIntentAndPairs(t *testing.T) {
 	if n := liveGrantCount(); n != 0 {
 		t.Fatalf("expected 0 grants after mixed decline, got %d", n)
 	}
-	if l, _ := mgr.ListIntents(t.Context(), id); len(l.Intents) != 1 || l.Intents[0].ID != mixedRes.IntentID {
-		t.Fatalf("expected declined intent not added (want single active %s), got %+v", mixedRes.IntentID, l.Intents)
+	if l, _ := mgr.ListIntents(t.Context(), id); len(l.Intents) != 2 || l.Intents[1].ID != mixedRes.IntentID {
+		t.Fatalf("expected declined intent not added (want last approved message %s), got %+v", mixedRes.IntentID, l.Intents)
 	}
 
 	// 4. Expiry expires both intent and pairs together.
@@ -1259,19 +1259,9 @@ func TestUnifiedPendingIntentAndPairs(t *testing.T) {
 	}
 }
 
-func TestIntentReplacementLifecycle(t *testing.T) {
+func TestApprovedMessageLifecycle(t *testing.T) {
 	var decCalls atomic.Int32
-	var lastIntentMu sync.Mutex
-	var lastIntentText string
 	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		req, err := parseDeciderRequest(raw)
-		if err != nil {
-			t.Errorf("%v\n%s", err, raw)
-		}
-		lastIntentMu.Lock()
-		lastIntentText = req.Intent
-		lastIntentMu.Unlock()
 		decCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, openAIApproveAtJSON("gpt-6-luna", 0.95))
@@ -1311,7 +1301,6 @@ func TestIntentReplacementLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	approveIntentForTest(t, mgr, it1.RequestID, "alice")
-	oldHardMax := now.Add(3 * time.Hour)
 
 	// Issue grant G1 under intent 1 -> calls decider once, populates intent 1's cache.
 	g1Res, err := authorizeTool(t, mgr, id, "github:contents:read", "acme/app")
@@ -1319,7 +1308,7 @@ func TestIntentReplacementLifecycle(t *testing.T) {
 		t.Fatalf("initial auto-grant: res=%+v calls=%d err=%v", g1Res, decCalls.Load(), err)
 	}
 
-	// 2. Advance 30m. Submit a replacement intent and DECLINE it -> intent 1 stays unchanged.
+	// 2. Advance 30m. Submit another message and DECLINE it -> intent 1 stays unchanged.
 	advance(30 * time.Minute)
 	declReq, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Step 1: read acme/app\nStep 2: declined expansion"})
 	if err != nil {
@@ -1329,8 +1318,8 @@ func TestIntentReplacementLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if declView.Intent == nil || declView.Intent.ReplacesIntentID != it1.IntentID || declView.Intent.ReplacesText != "Step 1: read acme/app" {
-		t.Fatalf("replacement review missing ReplacesIntentID/Text: %+v", declView.Intent)
+	if declView.Intent == nil || len(declView.Intent.Previous) != 1 || declView.Intent.Previous[0].ID != it1.IntentID || declView.Intent.Previous[0].Text != "Step 1: read acme/app" {
+		t.Fatalf("review missing previous message: %+v", declView.Intent)
 	}
 	declCtx := WithActorIdentity(WithRequestNonce(t.Context(), declView.RequestNonce), "https://idp.example.com", "alice")
 	if err := mgr.DeclineRequest(declCtx, declReq.RequestID, "alice", nil); err != nil {
@@ -1341,7 +1330,7 @@ func TestIntentReplacementLifecycle(t *testing.T) {
 		t.Fatalf("after decline, intent 1 must be unchanged with 1 cached decision: %+v err=%v", listAfterDecl, err)
 	}
 
-	// 3. Submit replacement intent 2 at T+30m and APPROVE it.
+	// 3. Submit message 2 at T+30m and APPROVE it.
 	it2Text := "Step 1: read acme/app\nStep 2: push fix to agent branch"
 	it2, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: it2Text, Lifetime: "2h"})
 	if err != nil {
@@ -1349,56 +1338,32 @@ func TestIntentReplacementLifecycle(t *testing.T) {
 	}
 	approveIntentForTest(t, mgr, it2.RequestID, "alice")
 
-	// One-active-intent invariant: only intent 2 is active, fresh lifetime, 0 cached decisions.
+	// Both messages are active, each with its own lifetime.
 	listAfterRep, err := mgr.ListIntents(t.Context(), id)
-	if err != nil || len(listAfterRep.Intents) != 1 {
-		t.Fatalf("expected exactly 1 active intent after replacement, got %+v err=%v", listAfterRep, err)
+	if err != nil || len(listAfterRep.Intents) != 2 || listAfterRep.Intents[0].ID != it1.IntentID {
+		t.Fatalf("expected both messages, got %+v err=%v", listAfterRep, err)
 	}
-	gotIt2 := listAfterRep.Intents[0]
+	gotIt2 := listAfterRep.Intents[1]
 	if gotIt2.ID != it2.IntentID || gotIt2.Text != it2Text || gotIt2.CachedDecisions != 0 {
-		t.Fatalf("replacement intent state = %+v", gotIt2)
+		t.Fatalf("new message state = %+v", gotIt2)
 	}
 	if !gotIt2.ApprovedAt.Equal(now) || !gotIt2.ExpiresAt.Equal(now.Add(2*time.Hour)) {
-		t.Fatalf("replacement intent lifetime did not start fresh: approved=%v expires=%v now=%v", gotIt2.ApprovedAt, gotIt2.ExpiresAt, now)
+		t.Fatalf("new message lifetime did not start fresh: approved=%v expires=%v now=%v", gotIt2.ApprovedAt, gotIt2.ExpiresAt, now)
 	}
 
-	// Audit log recorded intent_replaced with both intent IDs and intent_approved with replaces.
+	// Each message has its own approval in the audit log.
 	auditText := auditBuf.String()
-	if !strings.Contains(auditText, `"msg":"intent_replaced"`) ||
+	if strings.Count(auditText, `"msg":"intent_approved"`) != 2 ||
 		!strings.Contains(auditText, `"intent":"`+it1.IntentID+`"`) ||
-		!strings.Contains(auditText, `"replaced_by":"`+it2.IntentID+`"`) ||
-		!strings.Contains(auditText, `"replaces":"`+it1.IntentID+`"`) {
-		t.Fatalf("missing intent_replaced/replaces audit entries:\n%s", auditText)
+		!strings.Contains(auditText, `"intent":"`+it2.IntentID+`"`) {
+		t.Fatal("missing message approvals")
+	}
+	caps, err := core.Capabilities(t.Context(), id)
+	if err != nil || len(caps.LiveGrantTerms) != 0 || !isClosed(g1Res.Done) {
+		t.Fatalf("old grant survived a change in instructions: %v, %v", caps, err)
 	}
 
-	// 4. Grant G1 from intent 1 keeps running and never outlives intent 1's hard max.
-	capsAfterRep, err := core.Capabilities(t.Context(), id)
-	if err != nil || len(capsAfterRep.LiveGrantTerms) != 1 || capsAfterRep.LiveGrantTerms[0].GrantID != g1Res.GrantID {
-		t.Fatalf("old grant G1 should still be live after replacement: %+v err=%v", capsAfterRep.LiveGrantTerms, err)
-	}
-	if capsAfterRep.LiveGrantTerms[0].Deadline != nil && capsAfterRep.LiveGrantTerms[0].Deadline.After(oldHardMax) {
-		t.Fatalf("old grant G1 deadline %v exceeds old intent hard max %v", capsAfterRep.LiveGrantTerms[0].Deadline, oldHardMax)
-	}
-	if capsAfterRep.LiveGrantTerms[0].ExpiresAt != nil && capsAfterRep.LiveGrantTerms[0].ExpiresAt.After(oldHardMax) {
-		t.Fatalf("old grant G1 expiry %v exceeds old intent hard max %v", capsAfterRep.LiveGrantTerms[0].ExpiresAt, oldHardMax)
-	}
-
-	// 5. Release G1 and re-request the same pair -> decision cache was cleared, so decider is called fresh with intent 2's text.
-	if _, err := core.release(t.Context(), id, releaseInput{GrantIDs: []string{g1Res.GrantID}}); err != nil {
-		t.Fatal(err)
-	}
-	g2Res, err := authorizeTool(t, mgr, id, "github:contents:read", "acme/app")
-	if err != nil || g2Res == nil || decCalls.Load() != 2 {
-		t.Fatalf("expected fresh decider call (count=2) under replacement intent: res=%+v calls=%d err=%v", g2Res, decCalls.Load(), err)
-	}
-	lastIntentMu.Lock()
-	gotDeciderIntent := lastIntentText
-	lastIntentMu.Unlock()
-	if gotDeciderIntent != it2Text {
-		t.Fatalf("decider received intent text %q, want %q", gotDeciderIntent, it2Text)
-	}
-
-	// 6. Stale review terms check: if the active intent is revoked while a replacement is pending,
+	// 6. Stale review terms check: if the active intent is revoked while another message is pending,
 	//    approving with the pre-revoke review terms fails with ErrApprovalTermsChanged.
 	it3, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Step 3: clean up"})
 	if err != nil {

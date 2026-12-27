@@ -162,7 +162,9 @@ type sessionState struct {
 	deadline       time.Time
 	streams        int
 	judging        int // requests that its policies are being asked about
-	expiryTimer    *time.Timer
+	// asks says what helps for what a policy refused last, see adviseLocked.
+	asks        map[grants.Pair]grantval.Ask
+	expiryTimer *time.Timer
 
 	id          string
 	client      string
@@ -177,7 +179,13 @@ type sessionState struct {
 	grantOrder  []string
 	intents     map[string]*intentState
 	intentOrder []string
-	bearers     map[string]*derivedBearer
+	// Changes fence decisions that ran while the authority lock was released.
+	revision    uint64
+	policyEpoch uint64
+	deciding    chan struct{}
+	autoPolicy  string
+
+	bearers map[string]*derivedBearer
 
 	grantIndex        map[string][]*grantState // O(1) lookup by pairIndexKey
 	pending           map[string]*pendingRequest
@@ -245,6 +253,9 @@ func (g *grantState) matchesOperation(operation toolOperation, pair grants.Pair)
 	if g.autoIntentID == "" {
 		return true
 	}
+	if g.byPolicy {
+		return slices.Contains(g.pairs, pair) && g.operation == operation
+	}
 	// A delete or tag replacement must not also grant an ordinary push
 	// to the same ref. Human grants use the usual coverage rules.
 	if pair.Permission == githubpolicy.PermContentsWrite && !slices.Contains(g.pairs, pair) {
@@ -260,7 +271,7 @@ func (g *grantState) matchesOperation(operation toolOperation, pair grants.Pair)
 // allowsCall reports whether g is for all calls or for this one. Every lookup of a grant for use
 // has to ask it.
 func (g *grantState) allowsCall(operation toolOperation) bool {
-	return g.operation.call == callOfAll || g.operation.call == operation.call
+	return !g.byPolicy && g.operation.call == callOfAll || g.operation.call == operation.call
 }
 
 type grantState struct {
@@ -1453,7 +1464,7 @@ func (c *memoryCore) usePairLocked(s *sessionState, pair grants.Pair, now time.T
 	}
 	use := func(list []*grantState) {
 		for _, g := range list {
-			if g.allowsCall(operation) && c.isGrantLiveLocked(g, now) && matchesRepoBinding(g, pair, repoID) {
+			if g.matchesOperation(operation, pair) && c.isGrantLiveLocked(g, now) && matchesRepoBinding(g, pair, repoID) {
 				g.use(s, now)
 			}
 		}
@@ -1489,7 +1500,7 @@ func (c *memoryCore) findOperationGrantLocked(s *sessionState, pair grants.Pair,
 	longest := func(candidates []*grantState) *grantState {
 		var best *grantState
 		for _, g := range candidates {
-			if !g.allowsCall(operation) || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
+			if !g.matchesOperation(operation, pair) || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
 				continue
 			}
 			if preferredGrant(g, best) {
@@ -1595,6 +1606,7 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 		SignTagRefused:           signTagAdvice.Refused,
 		SignCommitRequiresIntent: signCommitAdvice.RequiresIntent,
 		SignTagRequiresIntent:    signTagAdvice.RequiresIntent,
+		Policy:                   c.cfg.ClientPolicy(p.Client()),
 		HasAutoRules:             len(c.cfg.AutoCeiling(p.Client())) > 0 && c.cfg.HasIntentApprover(p.Client()),
 		CommitIdentity: sshpolicy.NewCommitIdentityCapability(
 			c.signingPubKey, c.cfg.GitHub.Identity.Name, c.cfg.GitHub.Identity.Email),
@@ -1694,7 +1706,7 @@ func (c *memoryCore) authorizeSessionLocked(ctx context.Context, s *sessionState
 	}
 	c.holdForOperationLocked(ctx, matched)
 	if countsAsUse(ctx) {
-		c.usePairLocked(s, pair, now, repoID, operationFrom(ctx).grantScope())
+		c.usePairLocked(s, pair, now, repoID, operationFrom(ctx))
 	}
 	return &AuthorizationResult{
 		core:         c,

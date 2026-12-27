@@ -148,8 +148,8 @@ func TestBadPolicyRefused(t *testing.T) {
 	for policy, want := range map[string]string{
 		`allow() :- request("git.pusch", "acme/widgets").`: "git.pusch",
 		`allow( :-`: "line 1",
-		`intent("user:alice") :- request("read", "acme/widgets").`:   "only the configuration can have intent(...)",
-		`approval("user:alice") :- request("read", "acme/widgets").`: "only the configuration can have approval(...)",
+		`auto() :- request("read", "acme/widgets").`:     "only the configuration can have auto()",
+		`approval() :- request("read", "acme/widgets").`: "only the configuration can have approval()",
 		"# nothing": "",
 	} {
 		var invalid *intentValidationError
@@ -196,7 +196,7 @@ func TestApprovedPolicyForGitHubAPI(t *testing.T) {
 	try("POST api.github.com/graphql", false)
 }
 
-// With a text, a request replaces the last one that had a text, and leaves the policies alone.
+// Approving another message leaves the approved policies and previous messages in place.
 func TestPolicyNextToIntent(t *testing.T) {
 	m, _, id, _ := policyFixture(t, func(cfg *config.Config) { cfg.Access["work"].Auto = true })
 	can := func(target string) bool {
@@ -209,11 +209,10 @@ func TestPolicyNextToIntent(t *testing.T) {
 		t.Error("a policy next to an intent")
 	}
 	askPolicy(t, m, id, CreateIntentInput{Text: "Something else"})
-	if list, err := m.ListIntents(t.Context(), id); err != nil || len(list.Intents) != 2 {
+	if list, err := m.ListIntents(t.Context(), id); err != nil || len(list.Intents) != 3 {
 		t.Errorf("%+v, %v", list, err)
 	}
-	// What was given before runs on, as with any replaced intent. Something new does not.
-	if !can("acme/alone") {
+	if !can("acme/alone") || !can("acme/both") {
 		t.Error("the policy alone ended with the intent")
 	}
 }

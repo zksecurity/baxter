@@ -45,7 +45,7 @@ func Evaluate(ctx context.Context, source string, facts Facts, req requestinfo.R
 
 var allowed = ast.NewAtom("allow")
 
-// evaluate is Evaluate for another fact than allow(), such as approval("user:alice").
+// evaluate is Evaluate for another fact than allow(), such as approval().
 func evaluate(ctx context.Context, yes ast.Atom, source string, facts Facts, req requestinfo.RequestInfo) Run {
 	// The caller can change its own later, but not what is logged for Replay.
 	if len(req.Workflow) > maxWorkflow {

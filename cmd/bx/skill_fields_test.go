@@ -35,6 +35,7 @@ func TestSkillRefusalFields(t *testing.T) {
 			"pair":        "`pair:`",
 		}},
 		{reflect.TypeFor[credservice.GrantNeed](), all.String(), map[string]string{
+			"ask":             "bx request --policy <file>",
 			"permission":      "run: bx add",
 			"target":          "run: bx add",
 			"capability":      "`capability:`",

@@ -81,7 +81,7 @@ func hasApproverFor(cfg *config.Config, it *pendingIntent, client string, pairs 
 func (c *memoryCore) policyCountLocked(s *sessionState, now time.Time) int {
 	n := 0
 	for _, it := range s.intents {
-		if it.text == "" && it.isLive(now) {
+		if it.policy != "" && it.isLive(now) {
 			n++
 		}
 	}
@@ -130,7 +130,7 @@ func (c *memoryCore) decideByPoliciesLocked(ctx context.Context, s *sessionState
 		return nil, false, nil
 	}
 	now, op := c.now().UTC(), operationFrom(ctx)
-	if existing := c.findImplicitLiveGrantLocked(op.grantScope(), s, pair, binding.id, cloudflareResource, now); existing != nil {
+	if existing := c.findImplicitLiveGrantLocked(op, s, pair, binding.id, cloudflareResource, now); existing != nil {
 		return existing, false, nil
 	}
 	if v.allowed {

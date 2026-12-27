@@ -667,7 +667,7 @@ func TestMixedIntentAndPairsApprovalPageUI(t *testing.T) {
 	}
 }
 
-func TestIntentReplacementApprovalPageUI(t *testing.T) {
+func TestMessageApprovalPageUI(t *testing.T) {
 	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, decisionsApproveJSON("gpt-6-luna-2026-12-14", 0.95))
@@ -751,24 +751,24 @@ func TestIntentReplacementApprovalPageUI(t *testing.T) {
 	}
 	repHTML := get("/approve/" + it2.RequestID)
 	if strings.Contains(repHTML, it1.IntentID) || strings.Contains(repHTML, it2.IntentID) {
-		t.Fatal("intent ID visible on replacement page")
+		t.Fatal("intent ID visible on approval page")
 	}
 	proposal, current, ok := strings.Cut(repHTML, `<details class="current-intent">`)
-	if !ok || !strings.Contains(proposal, "Replace Intent") ||
+	if !ok || !strings.Contains(proposal, "Message to the policy agent") ||
 		!strings.Contains(proposal, "Read acme/app\nFix unit and e2e tests\nOpen PR\nCheck CI") ||
-		!strings.Contains(current, "<summary>Current Intent</summary>") ||
+		!strings.Contains(current, "<summary>Earlier approved messages (1)</summary>") ||
 		!strings.Contains(current, "Read acme/app\nFix unit test\nOpen PR") {
-		t.Fatal("expected proposed intent followed by a collapsed current intent")
+		t.Fatal("expected the draft followed by earlier approved messages")
 	}
 
-	// 3. Approve replacement -> Active Agents shows ONLY it2, and /log shows Intent Replaced.
+	// 3. Both messages belong to the same agent.
 	approve(it2.RequestID)
 	agentsHTML := get("/")
-	if !strings.Contains(agentsHTML, it2.IntentID) || strings.Contains(agentsHTML, it1.IntentID) {
-		t.Fatalf("agents page must show only replacement intent %s (not %s)\n%s", it2.IntentID, it1.IntentID, agentsHTML)
+	if !strings.Contains(agentsHTML, it2.IntentID) || !strings.Contains(agentsHTML, it1.IntentID) {
+		t.Fatalf("agents page must show both messages %s and %s\n%s", it2.IntentID, it1.IntentID, agentsHTML)
 	}
 	logHTML := get("/log")
-	for _, want := range []string{"Intent Replaced", it1.IntentID, it2.IntentID} {
+	for _, want := range []string{"Approval", it1.IntentID, it2.IntentID} {
 		if !strings.Contains(logHTML, want) {
 			t.Errorf("/log missing %q\n%s", want, logHTML)
 		}
