@@ -1,2 +1,3 @@
-allow() :- request("read", "acme/widgets").
-allow() :- request("issue.comment", "acme/widgets", "77").
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.fetch", "github.com/acme/widgets").
+allow() :- request("github.issue.comment", "acme/widgets", "77").

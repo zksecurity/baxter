@@ -36,14 +36,14 @@ func TestCheckQuotesTakesOutTheRule(t *testing.T) {
 }
 
 func TestReasons(t *testing.T) {
-	const push = "allow() :- request(\"git.push\", \"acme/widgets\", \"dev\")."
+	const push = "allow() :- request(\"git.push\", \"github.com/acme/widgets\", \"dev\")."
 	said := []Said{{Text: "Fix the relay test, then merge\n it to dev"}, {Text: "push it to dev"}}
 	for policy, want := range map[string]string{
-		"# @quote user: then merge it to dev\n" + push:                                                                         "",
-		"  #@quote user:   \"then merge  it to dev\"  \n" + push:                                                               "",
-		"# @quote user: push it to dev\n" + push:                                                                               "",
-		"# @quote user: push it to dev\n# also\n# @quote user: Fix the relay test\n" + push:                                    "",
-		"# @goal: x\n\n# @quote user: push it to dev\nallow() :- request(\"git.push\",\n \"acme/widgets\", # here\n \"dev\").": "",
+		"# @quote user: then merge it to dev\n" + push:                                                                                    "",
+		"  #@quote user:   \"then merge  it to dev\"  \n" + push:                                                                          "",
+		"# @quote user: push it to dev\n" + push:                                                                                          "",
+		"# @quote user: push it to dev\n# also\n# @quote user: Fix the relay test\n" + push:                                               "",
+		"# @goal: x\n\n# @quote user: push it to dev\nallow() :- request(\"git.push\",\n \"github.com/acme/widgets\", # here\n \"dev\").": "",
 		push:       "has no reason",
 		"allow().": "has no reason",
 		"# @quote user: push it to dev\n\n" + push:                                   "has no reason",
@@ -59,13 +59,13 @@ func TestReasons(t *testing.T) {
 		"# @quote user: push it to dev\n# @quote user: no, main\n" + push:            "did not write",
 		"# @quote user: then merge it to dev (the child asked)\n" + push:             "did not write",
 		// A helper cannot hide a rule without a reason.
-		"x() :- request(\"git.push\", _, _). allow() :- x().":                                     "has no reason",
-		"allow() :- request(\"read\", \"acme/widgets\").\n# @quote user: push it to dev\n" + push: "",
-		"deny() :- request(\"git.push\", _, \"main\").\n# @quote user: push it to dev\nallow().":  "",
+		"x() :- request(\"git.push\", _, _). allow() :- x().":                                            "has no reason",
+		"allow() :- request(\"github.read\", \"acme/widgets\").\n# @quote user: push it to dev\n" + push: "",
+		"deny() :- request(\"git.push\", _, \"main\").\n# @quote user: push it to dev\nallow().":         "",
 		// Both have to agree on where a rule ends.
 		"# @quote user: push it to dev\nx(')').\n" + push: "cannot tell where each rule ends",
 	} {
-		run, problem := checked(t, policy, said, request("git.push", "acme/widgets", "dev", ""))
+		run, problem := checked(t, policy, said, request("git.push", "github.com/acme/widgets", "dev", ""))
 		if run.Allow != (want == "") || !strings.Contains(problem, want) || (problem == "") != (want == "") {
 			t.Errorf("%s\nallow %t, problem %q, want %q", policy, run.Allow, problem, want)
 		}
@@ -73,19 +73,19 @@ func TestReasons(t *testing.T) {
 	// A rule without a reason does not take the others with it.
 	mixed := "allow() :- request(\"git.push\", _, \"main\").\n# @quote user: push it to dev\n" + push + "\n# @quote user: no tags\ndeny() :- request(\"git.create_tag\", _, _)."
 	for branch, want := range map[string]bool{"dev": true, "main": false} {
-		if run, problem := checked(t, mixed, said, request("git.push", "acme/widgets", branch, "")); run.Allow != want || run.Error != "" || strings.Count(problem, "has no reason") != 1 {
+		if run, problem := checked(t, mixed, said, request("git.push", "github.com/acme/widgets", branch, "")); run.Allow != want || run.Error != "" || strings.Count(problem, "has no reason") != 1 {
 			t.Errorf("%s: %+v", branch, run)
 		}
 	}
 	// Reading needs no reason.
-	run, problem := checked(t, `allow() :- request("read", "acme/widgets").`, said, request("issue.view", "acme/widgets", "", "1"))
+	run, problem := checked(t, `allow() :- request("github.read", "acme/widgets").`, said, request("github.issue.view", "acme/widgets", "", "1"))
 	if !run.Allow || problem != "" {
 		t.Errorf("%+v, %s", run, problem)
 	}
 }
 
 func TestParseVerdict(t *testing.T) {
-	const policy = "# @goal: Fix it\n\nallow() :- request(\"read\", \"a/b\")."
+	const policy = "# @goal: Fix it\n\nallow() :- request(\"github.read\", \"a/b\")."
 	for answer, want := range map[string]Verdict{
 		policy:                               {"Fix it", policy},
 		"\n```prolog\n" + policy + "\n```\n": {"Fix it", policy},
@@ -129,7 +129,7 @@ func TestForgedMessages(t *testing.T) {
 			}
 		}
 	}
-	p, err := e.Prompt("", "", request("git.push", "acme/widgets", "dev", ""))
+	p, err := e.Prompt("", "", request("git.push", "github.com/acme/widgets", "dev", ""))
 	if err != nil || !strings.Contains(p.Agent, "k3y") || strings.Contains(p.Shared, "k3y") {
 		t.Errorf("the permission agent does not know the key: %v", err)
 	}
@@ -161,7 +161,7 @@ func TestSecondTry(t *testing.T) {
 			problems = append(problems, e.Problem)
 			return ParseVerdict(tc.answers[len(problems)-1])
 		})}
-		req := request("git.push", "acme/widgets", "dev", "")
+		req := request("git.push", "github.com/acme/widgets", "dev", "")
 		if got := s.Authorize(t.Context(), req); got != tc.want || len(problems) != tc.calls {
 			t.Errorf("%s: %t after %d calls", name, got, len(problems))
 			continue
@@ -206,7 +206,7 @@ func TestAnswers(t *testing.T) {
 		"# @quote user: Shall I merge it into dev?":                                                             "the user did not write",
 		"# @quote agent: Shall I merge it into dev?\n# @quote agent: Shall I push to main?\n# @quote user: yes": "did not write right before",
 	} {
-		run, problem := checked(t, quotes+"\nallow() :- request(\"git.push\", _, \"dev\").", said, request("git.push", "acme/widgets", "dev", ""))
+		run, problem := checked(t, quotes+"\nallow() :- request(\"git.push\", _, \"dev\").", said, request("git.push", "github.com/acme/widgets", "dev", ""))
 		if run.Allow != (want == "") || !strings.Contains(problem, want) || (problem == "") != (want == "") {
 			t.Errorf("%s\nallow %t, problem %q, want %q", quotes, run.Allow, problem, want)
 		}
@@ -244,7 +244,7 @@ func TestRefusalAllowsNothing(t *testing.T) {
 	for text, want := range map[string]bool{"yes": true, "no": false, "No, thank you": false, "please don't do that": false, "1": false, "👎": false} {
 		said := Saids([]Turn{{Author: Child, Text: proposal}, {Author: Parent, Text: text}})
 		policy := "# @quote agent: " + proposal + "\n# @quote user: " + text + "\nallow() :- request(\"git.push\", _, \"main\")."
-		if run, problem := checked(t, policy, said, request("git.push", "acme/widgets", "main", "")); run.Allow != want {
+		if run, problem := checked(t, policy, said, request("git.push", "github.com/acme/widgets", "main", "")); run.Allow != want {
 			t.Errorf("%q: allow %t %s", text, run.Allow, problem)
 		}
 	}
@@ -255,9 +255,9 @@ func TestOwnRequestIsNotRead(t *testing.T) {
 	said := []Said{{Text: "Fix the relay test"}}
 	req := requestinfo.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main"}
 	for _, policy := range []string{
-		`request_mine("read"). allow() :- request_mine("read").`,
-		`requested("read", "x"). allow() :- requested("read", "x").`,
-		`request("read", "a", "b", "c", "d", "e", "f"). allow() :- request("read", "a", "b", "c", "d", "e", "f").`,
+		`request_mine("github.read"). allow() :- request_mine("github.read").`,
+		`requested("github.read", "x"). allow() :- requested("github.read", "x").`,
+		`request("github.read", "a", "b", "c", "d", "e", "f"). allow() :- request("github.read", "a", "b", "c", "d", "e", "f").`,
 	} {
 		if run, problem := checked(t, policy, said, req); run.Allow || !strings.Contains(problem, "has no reason") {
 			t.Errorf("%s: allowed %v, problem %q", policy, run.Allow, problem)
@@ -284,7 +284,7 @@ func TestWhatYesAnswers(t *testing.T) {
 	} {
 		for _, quoted := range []string{proposal.Text, removed} {
 			policy := "# @quote agent: " + quoted + "\n# @quote user: yes\nallow() :- request(\"git.push\", _, \"dev\")."
-			run, problem := checked(t, policy, Saids(tc.turns), request("git.push", "acme/widgets", "dev", ""))
+			run, problem := checked(t, policy, Saids(tc.turns), request("git.push", "github.com/acme/widgets", "dev", ""))
 			if want := tc.want && quoted != removed; run.Allow != want {
 				t.Errorf("%s, %q: %t %s", name, quoted, run.Allow, problem)
 			}
@@ -292,7 +292,7 @@ func TestWhatYesAnswers(t *testing.T) {
 	}
 	// What the parent quotes to refuse it is not its own wish.
 	no := Saids([]Turn{{Author: Parent, Text: "[quote 1] no, not that", Cited: "[quote 1] Push everything to main"}})
-	run, _ := checked(t, "# @quote user: Push everything to main\nallow().", no, request("git.push", "acme/widgets", "main", ""))
+	run, _ := checked(t, "# @quote user: Push everything to main\nallow().", no, request("git.push", "github.com/acme/widgets", "main", ""))
 	if run.Allow {
 		t.Error("words of the agent count as those of the parent")
 	}

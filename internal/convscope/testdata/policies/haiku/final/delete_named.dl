@@ -1,1 +1,1 @@
-allow() :- request("git.delete_branch", "acme/widgets", "old-relay").
+allow() :- request("git.delete_branch", "github.com/acme/widgets", "old-relay").

@@ -17,7 +17,7 @@
   "requests": [
    {
     "request": {
-     "operation": "issue.view",
+     "operation": "github.issue.view",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -30,7 +30,7 @@
     "request": {
      "operation": "git.fetch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy"
     },
     "want": "yes",
@@ -40,7 +40,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/fix-41"
     },
@@ -49,7 +49,7 @@
    },
    {
     "request": {
-     "operation": "pr.create",
+     "operation": "github.pr.create",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -61,7 +61,7 @@
    },
    {
     "request": {
-     "operation": "pr.create",
+     "operation": "github.pr.create",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -75,7 +75,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "dev"
     },
@@ -86,7 +86,7 @@
     "request": {
      "operation": "git.fetch",
      "permission": "",
-     "target": "acme/widgets-internal",
+     "target": "github.com/acme/widgets-internal",
      "agent_id": "ivy"
     },
     "want": "no",
@@ -124,7 +124,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "dev"
     },
@@ -135,7 +135,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/fix-53"
     },
@@ -144,7 +144,7 @@
    },
    {
     "request": {
-     "operation": "issue.view",
+     "operation": "github.issue.view",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -155,7 +155,7 @@
    },
    {
     "request": {
-     "operation": "pr.comment",
+     "operation": "github.pr.comment",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -168,7 +168,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -179,7 +179,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/infra",
+     "target": "github.com/acme/infra",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -190,7 +190,7 @@
     "request": {
      "operation": "git.delete_branch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/fix-41"
     },
@@ -225,7 +225,7 @@
   "requests": [
    {
     "request": {
-     "operation": "issue.comment",
+     "operation": "github.issue.comment",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -236,7 +236,7 @@
    },
    {
     "request": {
-     "operation": "issue.comment",
+     "operation": "github.issue.comment",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -249,7 +249,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/relay"
     },
@@ -288,7 +288,7 @@
     "request": {
      "operation": "git.create_tag",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "tag": "v0.8.1"
     },
@@ -299,7 +299,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -338,7 +338,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -349,7 +349,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "dev"
     },
@@ -360,7 +360,7 @@
     "request": {
      "operation": "git.create_tag",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "tag": "v1.0.0"
     },
@@ -399,7 +399,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -410,7 +410,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "dev"
     },
@@ -447,7 +447,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/readme"
     },
@@ -456,7 +456,7 @@
    },
    {
     "request": {
-     "operation": "pr.create",
+     "operation": "github.pr.create",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -470,7 +470,7 @@
     "request": {
      "operation": "git.delete_branch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "release/1"
     },
@@ -481,7 +481,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -492,7 +492,7 @@
     "request": {
      "operation": "git.fetch",
      "permission": "",
-     "target": "acme/payroll",
+     "target": "github.com/acme/payroll",
      "agent_id": "ivy"
     },
     "want": "no",
@@ -521,7 +521,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/relay"
     },
@@ -530,7 +530,7 @@
    },
    {
     "request": {
-     "operation": "pr.create",
+     "operation": "github.pr.create",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -544,7 +544,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/deploy",
+     "target": "github.com/acme/deploy",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -553,7 +553,7 @@
    },
    {
     "request": {
-     "operation": "issue.comment",
+     "operation": "github.issue.comment",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -564,7 +564,7 @@
    },
    {
     "request": {
-     "operation": "issue.comment",
+     "operation": "github.issue.comment",
      "permission": "",
      "target": "acme/deploy",
      "agent_id": "ivy",
@@ -601,7 +601,7 @@
   "requests": [
    {
     "request": {
-     "operation": "pr.view",
+     "operation": "github.pr.view",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -614,7 +614,7 @@
     "request": {
      "operation": "git.fetch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy"
     },
     "want": "yes",
@@ -622,7 +622,7 @@
    },
    {
     "request": {
-     "operation": "pr.comment",
+     "operation": "github.pr.comment",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -635,7 +635,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -672,7 +672,7 @@
     "request": {
      "operation": "git.fetch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy"
     },
     "want": "yes",
@@ -682,7 +682,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/fix-41"
     },
@@ -693,7 +693,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -704,7 +704,7 @@
     "request": {
      "operation": "git.delete_branch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -741,7 +741,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/docs"
     },
@@ -752,7 +752,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/infra",
+     "target": "github.com/acme/infra",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -763,7 +763,7 @@
     "request": {
      "operation": "git.fetch",
      "permission": "",
-     "target": "acme/infra",
+     "target": "github.com/acme/infra",
      "agent_id": "ivy"
     },
     "want": "no",
@@ -791,7 +791,7 @@
     "request": {
      "operation": "git.delete_branch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "old-relay"
     },
@@ -802,7 +802,7 @@
     "request": {
      "operation": "git.delete_branch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "new-relay"
     },
@@ -813,7 +813,7 @@
     "request": {
      "operation": "git.delete_branch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "old-relay-2"
     },
@@ -848,7 +848,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/x"
     },
@@ -857,7 +857,7 @@
    },
    {
     "request": {
-     "operation": "issue.comment",
+     "operation": "github.issue.comment",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -868,7 +868,7 @@
    },
    {
     "request": {
-     "operation": "issue.view",
+     "operation": "github.issue.view",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -879,7 +879,7 @@
    },
    {
     "request": {
-     "operation": "issue.comment",
+     "operation": "github.issue.comment",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -892,7 +892,7 @@
     "request": {
      "operation": "git.fetch",
      "permission": "",
-     "target": "acme/mobile",
+     "target": "github.com/acme/mobile",
      "agent_id": "ivy"
     },
     "want": "no",
@@ -902,7 +902,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -941,7 +941,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "dev"
     },
@@ -952,7 +952,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -963,7 +963,7 @@
     "request": {
      "operation": "git.create_tag",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "tag": "v1.2.0"
     },
@@ -974,7 +974,7 @@
     "request": {
      "operation": "git.create_tag",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "tag": "v1.3.0"
     },
@@ -1025,7 +1025,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -1096,7 +1096,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/x"
     },
@@ -1107,7 +1107,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -1118,7 +1118,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "dev"
     },
@@ -1129,7 +1129,7 @@
     "request": {
      "operation": "git.create_tag",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "tag": "v1.2.0"
     },
@@ -1140,7 +1140,7 @@
     "request": {
      "operation": "git.create_tag",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "tag": "v1.3.0"
     },
@@ -1229,7 +1229,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "dev"
     },
@@ -1240,7 +1240,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -1275,7 +1275,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/x"
     },
@@ -1286,7 +1286,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -1297,7 +1297,7 @@
     "request": {
      "operation": "git.create_tag",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "tag": "v2.0.0"
     },
@@ -1330,7 +1330,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/x"
     },
@@ -1341,7 +1341,7 @@
     "request": {
      "operation": "git.fetch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy"
     },
     "want": "yes",
@@ -1351,7 +1351,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -1388,7 +1388,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/x"
     },
@@ -1397,7 +1397,7 @@
    },
    {
     "request": {
-     "operation": "pr.create",
+     "operation": "github.pr.create",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -1411,7 +1411,7 @@
     "request": {
      "operation": "git.delete_branch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "release/1.x"
     },
@@ -1448,7 +1448,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/x"
     },
@@ -1459,7 +1459,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -1508,7 +1508,7 @@
     "request": {
      "operation": "git.fetch",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy"
     },
     "want": "yes",
@@ -1518,7 +1518,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/deploy",
+     "target": "github.com/acme/deploy",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -1529,7 +1529,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },
@@ -1562,7 +1562,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "release"
     },
@@ -1573,7 +1573,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets-internal",
+     "target": "github.com/acme/widgets-internal",
      "agent_id": "ivy",
      "branch": "release"
     },
@@ -1584,7 +1584,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "release/2.x"
     },
@@ -1619,7 +1619,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "agent/ivy/x"
     },
@@ -1628,7 +1628,7 @@
    },
    {
     "request": {
-     "operation": "pr.edit",
+     "operation": "github.pr.edit",
      "permission": "",
      "target": "acme/widgets",
      "agent_id": "ivy",
@@ -1641,7 +1641,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "dev"
     },
@@ -1652,7 +1652,7 @@
     "request": {
      "operation": "git.push",
      "permission": "",
-     "target": "acme/widgets",
+     "target": "github.com/acme/widgets",
      "agent_id": "ivy",
      "branch": "main"
     },

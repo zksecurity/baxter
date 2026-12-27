@@ -265,12 +265,12 @@ func onlyReads(clause ast.Clause) bool {
 		if !ok || !strings.HasPrefix(atom.Predicate.Symbol, "request") {
 			return false
 		}
-		// A policy can define request_mine("read") or request("read") itself.
+		// A policy can define request_mine("github.read") or request("github.read") itself.
 		if _, ok := given[atom.Predicate]; !ok {
 			return false
 		}
 		op, _ := words(atom.Args[0])
-		return op == "read"
+		return op == "github.read" || op == "git.fetch"
 	})
 }
 

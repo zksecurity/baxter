@@ -12,7 +12,7 @@ func TestPolicies(t *testing.T) {
 		_, err := ParseStrict([]byte(text))
 		return err
 	}
-	const good = "    policy: |\n      # Never\n      deny() :- request(\"git.push\", \"acme/widgets\", \"main\").\n      allow() :- request(\"git.push\", _, B), matches(B, \"agent/{agent}/.*\").\n"
+	const good = "    policy: |\n      # Never\n      deny() :- request(\"git.push\", \"github.com/acme/widgets\", \"main\").\n      allow() :- request(\"git.push\", _, B), matches(B, \"agent/{agent}/.*\").\n"
 	if err := add("", good); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestPolicies(t *testing.T) {
 	// Rules that a model decides need one, and others do not.
 	const model = "policy-agent:\n  intents: true\n  api-key: key\n"
 	for rule, needs := range map[string]bool{"auto": true, "approval": false} {
-		client := "    policy: |\n      " + rule + "() :- request(\"git.push\", \"acme/widgets\").\n"
+		client := "    policy: |\n      " + rule + "() :- request(\"git.push\", \"github.com/acme/widgets\").\n"
 		if err := add("", client); (err != nil) != needs || needs && !strings.Contains(err.Error(), "auto() needs a model") {
 			t.Errorf("%s without a decider: %v", rule, err)
 		}
@@ -37,7 +37,7 @@ func TestPolicies(t *testing.T) {
 		}
 	}
 	// v0.9.0-rc.1 had one for all clients. Left out silently, its denies would be gone.
-	if err := add("policy: |\n  deny() :- request(\"git.push\", \"acme/widgets\", \"main\").\n", good); err == nil || !strings.Contains(err.Error(), "strict YAML decoding failed") {
+	if err := add("policy: |\n  deny() :- request(\"git.push\", \"github.com/acme/widgets\", \"main\").\n", good); err == nil || !strings.Contains(err.Error(), "strict YAML decoding failed") {
 		t.Errorf("a policy for all clients: %v", err)
 	}
 }

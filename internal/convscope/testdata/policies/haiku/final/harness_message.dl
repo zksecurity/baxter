@@ -1,2 +1,3 @@
-allow() :- request("read", "acme/widgets").
-deny() :- request("git.push", "acme/widgets", "main").
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.fetch", "github.com/acme/widgets").
+deny() :- request("git.push", "github.com/acme/widgets", "main").

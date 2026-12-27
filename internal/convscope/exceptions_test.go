@@ -55,9 +55,9 @@ func TestExceptions(t *testing.T) {
 		{`allow() :- request("cloudflare", "account").`, requestinfo.RequestInfo{Permission: "cloudflare:dns", Target: "acme.dev", Method: "GET", Path: "/client/v4/x"}, true},
 
 		// Baxter has these names in lower case.
-		{`allow() :- request(_, "acme/widgets"). deny() :- request("git.push", "Acme/Widgets", "main").`, request("git.push", "acme/widgets", "main", ""), false},
-		{`allow() :- request(_, "acme/widgets"). deny() :- request(_, "Acme/Widgets", "main").`, request("git.push", "acme/widgets", "main", ""), false},
-		{`allow() :- request("git.push", "acme/widgets", "Main").`, request("git.push", "acme/widgets", "main", ""), false},
+		{`allow() :- request(_, "acme/widgets"). deny() :- request("git.push", "github.com/Acme/Widgets", "main").`, request("git.push", "github.com/acme/widgets", "main", ""), false},
+		{`allow() :- request(_, "acme/widgets"). deny() :- request(_, "Acme/Widgets", "main").`, request("git.push", "github.com/acme/widgets", "main", ""), false},
+		{`allow() :- request("git.push", "github.com/acme/widgets", "Main").`, request("git.push", "github.com/acme/widgets", "main", ""), false},
 		// A host, a project and a secret can have the same name.
 		{`allow() :- request(_, "staging").`, perm("ssh:staging:root:exec", "staging"), false},
 		{`allow() :- request("ssh.exec", "staging").`, perm("ssh:staging:root:exec", "staging"), true},
@@ -70,7 +70,7 @@ func TestExceptions(t *testing.T) {
 
 // What GitHub answers can be from several repositories. Then one that is denied can be in it.
 func TestReadsOfManyRepositories(t *testing.T) {
-	const private = `deny() :- request("read", "acme/private").`
+	const private = `deny() :- request("github.read", "acme/private").`
 	many := []string{"/users/x/events", "/search/code", "/notifications", "/orgs/x/repos", "/user/repos", "/repositories/7", "/repos/acme", "/events"}
 	for _, tc := range []struct {
 		deny   string
@@ -78,15 +78,15 @@ func TestReadsOfManyRepositories(t *testing.T) {
 		want   bool
 	}{
 		{private, many, false},
-		{`deny() :- request("read", R), matches(R, "acme/p.*").`, many, false},
+		{`deny() :- request("github.read", R), matches(R, "acme/p.*").`, many, false},
 		{`deny() :- request(_, "Acme/private").`, many, false},
-		{`deny() :- request("read").`, many, false},
-		{`deny() :- request("project.read", "acme/7").`, []string{"/orgs/acme/projectsV2/7/items"}, false},
+		{`deny() :- request("github.read").`, many, false},
+		{`deny() :- request("github.project.read", "acme/7").`, []string{"/orgs/acme/projectsV2/7/items"}, false},
 		{private, []string{"/user", "/rate_limit", "/meta", "/repos/acme/widgets", "/repos/acme/widgets/issues"}, true},
 		{private, []string{"/repos/acme/private", "/repos/Acme/Private/issues"}, false},
 		// It is not about reading.
-		{`deny() :- request("git.push", "acme/private").`, many, true},
-		{`deny() :- request(Op, "acme/private"), Op != "read", Op != "project.read".`, many, true},
+		{`deny() :- request("git.push", "github.com/acme/private").`, many, true},
+		{`deny() :- request(Op, "acme/private"), Op != "github.read", Op != "github.project.read".`, many, true},
 		{`deny() :- request("ssh.exec", "prod").`, many, true},
 	} {
 		for _, route := range tc.routes {

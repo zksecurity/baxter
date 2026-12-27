@@ -90,7 +90,7 @@ clients:
     # rules under access: decide.
     # policy: |
     #   # Merges into main go through a release. No other policy and no person can allow it.
-    #   deny() :- request("git.push", "acme/widgets", "main").
+    #   deny() :- request("git.push", "github.com/acme/widgets", "main").
     #   # Every agent may look at everything in Hetzner.
     #   allow() :- request("hcloud", _, "GET").
     #   # Every agent may push to its own branches.

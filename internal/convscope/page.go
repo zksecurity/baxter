@@ -45,7 +45,7 @@ type service struct {
 
 func (s service) Icon() template.HTML {
 	return resources.PermissionIcon(map[string]string{
-		"GitHub": "github", "GitHub API": "github", "GitHub Project": "github",
+		"Git": "git", "GitHub": "github", "GitHub API": "github", "GitHub Project": "github",
 		"Hetzner Cloud": "hetzner", "Hetzner Storage": "hetzner",
 		"Cloudflare": "cloudflare", "SSH": "ssh", "AWS": "aws",
 		"Secret": "secret-api", "Stored Secret": "secret-raw", "Signing": "sign",

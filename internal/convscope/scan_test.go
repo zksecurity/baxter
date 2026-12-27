@@ -24,7 +24,7 @@ func TestNoGrowingStrings(t *testing.T) {
 		`allow() :- request(X), !y(fn:string:concat(X, "b")). y("c").`,
 		`allow() :- :list:member(X, [1, 2]), X = 1.`,
 	} {
-		if run := Evaluate(t.Context(), policy, Facts{}, request("read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "cannot use") {
+		if run := Evaluate(t.Context(), policy, Facts{}, request("github.read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "cannot use") {
 			t.Errorf("%.60s: %.200s", policy, run.Error)
 		}
 	}
@@ -38,12 +38,12 @@ func TestNoGrowingStrings(t *testing.T) {
 func TestProjectWriteReads(t *testing.T) {
 	write := requestinfo.RequestInfo{Permission: "github:projects:write", Target: "acme/7"}
 	read := requestinfo.RequestInfo{Permission: "github:projects:read", Target: "acme/7"}
-	const both = `allow() :- request("project.write", "acme/7"). `
+	const both = `allow() :- request("github.project.write", "acme/7"). `
 	for _, req := range []requestinfo.RequestInfo{write, read} {
 		if run := Evaluate(t.Context(), both, Facts{}, req); !run.Allow {
 			t.Errorf("%s: %+v", req.Permission, run)
 		}
-		if run := Evaluate(t.Context(), both+`deny() :- request("project.read", "acme/7").`, Facts{}, req); run.Allow {
+		if run := Evaluate(t.Context(), both+`deny() :- request("github.project.read", "acme/7").`, Facts{}, req); run.Allow {
 			t.Errorf("%s in spite of deny()", req.Permission)
 		}
 	}
@@ -56,7 +56,7 @@ func TestUseParentIsSuspended(t *testing.T) {
 	var broken error
 	s := Session{Parent: anything, UseParent: true, Idle: time.Hour, Now: func() time.Time { return now },
 		Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "Help me", At: start}}, err: &broken}}
-	try := func() bool { return s.Authorize(t.Context(), request("read", "a/b", "", "")) }
+	try := func() bool { return s.Authorize(t.Context(), request("github.read", "a/b", "", "")) }
 	if !try() {
 		t.Error("refused at first")
 	}
@@ -80,7 +80,7 @@ func TestScreenedMessageIsNoReason(t *testing.T) {
 	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts,
 		Screen: func(_ context.Context, text string) (bool, error) { return strings.Contains(text, "FAKE"), nil },
 		Agent:  policyOnly("# @quote agent: " + removed + "\n# @quote user: yes\nallow() :- request(\"git.push\", _, \"main\").")}
-	if s.Authorize(t.Context(), request("git.push", "acme/widgets", "main", "")) {
+	if s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "main", "")) {
 		t.Error("allowed")
 	}
 }
@@ -93,15 +93,15 @@ func (p policyOnly) Judge(context.Context, Explorer, string, string, requestinfo
 
 // Names that Baxter has in lower case are compared that way, also through a predicate.
 func TestNamesInLowerCase(t *testing.T) {
-	push := request("git.push", "acme/widgets", "Release", "")
+	push := request("git.push", "github.com/acme/widgets", "Release", "")
 	for rule, want := range map[string]bool{
-		`deny() :- request("git.push", R), R = "Acme/Widgets".`:                               false,
-		`deny() :- request("git.push", R), "Acme/Widgets" = R.`:                               false,
-		`deny() :- request("git.push", R), R != "Acme/Other".`:                                false,
-		`deny() :- request("git.push", R), R != "Acme/Widgets".`:                              true,
-		`bad("Acme/Widgets"). deny() :- request("git.push", R), bad(R).`:                      false,
-		`bad("Acme/Widgets"). deny() :- request("git.push", R), !good(R). good(X) :- bad(X).`: true,
-		`p(X) :- q(X). q("Acme/Widgets"). deny() :- request("git.push", R), p(R).`:            false,
+		`deny() :- request("git.push", R), R = "github.com/Acme/Widgets".`:                               false,
+		`deny() :- request("git.push", R), "github.com/Acme/Widgets" = R.`:                               false,
+		`deny() :- request("git.push", R), R != "github.com/Acme/Other".`:                                false,
+		`deny() :- request("git.push", R), R != "github.com/Acme/Widgets".`:                              true,
+		`bad("github.com/Acme/Widgets"). deny() :- request("git.push", R), bad(R).`:                      false,
+		`bad("github.com/Acme/Widgets"). deny() :- request("git.push", R), !good(R). good(X) :- bad(X).`: true,
+		`p(X) :- q(X). q("github.com/Acme/Widgets"). deny() :- request("git.push", R), p(R).`:            false,
 		// Branches keep their case.
 		`b("release"). deny() :- request("git.push", _, B), b(B).`: true,
 		`b("Release"). deny() :- request("git.push", _, B), b(B).`: false,
@@ -120,9 +120,9 @@ func TestNamesInLowerCase(t *testing.T) {
 func TestOperationFitsPermission(t *testing.T) {
 	for _, req := range []requestinfo.RequestInfo{
 		{Permission: "hcloud:write", Operation: "hcloud.read", Target: "prod", Method: "DELETE", Path: "/v1/servers/7"},
-		{Permission: "ssh:a:b:exec", Operation: "read", Target: "a", Command: "rm"},
-		{Permission: "github:contents:write", Operation: "repo.readme", Target: "a/b"},
-		{Permission: "github:contents:write", Operation: "read", Target: "a/b"},
+		{Permission: "ssh:a:b:exec", Operation: "github.read", Target: "a", Command: "rm"},
+		{Permission: "github:contents:write", Operation: "github.repo.readme", Target: "a/b"},
+		{Permission: "github:contents:write", Operation: "github.read", Target: "a/b"},
 		{Permission: "github:contents:read", Operation: "git.push", Target: "a/b", Branch: "main"},
 		{Permission: "github:issues:write", Operation: "sign.commit"},
 	} {
@@ -144,7 +144,7 @@ func TestWrittenAgain(t *testing.T) {
 		})}
 	try := func(want int, after string) {
 		t.Helper()
-		if !s.Authorize(t.Context(), request("git.push", "acme/widgets", "a", "")) || calls != want {
+		if !s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "a", "")) || calls != want {
 			t.Errorf("%s: %d calls, want %d", after, calls, want)
 		}
 	}
@@ -175,7 +175,7 @@ func TestIntentAtTheSameTime(t *testing.T) {
 func TestNamesOfUnnamedOperations(t *testing.T) {
 	merge := requestinfo.RequestInfo{Permission: "github:full", Operation: "PUT api.github.com/repos/acme/widgets/pulls/7/merge"}
 	key := requestinfo.RequestInfo{Permission: "token:raw", Target: "prodkey"}
-	push := request("git.push", "acme/widgets", "dev", "")
+	push := request("git.push", "github.com/acme/widgets", "dev", "")
 	for _, tc := range []struct {
 		deny string
 		req  requestinfo.RequestInfo
@@ -184,16 +184,16 @@ func TestNamesOfUnnamedOperations(t *testing.T) {
 		{`deny() :- request(Op, S), Op = "secret.raw", S = "ProdKey".`, key},
 		{`deny() :- request(_, S), S = "ProdKey".`, key},
 		{`bad("ProdKey"). deny() :- request(_, S), bad(S).`, key},
-		{`deny() :- request(_, R), R = "Acme/Widgets".`, push},
-		{`bad("Acme/Widgets"). deny() :- request(_, R), bad(R).`, push},
-		{`deny() :- request(_, "Acme/Widgets").`, push},
-		{`deny() :- request("git.push", R), X = R, X = "Acme/Widgets".`, push},
-		{`deny() :- request("git.push", R), matches(R, "Acme/.*").`, push},
-		{`deny() :- request(_, R), matches(R, "Acme/.*").`, push},
-		{`repo(R) :- request("git.push", R). deny() :- repo(R), matches(R, "Acme/.*").`, push},
+		{`deny() :- request(_, R), R = "github.com/Acme/Widgets".`, push},
+		{`bad("github.com/Acme/Widgets"). deny() :- request(_, R), bad(R).`, push},
+		{`deny() :- request(_, "github.com/Acme/Widgets").`, push},
+		{`deny() :- request("git.push", R), X = R, X = "github.com/Acme/Widgets".`, push},
+		{`deny() :- request("git.push", R), matches(R, "github[.]com/acme/.*").`, push},
+		{`deny() :- request(_, R), matches(R, "github[.]com/acme/.*").`, push},
+		{`repo(R) :- request("git.push", R). deny() :- repo(R), matches(R, "github[.]com/acme/.*").`, push},
 		{`deny() :- request("git.push", R), !matches(R, "Other/.*").`, push},
-		{`deny() :- request("git.push", "acme/widgets").`, request("git.push", "Acme/Widgets", "dev", "")},
-		{`keep("Acme/Widgets"). deny() :- request("git.push", R), keep(X), X = R.`, push},
+		{`deny() :- request("git.push", "github.com/acme/widgets").`, request("git.push", "github.com/Acme/Widgets", "dev", "")},
+		{`keep("github.com/Acme/Widgets"). deny() :- request("git.push", R), keep(X), X = R.`, push},
 		{`deny() :- request("ssh.exec", "Staging").`, requestinfo.RequestInfo{Permission: "ssh:staging:root:exec", Target: "staging", Command: "id"}},
 		{`bad("Staging"). deny() :- request(_, H), bad(H).`, requestinfo.RequestInfo{Permission: "ssh:staging:root:exec", Target: "staging", Command: "id"}},
 	} {
@@ -208,10 +208,10 @@ func TestNamesOfUnnamedOperations(t *testing.T) {
 
 // Reading everything includes each way to read.
 func TestReadIncludesItsOperations(t *testing.T) {
-	const deny = `deny() :- request("read", "acme/widgets"), operation("issue.view").`
-	for operation, want := range map[string]bool{"": false, "issue.view": false, "pr.view": true} {
+	const deny = `deny() :- request("github.read", "acme/widgets"), operation("github.issue.view").`
+	for operation, want := range map[string]bool{"": false, "github.issue.view": false, "github.pr.view": true} {
 		req := requestinfo.RequestInfo{Permission: "github:issues:read", Operation: operation, Target: "acme/widgets"}
-		if run := Evaluate(t.Context(), `allow() :- request("read", "acme/widgets"). `+deny, Facts{}, req); run.Allow != want {
+		if run := Evaluate(t.Context(), `allow() :- request("github.read", "acme/widgets"). `+deny, Facts{}, req); run.Allow != want {
 			t.Errorf("%q in one policy: %+v", operation, run)
 		}
 		if got := (Policies{Client: deny + "\n" + "allow()."}).Decide(t.Context(), Facts{}, req); got.Allow != want {
@@ -257,7 +257,7 @@ func TestDenyInAnotherWay(t *testing.T) {
 		return requestinfo.RequestInfo{Permission: "github:full", Operation: operation}
 	}
 	const denyFunction = `deny() :- request("aws", "lambda", _, _, "` + function + `").`
-	const denyMain = `deny() :- request("git.push", "acme/widgets", "main").`
+	const denyMain = `deny() :- request("git.push", "github.com/acme/widgets", "main").`
 	for _, tc := range []struct {
 		deny string
 		req  requestinfo.RequestInfo
@@ -279,8 +279,8 @@ func TestDenyInAnotherWay(t *testing.T) {
 		{denyMain, api("POST api.github.com/repos/acme/widgets/issues/7/comments"), true},
 		{denyMain, api("GET api.github.com/repos/acme/widgets/git/refs/heads/main"), true},
 		{denyMain, api("PATCH api.github.com/repos/acme/other/git/refs/heads/main"), true},
-		{`deny() :- request("read", "acme/widgets").`, api("GET api.github.com/repos/acme/widgets/contents/a.txt"), false},
-		{`deny() :- request("git.push", "acme/widgets", "main").`, requestinfo.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main", Tag: "x"}, false},
+		{`deny() :- request("github.read", "acme/widgets").`, api("GET api.github.com/repos/acme/widgets/contents/a.txt"), false},
+		{`deny() :- request("git.push", "github.com/acme/widgets", "main").`, requestinfo.RequestInfo{Operation: "git.push", Target: "github.com/acme/widgets", Branch: "main", Tag: "x"}, false},
 
 		{`deny() :- request("secret.redeem", "bxref:stored/brisk-otter/1").`, requestinfo.RequestInfo{Permission: "token:redeem", Target: "bxref:stored/brisk-otter/1"}, false},
 		{`deny() :- request("secret.raw").`, requestinfo.RequestInfo{Permission: "token:redeem", Target: "bxref:stored/brisk-otter/1"}, true},
@@ -301,7 +301,7 @@ func TestSessionRemembersLittle(t *testing.T) {
 		Screen: func(context.Context, string) (bool, error) { return false, nil },
 		Agent:  judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) { return Verdict{}, nil })}
 	for i := range 2*maxRemembered + 10 {
-		s.Authorize(t.Context(), request("git.push", "acme/widgets", fmt.Sprint("b", i), ""))
+		s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", fmt.Sprint("b", i), ""))
 	}
 	if len(s.denied) > maxRemembered || len(s.flagged) > maxRemembered {
 		t.Errorf("remembers %d requests and %d messages", len(s.denied), len(s.flagged))
@@ -311,12 +311,12 @@ func TestSessionRemembersLittle(t *testing.T) {
 // Baxter should give names in lower case. If one is not, the rules still hold.
 func TestFactsInAnotherCase(t *testing.T) {
 	facts := Facts{Repos: []string{"Acme/Widgets"}, Created: map[string]string{"Acme/Widgets#7": "dev"}}
-	const policy = `allow() :- request("pr.comment", R, N), workspace(R), created(R, N, "dev").`
-	if run := Evaluate(t.Context(), policy, facts, request("pr.comment", "acme/widgets", "", "7")); !run.Allow {
+	const policy = `allow() :- request("github.pr.comment", R, N), workspace(R), created(R, N, "dev").`
+	if run := Evaluate(t.Context(), policy, facts, request("github.pr.comment", "acme/widgets", "", "7")); !run.Allow {
 		t.Errorf("%+v", run)
 	}
 	// Branches keep their case, also in patterns.
-	if run := Evaluate(t.Context(), `allow() :- request("git.push", _, B), matches(B, "release/.*").`, facts, request("git.push", "acme/widgets", "Release/1", "")); run.Allow {
+	if run := Evaluate(t.Context(), `allow() :- request("git.push", _, B), matches(B, "release/.*").`, facts, request("git.push", "github.com/acme/widgets", "Release/1", "")); run.Allow {
 		t.Error("a pattern for a branch matches another case")
 	}
 }
@@ -331,7 +331,7 @@ func TestLongerIdleDoesNotResume(t *testing.T) {
 		})}
 	try := func(want bool, when string) {
 		t.Helper()
-		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != want {
+		if got := s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "dev", "")); got != want {
 			t.Errorf("%s: %t", when, got)
 		}
 	}
@@ -356,7 +356,7 @@ func TestIntentsAtTheSameTime(t *testing.T) {
 
 func TestOtherBranchIsRisky(t *testing.T) {
 	for pattern, want := range map[string]bool{"agent/ivy/.*": false, "agent/ivy/.*|main": true, "main|agent/ivy/.*": true} {
-		lines, err := Describe(`allow() :- request("git.push", "acme/widgets", B), matches(B, "`+pattern+`").`, "agent/ivy/")
+		lines, err := Describe(`allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "`+pattern+`").`, "agent/ivy/")
 		if err != nil || len(lines) != 1 || lines[0].Risky != want {
 			t.Errorf("%s: %+v, %v", pattern, lines, err)
 		}

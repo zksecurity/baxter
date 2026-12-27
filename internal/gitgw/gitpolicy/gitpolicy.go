@@ -1,8 +1,61 @@
-// Package gitpolicy is the git-over-SSH backend's policy surface that the
-// core calls by name: the git Baxter's /log audit event names. The git
-// Baxter has no permissions of its own: it authorizes fetch and push with the
-// github:contents:read and github:contents:write permissions, which belong to
-// package githubpolicy together with the upstream SSH key and host keys of the
-// `github` configuration. The stateless SSH relay runtime lives in package
-// gitgw.
+// Package gitpolicy defines Git repository names shared by the SSH relay,
+// policy evaluator and configuration.
 package gitpolicy
+
+import (
+	"regexp"
+	"strings"
+)
+
+const (
+	GitHub    = "github.com"
+	PermFetch = "git:fetch"
+	PermPush  = "git:push"
+)
+
+var (
+	label     = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+	component = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$`)
+)
+
+// ValidHost accepts a canonical DNS name. Ports, users and alternate addresses
+// belong in the operator's configuration, never in the agent's repository path.
+func ValidHost(host string) bool {
+	if len(host) > 253 || host == "bx.invalid" {
+		return false
+	}
+	for part := range strings.SplitSeq(host, ".") {
+		if !label.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidPath checks the relative path that will be passed to upload-pack or
+// receive-pack. Retain the case of every group and the repository name.
+func ValidPath(path string) bool {
+	if len(path) > 1024 || !strings.Contains(path, "/") {
+		return false
+	}
+	for part := range strings.SplitSeq(path, "/") {
+		if !component.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// Canonical keeps other Git servers' paths case-sensitive. GitHub treats
+// both the owner and repository name as case-insensitive.
+func Canonical(repo string) string {
+	host, path, ok := strings.Cut(repo, "/")
+	if !ok {
+		return repo
+	}
+	host = strings.ToLower(host)
+	if host == GitHub {
+		path = strings.ToLower(path)
+	}
+	return host + "/" + path
+}

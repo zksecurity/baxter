@@ -137,8 +137,8 @@ func (c call) wider() []call {
 		return []call{newCall("ssh.exec", c.arg(0), c.arg(1))} // a shell
 	case "secret.use":
 		return []call{newCall("secret.raw", c.arg(0))}
-	case "project.read":
-		return []call{newCall("project.write", c.arg(0))}
+	case "github.project.read":
+		return []call{newCall("github.project.write", c.arg(0))}
 	case "cloudflare":
 		if c.arg(0) != "account" {
 			return []call{newCall("cloudflare", "account", c.arg(1), c.arg(2))}
@@ -172,21 +172,21 @@ func apiParts(method, route string) []call {
 	repository, rest := repositoryIn(route)
 	if method == "GET" || method == "HEAD" {
 		if repository != "" {
-			return []call{newCall("read", repository)}
+			return []call{newCall("github.read", repository)}
 		}
 		if slices.Contains(withoutRepositories, route) {
 			return nil
 		}
 		// Such as a search or the events of a user: it can be from any repository or project.
-		return []call{newCall("read"), newCall("project.read")}
+		return []call{newCall("github.read"), newCall("github.project.read")}
 	}
 	first, _, _ := strings.Cut(rest, "/")
 	ops := map[string][]string{
 		"git":        {"git.push", "git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag"},
 		"releases":   {"git.create_tag"},
-		"issues":     {"issue.create", "issue.comment", "pr.comment", "pr.edit"},
-		"actions":    {"run.rerun", "workflow.dispatch"},
-		"dispatches": {"workflow.dispatch"},
+		"issues":     {"github.issue.create", "github.issue.comment", "github.pr.comment", "github.pr.edit"},
+		"actions":    {"github.run.rerun", "github.workflow.dispatch"},
+		"dispatches": {"github.workflow.dispatch"},
 		"labels":     {}, "milestones": {}, "statuses": {}, "check-runs": {}, "check-suites": {}, "deployments": {}, "subscription": {},
 	}[first]
 	if first == "pulls" {
@@ -198,19 +198,23 @@ func apiParts(method, route string) []call {
 			// It pushes to the branch of the pull request, which can be in any repository.
 			return []call{newCall("git.push")}
 		case what == "" || segments[1] == "comments" || what == "comments" || what == "reviews" || what == "requested_reviewers":
-			ops = []string{"pr.create", "pr.edit", "pr.comment"}
+			ops = []string{"github.pr.create", "github.pr.edit", "github.pr.comment"}
 		}
 	}
 	if ops == nil { // such as contents and merges, the repository itself, or GraphQL
 		for _, op := range operations {
-			if op.Service == "GitHub" || op.Service == "GitHub Project" && repository == "" {
+			if op.Service == "Git" || op.Service == "GitHub" || op.Service == "GitHub Project" && repository == "" {
 				ops = append(ops, op.Op)
 			}
 		}
 	}
 	var parts []call
 	for _, op := range ops {
-		parts = append(parts, newCall(op, repository))
+		target := repository
+		if strings.HasPrefix(op, "git.") && target != "" {
+			target = "github.com/" + target
+		}
+		parts = append(parts, newCall(op, target))
 	}
 	return parts
 }
@@ -230,8 +234,8 @@ func (c call) parts() []call {
 		}
 	case "secret.raw":
 		return []call{newCall("secret.use", c.arg(0))}
-	case "project.write":
-		return []call{newCall("project.read", c.arg(0))}
+	case "github.project.write":
+		return []call{newCall("github.project.read", c.arg(0))}
 	}
 	return nil
 }
@@ -364,7 +368,7 @@ func (c call) asked() []string {
 func isPart(atom ast.Atom, c call) bool {
 	asked := c.asked()
 	if atom.Predicate.Symbol == "operation" {
-		return c.op == "read" && c.exact == "read" // a request to read everything
+		return c.op == "github.read" && c.exact == "github.read" // a request to read everything
 	}
 	if atom.Predicate.Symbol != "request" {
 		return false

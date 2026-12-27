@@ -99,21 +99,21 @@ type Request struct {
 type Operation string
 
 const (
-	IssueView        Operation = "issue.view"
-	IssueList        Operation = "issue.list"
-	PullRequestView  Operation = "pr.view"
-	PullRequestList  Operation = "pr.list"
-	RepositoryView   Operation = "repo.view"
-	RepositoryREADME Operation = "repo.readme"
-	ReleaseView      Operation = "release.view"
-	RunList          Operation = "run.list"
-	RunView          Operation = "run.view"
-	RunJobs          Operation = "run.jobs"
-	RunJob           Operation = "run.job"
-	RunAnnotations   Operation = "run.annotations"
-	RunArtifacts     Operation = "run.artifacts"
-	WorkflowView     Operation = "workflow.view"
-	WorkflowList     Operation = "workflow.list"
+	IssueView        Operation = "github.issue.view"
+	IssueList        Operation = "github.issue.list"
+	PullRequestView  Operation = "github.pr.view"
+	PullRequestList  Operation = "github.pr.list"
+	RepositoryView   Operation = "github.repo.view"
+	RepositoryREADME Operation = "github.repo.readme"
+	ReleaseView      Operation = "github.release.view"
+	RunList          Operation = "github.run.list"
+	RunView          Operation = "github.run.view"
+	RunJobs          Operation = "github.run.jobs"
+	RunJob           Operation = "github.run.job"
+	RunAnnotations   Operation = "github.run.annotations"
+	RunArtifacts     Operation = "github.run.artifacts"
+	WorkflowView     Operation = "github.workflow.view"
+	WorkflowList     Operation = "github.workflow.list"
 )
 
 // RelatedScope lists additional checks required before exposing data from

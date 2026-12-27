@@ -96,11 +96,11 @@ func compile(source, agent string) (program, error) {
 }
 
 func runDatalog(ctx context.Context, yes ast.Atom, source string, facts Facts, req requestinfo.RequestInfo) (allow, deny, deniesSome bool, err error) {
-	policy, err := compile(source, facts.Agent)
+	asked, err := callOf(req)
 	if err != nil {
 		return false, false, false, err
 	}
-	asked, err := callOf(req)
+	policy, err := compile(source, facts.Agent)
 	if err != nil {
 		return false, false, false, err
 	}
@@ -292,7 +292,7 @@ func noAgentName(where fmt.Stringer, terms ...ast.BaseTerm) error {
 	return nil
 }
 
-// nameOperation writes request(Op, R), Op = "read" as request("read", R), Op = "read". So
+// nameOperation writes request(Op, R), Op = "github.read" as request("github.read", R), Op = "github.read". So
 // the rest knows what the arguments are.
 func nameOperation(clause ast.Clause) {
 	names := map[ast.Variable]ast.BaseTerm{}

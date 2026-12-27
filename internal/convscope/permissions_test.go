@@ -29,7 +29,7 @@ func TestEveryPermission(t *testing.T) {
 		}
 		seen[op] = true
 		// operation(Name) can name each way to read.
-		if op == "read" && !strings.Contains(req.Operation, ":") {
+		if op == "github.read" && !strings.Contains(req.Operation, ":") {
 			if err := convscope.Check("allow() :- operation(\"" + req.Operation + "\")."); err != nil {
 				t.Error(err)
 			}
@@ -37,7 +37,7 @@ func TestEveryPermission(t *testing.T) {
 	}
 	for _, p := range credservice.PermissionCapabilities(true, scopes) {
 		perm := strings.NewReplacer("<box>", "staging", "<account>", "deploy").Replace(p.Permission)
-		target := map[string]string{"token:use": "x@https://m.example.com", "hcloud:dns": "prod/acme.dev"}[perm]
+		target := map[string]string{"github:contents:write": "acme/widgets", "token:use": "x@https://m.example.com", "hcloud:dns": "prod/acme.dev"}[perm]
 		check(requestinfo.RequestInfo{Permission: perm, Operation: perm, Target: cmp.Or(target, "x")})
 	}
 	for _, op := range []ghproxy.Operation{ghproxy.RunRerun, ghproxy.WorkflowDispatch, ghproxy.IssueCreate, ghproxy.PullRequestCreate, ghproxy.IssueComment,
@@ -47,7 +47,7 @@ func TestEveryPermission(t *testing.T) {
 		check(requestinfo.RequestInfo{Permission: "github:x", Operation: string(op), Target: "acme/widgets", Workflow: []byte(`{"id":"1","ref":"main"}`)})
 	}
 	// These come from flags of a push, or a mode of SSH.
-	for _, op := range []string{"git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "github.api", "aws.api", "cloudflare"} {
+	for _, op := range []string{"git.fetch", "git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "github.api", "aws.api", "cloudflare"} {
 		seen[op] = true
 	}
 	for i, op := range convscope.OperationNames {

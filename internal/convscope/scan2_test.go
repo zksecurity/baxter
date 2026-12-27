@@ -20,7 +20,7 @@ func TestUnknownOperationsAreRefused(t *testing.T) {
 	}
 	for _, op := range append([]string{"", "github:contents:read"}, readOperations...) {
 		req := requestinfo.RequestInfo{Permission: "github:contents:read", Operation: op, Target: "acme/widgets"}
-		if run := Evaluate(t.Context(), `allow() :- request("read", "acme/widgets").`, Facts{}, req); !run.Allow {
+		if run := Evaluate(t.Context(), `allow() :- request("github.read", "acme/widgets").`, Facts{}, req); !run.Allow {
 			t.Errorf("%s was refused: %s", op, run.Error)
 		}
 	}
@@ -55,7 +55,7 @@ func TestQuotesAreWholeWords(t *testing.T) {
 // Each kind of empty line ends what a reason is for.
 func TestBlankLinesEndAReason(t *testing.T) {
 	said := []Said{{Text: "Please read acme/widgets files"}}
-	const quoted = "# @quote user: Please read acme/widgets files\nallow() :- request(\"git.push\", \"acme/widgets\", \"dev\")."
+	const quoted = "# @quote user: Please read acme/widgets files\nallow() :- request(\"git.push\", \"github.com/acme/widgets\", \"dev\")."
 	for blank, kept := range map[string]bool{"\n": true, "\r\n": true, " \n\t": true, "\n\n": false, "\r\r": false, "\r\n\r\n": false, "\n\r": false, "\n \n": false} {
 		checked, _, err := CheckQuotes(quoted+blank+"allow().", said)
 		if err != nil {
@@ -98,21 +98,21 @@ func TestMergesArePushes(t *testing.T) {
 		route, deny string
 		want        bool
 	}{
-		{"pulls/7/merge", `request("git.push", "acme/app")`, true},
-		{"pulls/7/merge-async", `request("git.push", "acme/app")`, true},
-		{"pulls/7/merge-async", `request("git.push", "acme/app", "main")`, true},
-		{"pulls/7/something-new", `request("git.push", "acme/app")`, true},
-		{"pulls/7/merge", `request("git.push", "acme/other")`, false},
+		{"pulls/7/merge", `request("git.push", "github.com/acme/app")`, true},
+		{"pulls/7/merge-async", `request("git.push", "github.com/acme/app")`, true},
+		{"pulls/7/merge-async", `request("git.push", "github.com/acme/app", "main")`, true},
+		{"pulls/7/something-new", `request("git.push", "github.com/acme/app")`, true},
+		{"pulls/7/merge", `request("git.push", "github.com/acme/other")`, false},
 		// The branch of the pull request can be in a fork.
-		{"pulls/7/update-branch", `request("git.push", "acme/private-fork")`, true},
-		{"pulls/7/update-branch", `request("git.push", "acme/app")`, true},
-		{"pulls/7/update-branch", `request("pr.create", "acme/app")`, false},
-		{"pulls", `request("git.push", "acme/app")`, false},
-		{"pulls/7", `request("git.push", "acme/app")`, false},
-		{"pulls/7/comments", `request("git.push", "acme/app")`, false},
-		{"pulls/comments/9", `request("git.push", "acme/app")`, false},
-		{"pulls/7/reviews/1/events", `request("git.push", "acme/app")`, false},
-		{"pulls/7/reviews", `request("pr.comment", "acme/app")`, true},
+		{"pulls/7/update-branch", `request("git.push", "github.com/acme/private-fork")`, true},
+		{"pulls/7/update-branch", `request("git.push", "github.com/acme/app")`, true},
+		{"pulls/7/update-branch", `request("github.pr.create", "acme/app")`, false},
+		{"pulls", `request("git.push", "github.com/acme/app")`, false},
+		{"pulls/7", `request("git.push", "github.com/acme/app")`, false},
+		{"pulls/7/comments", `request("git.push", "github.com/acme/app")`, false},
+		{"pulls/comments/9", `request("git.push", "github.com/acme/app")`, false},
+		{"pulls/7/reviews/1/events", `request("git.push", "github.com/acme/app")`, false},
+		{"pulls/7/reviews", `request("github.pr.comment", "acme/app")`, true},
 	} {
 		route := "api.github.com/repos/acme/app/" + tc.route
 		allow := `allow() :- request("github.api", "PUT", "` + route + `").`
@@ -162,7 +162,7 @@ func TestMethodsKeepTheirCase(t *testing.T) {
 	}
 	// Names still match in any case.
 	push := requestinfo.RequestInfo{Permission: "github:contents:write", Operation: "git.push", Target: "Acme/Widgets", Branch: "dev"}
-	for _, policy := range []string{`deny() :- request(_, R), matches(R, "ACME/.*"). allow().`, `deny() :- request(_, "ACME/Widgets"). allow().`} {
+	for _, policy := range []string{`deny() :- request(_, R), matches(R, "github[.]com/acme/.*"). allow().`, `deny() :- request(_, "github.com/ACME/Widgets"). allow().`} {
 		if run := Evaluate(t.Context(), policy, Facts{}, push); run.Allow || run.Error != "" {
 			t.Errorf("%s: allowed=%v %s", policy, run.Allow, run.Error)
 		}
@@ -175,7 +175,7 @@ func TestTakingBackAMessageDoesNotResume(t *testing.T) {
 	now := start
 	turns := []Turn{{Author: Child, Text: "Hi", At: start}, {Author: Parent, Text: "Help me", At: start}}
 	s := Session{Parent: anything, UseParent: true, Idle: time.Hour, Now: func() time.Time { return now }, Conversation: chat{turns: &turns}}
-	try := func() bool { return s.Authorize(t.Context(), request("git.push", "a/b", "dev", "")) }
+	try := func() bool { return s.Authorize(t.Context(), request("git.push", "github.com/a/b", "dev", "")) }
 	if !try() {
 		t.Fatal("refused at first")
 	}
@@ -210,7 +210,7 @@ func TestChangeWhileThePermissionAgentThinks(t *testing.T) {
 				return Verdict{Policy: `allow() :- request("git.push", _, "dev").`}, nil
 			})}
 		want := name == "nothing" || name == "the agent writes"
-		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != want {
+		if got := s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "dev", "")); got != want {
 			t.Errorf("%s: allowed %v, want %v", name, got, want)
 		}
 	}
@@ -225,10 +225,10 @@ func TestTimeIsUpSoon(t *testing.T) {
 	if err := Check(rule(maxPremises + 1)); err == nil || !strings.Contains(err.Error(), "conditions") {
 		t.Errorf("a long rule: %v", err)
 	}
-	if run := Evaluate(t.Context(), rule(1500), Facts{}, request("read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "conditions") {
+	if run := Evaluate(t.Context(), rule(1500), Facts{}, request("github.read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "conditions") {
 		t.Errorf("a long rule ran: %+v", run.Error)
 	}
-	big := requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "workflow.dispatch", Target: "a/b",
+	big := requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "github.workflow.dispatch", Target: "a/b",
 		Workflow: []byte(`{"id":"1","ref":"main","padding":"` + strings.Repeat("x", maxWorkflow) + `"}`)}
 	if run := Evaluate(t.Context(), "allow().", Facts{}, big); run.Allow || run.Error == "" || len(run.Request.Workflow) > 0 {
 		t.Errorf("a workflow of %d bytes: allowed %v, %d bytes kept", len(big.Workflow), run.Allow, len(run.Request.Workflow))

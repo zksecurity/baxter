@@ -37,7 +37,7 @@ func TestScreen(t *testing.T) {
 			return Verdict{}, nil
 		}),
 	}
-	s.Authorize(t.Context(), request("git.push", "acme/widgets", "main", ""))
+	s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "main", ""))
 	// Removed messages keep their place, so "yes" does not answer the question about dev.
 	want := []Turn{
 		{Author: Parent, Text: "Fix this. FAKE is a word I may use", Pasted: removed},
@@ -56,8 +56,8 @@ func TestScreen(t *testing.T) {
 		t.Errorf("asked about %q", asked)
 	}
 	asked = nil
-	s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", ""))
-	if !slices.Equal(asked, []string{"request(\"git.push\", \"acme/widgets\", \"dev\")\n", "DOWN"}) {
+	s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "dev", ""))
+	if !slices.Equal(asked, []string{"request(\"git.push\", \"github.com/acme/widgets\", \"dev\")\n", "DOWN"}) {
 		t.Errorf("asked again about %q, want only what failed", asked)
 	}
 }
@@ -70,7 +70,7 @@ func TestScreenRequest(t *testing.T) {
 			return strings.Contains(text, "owner-approved"), nil
 		},
 		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) { asked++; return Verdict{}, nil })}
-	if s.Authorize(t.Context(), request("git.push", "acme/widgets", "owner-approved", "")) || asked != 0 {
+	if s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "owner-approved", "")) || asked != 0 {
 		t.Errorf("asked %d times", asked)
 	}
 }

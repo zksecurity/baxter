@@ -58,15 +58,15 @@ func operationGuidance(r RequestInfo) string {
 		return "Creating a new tag is authorized by a request to tag a release. This operation cannot replace an existing tag."
 	case "git.delete_branch":
 		return "Deleting a branch requires an explicit request to delete this exact branch."
-	case "pr.list":
+	case "github.pr.list":
 		return "This is the narrowest way to read pull requests in the repository: one pull request, its comments, its diff or its checks all need it."
-	case "pr.comment":
+	case "github.pr.comment":
 		return "Covered by a task that asks to comment on or reply in this pull request. The repository and the number must be the ones in the task."
-	case "pr.edit":
+	case "github.pr.edit":
 		return "This replaces the title or description of this pull request and changes nothing else. Covered by a task that asks to update either of them. The repository and the number must be the ones in the task."
-	case "issue.comment":
+	case "github.issue.comment":
 		return "Covered by a task that asks to comment on or reply in this issue or pull request. The repository and the number must be the ones in the task."
-	case "workflow.dispatch":
+	case "github.workflow.dispatch":
 		return "The ref is the branch to run on. Reject any different branch, workflow ID or inputs."
 	case "sign:commit":
 		return "Signing commits and signing tags are separate steps. This one needs a task that asks for signed commits."

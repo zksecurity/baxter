@@ -9,21 +9,21 @@ import (
 
 func TestCalls(t *testing.T) {
 	for want, req := range map[string]requestinfo.RequestInfo{
-		`read acme/widgets`:                                             {Permission: "github:contents:read", Operation: "git.fetch", Target: "acme/widgets"},
-		`read acme/infra`:                                               {Permission: "github:issues:read", Operation: "github:issues:read", Target: "acme/infra"},
-		`git.push acme/widgets dev`:                                     {Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: "dev"},
-		`error: a request is for one operation on one thing`:            {Permission: "github:contents:write", Operation: "github:contents:write", Target: "acme/widgets"},
-		`git.delete_branch acme/widgets x`:                              {Permission: "github:contents:write", Operation: "git.delete_branch", Target: "acme/widgets", Branch: "x", AllowDelete: true},
-		`git.create_tag acme/widgets v1`:                                {Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Tag: "v1"},
-		`git.move_tag acme/widgets v1`:                                  {Permission: "github:contents:write", Operation: "git.move_tag", Target: "acme/widgets", Tag: "v1", AllowUpdate: true},
-		`git.delete_tag acme/widgets v1`:                                {Permission: "github:contents:write", Operation: "git.delete_tag", Target: "acme/widgets", Tag: "v1", AllowDelete: true},
-		`pr.create acme/widgets fix dev`:                                {Permission: "github:pull-requests:write", Operation: "pr.create", Target: "acme/widgets", GitHubTarget: requestinfo.GitHubTarget{Head: "fix", Base: "dev"}},
-		`pr.comment acme/widgets 7`:                                     {Permission: "github:pull-requests:write", Operation: "pr.comment", Target: "acme/widgets", GitHubTarget: requestinfo.GitHubTarget{Number: "7"}},
-		`run.rerun acme/widgets 7 failed`:                               {Permission: "github:actions:write", Operation: "run.rerun", Target: "acme/widgets", GitHubTarget: requestinfo.GitHubTarget{Number: "7", Jobs: "failed"}},
-		`workflow.dispatch acme/widgets 31 main deploy=no%26x&os=linux`: {Permission: "github:actions:write", Operation: "workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"main","inputs":{"os":"linux","deploy":"no&x"}}`)},
-		`workflow.dispatch acme/widgets 31 main none`:                   {Permission: "github:actions:write", Operation: "workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"main"}`)},
-		`project.write acme/7`:                                          {Permission: "github:projects:write", Operation: "github:projects:write", Target: "acme/7"},
-		`github.api PUT api.github.com/user/repos`:                      {Permission: "github:full", Operation: "PUT api.github.com/user/repos"},
+		`git.fetch github.com/acme/widgets`:                                    {Permission: "github:contents:read", Operation: "git.fetch", Target: "acme/widgets"},
+		`github.read acme/infra`:                                               {Permission: "github:issues:read", Operation: "github:issues:read", Target: "acme/infra"},
+		`git.push github.com/acme/widgets dev`:                                 {Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: "dev"},
+		`error: a request is for one operation on one thing`:                   {Permission: "github:contents:write", Operation: "github:contents:write", Target: "acme/widgets"},
+		`git.delete_branch github.com/acme/widgets x`:                          {Permission: "github:contents:write", Operation: "git.delete_branch", Target: "acme/widgets", Branch: "x", AllowDelete: true},
+		`git.create_tag github.com/acme/widgets v1`:                            {Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Tag: "v1"},
+		`git.move_tag github.com/acme/widgets v1`:                              {Permission: "github:contents:write", Operation: "git.move_tag", Target: "acme/widgets", Tag: "v1", AllowUpdate: true},
+		`git.delete_tag github.com/acme/widgets v1`:                            {Permission: "github:contents:write", Operation: "git.delete_tag", Target: "acme/widgets", Tag: "v1", AllowDelete: true},
+		`github.pr.create acme/widgets fix dev`:                                {Permission: "github:pull-requests:write", Operation: "github.pr.create", Target: "acme/widgets", GitHubTarget: requestinfo.GitHubTarget{Head: "fix", Base: "dev"}},
+		`github.pr.comment acme/widgets 7`:                                     {Permission: "github:pull-requests:write", Operation: "github.pr.comment", Target: "acme/widgets", GitHubTarget: requestinfo.GitHubTarget{Number: "7"}},
+		`github.run.rerun acme/widgets 7 failed`:                               {Permission: "github:actions:write", Operation: "github.run.rerun", Target: "acme/widgets", GitHubTarget: requestinfo.GitHubTarget{Number: "7", Jobs: "failed"}},
+		`github.workflow.dispatch acme/widgets 31 main deploy=no%26x&os=linux`: {Permission: "github:actions:write", Operation: "github.workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"main","inputs":{"os":"linux","deploy":"no&x"}}`)},
+		`github.workflow.dispatch acme/widgets 31 main none`:                   {Permission: "github:actions:write", Operation: "github.workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"main"}`)},
+		`github.project.write acme/7`:                                          {Permission: "github:projects:write", Operation: "github:projects:write", Target: "acme/7"},
+		`github.api PUT api.github.com/user/repos`:                             {Permission: "github:full", Operation: "PUT api.github.com/user/repos"},
 		`sign.tag`:                          {Permission: "sign:tag", Operation: "sign:tag"},
 		`ssh.exec staging deploy`:           {Permission: "ssh:staging:deploy:exec", Target: "staging"},
 		`ssh.sftp staging deploy`:           {Permission: "ssh:staging:deploy:sftp", Target: "staging"},
@@ -92,7 +92,7 @@ func TestWorkflowRefs(t *testing.T) {
 		"refs/heads/refs/heads/x":   "refs/heads/refs/heads/x",
 		"refs/heads/refs":           "refs",
 	} {
-		c, err := callOf(requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"` + ref + `"}`)})
+		c, err := callOf(requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "github.workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"` + ref + `"}`)})
 		if err != nil || c.arg(2) != want {
 			t.Errorf("%s: %q, want %q (%v)", ref, c.arg(2), want, err)
 		}
@@ -111,6 +111,58 @@ func TestOneThing(t *testing.T) {
 	} {
 		if run := Evaluate(t.Context(), Everything, Facts{}, req); run.Allow || run.Error != errOneThing.Error() {
 			t.Errorf("%+v", run)
+		}
+	}
+}
+
+func TestGitRepositoryIdentity(t *testing.T) {
+	const policy = `
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.fetch", "github.com/Acme/Widgets").
+allow() :- request("git.push", "git.example/Group/Widgets", "dev").
+allow() :- request("git.fetch", R), matches(R, "git[.]example/Group/.*").
+allow() :- request("git.push", R, "main"), matches(R, "github[.]com/acme/widgets").
+`
+	if err := Check(policy); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		perm, operation, target, branch string
+		want                            bool
+	}{
+		{"github:contents:read", "git.fetch", "Acme/Widgets", "", true},
+		{"github:contents:write", "git.push", "Acme/Widgets", "main", true},
+		{"github:contents:write", "git.push", "Acme/Widgets", "dev", false},
+		{"git:push", "git.push", "git.example/Group/Widgets", "dev", true},
+		{"git:push", "git.push", "git.example/group/widgets", "dev", false},
+		{"git:push", "git.push", "other.example/Group/Widgets", "dev", false},
+		{"git:fetch", "git.fetch", "git.example/Group/Widgets", "", true},
+		{"git:fetch", "git.fetch", "git.example/group/Widgets", "", false},
+		{"git:fetch", "git.fetch", "git.example/acme/widgets", "", false},
+	} {
+		req := requestinfo.RequestInfo{Permission: tc.perm, Operation: tc.operation, Target: tc.target, Branch: tc.branch}
+		if run := Evaluate(t.Context(), policy, Facts{}, req); run.Error != "" || run.Allow != tc.want {
+			t.Errorf("%+v: allowed %t, error %s", tc, run.Allow, run.Error)
+		}
+	}
+	for _, p := range []string{
+		`allow() :- request("git.push", "acme/widgets", "main").`,
+		`allow() :- request("git.fetch", "host/../repo").`,
+		`allow() :- request("github.read", "github.com/acme/widgets").`,
+		`allow() :- request("read", "acme/widgets").`,
+		`allow() :- request("pr.create", "acme/widgets").`,
+	} {
+		if err := Check(p); err == nil {
+			t.Errorf("accepted ambiguous or obsolete policy: %s", p)
+		}
+	}
+	for _, tc := range []struct{ op, rule string }{
+		{"git.fetch", `allow() :- request("github.read", "acme/widgets").`},
+		{"github.repo.view", `allow() :- request("git.fetch", "github.com/acme/widgets").`},
+	} {
+		req := requestinfo.RequestInfo{Permission: "github:contents:read", Operation: tc.op, Target: "acme/widgets"}
+		if run := Evaluate(t.Context(), tc.rule, Facts{}, req); run.Allow || run.Error != "" {
+			t.Errorf("%s unexpectedly covered %s: %+v", tc.rule, tc.op, run)
 		}
 	}
 }

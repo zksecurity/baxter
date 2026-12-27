@@ -96,12 +96,12 @@ func TestTierOf(t *testing.T) {
 		want  Tier
 	}{
 		{RequestInfo{Operation: "git.fetch", Permission: "github:contents:read"}, "", TierSmall},
-		{RequestInfo{Operation: "pr.list", Permission: "github:pull-requests:read"}, "", TierSmall},
-		{RequestInfo{Operation: "pr.comment", Permission: "github:pull-requests:write"}, "", TierSmall},
-		{RequestInfo{Operation: "run.rerun", Permission: "github:actions:write"}, "", TierSmall},
+		{RequestInfo{Operation: "github.pr.list", Permission: "github:pull-requests:read"}, "", TierSmall},
+		{RequestInfo{Operation: "github.pr.comment", Permission: "github:pull-requests:write"}, "", TierSmall},
+		{RequestInfo{Operation: "github.run.rerun", Permission: "github:actions:write"}, "", TierSmall},
 		{RequestInfo{Operation: "hcloud:read", Permission: "hcloud:read"}, "", TierSmall},
-		{RequestInfo{Operation: "pr.edit", Permission: "github:pull-requests:write"}, "", TierSmall},
-		{RequestInfo{Operation: "workflow.dispatch", Permission: "github:actions:write"}, "", TierOther},
+		{RequestInfo{Operation: "github.pr.edit", Permission: "github:pull-requests:write"}, "", TierSmall},
+		{RequestInfo{Operation: "github.workflow.dispatch", Permission: "github:actions:write"}, "", TierOther},
 		{RequestInfo{Operation: "git.push", Permission: "github:contents:write"}, "", TierOther},
 		{RequestInfo{Operation: "hcloud:write", Permission: "hcloud:write"}, "", TierOther},
 		{RequestInfo{Operation: "ssh:staging:deploy:exec", Permission: "ssh:staging:deploy:exec"}, "", TierOther},

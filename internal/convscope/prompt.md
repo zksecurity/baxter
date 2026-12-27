@@ -35,19 +35,20 @@ neither:
 # @goal: Fix the relay test, merge it into dev, then tag 1.x releases
 
 # Each line is one way to a yes. A comma is "and".
-allow() :- request("read", "acme/widgets").
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.fetch", "github.com/acme/widgets").
 
 # @quote user: fix the relay test
-allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/ivy/.*").
 
 # @quote user: then tag the 1.x releases
-allow() :- request("git.create_tag", "acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+").
+allow() :- request("git.create_tag", "github.com/acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+").
 
 # @quote user: tell them on issue 41
-allow() :- request("issue.comment", "acme/widgets", "41").
+allow() :- request("github.issue.comment", "acme/widgets", "41").
 
 # @quote user: merge what is ready to dev
-allow() :- request("git.push", "acme/widgets", "dev").
+allow() :- request("git.push", "github.com/acme/widgets", "dev").
 ```
 
 Baxter gives these facts:
@@ -66,7 +67,7 @@ the goal at the top, a quote above each rule, and a short comment where a rule i
 obvious. Baxter reads the lines with an @. Other comments are only for people.
 
 - `# @quote user:` above a rule quotes the user, and Baxter checks it. It holds for the
-  rules below it up to a blank line. Every rule that allows more than `read` needs one with
+  rules below it up to a blank line. Every rule that allows more than `github.read` or `git.fetch` needs one with
   the exact words that ask for it, at least 12 characters. No other text belongs on that line.
 <!-- conversation -->
 - Often the agent proposes something and the user agrees. An answer such as "yes" says

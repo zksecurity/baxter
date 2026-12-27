@@ -45,8 +45,8 @@ func askPolicy(t *testing.T, m *Manager, id Identity, in CreateIntentInput) stri
 }
 
 const readAndPush = `# Fix the docs
-allow() :- request("read", R), matches(R, "(acme|bobs)/.*").
-allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/.*"), B != "agent/release".`
+allow() :- request("github.read", R), matches(R, "(acme|bobs)/.*").
+allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/.*"), B != "agent/release".`
 
 // A person approves a policy, and Baxter runs it on each request. It needs no model, and gives no
 // more than its approver could.
@@ -109,12 +109,12 @@ func TestApprovedPoliciesAdd(t *testing.T) {
 		_, err := authorizeTool(t, m, id, "github:contents:read", target)
 		return err == nil
 	}
-	first := askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("read", "acme/one").`})
-	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("read", "acme/two").`})
+	first := askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("github.read", "acme/one").`})
+	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("github.read", "acme/two").`})
 	if !can("acme/one") || !can("acme/two") || can("acme/three") {
 		t.Error("two policies do not add up")
 	}
-	deny := askPolicy(t, m, id, CreateIntentInput{Policy: `deny() :- request("read", "acme/two").`})
+	deny := askPolicy(t, m, id, CreateIntentInput{Policy: `deny() :- request("github.read", "acme/two").`})
 	if !can("acme/one") || can("acme/two") {
 		t.Error("a deny does not take away")
 	}
@@ -134,10 +134,10 @@ func TestApprovedPoliciesAdd(t *testing.T) {
 		t.Error("what a policy gave does not end with it")
 	}
 	for i := range maxPoliciesPerIdentity - 1 {
-		askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("read", "acme/` + strings.Repeat("x", i+1) + `").`})
+		askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("github.read", "acme/` + strings.Repeat("x", i+1) + `").`})
 	}
 	var invalid *intentValidationError
-	if _, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Policy: `allow() :- request("read", "acme/y").`}); !errors.As(err, &invalid) || invalid.code != errcode.LimitReached {
+	if _, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Policy: `allow() :- request("github.read", "acme/y").`}); !errors.As(err, &invalid) || invalid.code != errcode.LimitReached {
 		t.Errorf("one too many: %v", err)
 	}
 }
@@ -146,10 +146,10 @@ func TestApprovedPoliciesAdd(t *testing.T) {
 func TestBadPolicyRefused(t *testing.T) {
 	m, _, id, _ := policyFixture(t, nil)
 	for policy, want := range map[string]string{
-		`allow() :- request("git.pusch", "acme/widgets").`: "git.pusch",
+		`allow() :- request("git.pusch", "github.com/acme/widgets").`: "git.pusch",
 		`allow( :-`: "line 1",
-		`auto() :- request("read", "acme/widgets").`:     "only the configuration can have auto()",
-		`approval() :- request("read", "acme/widgets").`: "only the configuration can have approval()",
+		`auto() :- request("github.read", "acme/widgets").`:     "only the configuration can have auto()",
+		`approval() :- request("github.read", "acme/widgets").`: "only the configuration can have approval()",
 		"# nothing": "",
 	} {
 		var invalid *intentValidationError
@@ -203,8 +203,8 @@ func TestPolicyNextToIntent(t *testing.T) {
 		_, err := authorizeTool(t, m, id, "github:contents:read", target)
 		return err == nil
 	}
-	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("read", "acme/alone").`})
-	askPolicy(t, m, id, CreateIntentInput{Text: "Read acme/both", Policy: `allow() :- request("read", "acme/both").`})
+	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("github.read", "acme/alone").`})
+	askPolicy(t, m, id, CreateIntentInput{Text: "Read acme/both", Policy: `allow() :- request("github.read", "acme/both").`})
 	if !can("acme/alone") || !can("acme/both") {
 		t.Error("a policy next to an intent")
 	}
@@ -232,8 +232,8 @@ func TestApprovedPolicyAcrossRestart(t *testing.T) {
 	}
 	m := open()
 	req, id := enrollTestPeer(t, m)
-	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("read", "acme/one").`, Lifetime: "1h"})
-	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("read", "acme/two").`, Lifetime: "1h"})
+	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("github.read", "acme/one").`, Lifetime: "1h"})
+	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("github.read", "acme/two").`, Lifetime: "1h"})
 	if err := m.Close(); err != nil {
 		t.Fatal(err)
 	}

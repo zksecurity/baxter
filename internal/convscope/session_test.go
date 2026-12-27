@@ -57,7 +57,7 @@ func TestSessionFollowsTheGoal(t *testing.T) {
 	try := func(step string, want bool, wantCalls int, ref string) {
 		t.Helper()
 		before := calls
-		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", ref, "")); got != want || calls-before != wantCalls {
+		if got := s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", ref, "")); got != want || calls-before != wantCalls {
 			t.Errorf("%s: %t after %d calls, want %t after %d", step, got, calls-before, want, wantCalls)
 		}
 	}
@@ -111,7 +111,7 @@ func TestDeny(t *testing.T) {
 			policy = `allow() :- request("git.push", _, "main").`
 		}
 		turns = append(turns, tc.say)
-		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", tc.ref, "")); got != tc.want || calls != tc.calls {
+		if got := s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", tc.ref, "")); got != tc.want || calls != tc.calls {
 			t.Errorf("step %d: %t after %d calls, want %t after %d", i, got, calls, tc.want, tc.calls)
 		}
 	}
@@ -134,7 +134,7 @@ func TestSessionFailsClosed(t *testing.T) {
 	})}
 	// The second request gets two broken answers.
 	for i, want := range []bool{false, false, true} {
-		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "agent/ivy/41", "")); got != want {
+		if got := s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "agent/ivy/41", "")); got != want {
 			t.Errorf("attempt %d: %t", i, got)
 		}
 	}
@@ -146,9 +146,9 @@ func TestPermissionAgentNamesNobody(t *testing.T) {
 	turns, problem := []Turn{{Author: Parent, Text: "Push to dev"}}, ""
 	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Agent: judgeFunc(func(e Explorer, _ requestinfo.RequestInfo) (Verdict, error) {
 		problem = e.Problem
-		return Verdict{Policy: "allow() :- request(\"read\"). approval() :- request(\"git.push\")."}, nil
+		return Verdict{Policy: "allow() :- request(\"github.read\"). approval() :- request(\"git.push\")."}, nil
 	})}
-	if s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")) || s.Policy != "" || !strings.Contains(problem, "only the configuration") {
+	if s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "dev", "")) || s.Policy != "" || !strings.Contains(problem, "only the configuration") {
 		t.Errorf("policy %q, problem %q", s.Policy, problem)
 	}
 }
@@ -185,7 +185,7 @@ func TestParents(t *testing.T) {
 	} {
 		got := ""
 		for _, ref := range []string{"a", "b", "c", "main"} {
-			if tc.who.Authorize(t.Context(), request("git.push", "acme/widgets", ref, "")) {
+			if tc.who.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", ref, "")) {
 				got += ref
 			}
 		}
@@ -230,12 +230,12 @@ func TestIdle(t *testing.T) {
 		if tc.say != "" {
 			turns = append(turns, Turn{Author: tc.say, Text: "a text that asks", At: now})
 		}
-		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != tc.want || calls != tc.calls {
+		if got := s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "dev", "")); got != tc.want || calls != tc.calls {
 			t.Errorf("at %s, %q: %t after %d calls, want %t after %d", now.Sub(start), tc.say, got, calls, tc.want, tc.calls)
 		}
 	}
 	turns = append(turns, Turn{Author: Parent, Text: "no time"})
-	if s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")) {
+	if s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "dev", "")) {
 		t.Error("a message without a time was taken as new")
 	}
 }
@@ -285,7 +285,7 @@ func TestSubagentsKeepTheParentActive(t *testing.T) {
 		sub := session(nil, tc.sub, 0, subsub.Conversation)
 		agent := session(anything, tc.agent, DefaultIdle, sub.Conversation)
 		sub.Parent, subsub.Parent = agent, sub
-		if got := subsub.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != tc.want {
+		if got := subsub.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "dev", "")); got != tc.want {
 			t.Errorf("%s: %t", name, got)
 		}
 	}
@@ -296,7 +296,7 @@ func TestNewFactsAreANewQuestion(t *testing.T) {
 	facts, asked := testFacts, 0
 	s := Session{Parent: anything, Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "Comment on your own PRs"}}}, Facts: func() Facts { return facts },
 		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) { asked++; return Verdict{}, nil })}
-	req := request("pr.comment", "acme/widgets", "", "12")
+	req := request("github.pr.comment", "acme/widgets", "", "12")
 	for want := 1; want <= 2; want++ {
 		for range 2 {
 			if s.Authorize(t.Context(), req) || asked != want {
@@ -321,11 +321,11 @@ func TestIntents(t *testing.T) {
 			if asked == "fix" {
 				quote = "Fix the relay test"
 			}
-			return Verdict{Policy: "# @quote user: " + quote + "\nallow() :- " + `request("git.push", "acme/widgets", "` + asked + `").`}
+			return Verdict{Policy: "# @quote user: " + quote + "\nallow() :- " + `request("git.push", "github.com/acme/widgets", "` + asked + `").`}
 		})}
 	allowed := func(branch string) bool {
 		asked = branch
-		return s.Authorize(t.Context(), request("git.push", "acme/widgets", branch, ""))
+		return s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", branch, ""))
 	}
 	if !allowed("dev") || !allowed("fix") {
 		t.Error("the message and the intent do not both count")

@@ -18,13 +18,13 @@ import (
 )
 
 const (
-	RunRerun           Operation = "run.rerun"
-	WorkflowDispatch   Operation = "workflow.dispatch"
-	IssueCreate        Operation = "issue.create"
-	PullRequestCreate  Operation = "pr.create"
-	IssueComment       Operation = "issue.comment"
-	PullRequestComment Operation = "pr.comment"
-	PullRequestEdit    Operation = "pr.edit"
+	RunRerun           Operation = "github.run.rerun"
+	WorkflowDispatch   Operation = "github.workflow.dispatch"
+	IssueCreate        Operation = "github.issue.create"
+	PullRequestCreate  Operation = "github.pr.create"
+	IssueComment       Operation = "github.issue.comment"
+	PullRequestComment Operation = "github.pr.comment"
+	PullRequestEdit    Operation = "github.pr.edit"
 )
 
 type Write struct {

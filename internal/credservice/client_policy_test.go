@@ -17,13 +17,13 @@ import (
 )
 
 const clientPolicy = `
-	allow() :- request("read", R), matches(R, "acme/.*").
+	allow() :- request("github.read", R), matches(R, "acme/.*").
 	allow() :- request("ssh.exec", "staging", "readonly", "uptime").
 	allow() :- request("github.api", "GET", "api.github.com/user").
-	auto() :- request("git.push", "acme/widgets").
-	approval() :- request("git.push", R, _), matches(R, "acme/.*").
+	auto() :- request("git.push", "github.com/acme/widgets").
+	approval() :- request("git.push", R, _), matches(R, "github[.]com/acme/.*").
 	approval() :- request("ssh.exec", "staging").
-	deny() :- request("git.push", "acme/widgets", "main").`
+	deny() :- request("git.push", "github.com/acme/widgets", "main").`
 
 // clientPolicyFixture has a client that its policy decides. The access rules would give it everything.
 // The model writes the policy in answer.
@@ -136,7 +136,7 @@ func TestClientPolicyIntent(t *testing.T) {
 	var answer atomic.Value
 	answer.Store(`# @goal: Fix
 # @quote user: Push the fix to acme/widgets
-allow() :- request("git.push", R, _), matches(R, "acme/.*").`)
+allow() :- request("git.push", R, _), matches(R, "github[.]com/acme/.*").`)
 	m, _, id, calls := clientPolicyFixture(t, clientPolicy, &answer)
 	created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Push the fix to acme/widgets and acme/other"})
 	if err != nil {
@@ -157,7 +157,7 @@ allow() :- request("git.push", R, _), matches(R, "acme/.*").`)
 
 // Nobody can approve something for a client if its policy names nobody.
 func TestClientPolicyWithoutPeople(t *testing.T) {
-	m, _, id, _ := clientPolicyFixture(t, `allow() :- request("read", "acme/widgets").`, &atomic.Value{})
+	m, _, id, _ := clientPolicyFixture(t, `allow() :- request("github.read", "acme/widgets").`, &atomic.Value{})
 	for _, in := range []CreateIntentInput{{Text: "Fix the docs"}, {Policy: `allow() :- request("sign.commit").`}} {
 		var invalid *intentValidationError
 		if _, err := m.CreateIntent(t.Context(), id, in); !errors.As(err, &invalid) || invalid.code != errcode.PermissionDenied {
@@ -169,13 +169,13 @@ func TestClientPolicyWithoutPeople(t *testing.T) {
 // A push starts before Baxter knows the branches.
 func TestClientPolicyAdmitsPush(t *testing.T) {
 	for policy, want := range map[string]bool{
-		`allow() :- request("git.push", "acme/widgets", "dev").`:                                         true,
-		`allow() :- request("git.push", R, B), matches(R, "acme/.*"), matches(B, "release/[0-9]+\\.x").`: true,
-		`allow() :- request("git.create_tag", "acme/widgets", "v1").`:                                    true,
-		`allow() :- request("git.delete_branch", "acme/widgets", B), matches(B, "agent/{agent}/.*").`:    true,
-		`allow() :- request("git.push", "acme/other", "dev").`:                                           false,
-		`allow() :- request("read").`:                                                                    false,
-		`approval() :- request("git.push").`:                                                             false,
+		`allow() :- request("git.push", "github.com/acme/widgets", "dev").`:                                           true,
+		`allow() :- request("git.push", R, B), matches(R, "github[.]com/acme/.*"), matches(B, "release/[0-9]+\\.x").`: true,
+		`allow() :- request("git.create_tag", "github.com/acme/widgets", "v1").`:                                      true,
+		`allow() :- request("git.delete_branch", "github.com/acme/widgets", B), matches(B, "agent/{agent}/.*").`:      true,
+		`allow() :- request("git.push", "github.com/acme/other", "dev").`:                                             false,
+		`allow() :- request("github.read").`:                                                                          false,
+		`approval() :- request("git.push").`:                                                                          false,
 	} {
 		m, _, id, _ := clientPolicyFixture(t, policy+` allow() :- request("sign.commit").`, &atomic.Value{})
 		signed, err := authorizeTool(t, m, id, "sign:commit", "") // an SSH connection has a session
@@ -192,7 +192,7 @@ func TestClientPolicyAdmitsPush(t *testing.T) {
 func TestClientPolicyReload(t *testing.T) {
 	m, _, _, _ := clientPolicyFixture(t, clientPolicy, &atomic.Value{})
 	peer, id := enrollTestPeer(t, m)
-	created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Policy: `allow() :- request("git.push", "acme/widgets", "dev").`})
+	created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Policy: `allow() :- request("git.push", "github.com/acme/widgets", "dev").`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestClientPolicyReload(t *testing.T) {
 	}
 	next := *core.cfg
 	client := next.Clients[enrolled.Client]
-	client.Policy = `allow() :- request("sign.commit"). approval() :- request("git.push", "other/repo").`
+	client.Policy = `allow() :- request("sign.commit"). approval() :- request("git.push", "github.com/other/repo").`
 	next.Clients = map[string]config.ClientConfig{enrolled.Client: client}
 	if err := m.applyConfig(core, &next, nil); err != nil {
 		t.Fatal(err)

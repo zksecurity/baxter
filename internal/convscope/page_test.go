@@ -57,7 +57,7 @@ func TestSymbolsForPatterns(t *testing.T) {
 }
 
 func TestLongRules(t *testing.T) {
-	long := `request("git.create_tag", "acme/widgets-platform", T)`
+	long := `request("git.create_tag", "github.com/acme/widgets-platform", T)`
 	for source, want := range map[string]string{
 		`deny ( ) :- a("allow()"). # deny()`: `⊥ ⇐ a("allow()"). # deny()`,
 		`allow(X) :- deny(X).`:               `allow(X) ⇐ deny(X).`,
@@ -91,8 +91,8 @@ func TestPolicyPage(t *testing.T) {
 		}
 		return b.String()
 	}
-	html := render(`allow() :- request("git.push", "acme/widgets", "<script>x").
-deny() :- request("git.push", "acme/widgets", "main").
+	html := render(`allow() :- request("git.push", "github.com/acme/widgets", "<script>x").
+deny() :- request("git.push", "github.com/acme/widgets", "main").
 allow() :- helper().
 helper().`)
 	for _, want := range []string{`title="allow()" aria-label="allow()">⊤`, `title="deny()" aria-label="deny()">⊥`, `class="allow">allow</span>()`, `class="deny">deny</span>()`, `>Push</dt>`, `>Denied</dt><dd class="denied"><div>Push <bdi>main</bdi>`, "<h2>Other Rules</h2>", "&lt;script&gt;x", `<span class="name">helper</span>().</pre>`, "&lt;b&gt;ivy"} {
@@ -105,12 +105,12 @@ helper().`)
 			t.Errorf("page has %q", absent)
 		}
 	}
-	if n := strings.Count(html, "<h3>GitHub</h3>"); n != 1 {
-		t.Errorf("GitHub is there %d times", n)
+	if n := strings.Count(html, "<h3>Git</h3>"); n != 1 {
+		t.Errorf("Git is there %d times", n)
 	}
 	// A deny of everything on a branch belongs to its repository.
-	html = render(`allow() :- request("read", "acme/widgets"). deny() :- request(_, "acme/widgets", "main").`)
-	if n := strings.Count(html, "<bdi>acme/widgets</bdi>"); n != 1 || !strings.Contains(html, "Everything on <bdi>main</bdi>") {
+	html = render(`allow() :- request("git.fetch", "github.com/acme/widgets"). deny() :- request(_, "github.com/acme/widgets", "main").`)
+	if n := strings.Count(html, "<bdi>github.com/acme/widgets</bdi>"); n != 1 || !strings.Contains(html, "Everything on <bdi>main</bdi>") {
 		t.Errorf("acme/widgets is there %d times", n)
 	}
 	// It parses, and says nothing.

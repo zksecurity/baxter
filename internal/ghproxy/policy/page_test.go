@@ -18,7 +18,7 @@ const (
 )
 
 func TestPlanItemPage(t *testing.T) {
-	const issue, pr = "acme/widgets:issue.view:7", "acme/widgets:pr.view:7"
+	const issue, pr = "acme/widgets:github.issue.view:7", "acme/widgets:github.pr.view:7"
 	firstPage := strings.Replace(nativeIssueComments, "$endCursor:String!", "$endCursor:String", 1)
 	vars := func(id, cursor any) map[string]any { return map[string]any{"id": id, "endCursor": cursor} }
 	next := vars("N_7", "c100")
@@ -32,18 +32,18 @@ func TestPlanItemPage(t *testing.T) {
 		{"issue first page", firstPage, issue, vars("N_7", nil), githubpolicy.PermIssuesRead, "issue(number: $number)", nil},
 		{"pr comments", nativePRComments, pr, next, githubpolicy.PermPullRequestsRead, "pullRequest(number: $number)", nil},
 		{"pr reviews", nativePRReviews, pr, next, githubpolicy.PermPullRequestsRead, "reviews(first: 100", nil},
-		{"pr by branch", nativePRReviews, "acme/widgets:pr.list:8.N_8,7.N_7", next, githubpolicy.PermPullRequestsRead, "pullRequest(number: $number)", nil},
+		{"pr by branch", nativePRReviews, "acme/widgets:github.pr.list:8.N_8,7.N_7", next, githubpolicy.PermPullRequestsRead, "pullRequest(number: $number)", nil},
 
 		{"issue query after pr", nativeIssueComments, pr, next, "", "", ErrInvalid},
-		{"issue query after pr list", nativeIssueComments, "acme/widgets:pr.list:7.N_7", next, "", "", ErrInvalid},
+		{"issue query after pr list", nativeIssueComments, "acme/widgets:github.pr.list:7.N_7", next, "", "", ErrInvalid},
 		{"pr query after issue", nativePRComments, issue, next, "", "", ErrInvalid},
-		{"after repository", nativePRComments, "acme/widgets:repo.view:7", next, "", "", ErrInvalid},
-		{"not listed", nativePRComments, "acme/widgets:pr.list:8.N_8", next, "", "", ErrInvalid},
-		{"no number", nativeIssueComments, "acme/widgets:issue.view:", next, "", "", ErrInvalid},
-		{"padded number", nativeIssueComments, "acme/widgets:issue.view:07", next, "", "", ErrInvalid},
-		{"large number", nativeIssueComments, "acme/widgets:issue.view:4294967303", next, "", "", ErrInvalid},
+		{"after repository", nativePRComments, "acme/widgets:github.repo.view:7", next, "", "", ErrInvalid},
+		{"not listed", nativePRComments, "acme/widgets:github.pr.list:8.N_8", next, "", "", ErrInvalid},
+		{"no number", nativeIssueComments, "acme/widgets:github.issue.view:", next, "", "", ErrInvalid},
+		{"padded number", nativeIssueComments, "acme/widgets:github.issue.view:07", next, "", "", ErrInvalid},
+		{"large number", nativeIssueComments, "acme/widgets:github.issue.view:4294967303", next, "", "", ErrInvalid},
 		{"no hint", nativeIssueComments, "", next, "", "", ErrInvalid},
-		{"bad repository", nativeIssueComments, "acme:issue.view:7", next, "", "", ErrInvalid},
+		{"bad repository", nativeIssueComments, "acme:github.issue.view:7", next, "", "", ErrInvalid},
 		{"no id", nativeIssueComments, issue, vars(nil, "c100"), "", "", ErrInvalid},
 		{"no cursor", nativeIssueComments, issue, map[string]any{"id": "N_7"}, "", "", ErrInvalid},
 		{"numeric cursor", nativeIssueComments, issue, vars("N_7", true), "", "", ErrInvalid},

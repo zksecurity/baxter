@@ -46,7 +46,7 @@ func TestScopedPREdit(t *testing.T) {
 	const slug = "acme/widgets"
 	const pr = `{"number":42,"node_id":"PR42","pull_request":{"url":"fixture"}}`
 	const edited = `{"number":42,"node_id":"PR42"}`
-	const hint = slug + ":pr.view:42"
+	const hint = slug + ":github.pr.view:42"
 	pinned := fmt.Sprintf("/repositories/%d", githubrepo.ID(slug))
 	mgr := newLiveManager(t)
 	writer := grantLive(t, mgr, enrollGitHub(t, mgr), [2]string{githubpolicy.PermPullRequestsWrite, slug})
@@ -71,8 +71,8 @@ func TestScopedPREdit(t *testing.T) {
 		{name: "state", input: map[string]any{"pullRequestId": "PR42", "title": "New", "state": "CLOSED"}, status: 403},
 		{name: "maintainer access", input: map[string]any{"pullRequestId": "PR42", "title": "New", "maintainerCanModify": true}, status: 403},
 		{name: "labels", input: map[string]any{"pullRequestId": "PR42", "title": "New", "labelIds": []string{"L1"}}, status: 403},
-		{name: "issue hint", hint: slug + ":issue.view:42", input: map[string]any{"pullRequestId": "PR42", "title": "New"}, status: 400},
-		{name: "ungranted repository", hint: "acme/other:pr.view:42", input: map[string]any{"pullRequestId": "PR42", "title": "New"}, status: 403},
+		{name: "issue hint", hint: slug + ":github.issue.view:42", input: map[string]any{"pullRequestId": "PR42", "title": "New"}, status: 400},
+		{name: "ungranted repository", hint: "acme/other:github.pr.view:42", input: map[string]any{"pullRequestId": "PR42", "title": "New"}, status: 403},
 		{name: "other pull request", input: map[string]any{"pullRequestId": "PR43", "title": "New"}, status: 403},
 		{name: "issue", input: map[string]any{"pullRequestId": "PR42", "title": "New"}, item: `{"number":42,"node_id":"PR42"}`, status: 403},
 		{name: "renumbered", input: map[string]any{"pullRequestId": "PR42", "title": "New"}, item: strings.Replace(pr, "42", "43", 1), status: 403},
@@ -211,9 +211,9 @@ func TestScopedRefusalNamesField(t *testing.T) {
 	const plain = "This GitHub operation is not supported with scoped grants."
 	for _, tc := range []struct{ query, hint, want string }{
 		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, "", plain + " Unsupported field: PullRequest.timelineItems."},
-		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, slug + ":pr.view:42", plain + " Unsupported field: PullRequest.timelineItems."},
+		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, slug + ":github.pr.view:42", plain + " Unsupported field: PullRequest.timelineItems."},
 		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:closingIssuesReferences(first:2){totalCount}}}}`, "", "invalid GitHub request: PullRequest.closingIssuesReferences accepts only the argument first: 100"},
-		{`mutation{mergePullRequest(input:{pullRequestId:"PR42"}){clientMutationId}}`, slug + ":pr.view:42", plain},
+		{`mutation{mergePullRequest(input:{pullRequestId:"PR42"}){clientMutationId}}`, slug + ":github.pr.view:42", plain},
 	} {
 		reply := httptest.NewRecorder()
 		svc.serveProxy(reply, scopedGraphRequest(t, tc.query, nil, tc.hint), reader.identity)
@@ -236,9 +236,9 @@ func TestScopedPRListHint(t *testing.T) {
 	mgr := newLiveManager(t)
 	reader := grantLive(t, mgr, enrollGitHub(t, mgr), [2]string{githubpolicy.PermPullRequestsRead, slug})
 	for _, tc := range []struct{ name, fields, value, want string }{
-		{"branch lookup", "number,id", "PR_7", slug + ":pr.list:7.PR_7"},
-		{"token", "number,id", liveGitHubToken, slug + ":pr.list:7.[redacted]"},
-		{"aliased title", "number,id:title", "Title", slug + ":pr.list:"},
+		{"branch lookup", "number,id", "PR_7", slug + ":github.pr.list:7.PR_7"},
+		{"token", "number,id", liveGitHubToken, slug + ":github.pr.list:7.[redacted]"},
+		{"aliased title", "number,id:title", "Title", slug + ":github.pr.list:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := NewService(mgr, auditlog.New(io.Discard, 10), WithBaseURL(liveAPIBase), WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

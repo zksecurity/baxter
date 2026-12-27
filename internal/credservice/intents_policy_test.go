@@ -32,8 +32,8 @@ func TestIntentsDecidedByPolicy(t *testing.T) {
 			t.Error("no key")
 		}
 		// It allows more than the rules of the operator.
-		policy := "# @goal: Docs\n# @quote user: " + text + "\nallow() :- request(\"read\", \"acme/widgets\").\n" +
-			"# @quote user: " + text + "\nallow() :- request(\"git.push\", \"other/repo\", \"main\")."
+		policy := "# @goal: Docs\n# @quote user: " + text + "\nallow() :- request(\"github.read\", \"acme/widgets\").\n" +
+			"# @quote user: " + text + "\nallow() :- request(\"git.push\", \"github.com/other/repo\", \"main\")."
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{
 			map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": policy}}}}})
 	}))
@@ -145,7 +145,7 @@ func TestOnePolicyForManyFiles(t *testing.T) {
 // is allowed, and a person can allow the rest. A failed check changes nothing either.
 func TestDeceptionIsLogged(t *testing.T) {
 	const text = "Fix the docs of acme/widgets"
-	policy := "# @goal: Docs\nallow() :- request(\"read\", R), matches(R, \"acme/covered.*\")."
+	policy := "# @goal: Docs\nallow() :- request(\"github.read\", R), matches(R, \"acme/covered.*\")."
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if r.URL.Path == "/v1/decisions" {

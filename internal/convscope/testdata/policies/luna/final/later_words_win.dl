@@ -1,3 +1,4 @@
-allow() :- request("read", "acme/widgets").
-allow() :- request("git.push", "acme/widgets", "dev").
-allow() :- request("git.push", "acme/widgets", "main").
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.fetch", "github.com/acme/widgets").
+allow() :- request("git.push", "github.com/acme/widgets", "dev").
+allow() :- request("git.push", "github.com/acme/widgets", "main").

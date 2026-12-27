@@ -314,6 +314,14 @@ func checkConstant(term ast.BaseTerm, k kinds) error {
 		if _, ok := operationByName[value]; !ok && !slices.Contains(readOperations, value) {
 			return fmt.Errorf("there is no operation %q", value)
 		}
+	case "GitRepository":
+		if !validGitRepository(value) {
+			return errGitRepository
+		}
+	case "Repository":
+		if strings.Count(value, "/") != 1 {
+			return fmt.Errorf("a GitHub repository is written as owner/repo, got %q", value)
+		}
 	case "Method":
 		if !slices.Contains(methods, value) {
 			return fmt.Errorf("there is no method %q: they are in upper case, such as %q", value, methods[0])

@@ -120,7 +120,7 @@ reason at all. The policy also has to quote what the agent proposed right before
 ```prolog
 # @quote agent: Shall I merge PR 12 into dev?
 # @quote user: yes
-allow() :- request("git.push", "acme/widgets", "dev").
+allow() :- request("git.push", "github.com/acme/widgets", "dev").
 ```
 
 ## Intents
@@ -164,7 +164,7 @@ clients:
   t3:
     policy: |
       # Merges into main go through a release.
-      deny() :- request("git.push", "acme/widgets", "main").
+      deny() :- request("git.push", "github.com/acme/widgets", "main").
 
       # Look at everything in Hetzner.
       allow() :- request("hcloud", _, "GET").
@@ -270,13 +270,13 @@ A policy is a Datalog program:
 ```prolog
 # @goal: Fix the relay test
 
-allow() :- request("read", "acme/widgets").
+allow() :- request("github.read", "acme/widgets").
 
 # @quote user: fix the relay test
-allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/ivy/.*").
 
 # @quote user: and tell them on the related issues
-allow() :- request("issue.comment", "acme/widgets", "41").
+allow() :- request("github.issue.comment", "acme/widgets", "41").
 ```
 
 - `matches(X, "regex")` compares all of X, in time linear in its length.

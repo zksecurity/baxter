@@ -183,6 +183,9 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 		line.Action, line.Risky = "Everything", true
 		if len(request.Args) > 1 {
 			line.Service = "GitHub" // see namesOperation
+			if value, ok := words(request.Args[1]); ok && strings.Count(value, "/") >= 2 {
+				line.Service = "Git"
+			}
 		}
 		if len(request.Args) == 2 {
 			line.Target, ok = say(request.Args[1])
@@ -205,6 +208,9 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 	line.Action, line.Service = op.Title, op.Service
 	if len(op.Args) > 0 {
 		line.Any = "Any " + op.Args[0]
+		if op.Args[0] == "GitRepository" {
+			line.Any = "Any Repository"
+		}
 	}
 	var parts []string
 	for i, t := range args {
@@ -223,14 +229,14 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 	for len(parts) > 0 && parts[len(parts)-1] == "" {
 		parts = parts[:len(parts)-1]
 	}
-	if op.Op == "pr.create" && len(parts) == 1 {
+	if op.Op == "github.pr.create" && len(parts) == 1 {
 		parts = append(parts, "")
 	}
 	for i := range parts {
 		parts[i] = cmp.Or(parts[i], "Any "+op.Args[i+1])
 	}
 	between := " / "
-	if op.Op == "pr.create" {
+	if op.Op == "github.pr.create" {
 		between = " → "
 	}
 	line.Object = strings.Join(parts, between)

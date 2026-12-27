@@ -10,9 +10,10 @@ bx wait
 
 ```prolog
 # Fix the docs and open a pull request
-allow() :- request("read", "acme/widgets").
-allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/{agent}/.*").
-allow() :- request("pr.create", "acme/widgets", H, "main"), matches(H, "agent/{agent}/.*").
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.fetch", "github.com/acme/widgets").
+allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/{agent}/.*").
+allow() :- request("github.pr.create", "acme/widgets", H, "main"), matches(H, "agent/{agent}/.*").
 ```
 
 - `allow() :- ...` is one way to a yes. A comma is "and". For "or", write two rules.
@@ -37,21 +38,22 @@ is not a barrier: the account is. Stored secrets of other agents need `bx add`.
 
 ## Operations
 
-- `request("read", Repository)`: Read everything in the repository: clone and fetch, code, issues, pull requests, runs and logs.
-- `request("git.push", Repository, Branch)`: Push commits to the branch. A merge is a push to the target branch.
-- `request("git.delete_branch", Repository, Branch)`: Delete the branch.
-- `request("git.create_tag", Repository, Tag)`: Create the tag. A version tag can start a release.
-- `request("git.move_tag", Repository, Tag)`: Point an existing tag at another commit.
-- `request("git.delete_tag", Repository, Tag)`: Delete the tag.
-- `request("pr.create", Repository, Head, Base)`: Open a pull request from the branch Head into Base.
-- `request("pr.comment", Repository, Number)`: Comment on the pull request.
-- `request("pr.edit", Repository, Number)`: Change the title or description of the pull request.
-- `request("issue.create", Repository)`: Open an issue.
-- `request("issue.comment", Repository, Number)`: Comment on the issue.
-- `request("run.rerun", Repository, Number, Jobs)`: Rerun a workflow run. Jobs is "failed" for only the failed ones.
-- `request("workflow.dispatch", Repository, Workflow, Ref, Inputs)`: Start the workflow on a branch or tag. It can deploy or publish. Inputs is "none" or all of them, sorted and encoded as in a URL, such as "deploy=false&suite=unit". They can change what it does, so name them in a rule.
-- `request("project.read", Project)`: Read the GitHub project owner/number.
-- `request("project.write", Project)`: Change the GitHub project owner/number and its items.
+- `request("github.read", Repository)`: Read code, issues, pull requests, runs and logs through the GitHub API.
+- `request("git.fetch", GitRepository)`: Clone or fetch a repository from its Git host.
+- `request("git.push", GitRepository, Branch)`: Push commits to the branch. A merge is a push to the target branch.
+- `request("git.delete_branch", GitRepository, Branch)`: Delete the branch.
+- `request("git.create_tag", GitRepository, Tag)`: Create the tag. A version tag can start a release.
+- `request("git.move_tag", GitRepository, Tag)`: Point an existing tag at another commit.
+- `request("git.delete_tag", GitRepository, Tag)`: Delete the tag.
+- `request("github.pr.create", Repository, Head, Base)`: Open a pull request from the branch Head into Base.
+- `request("github.pr.comment", Repository, Number)`: Comment on the pull request.
+- `request("github.pr.edit", Repository, Number)`: Change the title or description of the pull request.
+- `request("github.issue.create", Repository)`: Open an issue.
+- `request("github.issue.comment", Repository, Number)`: Comment on the issue.
+- `request("github.run.rerun", Repository, Number, Jobs)`: Rerun a workflow run. Jobs is "failed" for only the failed ones.
+- `request("github.workflow.dispatch", Repository, Workflow, Ref, Inputs)`: Start the workflow on a branch or tag. It can deploy or publish. Inputs is "none" or all of them, sorted and encoded as in a URL, such as "deploy=false&suite=unit". They can change what it does, so name them in a rule.
+- `request("github.project.read", Project)`: Read the GitHub project owner/number.
+- `request("github.project.write", Project)`: Change the GitHub project owner/number and its items.
 - `request("github.api", Method, Path)`: One HTTP request with the access of the whole account, such as github.api, PUT, api.github.com/repos/acme/widgets/pulls/7/merge. This merges, approves and changes settings.
 - `request("sign.commit")`: Sign a git commit as the owner. It does not say for which repository.
 - `request("sign.tag")`: Sign a git tag as the owner. It does not say for which repository.

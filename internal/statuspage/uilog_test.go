@@ -2368,9 +2368,9 @@ func TestApprovePageShowsPolicy(t *testing.T) {
 	view := credservice.ApprovePageView{
 		Identity: credservice.IdentityView{Name: "ivy", Client: "dev"}, RequestID: "abcdefgh", RequestNonce: "n", Terms: "t", State: credservice.RequestPending,
 		Intent: &credservice.ApproveIntentView{IntentID: "int_1", Lifetime: time.Hour, Policy: `# Fix the docs <b>
-allow() :- request("read", "acme/widgets").
-allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
-deny() :- request("git.push", "acme/widgets", "main").
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/ivy/.*").
+deny() :- request("git.push", "github.com/acme/widgets", "main").
 ok("x"). allow() :- request("ssh.exec", "staging", "deploy", C), ok(C).`},
 	}
 	page := renderTestUI(t, &reviewRenderService{view: view}, auditlog.New(io.Discard, 10))(http.MethodGet, "/approve/abcdefgh", nil)

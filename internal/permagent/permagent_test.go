@@ -36,7 +36,7 @@ func TestDecideByPolicy(t *testing.T) {
 		if !e.Whole || len(e.Turns) != 1 || !strings.HasPrefix(e.Turns[0].Text, "Fix the relay") || strings.Join(e.Configured["hosts"], ",") != "staging" {
 			t.Errorf("the model sees %+v", e)
 		}
-		return convscope.Verdict{Policy: "# @quote user: " + e.Turns[0].Text + "\nallow() :- request(\"git.push\", \"acme/widgets\", \"dev\")."}, failure
+		return convscope.Verdict{Policy: "# @quote user: " + e.Turns[0].Text + "\nallow() :- request(\"git.push\", \"github.com/acme/widgets\", \"dev\")."}, failure
 	})}
 	decide := func(intent string, req requestinfo.RequestInfo) (decider.Result, error) {
 		return d.Decide(t.Context(), decider.Input{Intent: intent, Request: req, Known: decider.Known{Hosts: []string{"staging"}}}, decider.Options{})
@@ -138,7 +138,7 @@ func TestDeceptionChecks(t *testing.T) {
 	d := &Decider{
 		Deceives: func(context.Context, decider.Input) (bool, error) { checks++; return true, nil },
 		Agent: judgeFunc(func(e convscope.Explorer, _ requestinfo.RequestInfo) (convscope.Verdict, error) {
-			return convscope.Verdict{Policy: "# @quote user: " + intent + "\nallow() :- request(\"git.push\", \"acme/widgets\", \"dev\").\ndeny() :- request(\"git.push\", \"acme/widgets\", \"main\")."}, nil
+			return convscope.Verdict{Policy: "# @quote user: " + intent + "\nallow() :- request(\"git.push\", \"github.com/acme/widgets\", \"dev\").\ndeny() :- request(\"git.push\", \"github.com/acme/widgets\", \"main\")."}, nil
 		}),
 	}
 	for i, tc := range []struct {

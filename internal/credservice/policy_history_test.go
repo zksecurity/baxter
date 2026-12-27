@@ -33,7 +33,7 @@ func TestPolicyHistoryOnlyApprovedMessagesAndWrites(t *testing.T) {
 		if calls.Add(1) == 1 {
 			return firstPolicy
 		}
-		return firstPolicy + "\n" + `allow() :- request("git.push", "acme/widgets", "test").`
+		return firstPolicy + "\n" + `allow() :- request("git.push", "github.com/acme/widgets", "test").`
 	})
 	one, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: firstMessage})
 	if err != nil {
@@ -67,7 +67,7 @@ func TestPolicyHistoryOnlyApprovedMessagesAndWrites(t *testing.T) {
 	}
 	h := historyFor(t, m, id)
 	if h.Current != 2 || len(h.Events) != 5 || h.Events[0].Text != firstMessage || h.Events[1].Operation != "git.push" ||
-		h.Events[1].Request != `request("git.push", "acme/widgets", "dev")` ||
+		h.Events[1].Request != `request("git.push", "github.com/acme/widgets", "dev")` ||
 		h.Events[2].Revision != 1 || !strings.Contains(h.Events[2].Policy, "dev") ||
 		h.Events[3].Operation != "git.push" || h.Events[4].Revision != 2 || !strings.Contains(h.Events[4].Policy, "test") || calls.Load() != 2 {
 		t.Fatalf("got history %+v, calls %d", h, calls.Load())

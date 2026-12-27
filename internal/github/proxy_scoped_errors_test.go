@@ -41,7 +41,7 @@ func scopedRequest(t *testing.T, method, target, body string) *http.Request {
 // of a supported operation must not lead to that decision.
 func TestScopedRefusalNeverAsksForFullAccess(t *testing.T) {
 	const slug = "acme/widgets"
-	const issue, pr = slug + ":issue.view:7", slug + ":pr.view:17"
+	const issue, pr = slug + ":github.issue.view:7", slug + ":github.pr.view:17"
 	const title, noBody = "the title is empty, too long or has control characters", "the body is empty"
 	const noTarget = "Baxter found no matching item or repository in what this command read before"
 	const denied = "not supported with scoped grants. The operator's rules do not allow this workflow, ref and inputs."
@@ -176,13 +176,13 @@ func TestScopedWriteRejections(t *testing.T) {
 	mgr := newLiveManager(t)
 	writer := grantLive(t, mgr, enrollGitHub(t, mgr), [2]string{githubpolicy.PermPullRequestsWrite, slug}, [2]string{githubpolicy.PermActionsWrite, slug})
 	comment := func() *http.Request {
-		return scopedGraphRequest(t, nativeComment, map[string]any{"subjectId": "PR42", "body": "Text"}, slug+":pr.view:42")
+		return scopedGraphRequest(t, nativeComment, map[string]any{"subjectId": "PR42", "body": "Text"}, slug+":github.pr.view:42")
 	}
 	edit := func() *http.Request {
-		return scopedGraphRequest(t, nativePREdit, map[string]any{"pullRequestId": "PR42", "body": "Text"}, slug+":pr.view:42")
+		return scopedGraphRequest(t, nativePREdit, map[string]any{"pullRequestId": "PR42", "body": "Text"}, slug+":github.pr.view:42")
 	}
 	create := func() *http.Request {
-		return scopedGraphRequest(t, nativePRCreate, map[string]any{"repositoryId": "R_widgets", "title": "T", "body": "", "headRefName": "topic", "baseRefName": "main"}, slug+":pr.list:")
+		return scopedGraphRequest(t, nativePRCreate, map[string]any{"repositoryId": "R_widgets", "title": "T", "body": "", "headRefName": "topic", "baseRefName": "main"}, slug+":github.pr.list:")
 	}
 	rerun := func() *http.Request {
 		return scopedRequest(t, http.MethodPost, "/repos/"+slug+"/actions/runs/43/rerun", "")
@@ -289,7 +289,7 @@ func TestScopedReadLimits(t *testing.T) {
 		return scopedRequest(t, http.MethodGet, "/repos/"+slug+"/actions/runs", "")
 	}
 	write := func() *http.Request {
-		return scopedGraphRequest(t, nativeComment, map[string]any{"subjectId": "PR42", "body": "Text"}, slug+":pr.view:42")
+		return scopedGraphRequest(t, nativeComment, map[string]any{"subjectId": "PR42", "body": "Text"}, slug+":github.pr.view:42")
 	}
 	const limited = "Retry after 42 seconds."
 	for name, tc := range map[string]struct {
@@ -348,7 +348,7 @@ func TestScopedWriteLongestBody(t *testing.T) {
 			return jsonResponse(r, http.StatusCreated, map[string]any{"html_url": "https://github.com/acme/widgets/pull/42#issuecomment-1"}), nil
 		})}))
 		reply := httptest.NewRecorder()
-		svc.serveProxy(reply, scopedGraphRequest(t, nativeComment, map[string]any{"subjectId": "PR42", "body": text}, slug+":pr.view:42"), writer.identity)
+		svc.serveProxy(reply, scopedGraphRequest(t, nativeComment, map[string]any{"subjectId": "PR42", "body": text}, slug+":github.pr.view:42"), writer.identity)
 		svc.CloseIdleConnections()
 		if reply.Code != http.StatusOK || sent.Body != text {
 			t.Errorf("65535 of %q: HTTP %d %s", char, reply.Code, reply.Body)

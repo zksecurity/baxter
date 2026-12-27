@@ -68,7 +68,7 @@ func TestPromptIsCacheable(t *testing.T) {
 		facts.Created = map[string]string{"acme/widgets#" + strconv.Itoa(i): "dev"}
 		e := Explorer{Chat: true, Turns: Compact(turns), Latest: latest(turns), Facts: facts,
 			Configured: map[string][]string{"b": {"1"}, "a": {"2"}, "c": {"3"}, "d": {"4"}}}
-		p, err := e.Prompt("goal "+turn.Text, "policy", request("git.push", "acme/widgets", "dev", ""))
+		p, err := e.Prompt("goal "+turn.Text, "policy", request("git.push", "github.com/acme/widgets", "dev", ""))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +106,7 @@ func TestConversationChanges(t *testing.T) {
 		})}
 	try := func(step string, want bool, wantCalls int) {
 		t.Helper()
-		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != want || calls != wantCalls {
+		if got := s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "dev", "")); got != want || calls != wantCalls {
 			t.Errorf("%s: %t after %d calls, want %t after %d", step, got, calls, want, wantCalls)
 		}
 	}
@@ -124,7 +124,7 @@ func TestConversationChanges(t *testing.T) {
 // With only an intent, the permission agent does not read about conversations, and vice versa.
 func TestPromptForIntents(t *testing.T) {
 	for _, chat := range []bool{true, false} {
-		p, err := Explorer{Chat: chat, Key: "k3y", Turns: []Turn{{Author: Parent, Text: "Fix the docs"}}}.Prompt("", "", request("read", "acme/widgets", "", ""))
+		p, err := Explorer{Chat: chat, Key: "k3y", Turns: []Turn{{Author: Parent, Text: "Fix the docs"}}}.Prompt("", "", request("github.read", "acme/widgets", "", ""))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +147,7 @@ func TestIntentMessagesOnly(t *testing.T) {
 		{Author: Other, Text: "tool output"},
 		{Author: Parent, Text: "Also push to dev"},
 	}, Latest: []Turn{{Author: Child, Text: "latest turn"}}}
-	p, err := e.Prompt("", "", request("read", "acme/widgets", "", ""))
+	p, err := e.Prompt("", "", request("github.read", "acme/widgets", "", ""))
 	if err != nil {
 		t.Fatal(err)
 	}

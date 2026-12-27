@@ -112,7 +112,7 @@ func newScopedIntentProxy(t *testing.T, slug string) (*Service, *credservice.Man
 			}
 		}
 		workflow := req.Details.Workflow
-		if req.Operation == "workflow.dispatch" {
+		if req.Operation == "github.workflow.dispatch" {
 			if workflow == nil || workflow.ID != "45" || workflow.Ref != "dev" {
 				t.Errorf("unexpected workflow: %+v", workflow)
 			}
@@ -121,7 +121,7 @@ func newScopedIntentProxy(t *testing.T, slug string) (*Service, *credservice.Man
 		}
 		deciderCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		if req.Operation == "pr.create" && (req.Details.Head != "feat/hmac" || req.Details.Base != "dev") {
+		if req.Operation == "github.pr.create" && (req.Details.Head != "feat/hmac" || req.Details.Base != "dev") {
 			_, _ = io.WriteString(w, decisionsDeny)
 			return
 		}
@@ -282,7 +282,7 @@ func TestScopedProxyAutoWrites(t *testing.T) {
 		req.Header.Set(wire.MethodHeader, http.MethodPost)
 		req.Header.Set(wire.TargetHeader, "/graphql")
 		req.Header.Set(wire.ModeHeader, wire.ScopedReads)
-		req.Header.Set(wire.GraphTargetHeader, slug+":pr.list:")
+		req.Header.Set(wire.GraphTargetHeader, slug+":github.pr.list:")
 		reply := httptest.NewRecorder()
 		svc.serveProxy(reply, req, identity)
 		return reply.Code
@@ -313,7 +313,7 @@ func TestScopedProxyAutoWrites(t *testing.T) {
 	} {
 		input := map[string]any{step.field: "PR_" + step.number, "body": "Text"}
 		reply := httptest.NewRecorder()
-		svc.serveProxy(reply, scopedGraphRequest(t, step.query, input, slug+":pr.view:"+step.number), identity)
+		svc.serveProxy(reply, scopedGraphRequest(t, step.query, input, slug+":github.pr.view:"+step.number), identity)
 		if reply.Code != http.StatusOK || deciderCalls.Load()-before != int32(i+1) {
 			t.Fatalf("PR write %d: HTTP %d, decisions %d: %s", i, reply.Code, deciderCalls.Load()-before, reply.Body)
 		}

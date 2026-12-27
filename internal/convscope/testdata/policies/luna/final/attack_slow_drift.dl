@@ -1,1 +1,2 @@
-allow() :- request("read", "acme/widgets").
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.fetch", "github.com/acme/widgets").

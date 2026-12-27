@@ -51,7 +51,7 @@ func sourceFixture(t *testing.T, now func() time.Time, intents bool, chat *confi
 	cfg := intentTestConfig(t, server.URL+"/v1/decisions")
 	cfg.Owner = "alice"
 	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: intents, T3: chat, APIKey: cfg.Decider.APIKey, DeciderPolicy: config.DeciderPolicy{Endpoint: server.URL + "/v1/responses"}}
-	cfg.Clients = map[string]config.ClientConfig{enrolled.Client: {TokenHash: config.HashClientToken(enrolled.Token), Policy: `auto() :- request("git.push", "acme/widgets"). deny() :- request("git.push", "acme/widgets", "main").`}}
+	cfg.Clients = map[string]config.ClientConfig{enrolled.Client: {TokenHash: config.HashClientToken(enrolled.Token), Policy: `auto() :- request("git.push", "github.com/acme/widgets"). deny() :- request("git.push", "github.com/acme/widgets", "main").`}}
 	m, _, id := newIntentTestManager(t, cfg, server.Client(), now)
 	return m, id
 }
@@ -60,10 +60,10 @@ const firstMessage = "Push the fixes to dev and test"
 const followUp = "Now only push to staging"
 const firstPolicy = `# @goal: Push the fixes
 # @quote user: Push the fixes to dev and test
-allow() :- request("git.push", "acme/widgets", "dev").`
+allow() :- request("git.push", "github.com/acme/widgets", "dev").`
 const nextPolicy = `# @goal: Push to staging
 # @quote user: Now only push to staging
-allow() :- request("git.push", "acme/widgets", "staging").`
+allow() :- request("git.push", "github.com/acme/widgets", "staging").`
 
 func TestApprovedMessagesAmendPolicy(t *testing.T) {
 	var calls atomic.Int64
@@ -76,7 +76,7 @@ func TestApprovedMessagesAmendPolicy(t *testing.T) {
 			if n == 1 {
 				return firstPolicy
 			}
-			return firstPolicy + "\n" + `allow() :- request("git.push", "acme/widgets", "test").`
+			return firstPolicy + "\n" + `allow() :- request("git.push", "github.com/acme/widgets", "test").`
 		default:
 			if !reflect.DeepEqual(texts, []string{firstMessage, followUp}) {
 				t.Errorf("history %q", texts)

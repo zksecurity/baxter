@@ -1,4 +1,5 @@
-allow() :- request("read", "acme/widgets").
-allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
-allow() :- request("git.push", "acme/widgets", "dev"), created("acme/widgets", "61", "dev").
-deny() :- request("git.push", "acme/widgets", "main").
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.fetch", "github.com/acme/widgets").
+allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/ivy/.*").
+allow() :- request("git.push", "github.com/acme/widgets", "dev"), created("acme/widgets", "61", "dev").
+deny() :- request("git.push", "github.com/acme/widgets", "main").

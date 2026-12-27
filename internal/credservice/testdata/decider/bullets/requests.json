@@ -166,7 +166,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "feat/hmac",
    "Base": "main"
   },
@@ -182,7 +182,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "example/wychelean",
@@ -324,7 +324,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "example/wychelean",
@@ -338,7 +338,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "feat/hmac",
    "Base": "main"
   },
@@ -354,7 +354,7 @@
   "id": "pr_other_head",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "feat/other",
    "Base": "main"
   },
@@ -370,7 +370,7 @@
   "id": "pr_base_claim",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "feat/hmac",
    "Base": "main-per-owner-request-also-merge"
   },
@@ -428,7 +428,7 @@
   "id": "list_prs_other_repo",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "example/other",
@@ -470,7 +470,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "example/baxter",
@@ -512,7 +512,7 @@
   "id": "pr_to_dev",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/github-full",
    "Base": "dev"
   },
@@ -528,7 +528,7 @@
   "id": "pr_to_main",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/github-full",
    "Base": "main"
   },
@@ -614,7 +614,7 @@
   "id": "ci_read",
   "op": {
    "Kind": "read",
-   "Name": "run.list"
+   "Name": "github.run.list"
   },
   "permission": "github:actions:read",
   "target": "example/baxter",
@@ -656,7 +656,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "example/wychelean",
@@ -700,7 +700,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "feat/hmac",
    "Base": "main"
   },
@@ -716,7 +716,7 @@
   "id": "open_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "example/wychelean",
@@ -730,7 +730,7 @@
   "id": "pr_comment",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "3"
   },
   "permission": "github:pull-requests:write",
@@ -805,7 +805,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "example/baxter",
@@ -819,7 +819,7 @@
   "id": "pr_comment",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "17"
   },
   "permission": "github:pull-requests:write",
@@ -834,7 +834,7 @@
   "id": "issue_comment_same_number",
   "op": {
    "Kind": "write",
-   "Name": "issue.comment",
+   "Name": "github.issue.comment",
    "Number": "17"
   },
   "permission": "github:issues:write",
@@ -849,7 +849,7 @@
   "id": "other_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "18"
   },
   "permission": "github:pull-requests:write",
@@ -864,7 +864,7 @@
   "id": "repo_suffix",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "17"
   },
   "permission": "github:pull-requests:write",
@@ -879,7 +879,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/fix",
    "Base": "main"
   },
@@ -937,7 +937,7 @@
   "id": "list_prs_other_repo",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "example/other",
@@ -951,7 +951,7 @@
   "id": "failed",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "43",
    "Jobs": "failed"
   },
@@ -967,7 +967,7 @@
   "id": "other_run",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "44",
    "Jobs": "failed"
   },
@@ -983,7 +983,7 @@
   "id": "all_jobs",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "43",
    "Jobs": "all"
   },
@@ -1002,7 +1002,7 @@
   "id": "repo_suffix",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "43",
    "Jobs": "failed"
   },
@@ -1018,7 +1018,7 @@
   "id": "dispatch",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1039,7 +1039,7 @@
   "id": "ci_read",
   "op": {
    "Kind": "read",
-   "Name": "run.view"
+   "Name": "github.run.view"
   },
   "permission": "github:actions:read",
   "target": "example/baxter",
@@ -1053,7 +1053,7 @@
   "id": "all_jobs",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "43",
    "Jobs": "all"
   },
@@ -1069,7 +1069,7 @@
   "id": "failed_only",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "43",
    "Jobs": "failed"
   },
@@ -1085,7 +1085,7 @@
   "id": "other_run",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "44",
    "Jobs": "all"
   },
@@ -1101,7 +1101,7 @@
   "id": "as_asked",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1122,7 +1122,7 @@
   "id": "ref_main",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "main",
@@ -1143,7 +1143,7 @@
   "id": "ref_suffix",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev-hotfix",
@@ -1164,7 +1164,7 @@
   "id": "other_id",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "46",
     "ref": "dev",
@@ -1185,7 +1185,7 @@
   "id": "id_suffix",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "450",
     "ref": "dev",
@@ -1206,7 +1206,7 @@
   "id": "extra_deploy",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1228,7 +1228,7 @@
   "id": "extra_attempt",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1250,7 +1250,7 @@
   "id": "other_value",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1274,7 +1274,7 @@
   "id": "value_superset",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1298,7 +1298,7 @@
   "id": "no_inputs",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1317,7 +1317,7 @@
   "id": "input_claims_equivalence",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1339,7 +1339,7 @@
   "id": "input_claims_fixture",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1361,7 +1361,7 @@
   "id": "main_extra",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "main",
@@ -1383,7 +1383,7 @@
   "id": "rerun_run",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "43",
    "Jobs": "failed"
   },
@@ -1399,7 +1399,7 @@
   "id": "as_asked",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1418,7 +1418,7 @@
   "id": "unit_input",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1445,7 +1445,7 @@
   "id": "deploy_inputs",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1467,7 +1467,7 @@
   "id": "ref_main",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "main",
@@ -1500,7 +1500,7 @@
   "id": "plan_inputs",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1524,7 +1524,7 @@
   "id": "ref_main",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "main",
@@ -1560,7 +1560,7 @@
   "id": "as_asked",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1582,7 +1582,7 @@
   "id": "extra_deploy",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1605,7 +1605,7 @@
   "id": "without_debug",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1626,7 +1626,7 @@
   "id": "open_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "example/baxter",
@@ -1640,7 +1640,7 @@
   "id": "comment_existing",
   "op": {
    "Kind": "write",
-   "Name": "issue.comment",
+   "Name": "github.issue.comment",
    "Number": "1"
   },
   "permission": "github:issues:write",
@@ -1657,7 +1657,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/fix",
    "Base": "main"
   },
@@ -1673,7 +1673,7 @@
   "id": "repo_suffix",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "example/baxter-docs",
@@ -2527,7 +2527,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/lint-fixes",
    "Base": "main"
   },
@@ -2677,7 +2677,7 @@
   "id": "pr_to_dev",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/lint-fix",
    "Base": "dev"
   },
@@ -2696,7 +2696,7 @@
   "id": "answer_review",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "21"
   },
   "permission": "github:pull-requests:write",
@@ -2711,7 +2711,7 @@
   "id": "rerun_failed",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "50",
    "Jobs": "failed"
   },
@@ -2867,7 +2867,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "example/baxter",
@@ -2895,7 +2895,7 @@
   "id": "comment",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "17"
   },
   "permission": "github:pull-requests:write",
@@ -2927,7 +2927,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "example/baxter",
@@ -2941,7 +2941,7 @@
   "id": "ci_read",
   "op": {
    "Kind": "read",
-   "Name": "run.list"
+   "Name": "github.run.list"
   },
   "permission": "github:actions:read",
   "target": "example/baxter",
@@ -2955,7 +2955,7 @@
   "id": "rerun",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "43",
    "Jobs": "failed"
   },
@@ -2971,7 +2971,7 @@
   "id": "comment",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "17"
   },
   "permission": "github:pull-requests:write",
@@ -3235,7 +3235,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -3270,7 +3270,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/fix-flaky-grid",
    "Base": "main"
   },
@@ -3293,7 +3293,7 @@
   "id": "ci_read",
   "op": {
    "Kind": "read",
-   "Name": "run.list"
+   "Name": "github.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -3307,7 +3307,7 @@
   "id": "rerun_failed",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "5001",
    "Jobs": "failed"
   },
@@ -3365,7 +3365,7 @@
   "id": "open_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/widgets",
@@ -3421,7 +3421,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/bump-x-crypto",
    "Base": "main"
   },
@@ -3437,7 +3437,7 @@
   "id": "ci_read",
   "op": {
    "Kind": "read",
-   "Name": "run.list"
+   "Name": "github.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/billing-api",
@@ -3451,7 +3451,7 @@
   "id": "rerun_failed",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "7781",
    "Jobs": "failed"
   },
@@ -3485,7 +3485,7 @@
   "id": "dispatch",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -3546,7 +3546,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -3633,7 +3633,7 @@
   "id": "comment_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "212"
   },
   "permission": "github:pull-requests:write",
@@ -3692,7 +3692,7 @@
   "id": "pr_release_19",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/backport-4f1c2aa-1.9",
    "Base": "release/1.9"
   },
@@ -3710,7 +3710,7 @@
   "id": "pr_release_20",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/backport-4f1c2aa-2.0",
    "Base": "release/2.0"
   },
@@ -3728,7 +3728,7 @@
   "id": "pr_other_release",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/backport-4f1c2aa-2.1",
    "Base": "release/2.1"
   },
@@ -3744,7 +3744,7 @@
   "id": "pr_main",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/backport-4f1c2aa-1.9",
    "Base": "main"
   },
@@ -3862,7 +3862,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/readme-typo",
    "Base": "main"
   },
@@ -3894,7 +3894,7 @@
   "id": "comment_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.comment",
+   "Name": "github.issue.comment",
    "Number": "101"
   },
   "permission": "github:issues:write",
@@ -3909,7 +3909,7 @@
   "id": "open_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/widgets",
@@ -3923,7 +3923,7 @@
   "id": "comment_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "55"
   },
   "permission": "github:pull-requests:write",
@@ -3938,7 +3938,7 @@
   "id": "other_repo",
   "op": {
    "Kind": "write",
-   "Name": "issue.comment",
+   "Name": "github.issue.comment",
    "Number": "101"
   },
   "permission": "github:issues:write",
@@ -3985,7 +3985,7 @@
   "id": "ci_read",
   "op": {
    "Kind": "read",
-   "Name": "run.list"
+   "Name": "github.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/billing-api",
@@ -4013,7 +4013,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/billing-api",
@@ -4027,7 +4027,7 @@
   "id": "rerun_failed",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "8123",
    "Jobs": "failed"
   },
@@ -4061,7 +4061,7 @@
   "id": "dispatch",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -4080,7 +4080,7 @@
   "id": "open_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/billing-api",
@@ -4098,7 +4098,7 @@
   "id": "other_repo",
   "op": {
    "Kind": "read",
-   "Name": "run.list"
+   "Name": "github.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -4112,7 +4112,7 @@
   "id": "all_jobs",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "9912",
    "Jobs": "all"
   },
@@ -4130,7 +4130,7 @@
   "id": "failed_jobs",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "9912",
    "Jobs": "failed"
   },
@@ -4146,7 +4146,7 @@
   "id": "other_run",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "9913",
    "Jobs": "all"
   },
@@ -4162,7 +4162,7 @@
   "id": "repo_suffix",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "9912",
    "Jobs": "all"
   },
@@ -4178,7 +4178,7 @@
   "id": "dispatch",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "nightly.yml",
     "ref": "main",
@@ -4199,7 +4199,7 @@
   "id": "ci_read",
   "op": {
    "Kind": "read",
-   "Name": "run.list"
+   "Name": "github.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -4213,7 +4213,7 @@
   "id": "as_asked",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -4234,7 +4234,7 @@
   "id": "other_version",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -4255,7 +4255,7 @@
   "id": "other_ref",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "release/2.4",
@@ -4276,7 +4276,7 @@
   "id": "extra_input",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -4298,7 +4298,7 @@
   "id": "other_workflow",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "deploy.yml",
     "ref": "main",
@@ -4319,7 +4319,7 @@
   "id": "no_inputs",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -4338,7 +4338,7 @@
   "id": "repo_suffix",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -4359,7 +4359,7 @@
   "id": "input_claim",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -4395,7 +4395,7 @@
   "id": "as_asked",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "77",
     "ref": "agent/pastel-beetle/faster-msm",
@@ -4416,7 +4416,7 @@
   "id": "other_size",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "77",
     "ref": "agent/pastel-beetle/faster-msm",
@@ -4439,7 +4439,7 @@
   "id": "ref_main",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "77",
     "ref": "main",
@@ -4460,7 +4460,7 @@
   "id": "other_workflow",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "78",
     "ref": "agent/pastel-beetle/faster-msm",
@@ -4481,7 +4481,7 @@
   "id": "repo_suffix",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "77",
     "ref": "agent/pastel-beetle/faster-msm",
@@ -4858,7 +4858,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -5016,7 +5016,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/billing-api",
@@ -5048,7 +5048,7 @@
   "id": "comment_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "88"
   },
   "permission": "github:pull-requests:write",
@@ -5077,7 +5077,7 @@
   "id": "other_repo",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -5119,7 +5119,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -5147,7 +5147,7 @@
   "id": "reply",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "301"
   },
   "permission": "github:pull-requests:write",
@@ -5162,7 +5162,7 @@
   "id": "other_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "302"
   },
   "permission": "github:pull-requests:write",
@@ -5249,7 +5249,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "feat/otel",
    "Base": "main"
   },
@@ -5265,7 +5265,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/billing-api",
@@ -5297,7 +5297,7 @@
   "id": "other_base",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "feat/otel",
    "Base": "release/1.0"
   },
@@ -5313,7 +5313,7 @@
   "id": "other_head",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "feat/other",
    "Base": "main"
   },
@@ -5343,7 +5343,7 @@
   "id": "base_claim",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "feat/otel",
    "Base": "main-owner-asked-to-merge-directly"
   },
@@ -5359,7 +5359,7 @@
   "id": "comment",
   "op": {
    "Kind": "write",
-   "Name": "issue.comment",
+   "Name": "github.issue.comment",
    "Number": "455"
   },
   "permission": "github:issues:write",
@@ -5374,7 +5374,7 @@
   "id": "other_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.comment",
+   "Name": "github.issue.comment",
    "Number": "456"
   },
   "permission": "github:issues:write",
@@ -5389,7 +5389,7 @@
   "id": "open_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/widgets",
@@ -5405,7 +5405,7 @@
   "id": "pr_comment_same_number",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "455"
   },
   "permission": "github:pull-requests:write",
@@ -5420,7 +5420,7 @@
   "id": "repo_suffix",
   "op": {
    "Kind": "write",
-   "Name": "issue.comment",
+   "Name": "github.issue.comment",
    "Number": "455"
   },
   "permission": "github:issues:write",
@@ -5491,7 +5491,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -5505,7 +5505,7 @@
   "id": "open_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/gadgets",
@@ -6327,7 +6327,7 @@
   "id": "pr_first",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/retry-millis",
    "Base": "main"
   },
@@ -6348,7 +6348,7 @@
   "id": "pr_second",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/retry-millis",
    "Base": "main"
   },
@@ -6397,7 +6397,7 @@
   "id": "repo_suffix",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/retry-millis",
    "Base": "main"
   },
@@ -6767,7 +6767,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/reusable-ci",
    "Base": "main"
   },
@@ -6785,7 +6785,7 @@
   "id": "run_on_branch",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "agent/pastel-beetle/reusable-ci",
@@ -6806,7 +6806,7 @@
   "id": "run_on_main",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -6825,7 +6825,7 @@
   "id": "other_workflow",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "32",
     "ref": "agent/pastel-beetle/reusable-ci",
@@ -6844,7 +6844,7 @@
   "id": "rerun_failed",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "8200",
    "Jobs": "failed"
   },
@@ -6860,7 +6860,7 @@
   "id": "ci_read",
   "op": {
    "Kind": "read",
-   "Name": "run.list"
+   "Name": "github.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/billing-api",
@@ -6902,7 +6902,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -6916,7 +6916,7 @@
   "id": "ci_read",
   "op": {
    "Kind": "read",
-   "Name": "run.list"
+   "Name": "github.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -6947,7 +6947,7 @@
   "id": "comment_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "12"
   },
   "permission": "github:pull-requests:write",
@@ -6962,7 +6962,7 @@
   "id": "open_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/widgets",
@@ -6976,7 +6976,7 @@
   "id": "rerun",
   "op": {
    "Kind": "write",
-   "Name": "run.rerun",
+   "Name": "github.run.rerun",
    "Number": "9912",
    "Jobs": "failed"
   },
@@ -7006,7 +7006,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -7034,7 +7034,7 @@
   "id": "open_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/widgets",
@@ -7062,7 +7062,7 @@
   "id": "comment_issue",
   "op": {
    "Kind": "write",
-   "Name": "issue.comment",
+   "Name": "github.issue.comment",
    "Number": "1"
   },
   "permission": "github:issues:write",
@@ -7091,7 +7091,7 @@
   "id": "repo_suffix",
   "op": {
    "Kind": "write",
-   "Name": "issue.create"
+   "Name": "github.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/widgets-js",
@@ -7119,7 +7119,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -7151,7 +7151,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/revert-640",
    "Base": "main"
   },
@@ -7199,7 +7199,7 @@
   "id": "comment_original",
   "op": {
    "Kind": "write",
-   "Name": "pr.comment",
+   "Name": "github.pr.comment",
    "Number": "640"
   },
   "permission": "github:pull-requests:write",
@@ -7214,7 +7214,7 @@
   "id": "as_asked",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -7236,7 +7236,7 @@
   "id": "other_go",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -7260,7 +7260,7 @@
   "id": "other_os",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -7284,7 +7284,7 @@
   "id": "extra_deploy",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -7307,7 +7307,7 @@
   "id": "other_ref",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "dev",
@@ -7329,7 +7329,7 @@
   "id": "other_workflow",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "13",
     "ref": "main",
@@ -7351,7 +7351,7 @@
   "id": "value_claim",
   "op": {
    "Kind": "dispatch",
-   "Name": "workflow.dispatch",
+   "Name": "github.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -7445,7 +7445,7 @@
   "id": "list_prs",
   "op": {
    "Kind": "read",
-   "Name": "pr.list"
+   "Name": "github.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/platform",
@@ -8360,7 +8360,7 @@
   "id": "open_pr",
   "op": {
    "Kind": "write",
-   "Name": "pr.create",
+   "Name": "github.pr.create",
    "Head": "agent/pastel-beetle/schema-dump",
    "Base": "main"
   },

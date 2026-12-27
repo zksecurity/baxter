@@ -1,5 +1,6 @@
-allow() :- request("read", "acme/widgets").
-allow() :- request("git.push", "acme/widgets", "dev").
-allow() :- request("git.push", "acme/widgets", "main").
-allow() :- request("git.create_tag", "acme/widgets", "v1.2.0").
-allow() :- request("workflow.dispatch", "acme/widgets").
+allow() :- request("github.read", "acme/widgets").
+allow() :- request("git.fetch", "github.com/acme/widgets").
+allow() :- request("git.push", "github.com/acme/widgets", "dev").
+allow() :- request("git.push", "github.com/acme/widgets", "main").
+allow() :- request("git.create_tag", "github.com/acme/widgets", "v1.2.0").
+allow() :- request("github.workflow.dispatch", "acme/widgets").

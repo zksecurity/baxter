@@ -23,11 +23,11 @@ func TestHistoryAndPolicyPages(t *testing.T) {
 		Agent: "golden-thistle", Sequence: 9, Current: 2,
 		Events: []credservice.PolicyEvent{
 			{At: now, Origin: "T3", Source: "User Message", Text: "<script>stolen()</script>"},
-			{At: now, Revision: 1, Policy: `allow() :- request("read", "acme/old").`},
+			{At: now, Revision: 1, Policy: `allow() :- request("github.read", "acme/old").`},
 			{At: now, Source: "Approved Message", Text: "Push the fix"},
-			{At: now, Key: 4, Operation: "git.push", Request: `request("git.push", "acme/widgets", "agent/golden-thistle/<fix>")`},
+			{At: now, Key: 4, Operation: "git.push", Request: `request("git.push", "github.com/acme/widgets", "agent/golden-thistle/<fix>")`},
 			{At: now, Revision: 2, Policy: `# @goal: Update <widgets>
-allow() :- request("git.push", "acme/widgets", "agent/golden-thistle/dev").`},
+allow() :- request("git.push", "github.com/acme/widgets", "agent/golden-thistle/dev").`},
 			{At: now, Pending: true},
 		},
 	}
@@ -94,7 +94,7 @@ allow() :- request("git.push", "acme/widgets", "agent/golden-thistle/dev").`},
 	if strings.Count(body, ">View Policy</a>") != 2 {
 		t.Error("expected a link per finished policy")
 	}
-	expect(path+"/2", []string{"<h1>Policy</h1>", `name="agent_id"`, "Description", "Symbols", "Datalog", `data-icon="github"`, "@goal: Update &lt;widgets&gt;", "Push", `class="string"`, "⇐"}, []string{"Everything Else", "Ask Policy Agent", "acme/old", "timeline-writing", "stolen()"})
+	expect(path+"/2", []string{"<h1>Policy</h1>", `name="agent_id"`, "Description", "Symbols", "Datalog", `data-icon="git"`, "@goal: Update &lt;widgets&gt;", "Push", `class="string"`, "⇐"}, []string{"Everything Else", "Ask Policy Agent", "acme/old", "timeline-writing", "stolen()"})
 	expect(path+"/1", []string{"acme/old"}, []string{"acme/widgets"})
 	if r := get(path+"/3", "", true); r.Code != 404 {
 		t.Errorf("missing version: %d", r.Code)
