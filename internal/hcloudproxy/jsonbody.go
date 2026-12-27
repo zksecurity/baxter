@@ -19,23 +19,26 @@ const maxJSONNestingDepth = 64
 // some 20 times their size.
 const maxJSONTokens = 500_000
 
-// tooManyTokens leaves invalid JSON to the decoder.
-func tooManyTokens(raw []byte) bool {
+// checkTokens reads raw without keeping its values. It refuses what it cannot read to the
+// end: json.Decoder takes some of that, such as invalid UTF-8, and would decode the rest uncounted.
+func checkTokens(raw []byte) error {
 	dec := jsontext.NewDecoder(bytes.NewReader(raw))
 	for range maxJSONTokens {
-		if _, err := dec.ReadToken(); err != nil {
-			return false
+		if _, err := dec.ReadToken(); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("invalid JSON: %w", err)
 		}
 	}
-	return true
+	return errors.New("too many JSON values")
 }
 
 // DecodeStrictJSONObject decodes raw as a single JSON object, rejecting
 // duplicate object keys at any nesting level, trailing tokens, and excessive
 // nesting depth. Numbers are preserved as json.Number.
 func DecodeStrictJSONObject(raw []byte) (map[string]any, error) {
-	if tooManyTokens(raw) {
-		return nil, errors.New("too many JSON values")
+	if err := checkTokens(raw); err != nil {
+		return nil, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
