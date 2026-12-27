@@ -93,6 +93,10 @@ the same account and region. Existing mappings use the mapping ARN. An
 update that specifies a function also names that destination after a second
 `@`.
 
+Baxter refuses Lambda settings that name further resources which AWS does not
+check against your access: `DestinationConfig`, `DeadLetterConfig`, and for
+event sources also secrets, keys and schema registries. They need `aws:full`.
+
 ### Full role access
 
 An operator can enable `aws:full` for operations beyond the scoped catalog.

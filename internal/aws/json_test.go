@@ -133,3 +133,28 @@ func TestAWSLambdaResponseScope(t *testing.T) {
 		t.Fatal("function metadata response did not preserve the requested scope")
 	}
 }
+
+// Lambda uses these with the role of the function. A grant for the function or
+// the event source does not cover them.
+func TestLambdaRefusesOtherResources(t *testing.T) {
+	const events = "/2015-03-31/event-source-mappings"
+	const source = `"EventSourceArn":"` + queueARN + `","FunctionName":"worker"`
+	const elsewhere = `{"OnFailure":{"Destination":"arn:aws:s3:::other-account"}}`
+	for _, tc := range []struct{ method, path, body string }{
+		{"POST", events, `{` + source + `,"DestinationConfig":` + elsewhere + `}`},
+		{"PUT", events + "/" + mappingUUID, `{"DestinationConfig":` + elsewhere + `}`},
+		{"PUT", events + "/" + mappingUUID, `{"SourceAccessConfigurations":[]}`},
+		{"PUT", events + "/" + mappingUUID, `{"KMSKeyArn":"arn:aws:kms:us-west-2:999999999999:key/x"}`},
+		{"POST", events, `{` + source + `,"KMSKeyArn":"arn:aws:kms:us-west-2:999999999999:key/x"}`},
+		{"PUT", events + "/" + mappingUUID, `{"AmazonManagedKafkaEventSourceConfig":{"SchemaRegistryConfig":{"SchemaRegistryURI":"https://example.com"}}}`},
+		{"PUT", "/2015-03-31/functions/worker/configuration", `{"DeadLetterConfig":{"TargetArn":"` + queueARN + `"}}`},
+	} {
+		if c, err := (Config{RoleARN: executionRole}).ParseCall(serviceRequest(tc.method, tc.path, tc.body)); err == nil {
+			t.Errorf("%s %s %s: accepted for %s", tc.method, tc.path, tc.body, c.Permission)
+		}
+		full := Config{RoleARN: executionRole, FullRoleARN: "arn:aws:iam::123456789012:role/all"}
+		if c, err := full.ParseCall(serviceRequest(tc.method, tc.path, tc.body)); err != nil || c.Permission != PermFull {
+			t.Errorf("%s %s %s with aws:full: %+v, %v", tc.method, tc.path, tc.body, c, err)
+		}
+	}
+}

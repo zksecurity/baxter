@@ -217,7 +217,18 @@ func functionResource(prefix, name, qualifier string) string {
 	return name
 }
 
+// foreignFields name other resources that Lambda then uses with the role of the
+// function: where it sends failed events, also in another account, and secrets,
+// keys and registries of an event source. Neither the grant nor the session
+// covers them, and AWS does not check them against the caller.
+var foreignFields = []string{"DestinationConfig", "DeadLetterConfig", "SourceAccessConfigurations", "SelfManagedEventSource", "SelfManagedKafkaEventSourceConfig", "AmazonManagedKafkaEventSourceConfig"}
+
 func (c *Call) lambdaScope(accountID string, params map[string]string, q url.Values, body map[string]json.RawMessage) error {
+	for _, name := range foreignFields {
+		if _, ok := body[name]; ok {
+			return errRequest
+		}
+	}
 	prefix := "arn:aws:lambda:" + c.Target.Region + ":" + accountID + ":"
 	switch actions[c.Permission].resource {
 	case account:
@@ -247,10 +258,13 @@ func (c *Call) lambdaScope(accountID string, params map[string]string, q url.Val
 		if actions[c.Permission].resource == eventSource {
 			c.Target.Resource = field(body, "EventSourceArn")
 			_, owner, _ := splitARN(c.Target.Resource, c.Target.Region)
-			if owner != accountID || body["Tags"] != nil || body["SelfManagedEventSource"] != nil {
+			if owner != accountID || body["Tags"] != nil || body["KMSKeyArn"] != nil {
 				return errRequest
 			}
 		} else {
+			if body["KMSKeyArn"] != nil {
+				return errRequest
+			}
 			c.Target.Resource = prefix + "event-source-mapping:" + params["UUID"]
 		}
 		if _, ok := body["FunctionName"]; ok {
