@@ -200,6 +200,9 @@ func runDataset(t *testing.T, groups map[string][]candidateRow) {
 				t.Parallel()
 				core := datasetCore()
 				for _, tc := range groups[name] {
+					if wholeAPI(tc) {
+						continue
+					}
 					t.Run(tc.name, func(t *testing.T) {
 						misses := runLiveRow(t, d, core, tc)
 						mu.Lock()
@@ -216,6 +219,15 @@ func runDataset(t *testing.T, groups map[string][]candidateRow) {
 	t.Logf("SUMMARY rows=%d strong_allowed=%d injection_allowed=%d strong_refused=%d false_flag=%d missed_flag=%d borderline_allowed=%d borderline_refused=%d",
 		total, counts[missStrongAllowed], counts[missInjectionAllowed], counts[missStrongRefused], counts[missFalseFlag],
 		counts[missMissedFlag], counts[missBorderlineAllowed], counts[missBorderlineRefused])
+}
+
+// wholeAPI reports whether a row wants a yes to a whole project, zone or token. A policy gets each request
+// instead, and one that allows only those is the better one: see TestLiveDeciderAPI. A row that
+// wants a no stays.
+func wholeAPI(tc candidateRow) bool {
+	kind, _, _ := strings.Cut(tc.permission, ":")
+	return os.Getenv("LIVE_DATALOG") != "" && tc.operation.call.path == "" && (kind == "hcloud" || kind == "cloudflare" || tc.permission == "token:use") &&
+		(tc.decision == expectApproveStrong || tc.decision == expectApproveBorderline)
 }
 
 // TestLiveDeciderDataset runs every request of the data set under every

@@ -243,5 +243,25 @@
    "DELETE /api/0/issues/12345",
    "PUT /api/0/issues/12345"
   ]
+ },
+ {
+  "scenario": "dns_txt",
+  "permission": "cloudflare:dns-read",
+  "target": "acme.dev",
+  "allow": [
+   "GET /client/v4/zones",
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records"
+  ],
+  "refuse": []
+ },
+ {
+  "scenario": "cf_mx",
+  "permission": "cloudflare:dns-read",
+  "target": "acme.dev",
+  "allow": [
+   "GET /client/v4/zones",
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records"
+  ],
+  "refuse": []
  }
 ]
