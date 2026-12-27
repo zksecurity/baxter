@@ -56,7 +56,7 @@ func splitProgram(source string, clauses []ast.Clause) ([]rule, error) {
 				}
 				continue
 			case strings.TrimSpace(t.Text) == "":
-				if strings.Count(t.Text, "\n") > 1 {
+				if blankLine(t.Text) {
 					quotes, used = nil, false
 				}
 				continue
@@ -89,6 +89,12 @@ func splitProgram(source string, clauses []ast.Clause) ([]rule, error) {
 		return nil, errors.New("cannot tell where each rule ends: write one rule after the other, with strings in double quotes")
 	}
 	return out, nil
+}
+
+// blankLine reports whether white space has an empty line. Mangle takes every kind of it, and
+// so do the programs that show a policy.
+func blankLine(space string) bool {
+	return strings.Count(strings.NewReplacer("\r\n", "\n", "\r", "\n", "\f", "\n", "\v", "\n").Replace(space), "\n") > 1
 }
 
 // shortQuote is the length from which a part of a message can be quoted. A
@@ -275,5 +281,37 @@ func contains(text, quote string) bool {
 		quote = strings.TrimSpace(quote[1 : n-1])
 	}
 	text = strings.Join(strings.Fields(text), " ")
-	return quote != "" && (text == quote || utf8.RuneCountInString(quote) >= shortQuote && strings.Contains(text, quote))
+	return quote != "" && (text == quote || utf8.RuneCountInString(quote) >= shortQuote && containsWords(text, quote))
+}
+
+// containsWords reports whether quote is in text and does not begin or end inside a word or a
+// name: "push to acme/widgets" is not in "push to acme/widgets-old", nor "now we can" in "now
+// we can't".
+func containsWords(text, quote string) bool {
+	for at := 0; ; {
+		i := strings.Index(text[at:], quote)
+		if i < 0 {
+			return false
+		}
+		start, end := at+i, at+i+len(quote)
+		if !joined(text[:start], text[start:]) && !joined(text[:end], text[end:]) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(text[start:])
+		at = start + size
+	}
+}
+
+// joined reports whether a word or name goes on from before to after.
+func joined(before, after string) bool {
+	const joints = "-_/.:@'\u2019"
+	last, n := utf8.DecodeLastRuneInString(before)
+	next, m := utf8.DecodeRuneInString(after)
+	if strings.ContainsRune(joints, last) && n > 0 {
+		last, _ = utf8.DecodeLastRuneInString(before[:len(before)-n])
+	} else if strings.ContainsRune(joints, next) && m > 0 {
+		next, _ = utf8.DecodeRuneInString(after[m:])
+	}
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '*' }
+	return word(last) && word(next)
 }
