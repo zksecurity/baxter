@@ -22,8 +22,8 @@ import (
 func TestIntegrationPolicyDecidesRequests(t *testing.T) {
 	const text = "Look at the fixture servers and the zone example.com, change nothing. Call /echo of the fixture API."
 	policy := "# @quote user: " + text + "\n" + strings.Join([]string{
-		`allow() :- request("hcloud.read", "fixture", "/v1/servers").`,
-		`allow() :- request("cloudflare", "dns", "example.com", "GET").`,
+		`allow() :- request("hcloud", "fixture", "GET", "/v1/servers").`,
+		`allow() :- request("cloudflare", "example.com", "GET").`,
 		`allow() :- request("secret.use", "fixture", _, "GET", "/echo").`,
 		`allow() :- request("secret.use", "fixture", _, "POST", "/upload").`,
 	}, "\n")
@@ -139,8 +139,8 @@ func TestIntegrationApprovedPolicyForRequests(t *testing.T) {
 		RequestID string `json:"request_id"`
 	}
 	f.gateway.expect(t, f.owner, "/gw/v1/intents", "", map[string]any{"policy": strings.Join([]string{
-		`allow() :- request("hcloud.read", "fixture", "/v1/servers").`,
-		`allow() :- request("cloudflare", "dns", "example.com", "GET").`,
+		`allow() :- request("hcloud", "fixture", "GET", "/v1/servers").`,
+		`allow() :- request("cloudflare", "example.com", "GET").`,
 		`allow() :- request("secret.use", "fixture", _, "GET", "/echo").`,
 	}, "\n")}, http.StatusOK, &asked)
 	f.approve(t, asked.RequestID)

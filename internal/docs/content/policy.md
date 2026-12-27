@@ -58,14 +58,9 @@ is not a barrier: the account is. Stored secrets of other agents need `bx add`.
 - `request("ssh.exec", Host, Account, Command)`: Run the command on the host as this account. A shell has no command, and can run any. Compare a command only as a whole: a pattern such as "ls .*" also matches "ls; rm x".
 - `request("ssh.sftp", Host, Account)`: Read and write files on the host as this account.
 - `request("aws", Service, Action, Region, Resource, Function)`: One IAM action, such as s3, GetObject, eu-west-1, arn:aws:s3:::logs/app.txt. Resource is an ARN, and is missing if the action is for the whole account, such as s3, ListAllMyBuckets. Function is the ARN of the Lambda function that an event source is connected to. Without any argument it is everything that the AWS role can do.
-- `request("cloudflare", Scope, Zone, Method, Path)`: Use the Cloudflare scope on the zone, or on the whole account if Zone is "account". Method and Path are of the API request.
-- `request("hcloud.read", Project, Path)`: Read in the project. Path is of the API request, such as /v1/servers.
-- `request("hcloud.write", Project, Method, Path, Label)`: Create (POST /v1/servers), change and delete (DELETE /v1/servers/7) servers and other resources in the project. Label is key=value if the access is only for resources that have it.
-- `request("hcloud.dangerous", Project, Method, Path, Label)`: Reset root passwords, open consoles, rebuild servers, change protection, create and delete zones.
-- `request("hcloud.dns", Project, Zone, Method, Record)`: Change the record of the DNS zone, or any record if there is none.
-- `request("storage.read", Project, Path)`: Read Storage Boxes, their snapshots and subaccounts.
-- `request("storage.write", Project, Method, Path, Label)`: Change and delete Storage Boxes, snapshots and subaccounts.
-- `request("storage.dangerous", Project, Method, Path, Label)`: Create Storage Boxes and subaccounts, reset passwords, roll back snapshots, change protection.
+- `request("cloudflare", Zone, Method, Path)`: Send this request to the API of Cloudflare, such as POST /client/v4/zones/0a1b/dns_records. Zone is its name, or "account" for what belongs to the whole account. Without a method: every request.
+- `request("hcloud", Project, Method, Path)`: Send this request to the API of Hetzner Cloud, such as DELETE /v1/servers/7. Without a method: every request.
+- `request("storage", Project, Method, Path)`: Send this request to the API of Hetzner Storage, such as GET /v1/storage_boxes. Without a method: every request.
 - `request("secret.use", Secret, Destination, Method, Path)`: Use the secret against the destination, a URL. The agent does not see it. Method and Path are of the request.
 - `request("secret.raw", Secret)`: Hand the value of the secret itself to the agent.
 - `request("secret.redeem", Reference)`: Hand the agent the value of a secret that an agent stored. That agent wrote its description.

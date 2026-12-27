@@ -54,14 +54,9 @@ var operations = []Operation{
 	{"ssh.exec", []string{"Host", "Account", "Command"}, "SSH", "Run", "Run the command on the host as this account. A shell has no command, and can run any. Compare a command only as a whole: a pattern such as \"ls .*\" also matches \"ls; rm x\".", true},
 	{"ssh.sftp", []string{"Host", "Account"}, "SSH", "Transfer Files", "Read and write files on the host as this account.", true},
 	{"aws", []string{"Service", "Action", "Region", "Resource", "Function"}, "AWS", "Use", "One IAM action, such as s3, GetObject, eu-west-1, arn:aws:s3:::logs/app.txt. Resource is an ARN, and is missing if the action is for the whole account, such as s3, ListAllMyBuckets. Function is the ARN of the Lambda function that an event source is connected to. Without any argument it is everything that the AWS role can do.", true},
-	{"cloudflare", []string{"Scope", "Zone", "Method", "Path"}, "Cloudflare", "Use Scope", `Use the Cloudflare scope on the zone, or on the whole account if Zone is "account". Method and Path are of the API request.`, true},
-	{"hcloud.read", []string{"Project", "Path"}, "Hetzner Cloud", "Read", "Read in the project. Path is of the API request, such as /v1/servers.", false},
-	{"hcloud.write", []string{"Project", "Method", "Path", "Label"}, "Hetzner Cloud", "Change", "Create (POST /v1/servers), change and delete (DELETE /v1/servers/7) servers and other resources in the project. Label is key=value if the access is only for resources that have it.", true},
-	{"hcloud.dangerous", []string{"Project", "Method", "Path", "Label"}, "Hetzner Cloud", "Dangerous Actions", "Reset root passwords, open consoles, rebuild servers, change protection, create and delete zones.", true},
-	{"hcloud.dns", []string{"Project", "Zone", "Method", "Record"}, "Hetzner Cloud", "Change DNS", "Change the record of the DNS zone, or any record if there is none.", true},
-	{"storage.read", []string{"Project", "Path"}, "Hetzner Storage", "Read", "Read Storage Boxes, their snapshots and subaccounts.", false},
-	{"storage.write", []string{"Project", "Method", "Path", "Label"}, "Hetzner Storage", "Change", "Change and delete Storage Boxes, snapshots and subaccounts.", true},
-	{"storage.dangerous", []string{"Project", "Method", "Path", "Label"}, "Hetzner Storage", "Dangerous Actions", "Create Storage Boxes and subaccounts, reset passwords, roll back snapshots, change protection.", true},
+	{"cloudflare", []string{"Zone", "Method", "Path"}, "Cloudflare", "API", `Send this request to the API of Cloudflare, such as POST /client/v4/zones/0a1b/dns_records. Zone is its name, or "account" for what belongs to the whole account. Without a method: every request.`, true},
+	{"hcloud", []string{"Project", "Method", "Path"}, "Hetzner Cloud", "API", "Send this request to the API of Hetzner Cloud, such as DELETE /v1/servers/7. Without a method: every request.", true},
+	{"storage", []string{"Project", "Method", "Path"}, "Hetzner Storage", "API", "Send this request to the API of Hetzner Storage, such as GET /v1/storage_boxes. Without a method: every request.", true},
 	{"secret.use", []string{"Secret", "Destination", "Method", "Path"}, "Secret", "Use", "Use the secret against the destination, a URL. The agent does not see it. Method and Path are of the request.", true},
 	{"secret.raw", []string{"Secret"}, "Secret", "Get Value", "Hand the value of the secret itself to the agent.", true},
 	{"secret.redeem", []string{"Reference"}, "Stored Secret", "Get Value", "Hand the agent the value of a secret that an agent stored. That agent wrote its description.", true},
@@ -244,15 +239,22 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return c("secret.redeem", target)
 	case secretpolicy.PermTokenDelete:
 		return c("secret.delete", target)
-	case hetznerpolicy.PermHCloudDNS:
-		parts := append(strings.SplitN(target, "/", 3), "", "")
-		return c("hcloud.dns", parts[0], parts[1], req.Method, parts[2])
 	}
-	if kind, ok := strings.CutPrefix(perm, "hcloud:"); ok {
-		return c("hcloud."+kind, hetznerArgs(kind, req)...)
-	}
-	if kind, ok := strings.CutPrefix(perm, "hetzner:storage:"); ok {
-		return c("storage."+kind, hetznerArgs(kind, req)...)
+	switch perm {
+	case hetznerpolicy.PermHCloudRead, hetznerpolicy.PermHCloudWrite, hetznerpolicy.PermHCloudDangerous, hetznerpolicy.PermHCloudDNS,
+		hetznerpolicy.PermHetznerStorageRead, hetznerpolicy.PermHetznerStorageWrite, hetznerpolicy.PermHetznerStorageDangerous:
+		op, method := "hcloud", req.Method
+		if strings.HasPrefix(perm, "hetzner:storage:") {
+			op = "storage"
+		}
+		if method == "" && strings.HasSuffix(perm, ":read") {
+			method = "GET"
+		}
+		// A label or zone in the target only narrows it. A request with a path says more, and
+		// one without asks for the whole project.
+		project, _, _ := strings.Cut(target, "[")
+		project, _, _ = strings.Cut(project, "/")
+		return c(op, project, method, req.Path)
 	}
 	if aws.IsPermission(perm) {
 		// A rule of a grant can be for many objects.
@@ -263,8 +265,9 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		// The function itself is its latest version.
 		return c("aws", service, action, req.AWSRegion, strings.TrimSuffix(req.AWSResource, ":$LATEST"), strings.TrimSuffix(req.AWSFunctionARN, ":$LATEST"))
 	}
-	if scope, ok := strings.CutPrefix(perm, cloudflare.PermissionPrefix); ok {
-		return c("cloudflare", scope, target, req.Method, req.Path)
+	if strings.HasPrefix(perm, cloudflare.PermissionPrefix) {
+		// The scope is a name of the operator. The request says what happens.
+		return c("cloudflare", target, req.Method, req.Path)
 	}
 	if strings.HasPrefix(perm, sshpolicy.PermissionPrefix) {
 		host, account, mode, err := sshpolicy.ParsePermission(perm, nil)
@@ -280,16 +283,6 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return c("ssh.exec", host, account, req.Command)
 	}
 	return call{}, nil
-}
-
-// hetznerArgs takes the label from the target. Whoever wires this in has to make sure that
-// the resource has it, as the proxy does today: the agent chooses what it asks for.
-func hetznerArgs(kind string, req requestinfo.RequestInfo) []string {
-	project, label, _ := strings.Cut(req.Target, "[")
-	if kind == "read" {
-		return []string{project, req.Path}
-	}
-	return []string{project, req.Method, req.Path, strings.TrimSuffix(label, "]")}
 }
 
 // repositoryIn returns the repository that a path of the GitHub API is about, or "", and the

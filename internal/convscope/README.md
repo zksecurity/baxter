@@ -159,8 +159,8 @@ clients:
       # Merges into main go through a release.
       deny() :- request("git.push", "acme/widgets", "main").
 
-      # DNS is not secret.
-      allow() :- request("cloudflare", "dns-read").
+      # Look at everything in Hetzner.
+      allow() :- request("hcloud", _, "GET").
 
       # Everyday work, if the conversation asks for it.
       auto() :- request(_, Repo), matches(Repo, "acme/.*").
@@ -183,7 +183,7 @@ each request in the same form, from broad to narrow, and always as strings:
 
 ```prolog
 allow() :- request("ssh.exec", "staging", "deploy").
-allow() :- request("cloudflare", "dns", "acme.dev").
+allow() :- request("cloudflare", "acme.dev", "GET").
 allow() :- request("sign.commit").
 ```
 
@@ -204,6 +204,10 @@ A rule that leaves out the last arguments allows all of them. A permission that 
 the table is refused, also to someone who may do everything. A test goes through all
 permissions of Baxter and all operations of its GitHub proxy.
 
+An API over HTTP is its method and path as they are sent, without names or groups of Baxter:
+what the policy says is what happens. GitHub has names, as a push is no API request and `gh`
+sends most of its requests to the one address of GraphQL.
+
 A request is as specific as Baxter can see it: the HTTP method and path for Hetzner,
 Cloudflare and secrets, the command for SSH. It is for one thing, so `agent/*` or
 "everything on pull requests" is refused.
@@ -219,9 +223,7 @@ A policy that allows a request allows each part of it (`exceptions.go`). So
   request for everything in AWS, and the agent has to ask for the buckets it needs;
 - who denies reading one repository also stops requests to the API of GitHub that can return
   data of several, such as a search or the events of a user;
-- an exception for `hcloud.write` with the method `GET` is one for `hcloud.read` too, as both
-  are the same request. One for `hcloud.write` without a method is only about changes;
-- who may run any command may also copy files, and who may change a project may read it.
+- who may run any command may also copy files.
 
 `TestAskingForLess` checks this with random policies. The other direction does not hold: a
 narrow rule never allows a wide request.

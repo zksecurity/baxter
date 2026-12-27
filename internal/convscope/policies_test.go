@@ -25,9 +25,9 @@ func TestPolicies(t *testing.T) {
 		return requestinfo.RequestInfo{Permission: permission, Target: "ci", Method: "GET", Path: path}
 	}
 	const (
-		readCI   = `allow() :- request("hcloud.read", "ci").`
+		readCI   = `allow() :- request("hcloud", "ci", "GET").`
 		noMain   = `deny() :- request("git.push", "acme/widgets", "main").`
-		readDNS  = `allow() :- request("cloudflare", "dns-read").`
+		readDNS  = `allow() :- request("cloudflare", _, "GET").`
 		autoAcme = `auto() :- request(_, Repo), matches(Repo, "acme/.*").`
 		pushAll  = `allow() :- request("git.push", "acme/widgets").`
 	)
@@ -51,8 +51,8 @@ func TestPolicies(t *testing.T) {
 		{"manual over auto", Policies{Client: autoAcme, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
 		{"deny over auto", Policies{Client: noMain + "\n" + autoAcme}, push("main"), Decision{Deny: true, By: "client"}},
 		{"auto of a manual policy", Policies{Manual: autoAcme}, push("dev"), Decision{}},
-		{"an exception of auto", Policies{Client: `auto() :- request("hcloud.write", "ci"), !gone(). gone() :- request("hcloud.write", "ci", "DELETE").`}, server(""), Decision{}},
-		{"an exception of auto that does not apply", Policies{Client: `auto() :- request("hcloud.write", "ci"), !gone(). gone() :- request("hcloud.write", "ci", "DELETE").`}, server("POST"), Decision{Auto: true, By: "client"}},
+		{"an exception of auto", Policies{Client: `auto() :- request("hcloud", "ci"), !gone(). gone() :- request("hcloud", "ci", "DELETE").`}, server(""), Decision{}},
+		{"an exception of auto that does not apply", Policies{Client: `auto() :- request("hcloud", "ci"), !gone(). gone() :- request("hcloud", "ci", "DELETE").`}, server("POST"), Decision{Auto: true, By: "client"}},
 		{"no rule for it", Policies{Client: noMain}, dns, Decision{}},
 		{"everything", Policies{Client: "allow(). " + noMain}, push("dev"), Decision{Allow: true, By: "client"}},
 		{"all but main", Policies{Client: "allow(). " + noMain}, push("main"), Decision{Deny: true, By: "client"}},
@@ -60,21 +60,15 @@ func TestPolicies(t *testing.T) {
 		{"a deny next to an allow", Policies{Client: noMain + "\n" + pushAll, Manual: pushAll}, push("main"), Decision{Deny: true, By: "client"}},
 		{"client deny", Policies{Client: noMain, Manual: pushAll}, push("main"), Decision{Deny: true, By: "client"}},
 		{"manual deny", Policies{Client: pushAll, Manual: noMain}, push("main"), Decision{Deny: true, By: "manual"}},
-		{"a deny of a part", Policies{Client: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Deny: true, By: "client"}},
-		{"a deny of another part", Policies{Client: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server("POST"), Decision{Allow: true, By: "manual"}},
-		// Reading is also a change with the method GET.
-		{"a deny of the same", Policies{Client: `deny() :- request("hcloud.write", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Deny: true, By: "client"}},
-		{"a deny of the same, later", Policies{Client: readCI, Manual: `deny() :- request("hcloud.write", _, M), M = "GET".`}, read("hcloud:read", "/v1/servers"), Decision{Deny: true, By: "manual"}},
-		{"a deny of the same in one policy", Policies{Client: readCI + `deny() :- request("hcloud.write", "ci"). deny() :- request(_, "ci", "GET", P), matches(P, "/v1/s.*").`}, read("hcloud:read", "/v1/servers"), Decision{Deny: true, By: "client"}},
-		{"a deny of a part of the same", Policies{Client: `deny() :- request("hcloud.write", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", ""), Decision{Deny: true, By: "client"}},
-		{"a deny of the same in storage", Policies{Client: `deny() :- request("storage.write", "ci", "GET", "/v1/storage_boxes").`, Manual: `allow() :- request("storage.read", "ci").`}, read("hetzner:storage:read", "/v1/storage_boxes"), Decision{Deny: true, By: "client"}},
-		{"a deny of another path", Policies{Client: `deny() :- request("hcloud.write", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", "/v1/volumes"), Decision{Allow: true, By: "manual"}},
-		{"a deny of all changes", Policies{Client: `deny() :- request("hcloud.write", "ci"). deny() :- request("hcloud.write", _, "DELETE").`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Allow: true, By: "manual"}},
-		{"a deny of all but reading", Policies{Client: `deny() :- request("hcloud.write", "ci"). deny() :- request("hcloud.write", "ci", M), M != "GET".`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Allow: true, By: "manual"}},
-		{"a deny of changes with a label", Policies{Client: `deny() :- request("hcloud.write", _, _, _, "env=db").`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Allow: true, By: "manual"}},
+		{"a deny of a part", Policies{Client: `deny() :- request("hcloud", "ci", "DELETE").`, Manual: `allow() :- request("hcloud", "ci").`}, server(""), Decision{Deny: true, By: "client"}},
+		{"a deny of another part", Policies{Client: `deny() :- request("hcloud", "ci", "DELETE").`, Manual: `allow() :- request("hcloud", "ci").`}, server("POST"), Decision{Allow: true, By: "manual"}},
+		{"a deny of all but reading", Policies{Client: `deny() :- request("hcloud", "ci", M), M != "GET".`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Allow: true, By: "manual"}},
+		{"a deny of a path", Policies{Client: `deny() :- request("hcloud", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Deny: true, By: "client"}},
+		{"a deny of a part of reading", Policies{Client: `deny() :- request("hcloud", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", ""), Decision{Deny: true, By: "client"}},
+		{"a deny of another path", Policies{Client: `deny() :- request("hcloud", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", "/v1/volumes"), Decision{Allow: true, By: "manual"}},
 		{"a deny of a secret itself", Policies{Client: `deny() :- request("secret.raw", "x").`, Manual: `allow() :- request("secret.use", "x").`}, requestinfo.RequestInfo{Permission: "token:use", Target: "x@https://a.b"}, Decision{Allow: true, By: "manual"}},
 		// What one policy does not allow is no deny for another.
-		{"an exception of allow", Policies{Client: `allow() :- request("hcloud.write", "ci", M, P), !volumes(). volumes() :- request("hcloud.write", "ci", _, "/v1/volumes").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Allow: true, By: "manual"}},
+		{"an exception of allow", Policies{Client: `allow() :- request("hcloud", "ci", M, P), !volumes(). volumes() :- request("hcloud", "ci", _, "/v1/volumes").`, Manual: `allow() :- request("hcloud", "ci").`}, server(""), Decision{Allow: true, By: "manual"}},
 	} {
 		if got := test.policies.Decide(t.Context(), Facts{}, test.req); got != test.want {
 			t.Errorf("%s: %+v, want %+v", test.name, got, test.want)
@@ -95,12 +89,12 @@ func TestCheck(t *testing.T) {
 	}
 	const noPushes = `deny() :- request("git.push").`
 	for _, good := range []string{
-		`allow() :- request("cloudflare", "dns-read").`,
+		`allow() :- request("cloudflare", _, "GET").`,
 		`# A comment with deny( in it.
 deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`allow() :- request(Op, "acme/widgets"), Op != "git.push".`,
 		`allow() :- request("git.push", R, B), mine(B), matches(R, "acme/[^/]+\\D*"). mine(B) :- request("git.push", _, B), matches(B, "Release/.*").`,
-		`deny() :- request("cloudflare", _, _, M), M != "GET".`,
+		`deny() :- request("cloudflare", _, M), M != "GET".`,
 		`allow().`,
 		`allow() :- request("read", R), matches(R, "acme/[^A-Z]+").`,
 		`deny() :- request("git.push", R), R = "Acme/widgets".`, // Baxter writes it in lower case
@@ -118,7 +112,7 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`deny() :- request(_, S), matches(S, "Prod.*").`,
 		`deny() :- request("read"), operation("issue.view").`,
 		`deny() :- request("git.push"), operation("git.push").`,
-		`deny() :- request("hcloud.write", "prod", M), matches(M, "[A-Z]+").`,
+		`deny() :- request("hcloud", "prod", M), matches(M, "[A-Z]+").`,
 		`allow() :- request("read", R), matches(R, "(?i)Acme/[A-Za-z]+").`,
 		`allow() :- request("git.push", R), request(_, "Acme/Widgets", "dev"), request(_, "acme/widgets").`,
 		`allow() :- request("aws", "s3", "GetObject", "eu-west-1").`,
@@ -150,8 +144,8 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`deny() :- request("sign.commit", "acme/widgets").`:                                          "takes 0 arguments",
 		`blok() :- request("git.push", "acme/widgets", "main"). allow().`:                            "blok is never used",
 		`helper() :- request("read").`:                                                               "no allow(), auto(), decide() or deny()",
-		`deny() :- request("cloudflare", "dns", _, "delete").`:                                       `no method "delete"`,
-		`deny() :- request("cloudflare", "dns", _, M), M = "delete".`:                                `no method "delete"`,
+		`deny() :- request("cloudflare", _, "delete").`:                                              `no method "delete"`,
+		`deny() :- request("cloudflare", _, M), M = "delete".`:                                       `no method "delete"`,
 		`allow() :- requst("read", "acme/widgets").`:                                                 "requst",
 		`allow() :- request("read", R), matches(R, "(").`:                                            "",
 		`n(X) :- request("read", X). n(Y) :- n(X), Y = fn:string:concat(X, "a"). allow() :- n("b").`: "",
@@ -161,18 +155,18 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`allow() :- request("read", "a/b"), request(_, "a/c").`: `both "a/b" and "a/c"`,
 		`allow() :- request("aws", "s3", "GetObejct").`:         "no AWS action s3:GetObejct",
 		`Package foo! deny() :- request("git.push").`:           "cannot use Package",
-		`Use foo! allow().`:                      "cannot use Package",
-		`Decl deny() descr [private()]. deny().`: "cannot use Package",
-		`deny() :- request("cloudflare", "dns", _, M), matches(M, "delete").`:      "upper case",
-		`deny() :- request("hcloud.write", "prod", M), matches(M, "post|DELETE").`: "upper case",
-		`deny() :- request("read", "acme/widgets"), operation("issue.veiw").`:      `no operation "issue.veiw"`,
-		`deny() :- request(Op, "acme/widgets", "main"), Op = "read".`:              "takes 1 argument",
-		`allow() :- request("git.push", _, B), B = "agent/{agent}/fix".`:           "only for matches",
-		`own("agent/{agent}/fix"). allow() :- request("git.push", _, B), own(B).`:  "only for matches",
+		`Use foo! allow().`:                                                       "cannot use Package",
+		`Decl deny() descr [private()]. deny().`:                                  "cannot use Package",
+		`deny() :- request("cloudflare", _, M), matches(M, "delete").`:            "upper case",
+		`deny() :- request("hcloud", "prod", M), matches(M, "post|DELETE").`:      "upper case",
+		`deny() :- request("read", "acme/widgets"), operation("issue.veiw").`:     `no operation "issue.veiw"`,
+		`deny() :- request(Op, "acme/widgets", "main"), Op = "read".`:             "takes 1 argument",
+		`allow() :- request("git.push", _, B), B = "agent/{agent}/fix".`:          "only for matches",
+		`own("agent/{agent}/fix"). allow() :- request("git.push", _, B), own(B).`: "only for matches",
 		// Through predicates and variables of the policy.
 		`risky("git.psh"). deny() :- request(Op, _), risky(Op).`:            `no operation "git.psh"`,
 		`op(O) :- request(O, _). deny() :- op("git.psh").`:                  `no operation "git.psh"`,
-		`bad("delete"). deny() :- request("hcloud.write", _, M), bad(M).`:   `no method "delete"`,
+		`bad("delete"). deny() :- request("hcloud", _, M), bad(M).`:         `no method "delete"`,
 		`deny() :- request("git.push", R), X = R, matches(X, "Acme/.*").`:   "bound variable",
 		`deny() :- request(Op), Op = "git.push", Op = "git.delete_branch".`: "cannot be both",
 		// Names of AWS.
@@ -181,9 +175,9 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`deny() :- request("aws", "s3", A), matches(A, "delete.*").`: "no action matches",
 		`deny() :- request("aws", "s4").`:                            `no AWS service "s4"`,
 		// Others that are never written that way.
-		`deny() :- request("git.push", _, "refs/heads/main").`:   "without refs/",
-		`deny() :- request("hcloud.write", _, _, "v1/servers").`: "starts with a slash",
-		`deny() :- request("pr.comment", _, N), N = 12.`:         `write "12"`,
+		`deny() :- request("git.push", _, "refs/heads/main").`: "without refs/",
+		`deny() :- request("hcloud", _, _, "v1/servers").`:     "starts with a slash",
+		`deny() :- request("pr.comment", _, N), N = 12.`:       `write "12"`,
 		// What an "=" says counts as if it stood in the place of the variable.
 		`deny() :- 1 = 2.`: "never true",
 		`deny() :- request("aws", S, A), S = "s3", A = "DeleteFunction".`:                  "no AWS action s3:DeleteFunction",

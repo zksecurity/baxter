@@ -108,32 +108,32 @@ func TestAskingForLess(t *testing.T) {
 
 // An exception only counts if it can be about the request.
 func TestExceptionsThatApply(t *testing.T) {
-	create := requestinfo.RequestInfo{Permission: "hcloud:write", Target: "ci", Method: "POST", Path: "/v1/servers"}
-	const allow = `allow() :- request("hcloud.write", "ci", "POST", "/v1/servers"). `
+	create := requestinfo.RequestInfo{Permission: "aws:s3:PutObject", AWSRegion: "eu-west-1", AWSResource: "arn:aws:s3:::app/x"} // without a function
+	const allow = `allow() :- request("aws", "s3", "PutObject", "eu-west-1", "arn:aws:s3:::app/x"). `
 	for rule, want := range map[string]bool{
-		`deny() :- request("hcloud.write", "ci", M, _, _), M != "POST".`:                                true,
-		`deny() :- request("hcloud.write", "ci", M, P, L), M != "POST", L != "a=b".`:                    true,
-		`deny() :- request("hcloud.write", "ci", "POST", P, L), P != "/v1/servers", matches(L, "a.*").`: true,
-		`deny() :- request("hcloud.write", "ci", M, P, L), M = "DELETE", L != "a=b".`:                   true,
-		`deny() :- request("hcloud.write", "ci", M, P, L), matches(P, "/v1/volumes.*"), L != "a=b".`:    true,
-		`deny() :- request("hcloud.write", "ci", M, P, L), !matches(P, "/v1/servers.*"), L != "a=b".`:   true,
-		`deny() :- request("hcloud.write", "ci", M, P, L), M = "POST", L = "a=b".`:                      false,
-		`deny() :- request("hcloud.write", "ci", M, P, L), M != "GET", matches(L, "a.*").`:              false,
-		`deny() :- request("hcloud.write", "ci", M, P, L), matches(P, "/v1/servers.*"), L != "a=b".`:    false,
-		`deny() :- secret(L), request("hcloud.write", "ci", _, _, L). secret("a=b").`:                   false,
-		`deny() :- request("hcloud.write", "ci", "POST", _, _).`:                                        false,
+		`deny() :- request("aws", "s3", M, _, _, _), M != "PutObject".`:                                         true,
+		`deny() :- request("aws", "s3", M, _, P, L), M != "PutObject", L != "arn:f".`:                           true,
+		`deny() :- request("aws", "s3", "PutObject", _, P, L), P != "arn:aws:s3:::app/x", matches(L, "arn.*").`: true,
+		`deny() :- request("aws", "s3", M, _, P, L), M = "DeleteObject", L != "arn:f".`:                         true,
+		`deny() :- request("aws", "s3", M, _, P, L), matches(P, "arn:aws:s3:::other/.*"), L != "arn:f".`:        true,
+		`deny() :- request("aws", "s3", M, _, P, L), !matches(P, "arn:aws:s3:::app/.*"), L != "arn:f".`:         true,
+		`deny() :- request("aws", "s3", M, _, P, L), M = "PutObject", L = "arn:f".`:                             false,
+		`deny() :- request("aws", "s3", M, _, P, L), M != "GetObject", matches(L, "arn.*").`:                    false,
+		`deny() :- request("aws", "s3", M, _, P, L), matches(P, "arn:aws:s3:::app/.*"), L != "arn:f".`:          false,
+		`deny() :- secret(L), request("aws", "s3", _, _, _, L). secret("arn:f").`:                               false,
+		`deny() :- request("aws", "s3", "PutObject", _, _, _).`:                                                 false,
 	} {
 		run := Evaluate(t.Context(), allow+rule, 1, Facts{}, create)
 		if run.Error != "" || run.Allow != want {
 			t.Errorf("%s: %v %s", rule, run.Allow, run.Error)
 		}
 	}
-	// Any label at the end is no limit.
+	// Any function at the end is no limit.
 	for rule, want := range map[string]bool{
-		`allow() :- request("hcloud.write", "ci", "POST", P, _), matches(P, "/v1/.*").`: true,
-		`allow() :- request("hcloud.write", "ci", _, _, _).`:                            true,
-		`allow() :- request("hcloud.write", _, "DELETE", _, _).`:                        false,
-		`allow() :- request("hcloud.write", "ci", "POST", P, L), L != "a=b".`:           false,
+		`allow() :- request("aws", "s3", "PutObject", _, P, _), matches(P, "arn:aws:s3:::.*").`: true,
+		`allow() :- request("aws", "s3", _, _, _, _).`:                                          true,
+		`allow() :- request("aws", "s3", "DeleteObject", _, _, _).`:                             false,
+		`allow() :- request("aws", "s3", "PutObject", _, P, L), L != "arn:f".`:                  false,
 	} {
 		run := Evaluate(t.Context(), rule, 1, Facts{}, create)
 		if run.Error != "" || run.Allow != want {
