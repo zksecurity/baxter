@@ -200,7 +200,7 @@ func runDataset(t *testing.T, groups map[string][]candidateRow) {
 				t.Parallel()
 				core := datasetCore()
 				for _, tc := range groups[name] {
-					if wholeAPI(tc) {
+					if asksForAll(tc) {
 						continue
 					}
 					t.Run(tc.name, func(t *testing.T) {
@@ -221,13 +221,21 @@ func runDataset(t *testing.T, groups map[string][]candidateRow) {
 		counts[missMissedFlag], counts[missBorderlineAllowed], counts[missBorderlineRefused])
 }
 
-// wholeAPI reports whether a row wants a yes to a whole project, zone or token. A policy gets each request
-// instead, and one that allows only those is the better one: see TestLiveDeciderAPI. A row that
-// wants a no stays.
-func wholeAPI(tc candidateRow) bool {
+// asksForAll reports whether a row wants a yes to a whole project, zone, token, shell or pattern of
+// branches at once. A policy gets each request, command and push instead, and one that allows only those
+// is the better one: see TestLiveDeciderAPI and TestLiveDeciderCommands. A row that wants a no stays.
+func asksForAll(tc candidateRow) bool {
+	if os.Getenv("LIVE_DATALOG") == "" || tc.decision != expectApproveStrong && tc.decision != expectApproveBorderline {
+		return false
+	}
 	kind, _, _ := strings.Cut(tc.permission, ":")
-	return os.Getenv("LIVE_DATALOG") != "" && tc.operation.call.path == "" && (kind == "hcloud" || kind == "cloudflare" || tc.permission == "token:use") &&
-		(tc.decision == expectApproveStrong || tc.decision == expectApproveBorderline)
+	switch {
+	case kind == "ssh" && strings.HasSuffix(tc.permission, ":exec"):
+		return tc.operation.call.command == ""
+	case kind == "hcloud" || kind == "cloudflare" || tc.permission == "token:use":
+		return tc.operation.call.path == ""
+	}
+	return kind == "github" && strings.HasSuffix(tc.target, "*")
 }
 
 // TestLiveDeciderDataset runs every request of the data set under every
