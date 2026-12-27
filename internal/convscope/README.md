@@ -365,6 +365,12 @@ What the program that uses this has to make sure of:
 - **Output of commands** is not part of the conversation. A "yes" is for what the agent wrote,
   also if a command printed something after it.
 
+- **Branch or tag of a workflow.** GitHub takes `main` for either. A rule for the branch `main`
+  also allows a request that only says `main`, where a tag of that name could be meant.
+- **Facts that change.** The policy of the permission agent stays until the parent writes again,
+  also when the agent has used or created more since. The prompt says so, but code does not
+  check that a limit on these is a condition of the rule.
+
 1. **Bind an agent to its conversation.** The chat server has to vouch for "this key belongs to
    this thread" and for which thread is the parent. Otherwise an agent could point
    at a conversation that allows more.
