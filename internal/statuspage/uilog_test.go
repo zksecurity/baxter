@@ -1673,6 +1673,7 @@ func TestUILogRealEmittersSanitizeDeniedRevokeAndReloadErrors(t *testing.T) {
 
 	const clientTok = enrolled.Token
 	baseYAML := `instance: gw1
+owner: approver-1
 listen:
   addr: 127.0.0.1:8443
   cert: /tmp/cert.pem
@@ -1765,23 +1766,11 @@ signing:
 		}
 	}
 
-	viewerReq := sessionFor("viewer-only")
-	agentsPage := viewerReq(http.MethodGet, "/", nil)
-	if agentsPage.Code != http.StatusOK {
-		t.Fatalf("GET / by viewer-only = %d", agentsPage.Code)
-	}
-	csrf := extractCSRF(t, agentsPage.Body.String())
-
+	ownerReq := sessionFor("approver-1")
 	const rawPrincipalCanary = "attacker-raw-principal-form-canary"
 	const rawSessionCanary = "attacker-raw-session-form-canary"
-
-	// 1. Denied POST /revoke/identity with raw form input via statuspage.Handler.
-	deniedPost := viewerReq(http.MethodPost, "/revoke/identity", url.Values{
-		"csrf_token":   {csrf},
-		"principal_id": {rawPrincipalCanary},
-	})
-	if deniedPost.Code != http.StatusForbidden {
-		t.Fatalf("POST /revoke/identity by viewer-only = %d, want 403", deniedPost.Code)
+	if err := h.createSession(httptest.NewRecorder(), "https://idp.example", idp.User{Sub: "viewer-only", Username: "viewer-only", Groups: []string{"approver-1"}}); !errors.Is(err, credservice.ErrNotAuthorized) {
+		t.Fatalf("another user signed in: %v", err)
 	}
 	// Also test denied RevokeIdentity against a live principal and denied RevokeSession.
 	if err := svc.RevokeIdentity(t.Context(), liveID.ID(), "viewer-only", nil); !errors.Is(err, credservice.ErrNotAuthorized) {
@@ -1794,9 +1783,7 @@ signing:
 		t.Fatalf("RevokeSession(live) = %v, want ErrNotAuthorized", err)
 	}
 
-	// Wait for the 3 service-emitted session_revoke_denied records (POST /revoke/identity
-	// returns 403 at the statuspage ACL gate before calling RevokeIdentity) to finish
-	// draining asynchronously to stderr.
+	// Wait for the service to record all three denied revocations.
 	waitForCondition(t, "3 session_revoke_denied audit records", func() bool {
 		return strings.Count(stderrBuf.String(), `"msg":"session_revoke_denied"`) == 3
 	})
@@ -1842,7 +1829,7 @@ signing:
 	}
 
 	// ...while /log renders both events without exposing any raw form input or path.
-	logPage := viewerReq(http.MethodGet, "/log", nil)
+	logPage := ownerReq(http.MethodGet, "/log", nil)
 	expectPage(t, logPage, http.StatusOK,
 		[]string{
 			"Agent Access Revocation Denied",

@@ -18,6 +18,7 @@ func deciderBaseYAML(t *testing.T) string {
 		lines[i] = "    " + lines[i]
 	}
 	return `instance: test-gw
+owner: alice
 listen:
   addr: 127.0.0.1:8443
   cert: /etc/baxter/cert.pem

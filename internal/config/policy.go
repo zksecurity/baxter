@@ -6,6 +6,10 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/zksecurity/baxter/internal/config/cfgval"
 
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
@@ -38,6 +42,19 @@ func (c *Config) ClientPolicy(client string) string {
 		return ""
 	}
 	return c.Clients[client].Policy
+}
+
+// The owner is the value of the unique OIDC username claim, or sub by default.
+// Match it exactly. In particular, it is never a group or a list of principals.
+func validateOwner(owner string) error {
+	if owner == "" {
+		return cfgval.Required("owner")
+	}
+	if !utf8.ValidString(owner) || strings.TrimSpace(owner) != owner || strings.IndexFunc(owner, unicode.IsControl) >= 0 {
+		err := fmt.Errorf("config: owner must be one username without padding or control characters")
+		return cfgval.Check(err.Error(), err)
+	}
+	return nil
 }
 
 // IsOwner checks the single authenticated username selected by the operator.

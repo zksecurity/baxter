@@ -34,7 +34,7 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 
 	ca := enrolled.Namespace(t, time.Now())
 	const acl = "idp:ops"
-	plain := f.yaml(issuer, "gateway-enrollment", "groups", acl, "unlock: [\"idp:ops\"]\n", ca, enrolled.Token, "")
+	plain := f.yaml(issuer, "gateway-enrollment", "groups", acl, "owner: owner\n", ca, enrolled.Token, "")
 	plain += "\ntokenize:\n  encryption-key: " + enrolled.TokenizeKey.Reveal() + "\n"
 	for _, r := range [][2]string{
 		{"credential-groups:\n", "credential-groups:\n  stored: [\"token:redeem\", \"token:delete\"]\n"},

@@ -50,8 +50,8 @@ func TestExampleGatewayConfigValid(t *testing.T) {
 	if len(cfg.Clients) < 2 {
 		t.Errorf("expected multiple example clients, got %d", len(cfg.Clients))
 	}
-	if len(cfg.Unlock) == 0 {
-		t.Errorf("expected unlock principals to be populated")
+	if cfg.Owner != "alice" {
+		t.Errorf("expected an owner")
 	}
 	if cfg.Signing.Key.IsEmpty() {
 		t.Errorf("expected signing.key to be populated")
@@ -291,8 +291,8 @@ func TestExampleSOPSRulesBootstrapAndDecrypt(t *testing.T) {
 	if bs.Issuer == "" || bs.GroupsClaim == "" || bs.GroupsScope == "" || bs.UsernameClaim == "" || !bs.UsernameClaimUnique {
 		t.Errorf("bootstrap idp fields incomplete: %+v", bs)
 	}
-	if len(bs.UnlockPrincipals) == 0 {
-		t.Errorf("bootstrap unlock principals empty")
+	if bs.Owner != "alice" {
+		t.Errorf("bootstrap owner missing")
 	}
 	bootstrapCA, err := ParseBootstrapClientCACert(encryptedYAML)
 	if err != nil {

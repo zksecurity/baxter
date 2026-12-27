@@ -39,7 +39,7 @@ func runIntegrationGatewayPortsHeld(t *testing.T, bin string, pki *e2ePKI, issue
 		}
 	}
 
-	plain := f.yaml(issuer, "gateway-enrollment", "groups", "idp:ops", "unlock: [\"idp:ops\"]\n", enrolled.Namespace(t, time.Now()), enrolled.Token, "")
+	plain := f.yaml(issuer, "gateway-enrollment", "groups", "idp:ops", "owner: owner\n", enrolled.Namespace(t, time.Now()), enrolled.Token, "")
 	path := filepath.Join(t.TempDir(), "baxter.yaml")
 	enrolled.WritePrivateFile(t, path, encryptSOPSConfig(t, []byte(plain), []string{testSymRecipient}, map[string]string{testSymRecipient: lifecyclePassphrase}))
 	proc := startGatewayProcess(t, bin, f, path, []string{testSymRecipient}, "")

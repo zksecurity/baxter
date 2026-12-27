@@ -57,7 +57,7 @@ idp:
   groups-claim: groups
   # Optional OIDC scope requested alongside "openid" to obtain groups (e.g. "groups" for Pocket ID).
   groups-scope: groups
-  # ID-token claim matched against "user:<name>" principals (defaults to "sub").
+  # ID-token claim matched against owner (defaults to "sub").
   username-claim: preferred_username
   # Required to be true when username-claim is not "sub" (attests names are unique and never reassigned).
   username-claim-unique: true
@@ -104,11 +104,10 @@ clients:
     # Unique SHA-256 digest for a second client. Each enrollment stays bound to its client.
     token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000002"
 
-# Unencrypted principals ("user:<name>" or "idp:<group>") allowed to open /unlock while locked.
+# The one owner who can sign in, unlock Baxter and approve messages and policies.
+# This must match the unique username claim above. Leave it unencrypted.
 # baxter-bootstrap
-unlock:
-  - "user:alice"
-  - "idp:gateway-ops"
+owner: alice
 
 # Paste the output of `age-keygen | age -p -a`. Put the printed hybrid or X25519 public key in .sops.yaml.
 # baxter-bootstrap

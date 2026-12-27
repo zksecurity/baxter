@@ -235,8 +235,7 @@ clients:
   test-agent:
     token-hash: %s
 # baxter-bootstrap
-unlock:
-  - "user:approver-1"
+owner: approver-1
 credential-groups:
   all-github: ["github:* *"]
 access:
@@ -530,8 +529,7 @@ idp:
 clients:
   test-agent:
     token-hash: %s
-unlock:
-  - "user:approver-1"
+owner: approver-1
 credential-groups:
   all-github: ["github:* *"]
 access:
@@ -637,22 +635,21 @@ signing:
 	}
 }
 
-func TestGatewayStartup_UnlockOverrideHonoredWhileLocked(t *testing.T) {
+func TestGatewayStartup_OnlyOwnerCanUnlock(t *testing.T) {
 	symRecip := testSymRecipient
 	idpSrv := newTestOIDCDiscoveryServer(t, []string{"S256"})
 	encYAML, _ := makeGatewayFixture(t, idpSrv.URL, [][]string{{symRecip}}, 0, map[string]string{symRecip: "pw"})
 
 	gw, err := startGateway(gatewayOptions{
-		rawYAML:                  encYAML,
-		allowedTypes:             []string{"age"},
-		allowedRecipients:        []string{symRecip},
-		unlockPrincipalsOverride: []string{"user:pinned-owner", "idp:gateway-ops"},
-		oidcHTTPClient:           idpSrv.Client(),
-		githubHTTPClient:         stubGitHubHTTPClient(t),
-		log:                      auditlog.New(&bytes.Buffer{}, 50),
+		rawYAML:           encYAML,
+		allowedTypes:      []string{"age"},
+		allowedRecipients: []string{symRecip},
+		oidcHTTPClient:    idpSrv.Client(),
+		githubHTTPClient:  stubGitHubHTTPClient(t),
+		log:               auditlog.New(&bytes.Buffer{}, 50),
 	})
 	if err != nil {
-		t.Fatalf("startGateway with unlockPrincipalsOverride failed: %v", err)
+		t.Fatalf("startGateway failed: %v", err)
 	}
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -663,17 +660,13 @@ func TestGatewayStartup_UnlockOverrideHonoredWhileLocked(t *testing.T) {
 	if !gw.svc.IsLocked() {
 		t.Fatalf("expected locked Baxter")
 	}
-	if !gw.svc.CanUnlock("pinned-owner", nil) || !gw.svc.CanAccessUI("pinned-owner", nil) {
-		t.Fatalf("pinned-owner should be permitted to unlock")
+	if !gw.svc.CanUnlock("approver-1", nil) || !gw.svc.CanAccessUI("approver-1", nil) {
+		t.Fatal("owner could not unlock")
 	}
-	if !gw.svc.CanUnlock("ops-member", []string{"gateway-ops"}) {
-		t.Fatalf("idp:gateway-ops member should be permitted to unlock")
-	}
-	if gw.svc.CanUnlock("gateway-ops", nil) {
-		t.Fatalf("bare username gateway-ops must NOT match idp:gateway-ops")
-	}
-	if gw.svc.CanUnlock("approver-1", nil) {
-		t.Fatalf("cleartext file principal user:approver-1 should not unlock when -unlock override is set")
+	for _, user := range []string{"", "other", "Approver-1", "approver-1 "} {
+		if gw.svc.CanUnlock(user, []string{"approver-1"}) || gw.svc.CanAccessUI(user, []string{"approver-1"}) {
+			t.Errorf("wrong account admitted: %q", user)
+		}
 	}
 }
 
@@ -1391,9 +1384,9 @@ func TestLockedStartupWithoutAgentIdentityUsesEmptyPool(t *testing.T) {
 		// Clients require agent-identity on unlock; remove clients so the config
 		// models a Baxter instance with no agent identity configured.
 		start := strings.Index(s, "\nclients:\n")
-		end := strings.Index(s, "\n# baxter-bootstrap\nunlock:\n")
+		end := strings.Index(s, "\n# baxter-bootstrap\nowner: ")
 		if start < 0 || end < 0 || end <= start {
-			t.Fatal("fixture missing clients/unlock markers")
+			t.Fatal("fixture missing clients/owner markers")
 		}
 		s = s[:start] + s[end:]
 		return []byte(s)

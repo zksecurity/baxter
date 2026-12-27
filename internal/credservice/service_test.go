@@ -195,8 +195,7 @@ idp:
 clients:
   claude:
     token-hash: "` + config.HashClientToken("gwc_locked_transition_token_0123456789________A") + `"
-unlock:
-  - "user:approver-1"
+owner: approver-1
 credential-groups:
   all-github: ["github:* *"]
 access:

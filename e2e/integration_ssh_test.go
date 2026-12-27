@@ -318,7 +318,7 @@ access:
   "gateway:revoke": ["idp:ops"]
   ssh-all: ["idp:ops"]
 # baxter-bootstrap
-unlock: ["idp:ops"]
+owner: owner
 clients:
   test-agent:
     token-hash: %q
@@ -586,7 +586,7 @@ access:
   sign-only: ["idp:ops"]
   sign-tag-only: ["idp:ops"]
 # baxter-bootstrap
-unlock: ["idp:ops"]
+owner: owner
 clients:
   test-agent:
     token-hash: %q

@@ -118,7 +118,7 @@ func TestLockedStartupUsesUISessionLifetime(t *testing.T) {
 // read: an unattended startup takes the listen and session settings from
 // the decrypted config, and a locked startup is refused.
 func TestStatusOverridesWithUnreadableBootstrap(t *testing.T) {
-	opts := bootstrapOptions{statusAddr: "127.0.0.1:8444", statusCert: "status.crt", statusKey: "status.key", unlockPrincipals: []string{"user:alice"}}
+	opts := bootstrapOptions{statusAddr: "127.0.0.1:8444", statusCert: "status.crt", statusKey: "status.key"}
 	// No status-page.addr: the bootstrap parse fails and is tolerated.
 	bs, err := opts.parse([]byte("listen: {addr: '127.0.0.1:8443', cert: listen.crt, key: listen.key}\nstatus-page: {session: {max: 3d}}\n"))
 	if err != nil {

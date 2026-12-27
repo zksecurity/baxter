@@ -43,7 +43,6 @@ type Config struct {
 	IDP              IDPConfig                            `yaml:"idp"`
 	Clients          map[string]ClientConfig              `yaml:"clients,omitempty"`
 	AgeIdentity      string                               `yaml:"age-identity,omitempty"`
-	Unlock           []string                             `yaml:"unlock,omitempty"`
 	CredentialGroups map[string][]string                  `yaml:"credential-groups,omitempty"`
 	Capabilities     map[string]CapabilityConfig          `yaml:"capabilities,omitempty"`
 	Intents          *bool                                `yaml:"intents,omitempty"`
@@ -200,6 +199,9 @@ func ParseStrict(plaintext []byte) (*Config, error) {
 	strictDec.KnownFields(true)
 	if err := strictDec.Decode(&cfg); err != nil {
 		return nil, cfgval.Check("strict YAML decoding failed", fmt.Errorf("strict decode config yaml: %w", err))
+	}
+	if err := validateOwner(cfg.Owner); err != nil {
+		return nil, err
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err

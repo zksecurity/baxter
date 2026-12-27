@@ -75,22 +75,22 @@ type gatewayOptions struct {
 	ageKeyFiles        []string
 	uiAgeRecipients    []string
 
-	statusAddrOverride       string
-	statusCertOverride       string
-	statusKeyOverride        string
-	uiClientIDOverride       string
-	issuerOverride           string
-	unlockPrincipalsOverride []string
-	maxStatusConns           int
-	anonymousStatusIdle      time.Duration
-	maxAgentConns            int
-	maxSSHConns              int
-	inherited                inheritedListeners
-	log                      *auditlog.Logger
-	oidcHTTPClient           *http.Client
-	githubHTTPClient         *http.Client
-	managerOpts              []credservice.ManagerOption
-	uiAuthOverride           statuspage.UIAuthClient
+	statusAddrOverride string
+	statusCertOverride string
+	statusKeyOverride  string
+	uiClientIDOverride string
+	issuerOverride     string
+
+	maxStatusConns      int
+	anonymousStatusIdle time.Duration
+	maxAgentConns       int
+	maxSSHConns         int
+	inherited           inheritedListeners
+	log                 *auditlog.Logger
+	oidcHTTPClient      *http.Client
+	githubHTTPClient    *http.Client
+	managerOpts         []credservice.ManagerOption
+	uiAuthOverride      statuspage.UIAuthClient
 }
 
 type runningGateway struct {
@@ -268,11 +268,11 @@ func main() {
 		statusKeyFlag  = flag.String("status-key", "", "optional override for status-page.key while locked")
 		uiClientIDFlag = flag.String("ui-client-id", "", "optional override for OIDC login client ID")
 		issuerFlag     = flag.String("idp-issuer", "", "optional override for OIDC issuer URL while locked")
-		unlockFlag     = flag.String("unlock", "", "optional comma-separated principals (user:<name>,idp:<group>) allowed to unlock while locked")
-		uiAgeRecips    = flag.String("ui-age-recipients", "", "comma-separated age recipients permitted via pasted key on the unlock page")
-		statusFD       = flag.Int("status-page-fd", -1, "optional inherited TCP listener fd for status-page.addr")
-		agentFD        = flag.Int("listen-fd", -1, "optional inherited UDP socket fd for listen.addr")
-		ageKeyFiles    stringSliceFlag
+
+		uiAgeRecips = flag.String("ui-age-recipients", "", "comma-separated age recipients permitted via pasted key on the unlock page")
+		statusFD    = flag.Int("status-page-fd", -1, "optional inherited TCP listener fd for status-page.addr")
+		agentFD     = flag.Int("listen-fd", -1, "optional inherited UDP socket fd for listen.addr")
+		ageKeyFiles stringSliceFlag
 	)
 	flag.Var(&ageKeyFiles, "age-key-file", "path to a plain age identity file (repeatable)")
 	flag.Parse()
@@ -319,22 +319,22 @@ func main() {
 	log := auditlog.New(os.Stderr, 200, logOptions...)
 
 	gw, err := startGateway(gatewayOptions{
-		rawYAML:                  rawYAML,
-		configPath:               *configPath,
-		allowedTypes:             splitCSV(*allowedTypes),
-		allowedRecipients:        splitCSV(*allowedRecips),
-		minKeyGroups:             *minKeyGroups,
-		minShamirThreshold:       *minThreshold,
-		ageKeyFiles:              ageKeyFiles,
-		uiAgeRecipients:          splitCSV(*uiAgeRecips),
-		statusAddrOverride:       *statusAddrFlag,
-		statusCertOverride:       *statusCertFlag,
-		statusKeyOverride:        *statusKeyFlag,
-		uiClientIDOverride:       *uiClientIDFlag,
-		issuerOverride:           *issuerFlag,
-		unlockPrincipalsOverride: splitCSV(*unlockFlag),
-		inherited:                inherited,
-		log:                      log,
+		rawYAML:            rawYAML,
+		configPath:         *configPath,
+		allowedTypes:       splitCSV(*allowedTypes),
+		allowedRecipients:  splitCSV(*allowedRecips),
+		minKeyGroups:       *minKeyGroups,
+		minShamirThreshold: *minThreshold,
+		ageKeyFiles:        ageKeyFiles,
+		uiAgeRecipients:    splitCSV(*uiAgeRecips),
+		statusAddrOverride: *statusAddrFlag,
+		statusCertOverride: *statusCertFlag,
+		statusKeyOverride:  *statusKeyFlag,
+		uiClientIDOverride: *uiClientIDFlag,
+		issuerOverride:     *issuerFlag,
+
+		inherited: inherited,
+		log:       log,
 	})
 	if err != nil {
 		diag := cfgval.Diagnostic(err, "Baxter startup failed")
@@ -437,7 +437,7 @@ func startGateway(opts gatewayOptions) (*runningGateway, error) {
 
 	bootstrapOpts := bootstrapOptions{
 		statusAddr: opts.statusAddrOverride, statusCert: opts.statusCertOverride, statusKey: opts.statusKeyOverride,
-		uiClientID: opts.uiClientIDOverride, issuer: opts.issuerOverride, unlockPrincipals: opts.unlockPrincipalsOverride,
+		uiClientID: opts.uiClientIDOverride, issuer: opts.issuerOverride,
 	}
 	statusBS, err := bootstrapOpts.parse(opts.rawYAML)
 	if err != nil {
@@ -495,9 +495,6 @@ func startGateway(opts gatewayOptions) (*runningGateway, error) {
 		}
 	}))
 
-	if len(opts.unlockPrincipalsOverride) > 0 {
-		mgrOpts = append(mgrOpts, credservice.WithUnlockPrincipals(opts.unlockPrincipalsOverride))
-	}
 	svc, err := credservice.NewManager(opts.rawYAML, loadOpts, log, mgrOpts...)
 	if err != nil {
 		return nil, cfgval.Check("initialize credential service failed", fmt.Errorf("initialize credential service: %w", err))
@@ -778,7 +775,6 @@ func splitCSV(s string) []string {
 
 type bootstrapOptions struct {
 	statusAddr, statusCert, statusKey, uiClientID, issuer string
-	unlockPrincipals                                      []string
 }
 
 // parse reads the cleartext bootstrap and applies the startup flags. With
@@ -807,26 +803,18 @@ func (opts bootstrapOptions) parse(raw []byte) (config.BootstrapStatusPage, erro
 	if opts.issuer != "" {
 		statusBS.Issuer = opts.issuer
 	}
-	if len(opts.unlockPrincipals) > 0 {
-		for _, p := range opts.unlockPrincipals {
-			if err := config.ValidatePrincipal(p); err != nil {
-				return config.BootstrapStatusPage{}, fmt.Errorf("invalid -unlock principal: %w", err)
-			}
-		}
-		statusBS.UnlockPrincipals = append([]string(nil), opts.unlockPrincipals...)
-	}
-
 	return statusBS, nil
 }
 
 func completeBootstrap(statusBS config.BootstrapStatusPage, cfg *config.Config, locked bool) (config.BootstrapStatusPage, error) {
-	if locked && len(statusBS.UnlockPrincipals) == 0 {
-		return statusBS, errors.New("locked startup requires unlock principals (configure unencrypted unlock: [...] or -unlock)")
+	if locked && statusBS.Owner == "" {
+		return statusBS, errors.New("locked startup requires an unencrypted owner")
 	}
 
 	// Fill any listener or UI login fields from the decrypted config if unlocked;
 	// when locked, these come from the unencrypted section of the SOPS file.
 	if !locked {
+		statusBS.Owner = cfg.Owner
 		if statusBS.Instance == "" {
 			statusBS.Instance = cfg.Instance
 		}

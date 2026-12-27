@@ -151,8 +151,7 @@ idp:
 clients:
   claude:
     token-hash: "` + HashClientToken("gwc_sample_config_test_token_0123456789") + `"
-unlock:
-  - "user:alice"
+owner: alice
 credential-groups:
   all-github: ["github:* acme/*"]
   boxes: ["ssh:box1:agent"]
@@ -828,13 +827,13 @@ access:
 	if err != nil {
 		t.Fatalf("ParseStrict with credential-groups and access failed: %v", err)
 	}
-	if !cfg.HasBuiltinPermission(BuiltinPermSessions, "alice", nil) || !cfg.HasBuiltinPermission(BuiltinPermSessions, "bob", []string{"gateway-ops"}) {
-		t.Errorf("expected gateway:sessions for alice and idp:gateway-ops")
+	if !cfg.HasBuiltinPermission(BuiltinPermSessions, "alice", nil) || cfg.HasBuiltinPermission(BuiltinPermSessions, "bob", []string{"gateway-ops"}) {
+		t.Errorf("only the owner can view sessions")
 	}
 	if cfg.HasBuiltinPermission(BuiltinPermRevoke, "bob", []string{"gateway-ops"}) {
 		t.Errorf("bob in gateway-ops should not have gateway:revoke")
 	}
-	if !cfg.CanAccessUI("bob", []string{"gateway-github"}) || cfg.CanAccessUI("stranger", nil) {
+	if cfg.CanAccessUI("bob", []string{"gateway-github"}) || cfg.CanAccessUI("stranger", nil) {
 		t.Errorf("unexpected CanAccessUI results")
 	}
 	if cfg.Access["inference"] == nil || !cfg.Access["inference"].None {

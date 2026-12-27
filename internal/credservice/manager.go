@@ -29,7 +29,6 @@ type managerOpts struct {
 	onUnlock          func(*config.Config)
 	sweeperInterval   time.Duration
 	terminalGrace     time.Duration
-	unlockPrincipals  []string
 	cloudflareOpts    []cloudflare.Option
 	repoResolver      githubpolicy.RepoIdentityResolver
 	deciderHTTPClient *http.Client
@@ -108,26 +107,17 @@ func WithTerminalGrace(d time.Duration) ManagerOption {
 	return func(o *managerOpts) { o.terminalGrace = d }
 }
 
-// WithUnlockPrincipals overrides the principals ("user:<name>" or "idp:<group>")
-// permitted to sign in and unlock Baxter while locked, taking precedence
-// over the cleartext `unlock:` list in the SOPS file (§5.7).
-func WithUnlockPrincipals(principals []string) ManagerOption {
-	return func(o *managerOpts) {
-		o.unlockPrincipals = append([]string(nil), principals...)
-	}
-}
-
 // Manager implements Service and owns the locked -> ready transition (§12a, §10b).
 // When no interactive unlock key (passphrase or UI-supplied age key) is configured,
 // there is no locked state: NewManager decrypts at startup or returns an error.
 type Manager struct {
-	enrollment       *enroll.Service
-	log              *auditlog.Logger
-	audit            *auditEmitter
-	httpProducers    producerTracker
-	opts             managerOpts
-	hasUnlock        bool
-	unlockPrincipals []string
+	enrollment    *enroll.Service
+	log           *auditlog.Logger
+	audit         *auditEmitter
+	httpProducers producerTracker
+	opts          managerOpts
+	hasUnlock     bool
+	owner         string
 
 	unlockMu      sync.Mutex
 	reloadMu      sync.Mutex
@@ -164,27 +154,23 @@ func NewManager(encryptedYAML []byte, loadOpts config.LoadOptions, log *auditlog
 		return nil, err
 	}
 
-	var unlockPrincipals []string
+	var owner string
 	if bs, err := config.ParseBootstrapStatusPage(encryptedYAML); err == nil {
-		unlockPrincipals = append([]string(nil), bs.UnlockPrincipals...)
+		owner = bs.Owner
 	}
-	if len(mo.unlockPrincipals) > 0 {
-		unlockPrincipals = append([]string(nil), mo.unlockPrincipals...)
-	}
-
 	startupOpts, err := config.StartupLoadOptions(encryptedYAML, loadOpts)
 	if err != nil {
 		return nil, err
 	}
 	hasInteractive := startupOpts.HasInteractiveProvider()
 	m := &Manager{
-		log:              log,
-		audit:            newAuditEmitter(log),
-		opts:             mo,
-		hasUnlock:        hasInteractive,
-		unlockPrincipals: unlockPrincipals,
-		encryptedYAML:    append([]byte(nil), encryptedYAML...),
-		loadOpts:         loadOpts,
+		log:           log,
+		audit:         newAuditEmitter(log),
+		opts:          mo,
+		hasUnlock:     hasInteractive,
+		owner:         owner,
+		encryptedYAML: append([]byte(nil), encryptedYAML...),
+		loadOpts:      loadOpts,
 	}
 
 	cfg, ids, err := config.DecryptForReload(m.encryptedYAML, startupOpts)
@@ -400,14 +386,12 @@ func (m *Manager) HasUnlock() bool {
 	return m.hasUnlock
 }
 
-// CanUnlock reports whether (username, groups) is permitted to unlock the
-// Baxter while locked according to the cleartext `unlock:` principal list (§5.7).
+// CanUnlock admits the configured owner while the credentials are locked.
 func (m *Manager) CanUnlock(username string, groups []string) bool {
-	return config.MatchesPrincipals(m.unlockPrincipals, username, groups)
+	return m.owner != "" && username == m.owner
 }
 
-// CanAccessUI reports whether (username, groups) may establish a UI session
-// (unlock principals while locked, or any `access:` entry once unlocked) (§5.7).
+// The same account signs in before and after unlock.
 func (m *Manager) CanAccessUI(username string, groups []string) bool {
 	if username == "" {
 		return false
@@ -416,7 +400,7 @@ func (m *Manager) CanAccessUI(username string, groups []string) bool {
 	c := m.core
 	m.mu.RUnlock()
 	if c == nil {
-		return config.MatchesPrincipals(m.unlockPrincipals, username, groups)
+		return m.owner != "" && username == m.owner
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -517,6 +501,10 @@ func (m *Manager) unlock(in config.UnlockInput) (*config.Config, bool, error) {
 		return nil, true, fmt.Errorf("unlock failed: %w", err)
 	}
 
+	if m.owner != "" && !cfg.IsOwner(m.owner) {
+		ids.Close()
+		return nil, false, errors.New("unlock failed: owner does not match the bootstrap")
+	}
 	publishedCfg, err := m.activate(cfg, ids, true)
 	if err != nil {
 		return nil, false, err

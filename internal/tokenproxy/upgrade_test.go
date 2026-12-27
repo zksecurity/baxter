@@ -344,6 +344,7 @@ func TestUpgrade_EndToEnd(t *testing.T) {
 
 	sshKey := testSSHKeyPEM(t)
 	cfgYAML := []byte(fmt.Sprintf(`instance: gw1
+owner: approver-1
 listen:
   addr: 127.0.0.1:0
   cert: /tmp/agent.crt

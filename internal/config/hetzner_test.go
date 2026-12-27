@@ -91,6 +91,7 @@ func TestHCloudACLRules(t *testing.T) {
 
 func TestHetznerAgentLabelKeysValidation(t *testing.T) {
 	baseYAML := `instance: gw-test
+owner: alice
 listen:
   addr: 127.0.0.1:8443
   cert: /tmp/a.crt

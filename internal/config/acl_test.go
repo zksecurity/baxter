@@ -120,12 +120,11 @@ func TestACLValidationErrors(t *testing.T) {
 			wantErr: `must start with "user:" or "idp:"`,
 		},
 		{
-			name:    "bare principal in unlock",
-			replace: `  - "user:alice"`,
-			with:    `  - "alice"`,
-			wantErr: `must start with "user:" or "idp:"`,
-		},
-		{
+			name:    "padded owner",
+			replace: "owner: alice",
+			with:    `owner: " alice"`,
+			wantErr: "owner must be one username",
+		}, {
 			name:    "unknown group in access",
 			replace: `  all-github: ["user:alice"]`,
 			with:    `  all-github: ["user:alice"]` + "\n" + `  nonexistent: ["user:alice"]`,
@@ -192,9 +191,7 @@ status-page:
 idp:
   issuer: https://idp.example.com
   client-id: gw-ui
-unlock:
-  - "user:alice"
-  - "idp:gateway-ops"
+owner: alice
 `)
 	bs, err := ParseBootstrapStatusPage(raw)
 	if err != nil {
@@ -203,8 +200,8 @@ unlock:
 	if bs.Addr != "127.0.0.1:8444" || bs.Cert != "/tmp/s.crt" || bs.Key.Reveal() != "/tmp/s.key" {
 		t.Fatalf("unexpected bootstrap values: %+v", bs)
 	}
-	if len(bs.UnlockPrincipals) != 2 || bs.UnlockPrincipals[0] != "user:alice" || bs.UnlockPrincipals[1] != "idp:gateway-ops" {
-		t.Fatalf("unexpected UnlockPrincipals: %+v", bs.UnlockPrincipals)
+	if bs.Owner != "alice" {
+		t.Errorf("owner %q", bs.Owner)
 	}
 	if minimal, err := ParseBootstrapStatusPage([]byte("instance: gw1\nstatus-page:\n  addr: 127.0.0.1:8444\n  cert: /tmp/s.crt\n  key: /tmp/s.key\n")); err != nil || minimal.UIClientID != "baxter-gw1-ui" {
 		t.Fatalf("minimal bootstrap = %+v, %v", minimal, err)
@@ -224,8 +221,8 @@ unlock:
 		"http status-page.base-url":      string(statusOnly) + "  base-url: http://ui.example.internal\n",
 		"path in status-page.base-url":   string(statusOnly) + "  base-url: https://ui.example.internal/ui\n",
 		"query in status-page.base-url":  string(statusOnly) + "  base-url: https://ui.example.internal?x=1\n",
-		"bare unlock principal":          strings.Replace(string(raw), `"user:alice"`, `"alice"`, 1),
-		"encrypted unlock entry":         strings.Replace(string(raw), `"user:alice"`, `"ENC[AES256_GCM,data:abc]"`, 1),
+		"multiple owners":                strings.Replace(string(raw), "owner: alice", "owner: [alice, bob]", 1),
+		"padded owner":                   strings.Replace(string(raw), "owner: alice", `owner: " alice"`, 1),
 	} {
 		if _, err := ParseBootstrapStatusPage([]byte(bad)); err == nil {
 			t.Fatalf("expected error for %s", name)

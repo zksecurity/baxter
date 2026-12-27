@@ -100,7 +100,7 @@ func loadExampleBootstrapRule(t *testing.T, recipient string) sops.Metadata {
 // cleartextPolicyRegex leaves policy, the agent identity CA key and the
 // bootstrap sections unencrypted: SOPS encrypts only what an operator asks
 // it to, and Baxter forces nothing (rule 80).
-const cleartextPolicyRegex = "^(instance|listen|status-page|idp|unlock|age-identity|ca-cert|lifetimes|access|credential-groups|ca-key)$"
+const cleartextPolicyRegex = "^(instance|listen|status-page|idp|owner|age-identity|ca-cert|lifetimes|access|credential-groups|ca-key)$"
 
 // TestCleartextConfigLoads loads a SOPS config whose lifetimes, access,
 // credential-groups and agent-identity.ca-key are cleartext on every path

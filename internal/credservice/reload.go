@@ -302,8 +302,8 @@ func checkRestartFields(old, next *config.Config) error {
 		return errors.New("github.ssh-upstream-addr change requires restart")
 	case (strings.TrimSpace(old.GitHub.SSHKey.Reveal()) != "") != (strings.TrimSpace(next.GitHub.SSHKey.Reveal()) != ""):
 		return errors.New("enabling or disabling Git SSH requires restart")
-	case !slices.Equal(old.Unlock, next.Unlock):
-		return errors.New("unlock principals change requires restart")
+	case old.Owner != next.Owner:
+		return errors.New("owner change requires restart")
 	}
 	return nil
 }

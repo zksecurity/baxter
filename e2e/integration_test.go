@@ -261,7 +261,7 @@ func TestIntegration(t *testing.T) {
 	token := enrolled.Token
 	symRecipient := testSymRecipient
 	plain := func(identity *config.AgentIdentityConfig, bearer, cutoff string) string {
-		return f.yaml(issuer, "gateway-enrollment", "groups", "idp:ops", "unlock: [\"idp:ops\"]\n", identity, bearer, cutoff)
+		return f.yaml(issuer, "gateway-enrollment", "groups", "idp:ops", "owner: owner\n", identity, bearer, cutoff)
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "baxter.yaml")

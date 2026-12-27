@@ -241,7 +241,7 @@ func TestReloadChecksBootstrapAndReportsSafeDiagnostics(t *testing.T) {
 func TestReloadRejectsRestartOnlyFields(t *testing.T) {
 	f := startReloadFixture(t, false)
 	for _, tc := range []struct{ field, old, next string }{
-		{"unlock principals", "unlock:\n  - \"user:approver-1\"", "unlock:\n  - \"user:other\""},
+		{"owner", "owner: approver-1", "owner: other"},
 		{"listen address", "listen:\n  addr: 127.0.0.1:0", "listen:\n  addr: 127.0.0.1:1234"},
 		{"status-page", "status-page:\n  addr: 127.0.0.1:0", "status-page:\n  addr: 127.0.0.1:1234"},
 		{"idp", "client-id: gateway-gw1", "client-id: other-gateway"},
@@ -403,7 +403,7 @@ func TestConfigWatcherDebouncesAndBacksOffFailedCandidates(t *testing.T) {
 	}
 }
 
-func TestReloadRequiresUnlockPrincipalsWithVaultAndNoUnattendedAgeIdentity(t *testing.T) {
+func TestReloadRequiresBootstrapOwnerWithVaultAndNoUnattendedAgeIdentity(t *testing.T) {
 	// This local Transit fixture makes the SOPS data key available without age.
 	t.Setenv("VAULT_TOKEN", "test-token")
 	var decrypts atomic.Int32
@@ -432,7 +432,7 @@ func TestReloadRequiresUnlockPrincipalsWithVaultAndNoUnattendedAgeIdentity(t *te
 	recipient := agekey.NewX25519(t).Recipient().String()
 	var plaintext string
 	_, _ = makeGatewayFixture(t, "https://idp.example.com", [][]string{{recipient}}, 0, nil, func(plain []byte) []byte {
-		plaintext = strings.Replace(string(plain), "# baxter-bootstrap\nunlock:\n  - \"user:approver-1\"\n", "", 1)
+		plaintext = strings.Replace(string(plain), "# baxter-bootstrap\nowner: approver-1", "owner: approver-1", 1)
 		return []byte(plaintext)
 	})
 	opts := gatewayOptions{
@@ -454,12 +454,12 @@ func TestReloadRequiresUnlockPrincipalsWithVaultAndNoUnattendedAgeIdentity(t *te
 		t.Fatalf("Vault could not decrypt the candidate with interactive mode disabled: %v", err)
 	}
 
-	const diagnostic = "locked startup requires unlock principals"
+	const diagnostic = "locked startup requires an unencrypted owner"
 	before := decrypts.Load()
 	opts.githubHTTPClient = stubGitHubHTTPClient(t)
 	if restarted, err := startGateway(opts); err == nil {
 		restarted.shutdown(context.Background())
-		t.Fatal("candidate unexpectedly started without raw unlock principals")
+		t.Fatal("candidate unexpectedly started without a cleartext owner")
 	} else if !strings.Contains(err.Error(), diagnostic) {
 		t.Fatalf("restart error = %v, want %q", err, diagnostic)
 	}

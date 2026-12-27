@@ -579,7 +579,7 @@ type BootstrapStatusPage struct {
 	GroupsScope         string
 	UsernameClaim       string
 	UsernameClaimUnique bool
-	UnlockPrincipals    []string
+	Owner               string
 	// Session is the effective owner UI sign-in session lifetime from
 	// cleartext status-page.session, defaults when unset.
 	Session UISessionLifetime
@@ -721,25 +721,18 @@ func ParseBootstrapStatusPage(encryptedYAML []byte) (BootstrapStatusPage, error)
 		}
 	}
 
-	var unlockPrincipals []string
-	if unlockNode := findMappingValue(root, "unlock"); unlockNode != nil {
-		if unlockNode.Kind != yaml.SequenceNode {
-			err := errors.New("bootstrap yaml: unlock must be a list of principals (user:<name> or idp:<group>)")
+	var owner string
+	// An encrypted owner is available only after unattended decryption.
+	if n := findMappingValue(root, "owner"); n != nil && !isSOPSEncryptedScalar(n) {
+		if n.Kind != yaml.ScalarNode {
+			err := errors.New("bootstrap yaml: owner must be one unencrypted username")
 			return BootstrapStatusPage{}, cfgval.Check(err.Error(), err)
 		}
-		for _, item := range unlockNode.Content {
-			if isSOPSEncryptedScalar(item) {
-				err := errors.New("bootstrap yaml: unlock must be unencrypted")
-				return BootstrapStatusPage{}, cfgval.Check(err.Error(), err)
-			}
-			v := strings.TrimSpace(item.Value)
-			if err := ValidatePrincipal(v); err != nil {
-				return BootstrapStatusPage{}, cfgval.Check("bootstrap yaml: unlock contains an invalid principal", fmt.Errorf("bootstrap yaml: unlock: %w", err))
-			}
-			unlockPrincipals = append(unlockPrincipals, v)
+		owner = n.Value
+		if err := validateOwner(owner); err != nil {
+			return BootstrapStatusPage{}, err
 		}
 	}
-
 	return BootstrapStatusPage{
 		Instance:            instance,
 		ListenAddr:          listenAddr,
@@ -755,7 +748,7 @@ func ParseBootstrapStatusPage(encryptedYAML []byte) (BootstrapStatusPage, error)
 		GroupsScope:         groupsScope,
 		UsernameClaim:       usernameClaim,
 		UsernameClaimUnique: usernameClaimUnique,
-		UnlockPrincipals:    unlockPrincipals,
+		Owner:               owner,
 		Session:             session,
 	}, nil
 }

@@ -381,7 +381,7 @@ access:
     approvers: decider
     decider-min-confidence: 0.85
 # baxter-bootstrap
-unlock: ["idp:ops"]
+owner: owner
 clients:
   test-agent:
     token-hash: %q
@@ -582,7 +582,7 @@ access:
     approvers: ["idp:ops", "decider"]
     decider-min-confidence: 0.85
 # baxter-bootstrap
-unlock: ["idp:ops"]
+owner: owner
 clients:
   test-agent:
     token-hash: %q

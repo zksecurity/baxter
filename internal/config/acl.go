@@ -799,11 +799,6 @@ func (c *Config) clientPaths(client string) []accessPath {
 }
 
 func (c *Config) validateACL() error {
-	for _, p := range c.Unlock {
-		if err := ValidatePrincipal(strings.TrimSpace(p)); err != nil {
-			return fmt.Errorf("config: unlock: %w", err)
-		}
-	}
 	if err := c.validateCapabilities(); err != nil {
 		return err
 	}
