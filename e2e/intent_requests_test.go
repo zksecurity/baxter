@@ -165,6 +165,7 @@ func TestIntegrationClientPolicyForRequests(t *testing.T) {
 		`approval() :- request("hcloud", "fixture", "GET").`,
 	}, "\n")
 	f := newConfiguredBearerFixture(t, time.Hour, func(cfg *config.Config) {
+		cfg.Owner = "approver"
 		for name, client := range cfg.Clients {
 			client.Policy = policy
 			cfg.Clients[name] = client

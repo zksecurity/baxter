@@ -191,6 +191,11 @@ func (c *memoryCore) scheduleBearerExpiryLocked(b *derivedBearer, now time.Time)
 func (c *memoryCore) findBearerGrantLocked(s *sessionState, aud bearerAudience, id string, now time.Time) *grantState {
 	var best *grantState
 	for _, g := range s.grants {
+		// A decision on one HTTP request must never back a general bearer.
+		// An opened grant only carries the token. Each use checks policy again.
+		if !g.opens() && (g.byPolicy || g.operation.call != callOfAll) {
+			continue
+		}
 		if (id != "" && g.id != id) || !c.isGrantLiveLocked(g, now) {
 			continue
 		}
