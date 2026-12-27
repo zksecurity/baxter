@@ -31,9 +31,9 @@ func TestExceptions(t *testing.T) {
 		{`allow() :- request("aws", "s3", "GetObject", "eu-west-1"). allow() :- request("aws", "s3", "GetObject", "eu-west-1", "x").`, role(""), true},
 		{`allow() :- request("aws", "s3", "GetObject", "eu-west-1"). deny() :- request("aws", "s3", "GetObject", "eu-west-1").`, role(""), false},
 
-		{`allow() :- request("cloudflare"). deny() :- request("cloudflare", "acme.dev").`, perm("cloudflare:dns", "account"), false},
-		{`allow() :- request("cloudflare"). deny() :- request("cloudflare", "acme.dev").`, perm("cloudflare:dns", "example.com"), true},
-		{`allow() :- request("cloudflare", "account").`, perm("cloudflare:workers", "account"), true},
+		{`allow() :- request("cloudflare"). deny() :- request("cloudflare", "acme.dev").`, requestinfo.RequestInfo{Permission: "cloudflare:dns", Target: "account", Method: "GET", Path: "/client/v4/x"}, false},
+		{`allow() :- request("cloudflare"). deny() :- request("cloudflare", "acme.dev").`, requestinfo.RequestInfo{Permission: "cloudflare:dns", Target: "example.com", Method: "GET", Path: "/client/v4/x"}, true},
+		{`allow() :- request("cloudflare", "account").`, requestinfo.RequestInfo{Permission: "cloudflare:workers", Target: "account", Method: "GET", Path: "/client/v4/x"}, true},
 
 		{`allow() :- request("hcloud", "prod"). deny() :- request("hcloud", "prod", "DELETE").`, perm("hcloud:write", "prod"), false},
 		{`allow() :- request("hcloud", "prod"). deny() :- request("hcloud", "prod", "DELETE").`, requestinfo.RequestInfo{Permission: "hcloud:write", Target: "prod", Method: "POST", Path: "/v1/servers"}, true},
@@ -41,13 +41,18 @@ func TestExceptions(t *testing.T) {
 		{`allow() :- request("ssh.exec", "staging", "deploy", "uptime").`, requestinfo.RequestInfo{Permission: "ssh:staging:deploy:exec", Command: "uptime; id"}, false},
 		{`allow() :- request("ssh.exec", "staging", "deploy", C), !matches(C, "rm .*").`, requestinfo.RequestInfo{Permission: "ssh:staging:deploy:exec", Command: "rm a\nb"}, false},
 
+		// Everything in AWS is also each request to its services.
+		{`allow() :- request("aws").`, requestinfo.RequestInfo{Permission: "aws:full", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/", AWSAction: "GetItem"}, true},
+		{`allow() :- request("aws.api", "dynamodb").`, perm("aws:full", ""), false},
+		{`allow() :- request("aws"). deny() :- request("aws.api", "iam").`, perm("aws:full", ""), false},
+		{`allow() :- request("aws.api", "dynamodb", _, "POST", "/", "GetItem").`, requestinfo.RequestInfo{Permission: "aws:full", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/"}, false},
 		// An operation that can do what another one can.
 		{`allow() :- request("ssh.exec", "staging", "deploy"). deny() :- request("ssh.sftp", "staging").`, perm("ssh:staging:deploy:exec", "staging"), false},
 		{`allow() :- request("ssh.exec", "staging", "deploy").`, perm("ssh:staging:deploy:sftp", "staging"), true},
 		{`allow() :- request("ssh.exec", "staging", "deploy", "uptime").`, perm("ssh:staging:deploy:sftp", "staging"), false},
 		{`allow() :- request("hcloud", "prod").`, perm("hcloud:read", "prod"), true},
 		{`allow() :- request("hcloud", "prod", "POST").`, perm("hcloud:read", "prod"), false},
-		{`allow() :- request("cloudflare", "account").`, perm("cloudflare:dns", "acme.dev"), true},
+		{`allow() :- request("cloudflare", "account").`, requestinfo.RequestInfo{Permission: "cloudflare:dns", Target: "acme.dev", Method: "GET", Path: "/client/v4/x"}, true},
 
 		// Baxter has these names in lower case.
 		{`allow() :- request(_, "acme/widgets"). deny() :- request("git.push", "Acme/Widgets", "main").`, request("git.push", "acme/widgets", "main", ""), false},

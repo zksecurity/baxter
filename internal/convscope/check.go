@@ -318,6 +318,12 @@ func checkConstant(term ast.BaseTerm, k kinds) error {
 		if !slices.Contains(methods, value) {
 			return fmt.Errorf("there is no method %q: they are in upper case, such as %q", value, methods[0])
 		}
+	case "AWSService":
+		if known, scoped := aws.IsService(value); !known {
+			return fmt.Errorf("there is no AWS service %q in the AWS CLI", value)
+		} else if scoped {
+			return fmt.Errorf("%s has actions of its own: write request(\"aws\", %q, Action, Region, Resource)", value, value)
+		}
 	case "Service":
 		if !slices.ContainsFunc(aws.Permissions(), func(p string) bool { return strings.HasPrefix(p, "aws:"+strings.ToLower(value)+":") }) {
 			return fmt.Errorf("there is no AWS service %q", value)

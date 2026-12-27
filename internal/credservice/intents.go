@@ -77,9 +77,18 @@ type toolOperation struct {
 // a policy decides about it: its grant is for this call. Every other grant is for all calls.
 type call struct {
 	command, method, path string
+	// service, region and action are of a request to AWS.
+	service, region, action string
 	// opens marks a grant that allows nothing itself. It only lets an agent have a bearer, and
 	// each request with that bearer is decided, see openedGrant.
 	opens bool
+}
+
+// WithAWSRequest records a request to a service of AWS that has no permission for its action.
+func WithAWSRequest(ctx context.Context, r aws.APIRequest) context.Context {
+	op := operationFrom(ctx)
+	op.call = call{method: r.Method, path: r.Path, service: r.Service, region: r.Region, action: r.Action}
+	return context.WithValue(ctx, toolOperationKey{}, op)
 }
 
 // String is for people. It is empty if a grant is for all calls.
@@ -87,6 +96,8 @@ func (c call) String() string {
 	switch {
 	case c.opens:
 		return "nothing yet: each request is decided"
+	case c.service != "":
+		return strings.Join(strings.Fields(c.service+" "+c.region+" "+c.action+" "+c.method+" "+c.path), " ")
 	case c.method != "":
 		return c.method + " " + c.path
 	default:
@@ -1413,7 +1424,7 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			Branch:             t.Branch,
 			AWSResource:        t.AWS.Resource,
 			AWSFunctionARN:     t.AWS.FunctionARN,
-			AWSRegion:          t.AWS.Region,
+			AWSRegion:          cmp.Or(t.AWS.Region, ps.operation.call.region),
 			Tag:                t.Tag,
 			AllowDelete:        t.AllowDelete,
 			AllowUpdate:        t.AllowUpdate,
@@ -1429,6 +1440,8 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			Command:            ps.operation.call.command,
 			Method:             ps.operation.call.method,
 			Path:               ps.operation.call.path,
+			AWSService:         ps.operation.call.service,
+			AWSAction:          ps.operation.call.action,
 		},
 		Known: c.knownNamesLocked(ps),
 	}

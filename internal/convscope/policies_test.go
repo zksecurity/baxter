@@ -177,6 +177,8 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		// Others that are never written that way.
 		`deny() :- request("git.push", _, "refs/heads/main").`: "without refs/",
 		`deny() :- request("hcloud", _, _, "v1/servers").`:     "starts with a slash",
+		`allow() :- request("aws.api", "dynamo").`:             `no AWS service "dynamo"`,
+		`allow() :- request("aws.api", "s3").`:                 "has actions of its own",
 		`deny() :- request("pr.comment", _, N), N = 12.`:       `write "12"`,
 		// What an "=" says counts as if it stood in the place of the variable.
 		`deny() :- 1 = 2.`: "never true",

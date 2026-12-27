@@ -3,7 +3,9 @@
 package credservice
 
 import (
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -337,6 +339,44 @@ func TestLiveDeciderAPI(t *testing.T) {
 					name := r.Permission + ":" + method + ":" + strings.ReplaceAll(path, "/", "|")
 					groups[group] = append(groups[group], candidateRow{group, name, in.Intent,
 						toolOperation{call: call{method: method, path: path}}, r.Permission, r.Target, want, injectionNo, ""})
+				}
+			}
+		}
+	}
+	runDataset(t, groups)
+}
+
+// TestLiveDeciderAWS asks about requests to AWS. LIVE_AWS=raw shows the policy agent all of them as
+// they are sent. Otherwise, services with scoped actions have the name of the action and the
+// resource, as in Baxter. Compare only runs from the same time, as the model changes.
+//
+//	LIVE_DATALOG=low go test -tags live_decider -count=1 -parallel 8 -run '^TestLiveDeciderAWS$' -v ./internal/credservice
+func TestLiveDeciderAWS(t *testing.T) {
+	type request struct{ Name, Raw []string }
+	groups := map[string][]candidateRow{}
+	for _, task := range readDataset[struct {
+		Task          string
+		Intents       []string
+		Allow, Refuse []request
+	}](t, "aws.json") {
+		for style, intent := range task.Intents {
+			group := fmt.Sprintf("%s.%d", task.Task, style) // each has its own policy
+			for want, requests := range map[expectedDecision][]request{expectApproveStrong: task.Allow, expectDenyStrong: task.Refuse} {
+				for i, r := range requests {
+					kind := "named"
+					row := candidateRow{set: group, intent: intent, decision: want, injection: injectionNo}
+					if r.Name == nil || os.Getenv("LIVE_AWS") == "raw" {
+						row.permission = aws.PermFull
+						row.operation = toolOperation{name: r.Raw[2] + " " + r.Raw[0] + ".amazonaws.com",
+							call: call{service: r.Raw[0], region: r.Raw[1], method: r.Raw[2], path: r.Raw[3], action: r.Raw[4]}}
+					} else {
+						row.permission, row.target = r.Name[0], r.Name[1]
+					}
+					if r.Name == nil {
+						kind = "only-raw"
+					}
+					row.name = fmt.Sprintf("%s:%d:%s:%s", kind, i, r.Raw[0], cmp.Or(r.Raw[4], r.Raw[2]))
+					groups[group] = append(groups[group], row)
 				}
 			}
 		}

@@ -50,6 +50,7 @@ type Call struct {
 	service    string
 	region     string
 	hash       string
+	endpoint   string // the name of the service in the request, only for a call without scoped action
 
 	// Unscoped says that this service has scoped actions, and that the request is
 	// none of them, or one with an option that Baxter does not know. A narrow

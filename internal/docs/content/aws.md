@@ -109,6 +109,11 @@ an AWS denial with a different role. For S3, EC2, STS, SQS and Lambda, an
 intent never leads to `aws:full`, also not for an action or option without
 a scoped permission. Ask for it with `bx add aws:full`.
 
+A policy can allow single requests to the other services, without the rest of
+the full role: `request("aws.api", Service, Region, Method, Path, Action)`, such
+as `dynamodb`, `eu-west-1`, `POST`, `/`, `GetItem`. See `bx docs policy`. It does
+not show on what a request acts when that is in the body, such as the table.
+
 The full role supports standard SigV4 requests to commercial AWS endpoints
 in the pinned SDK catalog. Custom hosts, endpoint discovery, SigV4a,
 and event streams are outside this support. Requests other than streamed

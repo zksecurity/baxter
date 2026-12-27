@@ -377,3 +377,53 @@ func TestAWSDecisionLimit(t *testing.T) {
 		t.Errorf("what is decided already: HTTP %d", w.Code)
 	}
 }
+
+// A policy decides about each request to a service without scoped actions. It reaches the full role
+// only for that request.
+func TestAWSPolicyForAnyService(t *testing.T) {
+	issuer := stsfake.NewServer(t, time.Now, func(*http.Request, stsfake.Call) bool { return true })
+	var sent []string
+	provider := awsRoundTrip(func(r *http.Request) (*http.Response, error) {
+		sent = append(sent, r.Header.Get("X-Amz-Target")+r.URL.Path)
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}, nil
+	})
+	cfg := intentTestConfig(t, "https://model.invalid/v1/decisions")
+	cfg.Decider = nil
+	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", FullRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1",
+		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
+	cfg.CredentialGroups["aws"] = []string{aws.PermFull}
+	cfg.Access = map[string]*config.AccessEntry{"aws": {Principals: []string{"user:alice"}}, config.BuiltinPermRevoke: {Principals: []string{"user:alice"}}}
+	m, _, _ := newIntentTestManager(t, cfg, http.DefaultClient, nil)
+	peer, id := enrollTestPeer(t, m)
+	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("aws.api", "dynamodb", "us-east-1", "POST", "/", "GetItem").
+allow() :- request("aws.api", "cloudfront", _, "GET").
+allow() :- request("aws.api", S, _, "DELETE"), S != "cloudfront".`})
+	h := m.AgentHandler(map[string]AgentOperation{aws.ProxyRoute: m.AWSOperation(provider)})
+	for _, tc := range []struct {
+		method, path, target string
+		want                 int
+	}{
+		{"POST", "dynamodb/us-east-1/", "DynamoDB_20120810.GetItem", http.StatusOK},
+		{"POST", "dynamodb/us-east-1/", "DynamoDB_20120810.DeleteTable", http.StatusForbidden},
+		{"POST", "dynamodb/eu-west-1/", "DynamoDB_20120810.GetItem", http.StatusForbidden},
+		{"POST", "dynamodb/us-east-1/", "", http.StatusForbidden},
+		{"GET", "cloudfront/us-east-1/2020-05-31/distribution?Marker=x", "", http.StatusOK},
+		{"DELETE", "cloudfront/us-east-1/2020-05-31/distribution/E1", "", http.StatusForbidden},
+		// For S3, Baxter has actions. A request with an option that it does not know is no way around them.
+		{"DELETE", "s3/us-east-1/bucket/key?x=1", "", http.StatusForbidden},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), tc.method, enrolled.Origin+aws.ProxyRoute+tc.path, nil)
+		if tc.target != "" {
+			r.Header.Set("X-Amz-Target", tc.target)
+		}
+		r.TLS = peer.TLS
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %s %s: HTTP %d, want %d", tc.method, tc.path, tc.target, w.Code, tc.want)
+		}
+	}
+	if len(sent) != 2 {
+		t.Errorf("sent %q", sent)
+	}
+}

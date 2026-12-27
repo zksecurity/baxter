@@ -131,6 +131,8 @@ func newCall(op string, args ...string) call { return call{op: op, args: trimmed
 // can.
 func (c call) wider() []call {
 	switch c.op {
+	case "aws.api":
+		return []call{newCall("aws")}
 	case "ssh.sftp":
 		return []call{newCall("ssh.exec", c.arg(0), c.arg(1))} // a shell
 	case "secret.use":
@@ -221,6 +223,10 @@ func (c call) parts() []call {
 	case "ssh.exec":
 		if c.arg(2) == "" {
 			return []call{newCall("ssh.sftp", c.arg(0), c.arg(1))}
+		}
+	case "aws":
+		if len(c.args) == 0 {
+			return []call{newCall("aws.api")}
 		}
 	case "secret.raw":
 		return []call{newCall("secret.use", c.arg(0))}

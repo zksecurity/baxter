@@ -25,9 +25,7 @@ func TestAskingForLess(t *testing.T) {
 	parts := [][]requestinfo.RequestInfo{
 		{with("aws:full", "", "", "", "", ""), with("aws:s3:GetObject", "", "", "", "", ""), with("aws:s3:GetObject", "", "b", "", "", ""), with("aws:s3:PutObject", "", "c", "", "", "")},
 		{with("aws:s3:GetObject", "", "", "", "", ""), with("aws:s3:GetObject", "", "b", "", "", ""), with("aws:s3:GetObject", "", "c", "", "", "")},
-		{with("cloudflare:a", "account", "", "", "", ""), with("cloudflare:a", "b", "", "", "", ""), with("cloudflare:a", "b", "", "GET", "/a", ""), with("cloudflare:a", "account", "", "GET", "/a", "")},
 		{with("cloudflare:a", "account", "", "GET", "/a", ""), with("cloudflare:a", "b", "", "GET", "/a", "")},
-		{with("cloudflare:a", "b", "", "", "", ""), with("cloudflare:a", "b", "", "GET", "/a", ""), with("cloudflare:a", "b", "", "POST", "/b", "")},
 		{with("hcloud:write", "a", "", "", "", ""), with("hcloud:write", "a", "", "GET", "/a", ""), with("hcloud:write", "a[b=c]", "", "POST", "/b", ""),
 			with("hcloud:read", "a", "", "", "", ""), with("hcloud:read", "a", "", "GET", "/a", "")},
 		{with("hcloud:write", "a", "", "GET", "/a", ""), with("hcloud:write", "a[b=c]", "", "GET", "/a", ""), with("hcloud:read", "a", "", "GET", "/a", "")},

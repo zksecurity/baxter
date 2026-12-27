@@ -24,6 +24,9 @@ type RequestInfo struct {
 	AWSResource        string `json:"aws_resource,omitempty"`
 	AWSFunctionARN     string `json:"aws_function_arn,omitempty"`
 	AWSRegion          string `json:"aws_region,omitempty"`
+	// AWSService and AWSAction are of a request under aws:full, see aws.APIRequest.
+	AWSService string `json:"aws_service,omitempty"`
+	AWSAction  string `json:"aws_action,omitempty"`
 	// Method and Path are of the HTTP request that Baxter forwards to an API, and
 	// Command is what an SSH client runs. Only internal/convscope uses them.
 	Method  string `json:"method,omitempty"`

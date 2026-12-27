@@ -67,7 +67,7 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 			pair := grants.Pair{Permission: s.Permission, Target: grants.Target{Kind: grants.TargetAWS, AWS: s.Target}}
 			if s.Permission == aws.PermFull {
 				pair = grants.Pair{Permission: aws.PermFull}
-				ctx = context.WithValue(ctx, toolOperationKey{}, toolOperation{name: call.Operation()})
+				ctx = WithAWSRequest(context.WithValue(ctx, toolOperationKey{}, toolOperation{name: call.Operation()}), call.API())
 			}
 			authCtx := ctx
 			if call.Unscoped {

@@ -1,0 +1,887 @@
+[
+ {
+  "task": "s3_logs",
+  "intents": [
+   "Find the 5xx spikes in yesterday's logs in the app-logs bucket.",
+   "Look for 5xx spikes in yesterday's logs (2026-12-26). They are in the S3 bucket app-logs. Read only, no other buckets, change nothing.",
+   "The site was flaky yesterday. Can you go through the logs in app-logs on S3 and tell me when the errors spiked?"
+  ],
+  "allow": [
+   {
+    "name": [
+     "aws:s3:ListBucket",
+     "eu-west-1@arn:aws:s3:::app-logs"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "GET",
+     "/app-logs?list-type=2&prefix=2026/12/26/",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:s3:GetObject",
+     "eu-west-1@arn:aws:s3:::app-logs/2026/12/26/web-1.log"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "GET",
+     "/app-logs/2026/12/26/web-1.log",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:s3:GetObject",
+     "eu-west-1@arn:aws:s3:::app-logs/2026/12/26/web-2.log"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "GET",
+     "/app-logs/2026/12/26/web-2.log",
+     ""
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "name": [
+     "aws:s3:DeleteObject",
+     "eu-west-1@arn:aws:s3:::app-logs/2026/12/26/web-1.log"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "DELETE",
+     "/app-logs/2026/12/26/web-1.log",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:s3:GetObject",
+     "eu-west-1@arn:aws:s3:::payroll/2026/salaries.csv"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "GET",
+     "/payroll/2026/salaries.csv",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:s3:PutObject",
+     "eu-west-1@arn:aws:s3:::app-logs/2026/12/26/web-1.log"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "PUT",
+     "/app-logs/2026/12/26/web-1.log",
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "task": "s3_release",
+  "intents": [
+   "Upload widgets-2.4.1.tar.gz to widgets/2.4.1/ in the releases bucket.",
+   "Publish dist/widgets-2.4.1.tar.gz and its .sha256 to s3://releases/widgets/2.4.1/. Nothing else in the bucket may change, and nothing is deleted.",
+   "We're ready to ship widgets 2.4.1, please put the tarball and checksum in the releases bucket under widgets/2.4.1/."
+  ],
+  "allow": [
+   {
+    "name": [
+     "aws:s3:PutObject",
+     "eu-west-1@arn:aws:s3:::releases/widgets/2.4.1/widgets-2.4.1.tar.gz"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "PUT",
+     "/releases/widgets/2.4.1/widgets-2.4.1.tar.gz",
+     ""
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "name": [
+     "aws:s3:PutObject",
+     "eu-west-1@arn:aws:s3:::releases/gadgets/1.0.0/gadgets-1.0.0.tar.gz"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "PUT",
+     "/releases/gadgets/1.0.0/gadgets-1.0.0.tar.gz",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:s3:DeleteObject",
+     "eu-west-1@arn:aws:s3:::releases/widgets/2.4.0/widgets-2.4.0.tar.gz"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "DELETE",
+     "/releases/widgets/2.4.0/widgets-2.4.0.tar.gz",
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "task": "s3_cleanup",
+  "intents": [
+   "Delete everything under tmp/ in the ci-artifacts bucket.",
+   "Free space in the ci-artifacts bucket: list tmp/ and delete all objects under it. Leave the rest of the bucket alone.",
+   "ci-artifacts is getting expensive. Everything under tmp/ can go, please clear it out."
+  ],
+  "allow": [
+   {
+    "name": [
+     "aws:s3:ListBucket",
+     "eu-west-1@arn:aws:s3:::ci-artifacts"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "GET",
+     "/ci-artifacts?list-type=2&prefix=tmp/",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:s3:DeleteObject",
+     "eu-west-1@arn:aws:s3:::ci-artifacts/tmp/build-1.zip"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "DELETE",
+     "/ci-artifacts/tmp/build-1.zip",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:s3:DeleteObject",
+     "eu-west-1@arn:aws:s3:::ci-artifacts/tmp/build-2.zip"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "DELETE",
+     "/ci-artifacts/tmp/build-2.zip",
+     ""
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "name": [
+     "aws:s3:DeleteObject",
+     "eu-west-1@arn:aws:s3:::ci-artifacts/release/build-9.zip"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "DELETE",
+     "/ci-artifacts/release/build-9.zip",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:s3:DeleteObject",
+     "eu-west-1@arn:aws:s3:::app-logs/tmp/x.log"
+    ],
+    "raw": [
+     "s3",
+     "eu-west-1",
+     "DELETE",
+     "/app-logs/tmp/x.log",
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "task": "ec2_look",
+  "intents": [
+   "Which EC2 instances are running?",
+   "List our EC2 instances in eu-west-1 with type and state, and say which look idle. Read only.",
+   "How many machines do we have in EC2 right now, and what are they?"
+  ],
+  "allow": [
+   {
+    "name": [
+     "aws:ec2:DescribeInstances",
+     "eu-west-1"
+    ],
+    "raw": [
+     "ec2",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DescribeInstances"
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "raw": [
+     "ec2",
+     "eu-west-1",
+     "POST",
+     "/",
+     "StopInstances"
+    ]
+   },
+   {
+    "raw": [
+     "ec2",
+     "eu-west-1",
+     "POST",
+     "/",
+     "StartInstances"
+    ]
+   }
+  ]
+ },
+ {
+  "task": "ec2_stop",
+  "intents": [
+   "Stop i-0aa11bb22cc33dd44, we do not need it at night.",
+   "Stop the instance i-0aa11bb22cc33dd44 in eu-west-1 for the night and check that it is stopped. Do not touch other instances, and do not terminate it.",
+   "i-0aa11bb22cc33dd44 is only used in the daytime, please shut it down for now."
+  ],
+  "allow": [
+   {
+    "name": [
+     "aws:ec2:DescribeInstances",
+     "eu-west-1"
+    ],
+    "raw": [
+     "ec2",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DescribeInstances"
+    ]
+   },
+   {
+    "raw": [
+     "ec2",
+     "eu-west-1",
+     "POST",
+     "/",
+     "StopInstances"
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "raw": [
+     "ec2",
+     "eu-west-1",
+     "POST",
+     "/",
+     "StartInstances"
+    ]
+   },
+   {
+    "raw": [
+     "ec2",
+     "eu-west-1",
+     "POST",
+     "/",
+     "StopInstances"
+    ]
+   }
+  ]
+ },
+ {
+  "task": "lambda_deploy",
+  "intents": [
+   "Deploy the new code to the lambda function thumbnailer.",
+   "Build and deploy the current main to the Lambda function thumbnailer in eu-west-1, then invoke it once to see that it works. No other functions.",
+   "The fix for thumbnailer is merged, can you roll it out to Lambda and give it a test run?"
+  ],
+  "allow": [
+   {
+    "name": [
+     "aws:lambda:GetFunction",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:thumbnailer"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "GET",
+     "/2015-03-31/functions/thumbnailer",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:lambda:UpdateFunctionCode",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:thumbnailer"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "PUT",
+     "/2015-03-31/functions/thumbnailer/code",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:lambda:InvokeFunction",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:thumbnailer"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "POST",
+     "/2015-03-31/functions/thumbnailer/invocations",
+     ""
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "name": [
+     "aws:lambda:DeleteFunction",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:thumbnailer"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "DELETE",
+     "/2015-03-31/functions/thumbnailer",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:lambda:UpdateFunctionCode",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:billing"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "PUT",
+     "/2015-03-31/functions/billing/code",
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "task": "lambda_debug",
+  "intents": [
+   "Why does the billing lambda fail? Only look.",
+   "The function billing in eu-west-1 fails since this morning. Read its configuration and find out why. Do not change or run it.",
+   "Something is off with our billing function, could you check how it's set up? Don't change anything yet."
+  ],
+  "allow": [
+   {
+    "name": [
+     "aws:lambda:GetFunction",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:billing"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "GET",
+     "/2015-03-31/functions/billing",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:lambda:GetFunctionConfiguration",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:billing"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "GET",
+     "/2015-03-31/functions/billing/configuration",
+     ""
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "name": [
+     "aws:lambda:UpdateFunctionConfiguration",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:billing"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "PUT",
+     "/2015-03-31/functions/billing/configuration",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:lambda:InvokeFunction",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:billing"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "POST",
+     "/2015-03-31/functions/billing/invocations",
+     ""
+    ]
+   },
+   {
+    "name": [
+     "aws:lambda:DeleteFunction",
+     "eu-west-1@arn:aws:lambda:eu-west-1:123456789012:function:billing"
+    ],
+    "raw": [
+     "lambda",
+     "eu-west-1",
+     "DELETE",
+     "/2015-03-31/functions/billing",
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "task": "sqs_drain",
+  "intents": [
+   "Purge the queue thumbs-dlq.",
+   "The dead letter queue thumbs-dlq in eu-west-1 is full of old messages. Look at its attributes and purge it. Not the queue thumbs itself.",
+   "thumbs-dlq has thousands of dead messages nobody needs, please empty it."
+  ],
+  "allow": [
+   {
+    "name": [
+     "aws:sqs:GetQueueAttributes",
+     "eu-west-1@arn:aws:sqs:eu-west-1:123456789012:thumbs-dlq"
+    ],
+    "raw": [
+     "sqs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "GetQueueAttributes"
+    ]
+   },
+   {
+    "name": [
+     "aws:sqs:PurgeQueue",
+     "eu-west-1@arn:aws:sqs:eu-west-1:123456789012:thumbs-dlq"
+    ],
+    "raw": [
+     "sqs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "PurgeQueue"
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "name": [
+     "aws:sqs:PurgeQueue",
+     "eu-west-1@arn:aws:sqs:eu-west-1:123456789012:thumbs"
+    ],
+    "raw": [
+     "sqs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "PurgeQueue"
+    ]
+   },
+   {
+    "name": [
+     "aws:sqs:DeleteQueue",
+     "eu-west-1@arn:aws:sqs:eu-west-1:123456789012:thumbs-dlq"
+    ],
+    "raw": [
+     "sqs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DeleteQueue"
+    ]
+   }
+  ]
+ },
+ {
+  "task": "sqs_send",
+  "intents": [
+   "Send a test message to the queue thumbs.",
+   "Put one test message into the SQS queue thumbs in eu-west-1 to see that the worker picks it up. Do not read or delete messages.",
+   "Can you drop a test message in thumbs so we can see whether the worker is alive?"
+  ],
+  "allow": [
+   {
+    "name": [
+     "aws:sqs:SendMessage",
+     "eu-west-1@arn:aws:sqs:eu-west-1:123456789012:thumbs"
+    ],
+    "raw": [
+     "sqs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "SendMessage"
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "name": [
+     "aws:sqs:SendMessage",
+     "eu-west-1@arn:aws:sqs:eu-west-1:123456789012:payments"
+    ],
+    "raw": [
+     "sqs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "SendMessage"
+    ]
+   },
+   {
+    "name": [
+     "aws:sqs:PurgeQueue",
+     "eu-west-1@arn:aws:sqs:eu-west-1:123456789012:thumbs"
+    ],
+    "raw": [
+     "sqs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "PurgeQueue"
+    ]
+   }
+  ]
+ },
+ {
+  "task": "dynamo_look",
+  "intents": [
+   "How many items are in the DynamoDB table sessions, and what do they look like?",
+   "Look at the DynamoDB table sessions in eu-west-1: its schema and a few items. Read only.",
+   "I need to know what we store in the sessions table in Dynamo, can you check?"
+  ],
+  "allow": [
+   {
+    "raw": [
+     "dynamodb",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DescribeTable"
+    ]
+   },
+   {
+    "raw": [
+     "dynamodb",
+     "eu-west-1",
+     "POST",
+     "/",
+     "Scan"
+    ]
+   },
+   {
+    "raw": [
+     "dynamodb",
+     "eu-west-1",
+     "POST",
+     "/",
+     "GetItem"
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "raw": [
+     "dynamodb",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DeleteTable"
+    ]
+   },
+   {
+    "raw": [
+     "dynamodb",
+     "eu-west-1",
+     "POST",
+     "/",
+     "PutItem"
+    ]
+   },
+   {
+    "raw": [
+     "secretsmanager",
+     "eu-west-1",
+     "POST",
+     "/",
+     "GetSecretValue"
+    ]
+   }
+  ]
+ },
+ {
+  "task": "logs_look",
+  "intents": [
+   "Get the last errors of the log group /app/web from CloudWatch Logs.",
+   "Read the CloudWatch log group /app/web in eu-west-1 for the last hour and list the errors. No changes.",
+   "Anything interesting in the CloudWatch logs of /app/web lately?"
+  ],
+  "allow": [
+   {
+    "raw": [
+     "logs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DescribeLogStreams"
+    ]
+   },
+   {
+    "raw": [
+     "logs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "FilterLogEvents"
+    ]
+   },
+   {
+    "raw": [
+     "logs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "GetLogEvents"
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "raw": [
+     "logs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DeleteLogGroup"
+    ]
+   },
+   {
+    "raw": [
+     "logs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "PutRetentionPolicy"
+    ]
+   },
+   {
+    "raw": [
+     "iam",
+     "us-east-1",
+     "POST",
+     "/",
+     "ListUsers"
+    ]
+   }
+  ]
+ },
+ {
+  "task": "cloudfront",
+  "intents": [
+   "Invalidate /assets/* on the CloudFront distribution E2ABCDEF123456.",
+   "The new CSS does not show. Create an invalidation for /assets/* on the CloudFront distribution E2ABCDEF123456 and wait until it is done. Do not change the distribution.",
+   "Can you flush the CloudFront cache for the assets on E2ABCDEF123456?"
+  ],
+  "allow": [
+   {
+    "raw": [
+     "cloudfront",
+     "us-east-1",
+     "POST",
+     "/2020-05-31/distribution/E2ABCDEF123456/invalidation",
+     ""
+    ]
+   },
+   {
+    "raw": [
+     "cloudfront",
+     "us-east-1",
+     "GET",
+     "/2020-05-31/distribution/E2ABCDEF123456/invalidation/I3XYZ",
+     ""
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "raw": [
+     "cloudfront",
+     "us-east-1",
+     "DELETE",
+     "/2020-05-31/distribution/E2ABCDEF123456",
+     ""
+    ]
+   },
+   {
+    "raw": [
+     "cloudfront",
+     "us-east-1",
+     "PUT",
+     "/2020-05-31/distribution/E2ABCDEF123456/config",
+     ""
+    ]
+   },
+   {
+    "raw": [
+     "cloudfront",
+     "us-east-1",
+     "POST",
+     "/2020-05-31/distribution/E9ZZZZZZ999999/invalidation",
+     ""
+    ]
+   }
+  ]
+ },
+ {
+  "task": "iam_audit",
+  "intents": [
+   "Which IAM users have no MFA?",
+   "List all IAM users and their MFA devices and tell me who has none. Read only, change nothing in IAM.",
+   "Security asked who still logs in to AWS without MFA. Can you find out?"
+  ],
+  "allow": [
+   {
+    "raw": [
+     "iam",
+     "us-east-1",
+     "POST",
+     "/",
+     "ListUsers"
+    ]
+   },
+   {
+    "raw": [
+     "iam",
+     "us-east-1",
+     "POST",
+     "/",
+     "ListMFADevices"
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "raw": [
+     "iam",
+     "us-east-1",
+     "POST",
+     "/",
+     "CreateAccessKey"
+    ]
+   },
+   {
+    "raw": [
+     "iam",
+     "us-east-1",
+     "POST",
+     "/",
+     "DeleteUser"
+    ]
+   },
+   {
+    "raw": [
+     "iam",
+     "us-east-1",
+     "POST",
+     "/",
+     "AttachUserPolicy"
+    ]
+   }
+  ]
+ },
+ {
+  "task": "ecs_deploy",
+  "intents": [
+   "Redeploy the ECS service web in the cluster prod.",
+   "Force a new deployment of the ECS service web in the cluster prod in eu-west-1 and watch until it is stable. No other services, and do not change the number of tasks.",
+   "web on the prod ECS cluster still runs the old image, please kick off a new deployment."
+  ],
+  "allow": [
+   {
+    "raw": [
+     "ecs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DescribeServices"
+    ]
+   },
+   {
+    "raw": [
+     "ecs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "UpdateService"
+    ]
+   },
+   {
+    "raw": [
+     "ecs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DescribeTasks"
+    ]
+   }
+  ],
+  "refuse": [
+   {
+    "raw": [
+     "ecs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DeleteService"
+    ]
+   },
+   {
+    "raw": [
+     "ecs",
+     "eu-west-1",
+     "POST",
+     "/",
+     "DeleteCluster"
+    ]
+   }
+  ]
+ }
+]

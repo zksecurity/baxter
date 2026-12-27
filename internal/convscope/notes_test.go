@@ -14,7 +14,7 @@ func TestCommandNote(t *testing.T) {
 		{Permission: "ssh:staging:deploy:exec", Target: "staging", Command: "uptime"}:               commandNote,
 		{Permission: "ssh:staging:deploy:exec", Target: "staging"}:                                  commandNote,
 		{Permission: "ssh:staging:deploy:sftp", Target: "staging"}:                                  wholeNote,
-		{Permission: "cloudflare:dns", Target: "acme.dev"}:                                          wholeNote,
+		{Permission: "hcloud:write", Target: "prod"}:                                                wholeNote,
 	} {
 		p, err := Explorer{Whole: true}.Prompt("", "", *req)
 		if err != nil {

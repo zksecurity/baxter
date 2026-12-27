@@ -47,7 +47,7 @@ func TestEveryPermission(t *testing.T) {
 		check(requestinfo.RequestInfo{Permission: "github:x", Operation: string(op), Target: "acme/widgets", Workflow: []byte(`{"id":"1","ref":"main"}`)})
 	}
 	// These come from flags of a push, or a mode of SSH.
-	for _, op := range []string{"git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "github.api"} {
+	for _, op := range []string{"git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "github.api", "aws.api", "cloudflare"} {
 		seen[op] = true
 	}
 	for i, op := range convscope.OperationNames {

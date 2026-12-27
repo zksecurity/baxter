@@ -102,7 +102,7 @@ func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
 		}
 		req.Header[name] = vs
 	}
-	c := &Call{request: req, service: ep.signer, region: region, Scope: Scope{Permission: PermFull},
+	c := &Call{request: req, endpoint: parts[0], service: ep.signer, region: region, Scope: Scope{Permission: PermFull},
 		Unscoped: cfg.RoleARN != "" && scopedServices[parts[0]]}
 	if ep.signer == "s3" && r.ContentLength >= 0 {
 		if r.ContentLength > 5<<30 {
