@@ -272,7 +272,7 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 			return errors.New("write deny() instead of block()")
 		case head.Symbol == "matches":
 			return errors.New("matches is given by Baxter and cannot be defined")
-		case (head.Symbol == "allow" || head.Symbol == "auto" || head.Symbol == "deny") && head.Arity != 0:
+		case (head.Symbol == "allow" || head.Symbol == "auto" || head.Symbol == "decide" || head.Symbol == "deny") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
 		}
 		if err := noAgentName(clause, clause.Head.Args...); err != nil {

@@ -40,6 +40,7 @@ const (
 	// The access entry keys that tune the decider for one rule.
 	accessKeyMinConfidence = "decider-min-confidence"
 	accessKeyFallback      = "decider-fallback"
+	accessKeyMethod        = "decider-method"
 )
 
 // AccessEntry is one entry under the top-level `access:` map (§5.7).
@@ -53,6 +54,7 @@ type AccessEntry struct {
 	Principals        []string
 	AutoMinConfidence *float64
 	AutoFallback      AutoFallback
+	AutoMethod        AutoMethod
 	MaxRedemptions    *int32
 	// Lifetimes overrides Baxter-wide default and maximum grant
 	// lifetime for the pairs this entry's rules cover.
@@ -113,6 +115,7 @@ const (
 	AccessEntryInvalidAutoMinConfidence   AccessEntryReason = "invalid_auto_min_confidence"
 	AccessEntryDuplicateAutoFallback      AccessEntryReason = "duplicate_auto_fallback"
 	AccessEntryInvalidAutoFallback        AccessEntryReason = "invalid_auto_fallback"
+	AccessEntryInvalidAutoMethod          AccessEntryReason = "invalid_auto_method"
 )
 
 // ErrInvalidAccessEntry is unwrapped by all *AccessEntryError failures.
@@ -157,6 +160,8 @@ func (e *AccessEntryError) Error() string {
 		return "access decider-min-confidence must be a number in (0, 1]"
 	case AccessEntryDuplicateAutoFallback:
 		return "duplicate access decider-fallback"
+	case AccessEntryInvalidAutoMethod:
+		return `access decider-method must be "decide" or "auto", once`
 	case AccessEntryInvalidAutoFallback:
 		return `access decider-fallback must be "escalate" or "refuse"`
 	default:
@@ -259,7 +264,9 @@ const (
 	ACLMissingDecider        ACLReason = "missing_decider"
 	ACLAutoOptionWithoutAuto ACLReason = "auto_option_without_auto"
 	ACLInvalidAutoFallback   ACLReason = "invalid_auto_fallback"
-	ACLStoredWithoutApprover ACLReason = "stored_without_approver"
+	// ACLMethodWithoutConfidence: a policy has no confidence, so a limit for it would do nothing.
+	ACLMethodWithoutConfidence ACLReason = "method_without_confidence"
+	ACLStoredWithoutApprover   ACLReason = "stored_without_approver"
 )
 
 // ErrInvalidACL is unwrapped by all *ACLError failures.
@@ -300,6 +307,8 @@ func (e *ACLError) Error() string {
 		return fmt.Sprintf("config: access.%s has \"decider\" among its approvers and requires a top-level decider: section", e.Group)
 	case ACLAutoOptionWithoutAuto:
 		return fmt.Sprintf("config: access.%s sets decider-* options without \"decider\" in approvers", e.Group)
+	case ACLMethodWithoutConfidence:
+		return fmt.Sprintf("config: access.%s cannot have decider-min-confidence with decider-method: auto", e.Group)
 	case ACLInvalidAutoFallback:
 		return fmt.Sprintf("config: access.%s.decider-fallback must be %q or %q", e.Group, AutoFallbackEscalate, AutoFallbackRefuse)
 	case ACLStoredWithoutApprover:
@@ -342,6 +351,12 @@ func (a *AccessEntry) UnmarshalYAML(value *yaml.Node) error {
 					return &AccessEntryError{Reason: AccessEntryInvalidAutoMinConfidence}
 				}
 				entry.AutoMinConfidence, haveAutoMinConf = &conf, true
+			case accessKeyMethod:
+				method := AutoMethod(node.Value)
+				if entry.AutoMethod != "" || node.Kind != yaml.ScalarNode || node.Tag != "!!str" || method != AutoMethodDecide && method != AutoMethodAuto {
+					return &AccessEntryError{Reason: AccessEntryInvalidAutoMethod}
+				}
+				entry.AutoMethod = method
 			case accessKeyFallback:
 				if haveAutoFallback {
 					return &AccessEntryError{Reason: AccessEntryDuplicateAutoFallback}
@@ -892,7 +907,7 @@ func (c *Config) validateAccessMapping(groupName string, entry *AccessEntry, isB
 		if isBuiltin || hasBuiltin {
 			return &ACLError{Reason: ACLAutoBuiltinDisallowed, Group: groupName}
 		}
-		if entry.Auto || entry.AutoMinConfidence != nil || entry.AutoFallback != "" {
+		if entry.Auto || entry.AutoMinConfidence != nil || entry.AutoFallback != "" || entry.AutoMethod != "" {
 			return &ACLError{Reason: ACLAutoOptionWithoutAuto, Group: groupName}
 		}
 		return nil
@@ -910,11 +925,14 @@ func (c *Config) validateAccessMapping(groupName string, entry *AccessEntry, isB
 				return &AccessEntryError{Reason: AccessEntryInvalidAutoMinConfidence}
 			}
 		}
+		if entry.AutoMethod == AutoMethodAuto && entry.AutoMinConfidence != nil {
+			return &ACLError{Reason: ACLMethodWithoutConfidence, Group: groupName}
+		}
 		if entry.AutoFallback != "" && entry.AutoFallback != AutoFallbackEscalate && entry.AutoFallback != AutoFallbackRefuse {
 			return &ACLError{Reason: ACLInvalidAutoFallback, Group: groupName}
 		}
 	} else {
-		if entry.AutoMinConfidence != nil || entry.AutoFallback != "" {
+		if entry.AutoMinConfidence != nil || entry.AutoFallback != "" || entry.AutoMethod != "" {
 			return &ACLError{Reason: ACLAutoOptionWithoutAuto, Group: groupName}
 		}
 		if len(entry.Principals) == 0 {

@@ -25,6 +25,17 @@ func TestPolicies(t *testing.T) {
 			t.Errorf("got %v, want %s", err, tc.want)
 		}
 	}
+	// Rules that a model decides need one.
+	const model = "decider:\n  api-key: key\n"
+	for _, rule := range []string{"auto", "decide"} {
+		client := "    policy: |\n      " + rule + "() :- request(\"git.push\", \"acme/widgets\").\n"
+		if err := add("", client); err == nil || !strings.Contains(err.Error(), rule+"() needs a model") {
+			t.Errorf("%s() without a decider: %v", rule, err)
+		}
+		if err := add(model, client); err != nil {
+			t.Errorf("%s() with a decider: %v", rule, err)
+		}
+	}
 	// v0.9.0-rc.1 had one for all clients. Left out silently, its denies would be gone.
 	if err := add("policy: |\n  deny() :- request(\"git.push\", \"acme/widgets\", \"main\").\n", good); err == nil || !strings.Contains(err.Error(), "strict YAML decoding failed") {
 		t.Errorf("a policy for all clients: %v", err)
@@ -50,7 +61,36 @@ func TestExamplePolicies(t *testing.T) {
 		t.Errorf("no rules for an agent's own secrets:\n%s", policy.String())
 	}
 	text = strings.Replace(text, "\nclients:\n  claude:\n", "\nclients:\n  claude:\n    policy: |\n"+policy.String(), 1)
-	if _, err := ParseStrict([]byte(text)); err != nil {
+	if _, err := ParseStrict([]byte(text + "\ndecider:\n  api-key: key\n")); err != nil {
 		t.Error(err)
+	}
+}
+
+// decider-method chooses between the two ways to decide under an intent.
+func TestDeciderMethod(t *testing.T) {
+	example := string(loadFilledExampleGatewayYAML(t))
+	parse := func(entry, extra string) (*Config, error) {
+		text := strings.Replace(example, "\n  boxes: [\"idp:gateway-ops\"]\n", "\n  boxes:\n    approvers: [\"idp:gateway-ops\", decider]\n"+entry, 1)
+		return ParseStrict([]byte(text + "\ndecider:\n  api-key: key\n" + extra))
+	}
+	for _, tc := range []struct{ entry, extra, problem string }{
+		{"", "", ""},
+		{"    decider-method: decide\n    decider-min-confidence: 0.5\n", "", ""},
+		{"    decider-method: auto\n", "", ""},
+		{"    decider-method: auto\n", "  policy:\n    model: other\n    effort: high\n    endpoint: https://x.example/v1\n", ""},
+		{"    decider-method: judge\n", "", "strict YAML decoding failed"},
+		{"    decider-method: auto\n    decider-min-confidence: 0.5\n", "", "decider-min-confidence"},
+		{"", "  policy:\n    endpoint: http://x.example\n", "policy.endpoint"},
+		{"", "  policy:\n    effort: \"very high\"\n", "policy.effort"},
+	} {
+		c, err := parse(tc.entry, tc.extra)
+		if tc.problem == "" && err != nil || tc.problem != "" && (err == nil || !strings.Contains(err.Error(), tc.problem)) {
+			t.Errorf("%q %q: %v, want %q", tc.entry, tc.extra, err, tc.problem)
+		}
+		if err == nil {
+			if p := c.Decider.EffectivePolicy(); p.Model == "" || p.Effort == "" || !strings.HasPrefix(p.Endpoint, "https://") {
+				t.Errorf("settings %+v", p)
+			}
+		}
 	}
 }

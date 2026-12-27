@@ -19,6 +19,10 @@ func (c *Config) validatePolicies() error {
 		if err := convscope.Check(policy); err != nil {
 			return fmt.Errorf("config: clients.%s.policy: %w", name, err)
 		}
+		// Without a model, these rules could never decide anything.
+		if rule := convscope.NeedsModel(policy); rule != "" && c.Decider == nil {
+			return fmt.Errorf("config: clients.%s.policy: %s needs a model, but there is no decider", name, rule)
+		}
 	}
 	return nil
 }

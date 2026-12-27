@@ -21,6 +21,7 @@ type Explorer struct {
 	Facts      Facts
 	Configured map[string][]string // by kind, such as "repositories"
 	Key        string              // see Session
+	Whole      bool                // see Session
 	Problem    string              // what was wrong with the last answer, if this is a second try
 }
 
@@ -40,7 +41,14 @@ var prompt string
 func (e Explorer) Instructions() string { return prompt }
 
 // Notes explain how a policy runs.
-func (e Explorer) Notes() []string { return slices.Clone(notes) }
+func (e Explorer) Notes() []string {
+	if e.Whole {
+		return append(slices.Clone(notes), wholeNote)
+	}
+	return slices.Clone(notes)
+}
+
+const wholeNote = "Here, Baxter gives access as a whole, and a request is the narrowest that it can give. So requests for ssh.exec, secret.use, cloudflare, hcloud and storage never have a command, method, path or label, and a rule that names one never matches: leave these arguments out. Judge what kind of access it is, on what: reading, changing or running commands, on this host as this account, in this project or zone. Do not refuse because it reaches more than the task needs, such as all servers of a project for one of them. But a task that only reads does not get access that changes something, and hcloud.dangerous, storage.dangerous and secret.raw need a task that says so."
 
 var notes = []string{
 	"A policy starts afresh for each request, runs for at most half a second and sees nothing but the facts below. An error counts as no.",

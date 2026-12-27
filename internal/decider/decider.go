@@ -108,7 +108,15 @@ type Options struct {
 	// MinConfidence, when above 0, is a floor under the confidence the fast
 	// check needs to approve on its own.
 	MinConfidence float64
+	// MayCall is asked before each call of a model, by a Decider that does not need one for
+	// each decision. It returns how long to wait if there were too many.
+	MayCall func() (wait time.Duration, ok bool)
 }
+
+// RateLimitError is returned when Options.MayCall refused a call.
+type RateLimitError struct{ Wait time.Duration }
+
+func (e *RateLimitError) Error() string { return "too many calls of the model" }
 
 // Result is the structured outcome of a decision.
 type Result struct {
@@ -134,6 +142,8 @@ type Result struct {
 	// SlowCheckChoice is the slow check's answer, or empty when it did
 	// not run.
 	SlowCheckChoice Choice
+	// Policy is the Datalog policy that decided, if one did.
+	Policy string
 }
 
 // ErrorKind classifies a decider call failure.
@@ -198,7 +208,7 @@ func New(cfg config.DeciderConfig, baseClient *http.Client) Decider {
 		acceptModels:       slices.Clone(cfg.AcceptModels),
 		apiKey:             cfg.APIKey,
 		timeout:            cfg.EffectiveTimeout(),
-		client:             cloneNoRedirectClient(baseClient),
+		client:             NoRedirectClient(baseClient),
 		approveConfidence:  map[Tier]float64{TierSmall: small, TierOther: other, TierUnverified: unverified},
 		denyConfidence:     cfg.EffectiveDenyConfidence(),
 		injectionThreshold: cfg.EffectiveInjectionThreshold(),
@@ -224,7 +234,9 @@ func New(cfg config.DeciderConfig, baseClient *http.Client) Decider {
 	return d
 }
 
-func cloneNoRedirectClient(base *http.Client) *http.Client {
+// NoRedirectClient returns a copy of base that follows no redirect, so that a key only goes to
+// the configured host.
+func NoRedirectClient(base *http.Client) *http.Client {
 	var c http.Client
 	if base != nil {
 		c = *base

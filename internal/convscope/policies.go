@@ -27,15 +27,18 @@ type Policies struct {
 type Decision struct {
 	Allow bool
 	// Auto lets the permission agent decide from the conversation.
-	Auto  bool
-	Deny  bool   // also what a person approved
-	By    string // the policy that decided: "client" or "manual"
-	Error string
+	Auto bool
+	// Decide lets a model judge this one request from the intent, without a policy.
+	Decide bool
+	Deny   bool   // also what a person approved
+	By     string // the policy that decided: "client" or "manual"
+	Error  string
 }
 
 // Decide combines the policies. One that allows is enough, and one that denies a part of
 // the request is enough to refuse, whatever another one allows. Access is only given: what
-// no rule covers is refused, and the permission agent decides only what auto() of the
+// no rule covers is refused, a model judges only what decide() of the configuration gives it,
+// and the permission agent decides only what auto() of the
 // configuration gives it. A policy with an error refuses everything, as it may have a deny
 // that cannot be read.
 func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.RequestInfo) Decision {
@@ -51,11 +54,19 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.Reque
 		if run.Allow && !decided.Allow {
 			decided = Decision{Allow: true, By: policy.by}
 		}
-		if !decided.Allow && !decided.Auto && policy.by != "manual" {
-			if run := evaluate(ctx, "auto", policy.source, 0, facts, req); run.Error != "" {
-				return Decision{Deny: true, By: policy.by, Error: run.Error}
-			} else if run.Allow {
-				decided = Decision{Auto: true, By: policy.by}
+		if !decided.Allow && policy.by != "manual" {
+			// Both can be true. Then the permission agent goes first.
+			for _, rule := range []struct {
+				name string
+				is   *bool
+			}{{"auto", &decided.Auto}, {"decide", &decided.Decide}} {
+				run := evaluate(ctx, rule.name, policy.source, 0, facts, req)
+				if run.Error != "" {
+					return Decision{Deny: true, By: policy.by, Error: run.Error}
+				}
+				if run.Allow {
+					*rule.is, decided.By = true, policy.by
+				}
 			}
 		}
 	}
@@ -72,11 +83,24 @@ func (p Policies) Check() error {
 		if err := Check(policy.source); err != nil {
 			return fmt.Errorf("%s policy: %w", policy.by, err)
 		}
-		if policy.by == "manual" && defines(policy.source, "auto") {
-			return errors.New("manual policy: only the configuration can have auto()")
+		for _, name := range []string{"auto", "decide"} {
+			if policy.by == "manual" && defines(policy.source, name) {
+				return fmt.Errorf("manual policy: only the configuration can have %s()", name)
+			}
 		}
 	}
 	return nil
+}
+
+// NeedsModel returns the first kind of rule in a policy that a model has to decide, such as
+// "decide()", or "" if there is none.
+func NeedsModel(source string) string {
+	for _, name := range []string{"auto", "decide"} {
+		if defines(source, name) {
+			return name + "()"
+		}
+	}
+	return ""
 }
 
 func defines(source, predicate string) bool {
@@ -141,7 +165,7 @@ func Check(source string) error {
 
 // checkUsed refuses a predicate that no decision needs, such as blok().
 func checkUsed(clauses []ast.Clause) error {
-	used := map[string]bool{"allow": true, "auto": true, "deny": true}
+	used := map[string]bool{"allow": true, "auto": true, "decide": true, "deny": true}
 	for changed := true; changed; {
 		changed = false
 		for _, clause := range clauses {
@@ -162,14 +186,14 @@ func checkUsed(clauses []ast.Clause) error {
 	decides := false
 	for _, clause := range clauses {
 		name := clause.Head.Predicate.Symbol
-		decides = decides || name == "allow" || name == "auto" || name == "deny"
+		decides = decides || name == "allow" || name == "auto" || name == "decide" || name == "deny"
 	}
 	if !decides {
-		return errors.New("the policy has no allow(), auto() or deny()")
+		return errors.New("the policy has no allow(), auto(), decide() or deny()")
 	}
 	for _, clause := range clauses {
 		if name := clause.Head.Predicate.Symbol; !used[name] {
-			return fmt.Errorf("%s is never used by allow(), auto() or deny()", name)
+			return fmt.Errorf("%s is never used by allow(), auto(), decide() or deny()", name)
 		}
 	}
 	return nil

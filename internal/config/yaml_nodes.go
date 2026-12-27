@@ -141,6 +141,7 @@ var renamedFieldKeys = func() map[string]struct{} {
 		"max-redemptions":      {},
 		accessKeyMinConfidence: {},
 		accessKeyFallback:      {},
+		accessKeyMethod:        {},
 	}
 	collectHyphenatedFields(reflect.TypeFor[Config](), keys)
 	return keys

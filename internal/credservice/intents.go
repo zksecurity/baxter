@@ -21,6 +21,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/logtext"
+	"github.com/zksecurity/baxter/internal/permagent"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -572,6 +573,17 @@ func buildDecider(cfg *config.Config, httpClient *http.Client) decider.Decider {
 		return nil
 	}
 	return decider.New(*cfg.Decider, httpClient)
+}
+
+// buildPolicyDecider returns the decider for rules with decider-method: auto.
+func buildPolicyDecider(cfg *config.Config, httpClient *http.Client) decider.Decider {
+	if cfg == nil || cfg.Decider == nil {
+		return nil
+	}
+	p := cfg.Decider.EffectivePolicy()
+	return &permagent.Decider{Model: p.Model, Agent: &permagent.Model{
+		Endpoint: p.Endpoint, Name: p.Model, Effort: p.Effort, Key: cfg.Decider.APIKey, HTTP: decider.NoRedirectClient(httpClient),
+	}}
 }
 
 func validIntentID(id string) bool {
@@ -1445,6 +1457,9 @@ func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, intentID strin
 	if res.Checks != "" {
 		args = append(args, "checks", res.Checks)
 	}
+	if res.Policy != "" {
+		args = append(args, "policy", res.Policy)
+	}
 	if res.SlowCheckChoice != "" {
 		args = append(args, "slow_check_choice", string(res.SlowCheckChoice))
 	}
@@ -1507,6 +1522,7 @@ type autoDecisionGrantMeta struct {
 	approverSub    string
 	model          string
 	confidence     *float64
+	byPolicy       bool
 }
 
 func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSpec, binding repoBinding, grantID string, meta autoDecisionGrantMeta, now time.Time) *grantState {
@@ -1544,6 +1560,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		autoIntentID:          meta.intentID,
 		operation:             ps.operation.grantScope(),
 		autoModel:             meta.model,
+		byPolicy:              meta.byPolicy && ps.maxRedemptions == 0, // a new one would have a new budget
 		autoConfidence:        confCopy,
 		pairs:                 []grants.Pair{ps.pair},
 		hetznerScope:          ps.scope,
@@ -1669,6 +1686,9 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 		ps.spec = clampedSpec
 
 		if cached != nil {
+			if cached.stage == permagent.StagePolicy {
+				c.makeRoomForPolicyGrantLocked(s)
+			}
 			if s.grantCount()+1 > maxLiveGrantsPerIdentity {
 				return nil, errLiveGrantLimit
 			}
@@ -1688,6 +1708,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 				approverSub:    it.approverSub,
 				model:          cached.model,
 				confidence:     cached.confidence,
+				byPolicy:       cached.stage == permagent.StagePolicy,
 			}
 			c.auditAutoDecisionLocked(s.id, s.client, it.id, pair.Permission, pair.Target.String(), DecidedByCache, AutoDecisionApprove, cached.decisionDetails, "")
 			return c.installAutoIntentGrantLocked(s, ps, binding, grantID, meta, now), nil
@@ -1730,12 +1751,18 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			continue
 		}
 
-		if ok, retryAfter := it.allowDeciderCallLocked(now, pol.MaxCallsPerMinute); !ok {
+		// A policy settles most requests without a model, so it asks for each call itself.
+		byPolicy := pol.Method == config.AutoMethodAuto
+		if ok, retryAfter := it.allowDeciderCallLocked(now, pol.MaxCallsPerMinute); !ok && !byPolicy {
 			c.auditAutoDecisionLocked(s.id, s.client, it.id, pair.Permission, pair.Target.String(), DecidedByRateLimit, AutoDecisionRateLimited, decisionDetails{}, pol.Fallback)
 			return nil, &AutoDecideRateLimitError{RetryAfter: retryAfter}
 		}
 
 		decClient := c.intentDecider
+		if byPolicy {
+			decClient = c.intentPolicies
+			c.makeRoomForPolicyGrantLocked(s)
+		}
 		if decClient == nil {
 			c.auditAutoDecisionLocked(s.id, s.client, it.id, pair.Permission, pair.Target.String(), DecidedByDecider, AutoDecisionError, decisionDetails{}, pol.Fallback)
 			return nil, nil
@@ -1744,7 +1771,9 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			return nil, errLiveGrantLimit
 		}
 
-		it.callTimes = append(it.callTimes, now)
+		if !byPolicy {
+			it.callTimes = append(it.callTimes, now)
+		}
 		it.callActive = true
 		callDone := make(chan struct{})
 		it.callDone = callDone
@@ -1760,8 +1789,23 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 		unlocked = true
 		c.unlock()
 
-		c.usage.record(config.DeciderCredentialName, now)
-		res, callErr := decClient.Decide(ctx, input, decider.Options{MinConfidence: pol.MinConfidence})
+		opts := decider.Options{MinConfidence: pol.MinConfidence}
+		if byPolicy {
+			opts.MayCall = func() (time.Duration, bool) {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				now := c.now().UTC()
+				ok, wait := it.allowDeciderCallLocked(now, pol.MaxCallsPerMinute)
+				if ok {
+					it.callTimes = append(it.callTimes, now)
+					c.usage.record(config.DeciderCredentialName, now)
+				}
+				return wait, ok
+			}
+		} else {
+			c.usage.record(config.DeciderCredentialName, now)
+		}
+		res, callErr := decClient.Decide(ctx, input, opts)
 
 		c.mu.Lock()
 		releaseFlight := func() {
@@ -1778,6 +1822,12 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 		if c.isClosedLocked() {
 			releaseFlight()
 			return nil, ErrClosed
+		}
+		var limited *decider.RateLimitError
+		if errors.As(callErr, &limited) {
+			releaseFlight()
+			c.auditAutoDecisionLocked(sessionID, sessionClient, intentID, pair.Permission, pair.Target.String(), DecidedByRateLimit, AutoDecisionRateLimited, decisionDetails{}, pol.Fallback)
+			return nil, &AutoDecideRateLimitError{RetryAfter: limited.Wait}
 		}
 		label := classifyDecisionAuditLabel(res, callErr)
 		var confCopy *float64
@@ -1890,6 +1940,7 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			approverSub:    itNow.approverSub,
 			model:          res.Model,
 			confidence:     confCopy,
+			byPolicy:       res.Stage == permagent.StagePolicy,
 		}
 		// Install the grant BEFORE releasing singleflight waiters so they find
 		// and reuse this single grant immediately upon wakeup.
@@ -1917,6 +1968,7 @@ func (c *memoryCore) findImplicitLiveGrantLocked(operation toolOperation, s *ses
 
 func (c *memoryCore) reconcileIntentsLocked(old, next *config.Config, now time.Time) {
 	c.intentDecider = buildDecider(next, c.deciderHTTPClient)
+	c.intentPolicies = buildPolicyDecider(next, c.deciderHTTPClient)
 	for _, s := range c.sessionsByID {
 		for _, id := range slices.Clone(s.intentOrder) {
 			it := s.intents[id]
@@ -1994,4 +2046,24 @@ func (c *memoryCore) serveDeleteIntent(w http.ResponseWriter, r *http.Request, i
 		return writeOperationError(w, err)
 	}
 	return jsonResponse(w, http.StatusOK, res)
+}
+
+// makeRoomForPolicyGrantLocked drops the grant that was not used for the longest time, of those
+// that a policy gave, when an agent has as many as it can. The policy gives it again without a
+// model when it is needed. So an agent can work on any number of files, one after the other.
+func (c *memoryCore) makeRoomForPolicyGrantLocked(s *sessionState) {
+	if s.grantCount() < maxLiveGrantsPerIdentity {
+		return
+	}
+	var victim *grantState
+	for _, id := range s.grantOrder {
+		g := s.grants[id]
+		if g != nil && g.byPolicy && !c.standingInUseLocked(s, g) && (victim == nil || g.lastActivity().Before(victim.lastActivity())) {
+			victim = g
+		}
+	}
+	if victim != nil {
+		c.queueInfoLocked("policy_grant_dropped", "session", s.id, "grant", victim.id, "client", s.client)
+		c.revokeGrantLocked(victim)
+	}
 }

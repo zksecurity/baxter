@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -158,6 +159,7 @@ type DeciderConfig struct {
 	DenialCache       *DeciderCacheTTL  `yaml:"denial-cache,omitempty"`
 	FastCheck         *DeciderFastCheck `yaml:"fast-check,omitempty"`
 	SlowCheck         *DeciderSlowCheck `yaml:"slow-check,omitempty"`
+	Policy            *DeciderPolicy    `yaml:"policy,omitempty"`
 }
 
 // DeciderFastCheck overrides the defaults of a decider's fast check.
@@ -196,6 +198,39 @@ type DeciderApproveConfidence struct {
 	// the intent does not contain, or one that can be confused with another.
 	Unverified *float64 `yaml:"unverified,omitempty"`
 }
+
+// AutoMethod is how requests of a rule are decided under an intent. The names are those of the
+// rules in a Datalog policy.
+type AutoMethod string
+
+const (
+	// AutoMethodDecide asks a model about each request. It is the default.
+	AutoMethodDecide AutoMethod = "decide"
+	// AutoMethodAuto lets a model write a Datalog policy for the intent, which then decides.
+	AutoMethodAuto AutoMethod = "auto"
+)
+
+// DeciderPolicy overrides the defaults of the model that writes policies, for rules with
+// decider-method: auto.
+type DeciderPolicy struct {
+	// Endpoint is the Responses API endpoint.
+	Endpoint string `yaml:"endpoint,omitempty"`
+	Model    string `yaml:"model,omitempty"`
+	Effort   string `yaml:"effort,omitempty"`
+}
+
+// EffectivePolicy returns the settings of the model that writes policies.
+func (d DeciderConfig) EffectivePolicy() DeciderPolicy {
+	p := DeciderPolicy{Endpoint: DefaultOpenAISlowCheckEndpoint, Model: DefaultDeciderSlowCheckModel, Effort: DefaultDeciderPolicyEffort}
+	if d.Policy != nil {
+		p.Endpoint, p.Model, p.Effort = cmp.Or(d.Policy.Endpoint, p.Endpoint), cmp.Or(d.Policy.Model, p.Model), cmp.Or(d.Policy.Effort, p.Effort)
+	}
+	return p
+}
+
+// DefaultDeciderPolicyEffort was the best on the test cases, see
+// internal/credservice/decider_live_datalog_test.go.
+const DefaultDeciderPolicyEffort = "low"
 
 // DeciderSlowCheck overrides the defaults of a decider's slow check, which is
 // off unless When says otherwise.
@@ -417,7 +452,7 @@ func (e *DeciderError) Error() string {
 	case DeciderInvalidSlowCheckMode:
 		return fmt.Sprintf("config: decider.slow-check.when must be %q, %q or %q", SlowCheckNever, SlowCheckUnsure, SlowCheckAlways)
 	case DeciderInvalidEffort:
-		return fmt.Sprintf("config: decider.slow-check.effort must be one lowercase word, at most %d bytes", maxDeciderEffortBytes)
+		return fmt.Sprintf("config: decider.%s must be one lowercase word, at most %d bytes", cmp.Or(e.Field, "slow-check.effort"), maxDeciderEffortBytes)
 	case DeciderInvalidModel:
 		return fmt.Sprintf("config: decider.%s must be a single line of plain text, at most %d bytes", e.Field, maxDeciderModelLength)
 	case DeciderInvalidAcceptModels:
@@ -583,6 +618,17 @@ func validateDeciderChecks(d DeciderConfig) *DeciderError {
 			return &DeciderError{Reason: DeciderInvalidPrompt, Field: "fast-check.injection-instructions"}
 		}
 	}
+	if p := d.Policy; p != nil {
+		if p.Endpoint != "" && !validateDeciderEndpoint(p.Endpoint) {
+			return &DeciderError{Reason: DeciderInvalidEndpoint, Field: "policy.endpoint"}
+		}
+		if p.Model != "" && !validDeciderModel(p.Model) {
+			return &DeciderError{Reason: DeciderInvalidModel, Field: "policy.model"}
+		}
+		if p.Effort != "" && !validDeciderEffort(p.Effort) {
+			return &DeciderError{Reason: DeciderInvalidEffort, Field: "policy.effort"}
+		}
+	}
 	if r := d.SlowCheck; r != nil {
 		switch r.When {
 		case "", SlowCheckNever, SlowCheckUnsure, SlowCheckAlways:
@@ -615,6 +661,7 @@ type AutoPolicy struct {
 	// decider's own thresholds.
 	MinConfidence     float64
 	Fallback          AutoFallback
+	Method            AutoMethod
 	MaxCallsPerMinute int
 	ApprovalCache     DeciderCacheTTL
 	DenialCache       DeciderCacheTTL
@@ -699,6 +746,7 @@ func (c *Config) AutoPolicyForApprover(terms ApprovalPair, username string, grou
 			Rule:              matchedRule,
 			MinConfidence:     minConf,
 			Fallback:          fallback,
+			Method:            cmp.Or(p.entry.AutoMethod, AutoMethodDecide),
 			MaxCallsPerMinute: dCfg.EffectiveMaxCallsPerMinute(),
 			ApprovalCache:     dCfg.EffectiveApprovalCache(),
 			DenialCache:       dCfg.EffectiveDenialCache(),
@@ -756,6 +804,9 @@ func (c *Config) AutoRuleFingerprint(terms ApprovalPair, username string, groups
 			if c.ruleMatches(r, terms) {
 				parts = append(parts, fmt.Sprintf("%q|%q|%q|%q|%q|%s|%q|%q|%q|%s|%s",
 					p.group, r.Raw, dCfg.EffectiveFastCheckEndpoint(), dCfg.EffectiveFastCheckModel(), strings.Join(dCfg.AcceptModels, ","), exactFloat(minConf), fallback, dCfg.EffectiveApprovalCache().String(), dCfg.EffectiveDenialCache().String(), dCfg.checksFingerprint(), names))
+				if p.entry.AutoMethod == AutoMethodAuto {
+					parts[len(parts)-1] += fmt.Sprintf("|%q", dCfg.EffectivePolicy())
+				}
 			}
 		}
 	}

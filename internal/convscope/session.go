@@ -70,6 +70,8 @@ type Session struct {
 	LogDropped func([]string)
 	Goal       string
 	Policy     string // a Datalog program
+	// Whole says that requests are for access as a whole, without a command, method or path.
+	Whole bool
 	// Configured is what the working agent may see of the configuration.
 	Configured map[string][]string
 
@@ -202,7 +204,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		s.key = rand.Text()
 	}
 	explore := Explorer{Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
-		Total: len(turns), Facts: facts, Configured: s.Configured, Key: s.key}
+		Total: len(turns), Facts: facts, Configured: s.Configured, Key: s.key, Whole: s.Whole}
 	said := Saids(explore.Turns) // a message that was taken out is no reason either
 	size := 0
 	for _, turn := range explore.Turns {

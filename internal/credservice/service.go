@@ -86,6 +86,7 @@ type memoryCore struct {
 	awsSigner         *aws.Signer
 	deciderHTTPClient *http.Client
 	intentDecider     decider.Decider
+	intentPolicies    decider.Decider // for decider-method: auto
 
 	baseCtx    context.Context
 	cancelBase context.CancelFunc
@@ -275,6 +276,7 @@ type grantState struct {
 	autoIntentID          string
 	autoModel             string
 	autoConfidence        *float64
+	byPolicy              bool // a Datalog policy gave it, and can give it again without a model
 	pairs                 []grants.Pair
 	lifetime              string
 	accessDuration        time.Duration
@@ -430,6 +432,7 @@ func newMemoryCore(cfg *config.Config, log *auditlog.Logger, audit *auditEmitter
 		awsSigner:         aws.NewSigner(cfg.AWS, nowFn),
 		deciderHTTPClient: deciderHTTPClient,
 		intentDecider:     buildDecider(cfg, deciderHTTPClient),
+		intentPolicies:    buildPolicyDecider(cfg, deciderHTTPClient),
 		baseCtx:           baseCtx,
 		cancelBase:        cancel,
 

@@ -89,6 +89,9 @@ func liveDecider(t *testing.T) decider.Decider {
 		t.Fatal("live_decider requires OPENAI_API_KEY")
 	}
 	const model = "gpt-6-luna"
+	if os.Getenv("LIVE_DATALOG") != "" {
+		return liveDatalog(t, key, model)
+	}
 	cfg := config.DeciderConfig{
 		APIKey:    secret.New(key),
 		FastCheck: &config.DeciderFastCheck{Model: model},
@@ -98,7 +101,7 @@ func liveDecider(t *testing.T) decider.Decider {
 		cfg.FastCheck.Endpoint = strings.TrimRight(base, "/") + "/decisions"
 		cfg.SlowCheck.Endpoint = strings.TrimRight(base, "/") + "/responses"
 	}
-	return decider.New(cfg, nil)
+	return decider.New(cfg, newMeter(t))
 }
 
 func liveCore() *memoryCore {
@@ -135,11 +138,14 @@ func runLiveRow(t *testing.T, d decider.Decider, core *memoryCore, tc candidateR
 	if d == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	got, err := d.Decide(ctx, input, decider.Options{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got.Policy != "" {
+		t.Logf("POLICY %s", got.Policy)
 	}
 	// The API's confidence is P(chosen) - P(other); a flagged result has none.
 	confidence := "none"
