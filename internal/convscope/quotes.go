@@ -111,6 +111,11 @@ const shortQuote = 12
 // the permission agent writes a policy, and running one knows nothing of it. It also
 // returns what it left out, and why.
 func CheckQuotes(policy string, said []Said) (checked string, dropped []string, err error) {
+	return (*Library)(nil).checkQuotes(policy, said)
+}
+
+func (l *Library) checkQuotes(policy string, said []Said) (checked string, dropped []string, err error) {
+	helpers := l.effective().helpers
 	unit, err := parse.Unit(strings.NewReader(policy))
 	if err != nil {
 		return "", nil, err
@@ -122,7 +127,10 @@ func CheckQuotes(policy string, said []Said) (checked string, dropped []string, 
 	var kept []ast.Clause
 	at := 0
 	for _, r := range rules {
-		problem := unproven(r, said)
+		// A helper can derive an allow rule, including through other helpers.
+		// Demand evidence on the enabling rule before linking trusted code.
+		_, helper := helpers[r.clause.Head.Predicate.Symbol]
+		problem := unproven(r, said, helper)
 		if err := ambiguous(r.clause); err != nil {
 			problem = "is not clear: " + err.Error()
 		}
@@ -198,8 +206,8 @@ func wordSet(text string) map[string]bool {
 }
 
 // unproven says what is wrong with the reasons of a rule, if anything.
-func unproven(r rule, said []Said) string {
-	if r.clause.Head.Predicate.Symbol != "allow" || onlyReads(r.clause) {
+func unproven(r rule, said []Said, helper bool) string {
+	if !helper && (r.clause.Head.Predicate.Symbol != "allow" || onlyReads(r.clause)) {
 		return ""
 	}
 	var sources []Said // the messages of the user that are quoted and give a reason

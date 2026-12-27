@@ -15,6 +15,7 @@ import (
 //
 // It shows no more than the agent can see with `bx caps --full`.
 type Explorer struct {
+	Library      *Library
 	Turns        []Turn // see Compact
 	Latest       []Turn // what the agent wrote after them
 	Facts        Facts
@@ -90,11 +91,15 @@ var notes = []string{
 	"If a request leaves out its last arguments, it asks for all of them, such as an AWS role on every resource. A rule that names a resource does not match it.",
 	"For a read, operation(Name) has the exact name, such as gh.issue.view.",
 	"deny() wins over allow(). A request that is neither allowed nor denied comes to you. One that is denied does not, until the user writes again.",
-	"gh.read covers GitHub API reads of owner/repo. For Git use host/owner/repo, including the host even on GitHub. Paths outside github.com are case-sensitive. git.fetch is needed to clone or fetch. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
+	"gh.read covers GitHub API reads of owner/repo. For Git use host/owner/repo, including the host even on GitHub. Baxter uses lowercase Git paths on all hosts. git.fetch is needed to clone or fetch. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
 }
 
 // Check runs a policy on a request, as Baxter would. The permission agent can
 // correct its program this way.
 func (e Explorer) Check(ctx context.Context, policy string, req requestinfo.RequestInfo) Run {
-	return Evaluate(ctx, policy, e.Facts, req)
+	program, err := e.Library.Expand(policy)
+	if err != nil {
+		return Run{Error: err.Error()}
+	}
+	return Evaluate(ctx, program, e.Facts, req)
 }

@@ -1,0 +1,14 @@
+# gh_full()
+# @group: gh
+# @title: Full GitHub API Access
+# @description: Use every GitHub API operation the credential can reach, including private data, mutations, repository deletion, settings, and releases.
+# Use only when the user explicitly authorizes unrestricted GitHub API access.
+# This includes future gh operations, arbitrary REST routes and GraphQL mutations.
+# It can change branches and tags through the API. Direct Git transport and
+# signing remain separate. Prefer a narrower helper for a specific task.
+# Example: gh_full().
+
+allow() :-
+    gh_full(),
+    request(Op),
+    matches(Op, "gh[.].+").

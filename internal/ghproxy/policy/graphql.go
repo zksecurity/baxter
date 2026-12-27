@@ -21,7 +21,10 @@ import (
 )
 
 var (
-	ErrInvalid        = errors.New("invalid GitHub request")
+	ErrInvalid = errors.New("invalid GitHub request")
+	// ErrGraphSchema can be a new field. A field policy can decide it
+	// without treating the whole GraphQL endpoint as a REST permission.
+	ErrGraphSchema    = fmt.Errorf("%w: the query does not match the bundled schema", ErrInvalid)
 	ErrUnmapped       = errors.New("unmapped GitHub operation")
 	ErrDispatchDenied = errors.New("workflow dispatch outside the configured rules")
 	// ErrRepositoryNetwork refuses the query gh sends to choose a repository.
@@ -222,11 +225,11 @@ func PlanGraphQL(request Request) (*GraphQL, error) {
 		normalizeReviewers(doc, repo.SelectionSet, "pullRequests", "nodes")}
 	repo.Arguments = append(repo.Arguments, &ast.Argument{Name: "followRenames", Value: &ast.Value{Kind: ast.BooleanValue, Raw: "false"}})
 	if errs := validator.ValidateWithRules(schema, doc, nil); len(errs) != 0 {
-		return nil, ErrInvalid
+		return nil, ErrGraphSchema
 	}
 	vars, err := validator.VariableValues(schema, op, request.Variables)
 	if err != nil {
-		return nil, ErrInvalid
+		return nil, ErrGraphSchema
 	}
 	args := repo.ArgumentMap(vars)
 	owner, _ := args["owner"].(string)
@@ -308,6 +311,9 @@ func (p *GraphQL) register(schema *ast.Schema, fields ast.SelectionSet, vars map
 				return &UnmappedFieldError{Type: "Repository", Field: f.Definition.Name}
 			}
 			if !positiveGraphInt(args["first"], maxGraphPageSize) {
+				if args["first"] == nil && positiveGraphInt(args["last"], maxGraphPageSize) {
+					return ErrGraphSchema
+				}
 				return ErrInvalid
 			}
 			item = IssueList

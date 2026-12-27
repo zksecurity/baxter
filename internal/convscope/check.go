@@ -314,6 +314,10 @@ func checkConstant(term ast.BaseTerm, k kinds) error {
 		if _, ok := operationByName[value]; !ok && !slices.Contains(readOperations, value) {
 			return fmt.Errorf("there is no operation %q", value)
 		}
+	case "Kind":
+		if value != "query" && value != "mutation" {
+			return fmt.Errorf("a GraphQL operation is a query or a mutation, got %q", value)
+		}
 	case "GitRepository":
 		if !validGitRepository(value) {
 			return errGitRepository

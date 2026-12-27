@@ -219,11 +219,62 @@ func apiParts(method, route string) []call {
 	return parts
 }
 
+func (c call) graphParent(typed, path string) call {
+	parent := newCall(c.op, c.arg(0), path)
+	for _, arg := range c.arguments {
+		if typed != arg.Path && !strings.HasPrefix(typed, arg.Path+".") {
+			continue
+		}
+		if typed != path {
+			fields := strings.Split(arg.Path, ".")
+			arg.Path = strings.Join(slices.DeleteFunc(fields, func(s string) bool { return strings.HasPrefix(s, "<") }), ".")
+		}
+		parent.arguments = append(parent.arguments, arg)
+	}
+	return parent
+}
+
 // parts returns the calls of other operations that c includes.
 func (c call) parts() []call {
 	switch c.op {
 	case "gh.api":
 		return apiParts(c.arg(0), c.arg(1))
+	case "gh.graphql":
+		// A denial on a parent field also covers its descendants. Check
+		// the arguments that belong to this path only. An allowance on
+		// a parent field never implicitly allows new response fields.
+		parts := []call{newCall("gh.api", "POST", "api.github.com/graphql")}
+		var path, typed string
+		for field := range strings.SplitSeq(c.arg(1), ".") {
+			if typed != "" {
+				typed += "."
+			}
+			typed += field
+			if strings.HasPrefix(field, "<") {
+				continue
+			}
+			if path != "" {
+				path += "."
+			}
+			path += field
+			if typed != c.arg(1) {
+				parts = append(parts, c.graphParent(typed, typed))
+			}
+			// A type condition narrows the possible objects. It cannot
+			// bypass a denial on the same field without a type condition.
+			if path != typed {
+				parts = append(parts, c.graphParent(typed, path))
+			}
+		}
+		// A node ID can point into any repository or project. An explicit
+		// denial on one must still apply to unscoped fields.
+		if c.arg(0) == "query" {
+			if path == "viewer.login" {
+				return parts
+			}
+			return append(parts, newCall("gh.read"), newCall("gh.project.read"))
+		}
+		return append(parts, apiParts("POST", "api.github.com/graphql")...)
 	case "ssh.exec":
 		if c.arg(2) == "" {
 			return []call{newCall("ssh.sftp", c.arg(0), c.arg(1))}

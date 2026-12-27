@@ -952,6 +952,14 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 			}
 		}
 		if req.Intent.Policy != "" {
+			// Freeze exactly what the owner will review. Reloads never
+			// reinterpret an approved policy using new helper definitions.
+			proposal := *req.Intent
+			proposal.Policy, err = cfg.Library.Expand(proposal.Policy)
+			if err != nil {
+				return nil, &intentValidationError{code: errcode.InvalidPolicy, status: http.StatusBadRequest, message: err.Error()}
+			}
+			req.Intent = &proposal
 			if err := checkPolicy(req.Intent.Policy); err != nil {
 				return nil, err
 			}

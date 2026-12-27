@@ -205,3 +205,30 @@ func TestMessageReviewStaleAfterExpiry(t *testing.T) {
 		t.Fatalf("stale review: %v", err)
 	}
 }
+
+// An uncovered push may prompt an amendment. An explicit denial on main
+// in the agent-written policy must not prompt the model to override itself.
+func TestPolicyAgentReconsidersUncoveredPush(t *testing.T) {
+	var answer atomic.Value
+	m, _, id, calls := clientPolicyFixture(t, `auto() :- request("git.push","github.com/acme/widgets").`, &answer)
+	try := tryAccess{t, m, id}
+	try.want(false, "github:contents:write", "acme/widgets@dev")
+	if calls.Load() != 0 {
+		t.Fatal("consulted model before any user message")
+	}
+	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
+	const explicit = `
+deny() :- request("git.push", "github.com/acme/widgets", "main").`
+	answer.Store(firstPolicy + explicit)
+	try.want(true, "github:contents:write", "acme/widgets@dev")
+	try.want(false, "github:contents:write", "acme/widgets@main")
+	if calls.Load() != 1 {
+		t.Fatalf("explicit denial triggered reconsideration after %d calls", calls.Load())
+	}
+	answer.Store(firstPolicy + "\n" + `allow() :- request("git.push", "github.com/acme/widgets", "test").` + explicit)
+	try.want(true, "github:contents:write", "acme/widgets@test")
+	try.want(false, "github:contents:write", "acme/widgets@main")
+	if calls.Load() != 2 {
+		t.Fatalf("expected one amendment, got %d calls", calls.Load())
+	}
+}

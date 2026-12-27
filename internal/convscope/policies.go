@@ -25,9 +25,10 @@ type Policies struct {
 
 // Decision is what Policies say about a request. The zero value refuses.
 type Decision struct {
-	Allow bool
-	Deny  bool   // also what a person approved
-	By    string // the policy that decided: "client" or "manual"
+	RefusedField string
+	Allow        bool
+	Deny         bool   // also what a person approved
+	By           string // the policy that decided: "client" or "manual"
 	// Auto asks the policy agent. Approval permits an owner-approved policy.
 	Auto, Approval bool
 	Error          string
@@ -41,8 +42,9 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.Reque
 	var d Decision
 	if p.Client != "" {
 		run := Evaluate(ctx, p.Client, facts, req)
+		d.RefusedField = run.RefusedField
 		if run.Error != "" || run.DeniesSome {
-			return Decision{Deny: true, By: "client", Error: run.Error}
+			return Decision{Deny: true, By: "client", Error: run.Error, RefusedField: run.RefusedField}
 		}
 		if run.Allow {
 			d.Allow, d.By = true, "client"
@@ -67,7 +69,10 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.Reque
 	if p.Manual != "" {
 		run := Evaluate(ctx, p.Manual, facts, req)
 		if run.Error != "" || run.DeniesSome {
-			return Decision{Deny: true, By: "manual", Error: run.Error}
+			return Decision{Deny: true, By: "manual", Error: run.Error, RefusedField: run.RefusedField}
+		}
+		if p.Client == "" || d.Approval {
+			d.RefusedField = run.RefusedField
 		}
 		if run.Allow && (p.Client == "" || d.Approval) {
 			return Decision{Allow: true, By: "manual"}
@@ -120,6 +125,10 @@ func defines(source, predicate string) bool {
 // true, such as a rule for an operation that does not exist. Without this, a deny with a
 // typing error would deny nothing.
 func Check(source string) error {
+	return checkProgram(source, false)
+}
+
+func checkProgram(source string, placeholder bool) error {
 	if strings.TrimSpace(source) == "" {
 		return errors.New("the policy is empty")
 	}
@@ -143,7 +152,10 @@ func Check(source string) error {
 		return err
 	}
 	found := findKinds(clauses)
-	for _, r := range rules {
+	for i, r := range rules {
+		if placeholder && i == 0 {
+			continue
+		}
 		if err := checkRule(r.clause, found); err != nil {
 			return fmt.Errorf("line %d: %w", strings.Count(source[:r.start], "\n")+1, err)
 		}

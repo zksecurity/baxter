@@ -88,6 +88,7 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.agent.failure, p.agent.mayCall = nil, opts.MayCall
+	p.session.Library = in.Library
 	p.session.Configured = configured(in.Known)
 	p.session.Conversation = in.Conversation
 	messages := slices.Clone(in.Messages)

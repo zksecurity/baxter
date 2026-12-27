@@ -17,6 +17,7 @@ import (
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -77,8 +78,9 @@ type call struct {
 	command, method, path string
 	// service, region and action are of a request to AWS.
 	service, region, action string
-	// github is a request that needs github:full, as "METHOD host/path".
-	github string
+	// github records one GitHub API request as "METHOD host/path".
+	github  string
+	graphql string // canonical, validated selection and argument facts
 	// opens marks a grant that allows nothing itself. It only lets an agent have a bearer, and
 	// each request with that bearer is decided, see openedGrant.
 	opens bool
@@ -96,6 +98,14 @@ func (c call) String() string {
 	switch {
 	case c.opens:
 		return "nothing yet: each request is decided"
+	case c.github != "":
+		return c.github
+	case c.graphql != "":
+		var doc requestinfo.GraphQL
+		if json.Unmarshal([]byte(c.graphql), &doc) != nil {
+			return "gh.graphql"
+		}
+		return doc.Summary()
 	case c.service != "":
 		return strings.Join(strings.Fields(c.service+" "+c.region+" "+c.action+" "+c.method+" "+c.path), " ")
 	case c.method != "":
@@ -127,8 +137,21 @@ func WithGitHubOperation(ctx context.Context, name string, workflow *decider.Wor
 	return context.WithValue(ctx, toolOperationKey{}, op)
 }
 
-// WithGitHubRequest records a request, "METHOD host/path", that has no operation of its own and
-// needs github:full. That is access to everything, and a policy decides about this request.
+// WithGraphQL binds the grant to the complete set of independently checked
+// selections, including their resolved arguments.
+func WithGraphQL(ctx context.Context, checks requestinfo.GraphQL) (context.Context, *GraphQLDecision) {
+	data, _ := json.Marshal(checks)
+	result := new(GraphQLDecision)
+	ctx = context.WithValue(ctx, graphQLDecisionKey{}, result)
+	return context.WithValue(ctx, toolOperationKey{}, toolOperation{name: "gh.graphql", call: call{graphql: string(data)}}), result
+}
+
+// GraphQLDecision belongs only to one synchronous authorization. It is
+// never cached alongside a grant or shared with a sibling request.
+type GraphQLDecision struct{ RefusedField string }
+type graphQLDecisionKey struct{}
+
+// WithGitHubRequest records one request without a specialized operation.
 func WithGitHubRequest(ctx context.Context, request string) context.Context {
 	return context.WithValue(ctx, toolOperationKey{}, toolOperation{name: request, call: call{github: request}})
 }
@@ -1383,6 +1406,7 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			Operation:          operation,
 			Authority:          authority,
 			Workflow:           workflow,
+			GraphQL:            json.RawMessage(ps.operation.call.graphql),
 			Permission:         ps.pair.Permission,
 			Target:             target,
 			Description:        description,

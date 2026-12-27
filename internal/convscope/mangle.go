@@ -44,6 +44,9 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 		Decl request(Op, A, B, C, D) bound [/string, /string, /string, /string, /string].
 		Decl request(Op, A, B, C, D, E) bound [/string, /string, /string, /string, /string, /string].
 		Decl operation(Name) bound [/string].
+		Decl graphql_arg(Path, Name, Value) bound [/string, /string, /string].
+		Decl graphql_string(Path, Name, Value) bound [/string, /string, /string].
+		Decl gh_owner(Repo, Owner) bound [/string, /string].
 		Decl workspace(Repo) bound [/string].
 		Decl created(Repo, Number, Base) bound [/string, /string, /string].
 	`))
@@ -95,20 +98,20 @@ func compile(source, agent string) (program, error) {
 	return program{unit.Clauses, info}, err
 }
 
-func runDatalog(ctx context.Context, yes ast.Atom, source string, facts Facts, req requestinfo.RequestInfo) (allow, deny, deniesSome bool, err error) {
+func runDatalog(ctx context.Context, yes ast.Atom, source string, facts Facts, req requestinfo.RequestInfo) (allow, deny, deniesSome bool, refusedField string, err error) {
 	asked, err := callOf(req)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, "", err
 	}
 	policy, err := compile(source, facts.Agent)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, "", err
 	}
 	// Both passes below ask about the same calls.
 	type answer struct{ allow, deny bool }
 	known := map[string]answer{}
 	run := func(c call) (allow, deny bool, err error) {
-		key := fmt.Sprintf("%q %q", c.op, append([]string{c.exact}, c.args...))
+		key := fmt.Sprintf("%q %q %q", c.op, append([]string{c.exact}, c.args...), c.arguments)
 		if a, ok := known[key]; ok {
 			return a.allow, a.deny, nil
 		}
@@ -117,11 +120,24 @@ func runDatalog(ctx context.Context, yes ast.Atom, source string, facts Facts, r
 		}
 		return allow, deny, err
 	}
-	if allow, deny, err = permits(asked, policy.clauses, run); err != nil {
-		return false, false, false, err
+	allow = true
+	for _, check := range asked.checks() {
+		ok, no, err := permits(check, policy.clauses, run)
+		if err != nil {
+			return false, false, false, "", err
+		}
+		some, err := deniesPart(check, policy.clauses, run)
+		if err != nil {
+			return false, false, false, "", err
+		}
+		if refusedField == "" && check.op == "gh.graphql" && (!ok || some) {
+			refusedField = check.arg(1)
+		}
+		allow = allow && ok
+		deny = deny || no
+		deniesSome = deniesSome || some
 	}
-	deniesSome, err = deniesPart(asked, policy.clauses, run)
-	return allow, deny, deniesSome, err
+	return allow, deny, deniesSome, refusedField, nil
 }
 
 // checkFunctions refuses all functions, and so everything that counts or calculates. A request
@@ -172,6 +188,15 @@ func evalDatalog(ctx context.Context, yes ast.Atom, info *analysis.ProgramInfo, 
 		add("request", terms...)
 	}
 	add("operation", asked.exact)
+	for _, arg := range asked.arguments {
+		add("graphql_arg", arg.Path, arg.Name, arg.Value)
+		if value, ok := arg.StringValue(); ok {
+			add("graphql_string", arg.Path, arg.Name, value)
+		}
+	}
+	if repo, owner, ok := asked.ghOwner(); ok {
+		add("gh_owner", repo, owner)
+	}
 	for _, repo := range facts.Repos {
 		add("workspace", strings.ToLower(repo))
 	}
@@ -394,4 +419,16 @@ func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl, agent strin
 	// Mangle looks for the pattern anywhere, so main would also match not-main. And a
 	// dot has to match a line end too, or !matches would hold for a text with one.
 	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(anchored+pattern.Symbol+`)\z`)), nil
+}
+
+// ghOwner is only a fact about a GitHub repository operation. Git paths
+// include the host and never imply ownership on GitHub.
+func (c call) ghOwner() (repo, owner string, ok bool) {
+	op := operationByName[c.op]
+	if len(op.Args) == 0 || op.Args[0] != "Repository" {
+		return "", "", false
+	}
+	repo = c.arg(0)
+	owner, _, ok = strings.Cut(repo, "/")
+	return repo, owner, ok
 }

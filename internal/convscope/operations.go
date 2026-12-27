@@ -50,6 +50,7 @@ var operations = []Operation{
 	{"gh.workflow.dispatch", []string{"Repository", "Workflow", "Ref", "Inputs"}, "GitHub", "Start Workflow", `Start the workflow on a branch or tag. It can deploy or publish. Inputs is "none" or all of them, sorted and encoded as in a URL, such as "deploy=false&suite=unit". They can change what it does, so name them in a rule.`, true},
 	{"gh.project.read", []string{"Project"}, "GitHub Project", "Read", "Read the GitHub project owner/number.", false},
 	{"gh.project.write", []string{"Project"}, "GitHub Project", "Change", "Change the GitHub project owner/number and its items.", true},
+	{"gh.graphql", []string{"Kind", "Field"}, "GitHub GraphQL", "Select", "One GitHub GraphQL field. Kind is query or mutation. Every returned field and each top-level mutation needs permission. Field is the full path without aliases, such as viewer.repositories.nodes.nameWithOwner. graphql_arg(Path, Name, Value) gives arguments on this path as JSON.", true},
 	{"gh.api", []string{"Method", "Path"}, "GitHub API", "Request", "One HTTP request with the access of the whole account, such as gh.api, PUT, api.github.com/repos/acme/widgets/pulls/7/merge. This merges, approves and changes settings.", true},
 	{"sign.commit", nil, "Signing", "Sign Commits", "Sign a git commit as the owner. It does not say for which repository.", false},
 	{"sign.tag", nil, "Signing", "Sign Tags", "Sign a git tag as the owner. It does not say for which repository.", true},
@@ -93,9 +94,11 @@ var errPath = errors.New("the path is not written in the usual way")
 
 // call is what a request asks for, as an operation of the table.
 type call struct {
-	op    string
-	args  []string
-	exact string // which of the reads it is, for operation(Name)
+	op         string
+	args       []string
+	exact      string                  // which of the reads it is, for operation(Name)
+	selections []requestinfo.Selection // checked independently for a GraphQL document
+	arguments  []requestinfo.Argument  // document table, or this selection’s arguments
 }
 
 // callOf reads a request of any service. A permission that it does not know is an
@@ -127,6 +130,23 @@ func callOf(req requestinfo.RequestInfo) (call, error) {
 	return c, nil
 }
 
+// checks gives each path its own Datalog evaluation, including when two
+// aliases select the same path with different arguments.
+func (c call) checks() []call {
+	if len(c.selections) == 0 {
+		return []call{c}
+	}
+	checks := make([]call, 0, len(c.selections))
+	for _, s := range c.selections {
+		check := call{op: c.op, exact: c.exact, args: []string{c.arg(0), s.Path}}
+		for _, i := range s.Arguments {
+			check.arguments = append(check.arguments, c.arguments[i])
+		}
+		checks = append(checks, check)
+	}
+	return checks
+}
+
 // trimmed leaves out what is missing at the end. That asks for all of it.
 func trimmed(args []string) []string {
 	for len(args) > 0 && args[len(args)-1] == "" {
@@ -153,6 +173,31 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 	// Both come from Baxter. If they do not fit, one is wrong.
 	if perm == aws.PermFull {
 		op = "" // the method and host, for people
+	}
+	if op == "gh.graphql" || perm == githubpolicy.PermGraphQL {
+		if op != "gh.graphql" || req.Permission != githubpolicy.PermGraphQL ||
+			len(req.GraphQL) > requestinfo.MaxGraphQLBytes {
+			return call{}, errGraphQL
+		}
+		var doc requestinfo.GraphQL
+		if json.Unmarshal(req.GraphQL, &doc) != nil || doc.Kind != "query" && doc.Kind != "mutation" || len(doc.Selections) == 0 || len(doc.Selections) > requestinfo.MaxSelections {
+			return call{}, errGraphQL
+		}
+		for _, s := range doc.Selections {
+			if s.Path == "" {
+				return call{}, errGraphQL
+			}
+			for _, i := range s.Arguments {
+				if i < 0 || i >= len(doc.Arguments) {
+					return call{}, errGraphQL
+				}
+				path := doc.Arguments[i].Path
+				if s.Path != path && !strings.HasPrefix(s.Path, path+".") {
+					return call{}, errGraphQL
+				}
+			}
+		}
+		return call{op: op, args: []string{doc.Kind}, selections: doc.Selections, arguments: doc.Arguments}, nil
 	}
 	if op != "" && req.Permission != "" && !fits(op, req.Permission) {
 		return call{}, fmt.Errorf("%s is not an operation of %s", op, req.Permission)

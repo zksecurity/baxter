@@ -1,0 +1,19 @@
+# gh_list_repos(Owner)
+# @group: gh
+# @title: List Repositories
+# @description: List metadata for repositories owned by {Owner}, including private repositories.
+# List repositories with gh repo list OWNER for one named GitHub user or
+# organization. This gives listing metadata only, including private repos.
+# Example: gh_list_repos("acme").
+
+allow() :-
+    gh_list_repos(Owner),
+    request("gh.graphql", "query", "repositoryOwner.login"),
+    graphql_string("repositoryOwner", "login", Owner).
+
+allow() :-
+    gh_list_repos(Owner),
+    request("gh.graphql", "query", Field),
+    graphql_string("repositoryOwner", "login", Owner),
+    graphql_arg("repositoryOwner.repositories", "ownerAffiliations", "[\"OWNER\"]"),
+    matches(Field, "repositoryOwner[.]repositories[.](totalCount|pageInfo[.](hasNextPage|endCursor)|nodes[.](name|nameWithOwner|description|isPrivate|isFork|isArchived|createdAt|pushedAt|visibility|url))").

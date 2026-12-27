@@ -111,6 +111,7 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	}
 	ps := pairWithSpec{pair: pair, operation: op, client: s.client, agentName: s.principal.Name(), branchPrefix: s.principal.BranchPrefix(), cloudflareResource: resource}
 	input := c.buildDeciderInputLocked(it, ps, s.principal.Name())
+	input.Library = cfg.Library
 	input.Scope = fmt.Sprintf("%s/%d", s.id, s.policyEpoch)
 	input.Messages = messages
 	if chat {

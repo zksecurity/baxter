@@ -47,6 +47,9 @@ const DefaultIdle = 6 * time.Hour
 
 // Session is the living scope of one agent. It is not safe for concurrent use.
 type Session struct {
+	// Library is the same snapshot used to describe and check policy helpers.
+	Library  *Library
+	authored string // policy before adding the helper rules
 	// Parent is who the agent works for. It is required.
 	Parent Principal
 	// UseParent lets the agent do whatever its parent may, without a policy of
@@ -204,7 +207,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 	}
 	facts, heard := s.Facts(), heardFrom(turns)
 	// The permission agent read this too, so it writes the policy again when that changes.
-	if configured, err := json.Marshal([]any{s.Configured, facts.Repos, facts.Agent}); err != nil {
+	if configured, err := json.Marshal([]any{s.Configured, facts.Repos, facts.Agent, s.Library.Digest()}); err != nil {
 		return false
 	} else {
 		heard += string(configured)
@@ -226,7 +229,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 	if s.key == "" {
 		s.key = rand.Text()
 	}
-	explore := Explorer{Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
+	explore := Explorer{Library: s.Library, Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
 		Facts: facts, Configured: s.Configured, Key: s.key, Whole: s.Whole, Chat: s.Conversation != nil}
 	said := Saids(explore.Turns) // a message that was taken out is no reason either
 	size := 0
@@ -237,16 +240,20 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		return false // leaving out words of the parent could widen the permission
 	}
 	for try := range 2 { // a second one if something was wrong with the first
-		verdict, err := s.Agent.Judge(ctx, explore, s.Goal, s.Policy, req)
+		verdict, err := s.Agent.Judge(ctx, explore, s.Goal, s.authored, req)
 		if err != nil {
 			return false // not remembered
 		}
 		if verdict.Policy == "" {
 			break
 		}
-		policy, problems, err := CheckQuotes(verdict.Policy, said)
+		authored, problems, err := s.Library.checkQuotes(verdict.Policy, said)
 		if s.LogDropped != nil && len(problems) > 0 {
 			s.LogDropped(problems)
+		}
+		var policy string
+		if err == nil {
+			policy, err = s.Library.Expand(authored)
 		}
 		if err == nil {
 			err = onlyDecisions(policy)
@@ -265,7 +272,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 					s.active = false
 					return false
 				}
-				s.Goal, s.Policy, s.heard = verdict.Goal, policy, heard
+				s.Goal, s.Policy, s.authored, s.heard = verdict.Goal, policy, authored, heard
 				s.active = true
 				s.Writes++
 				if run.Allow {

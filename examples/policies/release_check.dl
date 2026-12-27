@@ -1,0 +1,16 @@
+# release_check(Repo)
+# @group: gh
+# @title: Release Check
+# @description: Read release notes and workflow runs in {Repo}.
+# Use this to verify a release without granting access to repository contents.
+# Example: release_check("acme/widgets").
+
+allow() :-
+    release_check(Repo),
+    request("gh.read", Repo),
+    operation("gh.release.view").
+
+allow() :-
+    release_check(Repo),
+    request("gh.read", Repo),
+    operation("gh.run.view").

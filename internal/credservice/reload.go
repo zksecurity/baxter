@@ -345,7 +345,7 @@ func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
 	case grants.TargetProject:
 		return githubBackingChanged(old, next)
 	case grants.TargetNone:
-		if pair.Permission == githubpolicy.PermFull {
+		if pair.Permission == githubpolicy.PermFull || pair.Permission == githubpolicy.PermGraphQL {
 			return githubBackingChanged(old, next)
 		}
 		return sshpolicy.IsSignPermission(pair.Permission) &&

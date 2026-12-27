@@ -71,8 +71,9 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	token := strings.TrimSpace(cfg.Token.Reveal())
 	redactor := wire.NewRedactor(token)
 	audit.path = logtext.EscapeHashed(redactor.String(target.EscapedPath()), 512)
+	byPolicy := s.cfgProvider.Config().ClientPolicy(identity.Client()) != ""
 	tryFull := func(allowAuto bool) (*credservice.AuthorizationResult, error) {
-		if full == nil {
+		if full == nil || byPolicy && (!allowAuto || target.Path == "/graphql") {
 			return nil, nil
 		}
 		authCtx := ctx
@@ -144,6 +145,10 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			if err := strictjson.Unmarshal(input, &request, jsonv2.RejectUnknownMembers(true)); err != nil {
 				return planRefusal(policy.ErrInvalid)
 			}
+			request, err = policy.SelectOperation(request)
+			if err != nil {
+				return scopedPlanRefusal(w, err)
+			}
 			var plan *policy.GraphQL
 			plan, err = policy.PlanGraphQL(request)
 			if err == nil {
@@ -168,6 +173,35 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			if err == nil && plan != nil {
 				read = plan.Read
 				graph, err = plan.Scoped()
+			}
+			// A registered operation retains its repository checks. An otherwise
+			// unmapped document must pass a policy on every selection before it
+			// can reach the token-bearing transport.
+			if full != nil && byPolicy && policy.CanPlanDocument(err) {
+				doc, planErr := policy.PlanDocument(request)
+				if planErr != nil {
+					return scopedPlanRefusal(w, planErr)
+				}
+				canonical, planErr := json.Marshal(doc.Request)
+				if planErr != nil || len(canonical) > maxScopedRequestBytes {
+					return scopedPlanRefusal(w, policy.ErrInvalid)
+				}
+				audit.operation = "gh.graphql"
+				audit.action = []any{"fields", doc.Checks.Summary()}
+				graphCtx, decision := credservice.WithGraphQL(ctx, doc.Checks)
+				auth, authErr := s.auth.Authorize(graphCtx, identity, grants.Pair{Permission: githubpolicy.PermGraphQL})
+				if authErr != nil {
+					if decision.RefusedField != "" && errors.Is(authErr, credservice.ErrAccessDenied) {
+						return proxyRefusal(w, http.StatusForbidden, errcode.PermissionDenied, "Policy refused "+doc.Checks.Kind+" "+logtext.EscapeHashed(decision.RefusedField, 300)+".")
+					}
+					return proxyGrantRefusal(w, authErr)
+				}
+				r.Body = io.NopCloser(bytes.NewReader(canonical))
+				r.ContentLength = int64(len(canonical))
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Del("Content-Encoding")
+				r.Header.Del("Content-Length")
+				return full(auth)
 			}
 		}
 		if err != nil {
@@ -463,6 +497,8 @@ func scopedPlanRefusal(w http.ResponseWriter, err error) int {
 	switch {
 	case errors.Is(err, policy.ErrListTooLong):
 		return proxyRefusal(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "The list has more entries than Baxter reads. Lower the limit or use narrower filters, such as --created for runs.")
+	case errors.Is(err, policy.ErrDocumentTooLarge):
+		return proxyRefusal(w, http.StatusRequestEntityTooLarge, errcode.BodyTooLarge, policy.ErrDocumentTooLarge.Error()+".")
 	case errors.Is(err, errScopedRequestSize):
 		return proxyRefusal(w, http.StatusRequestEntityTooLarge, errcode.BodyTooLarge, fmt.Sprintf("The GitHub request is over Baxter's limit of %d KiB.", maxScopedRequestBytes>>10))
 	case errors.Is(err, policy.ErrInvalid):

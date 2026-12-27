@@ -85,7 +85,7 @@ func TestLongRules(t *testing.T) {
 func TestPolicyPage(t *testing.T) {
 	render := func(policy string) string {
 		var b strings.Builder
-		p := PolicyPage{Agent: "<b>ivy", Policy: policy, Prefix: "agent/ivy/"}
+		p := PolicyPage{ShowSymbols: true, Agent: "<b>ivy", Policy: policy, Prefix: "agent/ivy/"}
 		if err := p.Render(&b); err != nil {
 			t.Fatal(err)
 		}

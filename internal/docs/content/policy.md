@@ -1,7 +1,7 @@
 # Policies
 
-A policy says what you may do. You write it, a person approves it, and
-Baxter runs it on each thing you do: each push, each command, each API request.
+Baxter checks the configured Datalog policy on each push, command and API
+request. The owner can also review a policy you write.
 
 ```sh
 bx request --policy docs.dl
@@ -17,24 +17,80 @@ allow() :- request("gh.pr.create", "acme/widgets", H, "main"), matches(H, "agent
 ```
 
 - `allow() :- ...` is one way to a yes. A comma is "and". For "or", write two rules.
-- What no rule allows is not covered, and an intent can still allow it.
-- `deny() :- ...` refuses, also what another policy or your intent allows.
+- `deny() :- ...` wins over an allowance.
+- The configured policy can route the request to the policy agent with
+  `auto()` or permit an owner-reviewed policy with `approval()`. A request
+  with no applicable rule is denied.
 - Variables start with a capital letter. `_` is any value. Each rule ends with a full stop.
 - `matches(X, "regex")` compares all of X. Write a backslash twice. `{agent}` is your name.
 - `=`, `!=`, `<`, `<=`, `>` and `>=` compare. `!p(X)` is "not".
 - A rule that leaves out the last arguments of a request allows all of them.
 - Lines with `#` are for the person who reads it. Say what the work is.
 
-Ask for what the task needs, and no more: the person sees each rule, and a policy
-gives no more than that person may approve. Baxter checks a policy before it asks
-anyone, and says what is wrong, such as an operation that does not exist.
+Ask for the least access that fits the task. The server checks rules and
+imports before presenting the policy for approval. Use `bx intent list`
+to see existing approvals and `bx intent rm <intent_id>` to revoke one.
 
-A policy adds to what you have, up to 16 at a time. `bx intent list` shows them and
-`bx intent rm <intent_id>` ends one, with all it gave. With `--intent <file>`, the
-request also has the text of your task, which replaces your current intent.
+When intents are enabled, `bx intent "Fix the failing relay test"` drafts
+a message. If the owner approves, it becomes a user instruction to the
+policy agent. An approved follow-up adds to earlier messages. A later
+request can cause the policy agent to update its policy. Use
+`bx request --intent <file> --policy <file>` to submit both together.
 
-A command can start others, so a rule for a command helps with narrow tasks but
-is not a barrier: the account is. Stored secrets of other agents need `bx add`.
+## Git and GitHub
+
+Include the host in Git targets, for example `github.com/acme/widgets`.
+GitHub API operations use `gh.` independently of the command that made
+the request. `gh_owner(Repo, Owner)` supplies the owner of the GitHub
+repository on a recognized repository request.
+
+The built-in helpers are ordinary Datalog. You can use
+`gh_read_repo("acme/widgets").` for one repository, or
+`gh_read_owner("acme").` to list and read that owner's repositories.
+For listing metadata alone use `gh_list_repos("acme").` or
+`gh_list_my_repos().` for the currently authenticated owner.
+`gh_list_accessible_repos().` also allows
+`bx gh api --paginate user/repos --jq '.[].full_name'` to include
+repositories shared with the account.
+`gh_full().` allows every GitHub API operation, including destructive
+writes, mutations, and future operations. It excludes direct Git
+transport and signing. The API itself can change refs.
+
+For an unrecognized REST request, name the method and host/path, for example
+`allow() :- request("gh.api", "GET", "api.github.com/user").` Query
+parameters and request bodies are outside that match. Never use a path rule
+to restrict them.
+
+## GitHub GraphQL
+
+Recognized operations still use their repository checks. For other GraphQL
+queries and mutations, Baxter checks each selected field and each top-level
+mutation. A policy must cover every check. A rule for the HTTP endpoint
+does not authorize a document.
+
+```prolog
+allow() :- request("gh.graphql", "query", "viewer.login").
+allow() :- request("gh.graphql", "query", "repositoryOwner.login"),
+           graphql_string("repositoryOwner", "login", "acme").
+```
+
+Fields use the schema names without aliases. A type condition appears as
+in `node.<Repository>.name`. Variables and their defaults are resolved.
+`graphql_arg(Path, Name, JSON)` binds an argument on this field or an
+ancestor. `graphql_string(Path, Name, Value)` exposes a decoded string.
+Sibling aliases have independent arguments. Both sides of a conditional
+selection need permission. A field rule can cover future fields unknown to
+Baxter, subject to document size limits. Unknown directives and subscriptions
+are refused. A generic field policy cannot pin an arbitrary node to an
+immutable repository ID. Prefer repository operations when they fit.
+
+## Signing and Secrets
+
+`sign.commit` and `sign.tag` are independent. The signing request carries
+no repository identity. With `secret.use`, Baxter sends the token only to
+the configured destination. `secret.raw` exposes the value itself, where
+enabled by the operator. Stored values have their own `secret.redeem` and
+`secret.delete` rules on the exact reference.
 
 ## Operations
 
@@ -54,6 +110,7 @@ is not a barrier: the account is. Stored secrets of other agents need `bx add`.
 - `request("gh.workflow.dispatch", Repository, Workflow, Ref, Inputs)`: Start the workflow on a branch or tag. It can deploy or publish. Inputs is "none" or all of them, sorted and encoded as in a URL, such as "deploy=false&suite=unit". They can change what it does, so name them in a rule.
 - `request("gh.project.read", Project)`: Read the GitHub project owner/number.
 - `request("gh.project.write", Project)`: Change the GitHub project owner/number and its items.
+- `request("gh.graphql", Kind, Field)`: One GitHub GraphQL field. Kind is query or mutation. Every returned field and each top-level mutation needs permission. Field is the full path without aliases, such as viewer.repositories.nodes.nameWithOwner. graphql_arg(Path, Name, Value) gives arguments on this path as JSON.
 - `request("gh.api", Method, Path)`: One HTTP request with the access of the whole account, such as gh.api, PUT, api.github.com/repos/acme/widgets/pulls/7/merge. This merges, approves and changes settings.
 - `request("sign.commit")`: Sign a git commit as the owner. It does not say for which repository.
 - `request("sign.tag")`: Sign a git tag as the owner. It does not say for which repository.

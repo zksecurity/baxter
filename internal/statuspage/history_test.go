@@ -103,7 +103,7 @@ allow() :- request("git.push", "github.com/acme/widgets", "agent/golden-thistle/
 	if strings.Count(body, ">View Policy</a>") != 2 {
 		t.Error("expected a link per finished policy")
 	}
-	expect(path+"/2", []string{"<h1>Policy</h1>", `name="agent_id"`, "Description", "Symbols", "Datalog", `data-icon="git"`, "@goal: Update &lt;widgets&gt;", "Push", `class="string"`, "⇐"}, []string{"Everything Else", "Ask Policy Agent", "acme/old", "timeline-writing", "stolen()"})
+	expect(path+"/2", []string{"<h1>Policy</h1>", `name="agent_id"`, "Description", "Datalog", `data-icon="git"`, "@goal: Update &lt;widgets&gt;", "Push", `class="string"`}, []string{"Symbols", `id="symbols"`, "⇐", "Everything Else", "Ask Policy Agent", "acme/old", "timeline-writing", "stolen()"})
 	expect(path+"/1", []string{"acme/old", `src="/static/policy.svg`, `srcset="/static/policy-dark.svg`}, []string{"acme/widgets", "/static/history.svg", "/static/history-dark.svg"})
 	for _, icon := range []string{"/static/policy.svg", "/static/policy-dark.svg"} {
 		r := get(icon, "", false)

@@ -19,16 +19,27 @@ import (
 // validatePolicies refuses a configuration with a Datalog policy that does not work. The
 // error quotes the policy, so that it is easy to find: a policy holds no secrets.
 func (c *Config) validatePolicies() error {
+	c.expandedPolicies = nil
 	for _, name := range slices.Sorted(maps.Keys(c.Clients)) {
 		policy := c.Clients[name].Policy
 		if policy == "" {
 			continue
 		}
-		if err := convscope.Check(policy); err != nil {
+		program, err := c.Library.Expand(policy)
+		if err == nil {
+			err = convscope.Check(program)
+		}
+		if err != nil {
 			return fmt.Errorf("config: clients.%s.policy: %w", name, err)
 		}
+		if program != policy {
+			if c.expandedPolicies == nil {
+				c.expandedPolicies = make(map[string]string)
+			}
+			c.expandedPolicies[name] = program
+		}
 		// Without a model, these rules could never decide anything.
-		if convscope.NeedsModel(policy) && c.PolicyAgent == nil {
+		if convscope.NeedsModel(program) && c.PolicyAgent == nil {
 			return fmt.Errorf("config: clients.%s.policy: auto() needs a model configured under policy-agent", name)
 		}
 	}
@@ -40,6 +51,9 @@ func (c *Config) validatePolicies() error {
 func (c *Config) ClientPolicy(client string) string {
 	if c == nil {
 		return ""
+	}
+	if program, ok := c.expandedPolicies[client]; ok {
+		return program
 	}
 	return c.Clients[client].Policy
 }

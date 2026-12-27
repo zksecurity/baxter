@@ -55,8 +55,8 @@ func TestExceptions(t *testing.T) {
 		{`allow() :- request("cloudflare", "account").`, requestinfo.RequestInfo{Permission: "cloudflare:dns", Target: "acme.dev", Method: "GET", Path: "/client/v4/x"}, true},
 
 		// Baxter has these names in lower case.
-		{`allow() :- request(_, "acme/widgets"). deny() :- request("git.push", "github.com/Acme/Widgets", "main").`, request("git.push", "github.com/acme/widgets", "main", ""), false},
-		{`allow() :- request(_, "acme/widgets"). deny() :- request(_, "Acme/Widgets", "main").`, request("git.push", "github.com/acme/widgets", "main", ""), false},
+		{`allow() :- request(_, "github.com/acme/widgets"). deny() :- request("git.push", "github.com/Acme/Widgets", "main").`, request("git.push", "github.com/acme/widgets", "main", ""), false},
+		{`allow() :- request(_, "github.com/acme/widgets"). deny() :- request(_, "github.com/Acme/Widgets", "main").`, request("git.push", "github.com/acme/widgets", "main", ""), false},
 		{`allow() :- request("git.push", "github.com/acme/widgets", "Main").`, request("git.push", "github.com/acme/widgets", "main", ""), false},
 		// A host, a project and a secret can have the same name.
 		{`allow() :- request(_, "staging").`, perm("ssh:staging:root:exec", "staging"), false},

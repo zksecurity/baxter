@@ -1,0 +1,11 @@
+# gh_read_repo(Repo)
+# @group: gh
+# @title: Read Repository
+# @description: Read code, issues, pull requests, and CI logs in {Repo}.
+# Read one repository through GitHub's API. Use this for code, issues,
+# pull requests and CI logs. Clone and fetch need a separate git.fetch rule.
+# Example: gh_read_repo("acme/widgets").
+
+allow() :-
+    gh_read_repo(Repo),
+    request("gh.read", Repo).

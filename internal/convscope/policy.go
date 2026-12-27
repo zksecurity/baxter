@@ -31,8 +31,9 @@ type Run struct {
 	Deny    bool                    `json:"deny,omitempty"` // refused for good, see Session
 	// DeniesSome says that the policy denies the request or a part of it, such as one
 	// of all branches. Then no other policy can allow it either, see Policies.
-	DeniesSome bool   `json:"denies_some,omitempty"`
-	Error      string `json:"error,omitempty"`
+	DeniesSome   bool   `json:"denies_some,omitempty"`
+	RefusedField string `json:"refused_field,omitempty"`
+	Error        string `json:"error,omitempty"`
 }
 
 var errTimeout = errors.New("the policy took too long")
@@ -54,6 +55,7 @@ func evaluate(ctx context.Context, yes ast.Atom, source string, facts Facts, req
 	}
 	facts.Repos, facts.Created = slices.Clone(facts.Repos), maps.Clone(facts.Created)
 	req.Workflow = slices.Clone(req.Workflow)
+	req.GraphQL = slices.Clone(req.GraphQL)
 	run := Run{Policy: source, Request: req, Facts: facts}
 	if len(source) > MaxPolicyBytes {
 		run.Error = "the policy is too long"
@@ -66,11 +68,11 @@ func evaluate(ctx context.Context, yes ast.Atom, source string, facts Facts, req
 	// up the answer is no, whatever the program is doing.
 	done := make(chan Run, 1)
 	go func(own Run) { // run is also written below
-		allow, deny, some, err := runDatalog(ctx, yes, source, facts, req)
+		allow, deny, some, field, err := runDatalog(ctx, yes, source, facts, req)
 		if err != nil {
 			own.Error = err.Error()
 		} else {
-			own.Allow, own.Deny, own.DeniesSome = allow, deny, some
+			own.Allow, own.Deny, own.DeniesSome, own.RefusedField = allow, deny, some, field
 		}
 		done <- own
 	}(run)

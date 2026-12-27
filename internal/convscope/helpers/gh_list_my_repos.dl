@@ -1,0 +1,17 @@
+# gh_list_my_repos()
+# @group: gh
+# @title: List My Repositories
+# @description: List metadata for repositories owned by the signed-in GitHub account, including private repositories.
+# Use gh repo list to list repositories owned by the signed-in GitHub account.
+# Includes private repository metadata. Gives no file or issue access.
+# Example: gh_list_my_repos().
+
+allow() :-
+    gh_list_my_repos(),
+    request("gh.graphql", "query", "viewer.login").
+
+allow() :-
+    gh_list_my_repos(),
+    request("gh.graphql", "query", Field),
+    graphql_arg("viewer.repositories", "ownerAffiliations", "[\"OWNER\"]"),
+    matches(Field, "viewer[.]repositories[.](totalCount|pageInfo[.](hasNextPage|endCursor)|nodes[.](name|nameWithOwner|description|isPrivate|isFork|isArchived|createdAt|pushedAt|visibility|url))").

@@ -23,6 +23,7 @@ type PolicyEvent struct {
 }
 
 type PolicyHistory struct {
+	Library       *convscope.Library `json:"-"`
 	Agent, Client string
 	Events        []PolicyEvent
 	Current       int
@@ -185,6 +186,7 @@ func (m *Manager) PolicyHistory(ctx context.Context, id, owner string) (PolicyHi
 		return PolicyHistory{}, ErrInvalidSession
 	}
 	out := s.history.PolicyHistory
+	out.Library = c.cfg.Library
 	out.Agent, out.Client = s.principal.Name(), s.client
 	out.Events = slices.Clone(out.Events)
 	if !s.history.writing.IsZero() {

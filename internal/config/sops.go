@@ -201,6 +201,8 @@ type LoadPolicy struct {
 
 // LoadOptions controls SOPS decryption and metadata verification.
 type LoadOptions struct {
+	// ConfigDir anchors operator-managed policy files to the YAML directory.
+	ConfigDir string
 	// AutoSymRecipient enables Baxter's passphrase provider when the
 	// document declares an age-plugin-sym recipient.
 	AutoSymRecipient bool
@@ -495,7 +497,7 @@ func decryptForReloadValidated(encryptedYAML []byte, opts LoadOptions) (cfg *Con
 	}
 	defer clear(plaintext)
 
-	cfg, err = ParseStrict(plaintext)
+	cfg, err = parseStrict(plaintext, opts.ConfigDir)
 	if err != nil {
 		return nil, retained, cfgval.Check("strict YAML decoding failed", err)
 	}
@@ -553,7 +555,7 @@ func (r *ReloadIdentities) Reload(encryptedYAML []byte, opts LoadOptions) (*Conf
 		return nil, false, ErrReloadDecrypt
 	}
 	defer clear(plaintext)
-	cfg, err := ParseStrict(plaintext)
+	cfg, err := parseStrict(plaintext, opts.ConfigDir)
 	if err != nil {
 		return nil, false, cfgval.Check(cfgval.Diagnostic(err, "strict YAML decoding failed").Error(), ErrReloadValidation)
 	}

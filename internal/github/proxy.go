@@ -161,7 +161,12 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity cr
 	}
 	// Only fall back before forwarding any upstream traffic.
 	full := func(auth *credservice.AuthorizationResult) int {
-		scoped = nil
+		if scoped != nil && scoped.operation == "gh.graphql" {
+			graph := scoped
+			defer func() { graph.session, graph.grant, graph.result = sessionID, grantID, outcome }()
+		} else {
+			scoped = nil
+		}
 		sessionID, grantID = auth.SessionID, auth.GrantID
 		cfg, status := s.proxyConfig(w)
 		if status != 0 {
@@ -277,7 +282,9 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity cr
 		}
 		return status
 	}
-	if host != wire.GitHost && wantsScopedProxy(r) {
+	// Even an older client without a mode header must go through the
+	// same parser. The client cannot choose how a policy sees a request.
+	if host != wire.GitHost && (wantsScopedProxy(r) || s.cfgProvider.Config().ClientPolicy(identity.Client()) != "") {
 		scoped = &scopedAudit{result: "refused"}
 		return s.serveScopedProxy(w, r, identity, host, method, target, scoped, full)
 	}

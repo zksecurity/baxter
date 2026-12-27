@@ -1,0 +1,15 @@
+# gh_list_accessible_repos()
+# @group: gh
+# @title: List Accessible Repositories
+# @description: List metadata for all repositories this account can access, including private, shared, and organization repositories.
+# List repository metadata visible to the GitHub credential, including private
+# repositories accessed through collaborations and organization memberships.
+# Use gh api --paginate user/repos. For just the account's own repositories,
+# prefer gh_list_my_repos(). This grants no file, issue or Git access.
+# Example: gh_list_accessible_repos().
+
+gh_list_my_repos() :- gh_list_accessible_repos().
+
+allow() :-
+    gh_list_accessible_repos(),
+    request("gh.api", "GET", "api.github.com/user/repos").

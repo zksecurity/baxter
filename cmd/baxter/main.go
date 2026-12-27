@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -453,6 +454,7 @@ func startGateway(opts gatewayOptions) (*runningGateway, error) {
 	}
 
 	loadOpts := config.LoadOptions{
+		ConfigDir:        filepath.Dir(opts.configPath),
 		AutoSymRecipient: true,
 		Policy: config.LoadPolicy{
 			AllowedKeyTypes:    opts.allowedTypes,

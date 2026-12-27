@@ -9,6 +9,7 @@ import "encoding/json"
 type RequestInfo struct {
 	Operation   string          `json:"operation,omitempty"`
 	Authority   string          `json:"authority,omitempty"`
+	GraphQL     json.RawMessage `json:"graphql,omitempty"`
 	Workflow    json.RawMessage `json:"workflow,omitempty"`
 	Permission  string          `json:"permission"`
 	Target      string          `json:"target,omitempty"`

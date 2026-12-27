@@ -37,6 +37,25 @@ import (
 )
 
 func TestNativeGitHubScopedCommands(t *testing.T) {
+	nativeGitHubCommands(t, "")
+}
+
+// The same native commands must work when a Datalog policy alone supplies
+// the decision, including prerequisite reads and follow-up requests.
+func TestNativeGitHubDatalogCommands(t *testing.T) {
+	nativeGitHubCommands(t, `
+gh_read_repo("acme/widgets").
+allow() :- request("gh.issue.create", "acme/widgets").
+allow() :- request("gh.issue.comment", "acme/widgets", "7").
+allow() :- request("gh.pr.create", "acme/widgets", "topic", "main").
+allow() :- request("gh.pr.comment", "acme/widgets", "42").
+allow() :- request("gh.pr.edit", "acme/widgets", "42").
+allow() :- request("gh.run.rerun", "acme/widgets", "43").
+allow() :- request("gh.workflow.dispatch", "acme/widgets", "45", "dev", "suite=smoke").
+`)
+}
+
+func nativeGitHubCommands(t *testing.T, rules string) {
 	gh := nativeGHBinary(t)
 	gh246 := isGH246(t)
 	root := t.TempDir()
@@ -495,7 +514,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 	}))
 	t.Cleanup(fake.Close)
 	var nativeReadme atomic.Bool
-	fixture := newConfiguredProxyGateway(t, fake, proxyOptions{observe: func(r *http.Request) {
+	fixture := newConfiguredProxyGateway(t, fake, proxyOptions{policy: rules, observe: func(r *http.Request) {
 		trace.observe(r, true)
 		target, err := url.ParseRequestURI(r.Header.Get(wire.TargetHeader))
 		if err == nil && r.Header.Get(wire.HostHeader) == wire.APIHost && r.Header.Get(wire.MethodHeader) == http.MethodGet &&
@@ -525,6 +544,25 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 			t.Fatal("a scoped GitHub response exposed the credential or identity evidence")
 		}
 		return got
+	}
+	if rules != "" {
+		scopedCommandMatrix(t, run, &trace)
+		scopedWrites(t, run, &trace, &writes)
+		// A second request with a different target must go through policy
+		// again, even when the previous command issued a valid grant.
+		for _, args := range [][]string{
+			{"repo", "view", "Another/widgets", "--json", "nameWithOwner"},
+			{"api", "user/repos"},
+			{"api", "user/keys"},
+			{"api", "graphql", "-f", "query={viewer{login}}"},
+			{"api", "--method", "DELETE", "repos/acme/widgets"},
+		} {
+			n := calls.Load()
+			if got := run(args...); got.code == 0 || calls.Load() != n {
+				t.Errorf("unexpected access for %v after %d calls: %+v", args, calls.Load()-n, got)
+			}
+		}
+		return
 	}
 	if got := run("issue", "view", "7", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx add github:issues:read=acme/widgets") || calls.Load() != 0 {
 		t.Fatalf("missing root grant: %+v", got)

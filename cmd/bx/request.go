@@ -72,7 +72,7 @@ func runRequest(ctx context.Context, args []string, opts cliOptions) exitCode {
 			fmt.Fprintln(opts.stderr, "bx request: the policy must not have hidden characters, more than 2 blank lines in a row or more than 64 spaces in a row")
 			return exitUsage
 		}
-		if err := (convscope.Policies{Manual: in.Policy}).Check(); err != nil {
+		if err := convscope.CheckDraft(in.Policy); err != nil {
 			fmt.Fprintf(opts.stderr, "bx request: the %s; see \"bx docs policy\"\n", gwclient.SanitizeDisplayText(err.Error()))
 			return exitUsage
 		}

@@ -131,8 +131,8 @@ func TestScopedRefusalNeverAsksForFullAccess(t *testing.T) {
 	// The same intent does approve an operation that has no scoped form.
 	reply = httptest.NewRecorder()
 	svc.serveProxy(reply, get("/user?test=private-query"), identity)
-	if _, err := mgr.Authorize(credservice.WithoutGrantActivity(t.Context()), identity, full); reply.Code != http.StatusOK || deciderCalls.Load() != 1 || err != nil {
-		t.Fatalf("HTTP %d after %d decisions, then %v", reply.Code, deciderCalls.Load(), err)
+	if _, err := mgr.Authorize(credservice.WithoutGrantActivity(t.Context()), identity, full); reply.Code != http.StatusOK || deciderCalls.Load() != 1 || !errors.Is(err, credservice.ErrAccessDenied) {
+		t.Fatalf("GET /user must not issue an unrestricted grant: HTTP %d after %d decisions, then %v", reply.Code, deciderCalls.Load(), err)
 	}
 }
 
@@ -358,7 +358,7 @@ func TestScopedWriteLongestBody(t *testing.T) {
 
 // An existing full grant covers a request that is too large for a scoped one,
 // and GitHub gets all of it.
-func TestFullGrantForwardsLargeRequest(t *testing.T) {
+func TestAPIGrantDoesNotAdmitOversizedGraphQL(t *testing.T) {
 	grantor, mgr, identity, _ := newScopedIntentProxy(t, "acme/widgets")
 	grantor.serveProxy(httptest.NewRecorder(), scopedRequest(t, http.MethodGet, "/user?test=private-query", ""), identity)
 	body := strings.Repeat("abcdefgh", maxScopedRequestBytes/8) + "end"
@@ -377,7 +377,7 @@ func TestFullGrantForwardsLargeRequest(t *testing.T) {
 		reply := httptest.NewRecorder()
 		svc.serveProxy(reply, req, identity)
 		svc.CloseIdleConnections()
-		if reply.Code != http.StatusOK || sent != body {
+		if reply.Code != http.StatusRequestEntityTooLarge || sent != "" {
 			t.Errorf("length %d: HTTP %d with %d bytes sent: %s", length, reply.Code, len(sent), reply.Body)
 		}
 	}

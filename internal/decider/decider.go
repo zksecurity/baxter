@@ -78,6 +78,7 @@ const (
 // Baxter enforces the rule ceiling and all lifetime, refresh,
 // and redemption-budget constraints itself.
 type Input struct {
+	Library *convscope.Library `json:"-"`
 	// Scope identifies an authenticated source history. It is local to Baxter.
 	// Messages are user-approved drafts, in approval order. Only a trusted
 	// integration may supply a Conversation. Neither comes from the request.

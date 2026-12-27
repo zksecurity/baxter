@@ -959,6 +959,7 @@ func newProxyGateway(t *testing.T, fake *httptest.Server, standing bool) *bearer
 }
 
 type proxyOptions struct {
+	policy   string
 	standing bool
 	observe  func(*http.Request)
 	decider  *httptest.Server
@@ -993,6 +994,21 @@ func newConfiguredProxyGateway(t *testing.T, fake *httptest.Server, opts proxyOp
 			config.BuiltinPermRevoke: {Principals: []string{"user:approver"}},
 		},
 	}, time.Now())
+	if opts.policy != "" {
+		cfg.Owner = "approver"
+		cfg.Capabilities = nil
+		cfg.Access = nil
+		cfg.CredentialGroups = nil
+		// This fixture constructs only the proxy portion of a config.
+		program, err := cfg.Library.Expand(opts.policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, client := range cfg.Clients {
+			client.Policy = program
+			cfg.Clients[name] = client
+		}
+	}
 	options := []credservice.ManagerOption{credservice.WithGitHubRepoIdentityResolver(func(ctx context.Context, slug string) (githubpolicy.RepoIdentity, error) {
 		id, err := githubrepo.Resolve(ctx, slug)
 		return githubpolicy.RepoIdentity{ID: id, DefaultBranch: "main"}, err

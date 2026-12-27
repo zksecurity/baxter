@@ -17,6 +17,7 @@ import (
 	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config/cfgval"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
@@ -32,7 +33,11 @@ var ErrInvalidDerivedTTL = errors.New("config: lifetimes.derived-ttl (how long a
 
 // Config is the decrypted Baxter instance configuration (§12a).
 type Config struct {
-	sourceDigest [32]byte
+	sourceDigest     [32]byte
+	helperDigest     [32]byte
+	expandedPolicies map[string]string
+	Library          *convscope.Library  `yaml:"-"`
+	PolicyLibrary    PolicyLibraryConfig `yaml:"policy-library,omitempty"`
 
 	Owner            string                               `yaml:"owner"`
 	Instance         string                               `yaml:"instance"`
@@ -171,6 +176,10 @@ type Duration = cfgval.Duration
 // ParseStrict parses decrypted YAML bytes into Config, rejecting duplicate keys,
 // unknown fields, multi-document streams, and missing or invalid required fields.
 func ParseStrict(plaintext []byte) (*Config, error) {
+	return parseStrict(plaintext, "")
+}
+
+func parseStrict(plaintext []byte, configDir string) (*Config, error) {
 	var doc yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(plaintext))
 	if err := dec.Decode(&doc); err != nil {
@@ -204,10 +213,19 @@ func ParseStrict(plaintext []byte) (*Config, error) {
 	if err := validateOwner(cfg.Owner); err != nil {
 		return nil, err
 	}
+	if err := cfg.loadLibrary(configDir); err != nil {
+		return nil, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	cfg.sourceDigest = sha256.Sum256(plaintext)
+	// Restored approvals must refer to the same operator rules, including
+	// both embedded helpers and those in the operator's directory.
+	digest := cfg.Library.Digest()
+	h := sha256.New()
+	h.Write(digest[:])
+	h.Write(plaintext)
+	copy(cfg.sourceDigest[:], h.Sum(nil))
 	cfg.LoadedAt = time.Now().UTC()
 	return &cfg, nil
 }

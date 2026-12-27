@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -11,6 +12,7 @@ const configRetryMax = 15 * time.Second
 
 type configObservation struct {
 	digest     [sha256.Size]byte
+	helpers    [sha256.Size]byte
 	unreadable bool
 }
 
@@ -47,7 +49,7 @@ func (s *configReloadSchedule) finish(current configObservation, now time.Time, 
 func (g *runningGateway) watchConfig(path string, initial []byte) {
 	ticker := time.NewTicker(configPollInterval)
 	defer ticker.Stop()
-	applied := configObservation{digest: sha256.Sum256(initial)}
+	applied := configObservation{digest: sha256.Sum256(initial), helpers: g.svc.Config().HelperDigest()}
 	schedule := configReloadSchedule{applied: applied, previous: applied}
 	for {
 		force := false
@@ -62,9 +64,16 @@ func (g *runningGateway) watchConfig(path string, initial []byte) {
 			continue
 		}
 		raw, readErr := os.ReadFile(path)
-		current := configObservation{digest: sha256.Sum256(raw), unreadable: readErr != nil}
+		helpers, helperErr := g.svc.Config().ObserveHelpers(filepath.Dir(path))
+		current := configObservation{digest: sha256.Sum256(raw), helpers: helpers, unreadable: readErr != nil || helperErr != nil}
 		if schedule.ready(current, time.Now(), force) {
 			err := g.svc.ReloadReadResult(raw, readErr)
+			if err == nil {
+				// The new YAML may name different files. Record exactly
+				// the bytes the loader used, even if a file changed again.
+				current.helpers = g.svc.Config().HelperDigest()
+				current.unreadable = false
+			}
 			schedule.finish(current, time.Now(), err)
 		}
 	}

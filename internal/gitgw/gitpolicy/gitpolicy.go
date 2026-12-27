@@ -15,7 +15,7 @@ const (
 
 var (
 	label     = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-	component = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$`)
+	component = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,254}$`)
 )
 
 // ValidHost accepts a canonical DNS name. Ports, users and alternate addresses
@@ -33,29 +33,20 @@ func ValidHost(host string) bool {
 }
 
 // ValidPath checks the relative path that will be passed to upload-pack or
-// receive-pack. Retain the case of every group and the repository name.
+// receive-pack. The transport suffix is not part of a policy name.
 func ValidPath(path string) bool {
-	if len(path) > 1024 || !strings.Contains(path, "/") {
+	if strings.HasSuffix(strings.ToLower(path), ".git") || len(path) > 1024 || !strings.Contains(path, "/") {
 		return false
 	}
 	for part := range strings.SplitSeq(path, "/") {
-		if !component.MatchString(part) {
+		if part == "." || part == ".." || !component.MatchString(part) {
 			return false
 		}
 	}
 	return true
 }
 
-// Canonical keeps other Git servers' paths case-sensitive. GitHub treats
-// both the owner and repository name as case-insensitive.
-func Canonical(repo string) string {
-	host, path, ok := strings.Cut(repo, "/")
-	if !ok {
-		return repo
-	}
-	host = strings.ToLower(host)
-	if host == GitHub {
-		path = strings.ToLower(path)
-	}
-	return host + "/" + path
-}
+// Canonical uses one spelling on all Git hosts. On a case-sensitive
+// server the relay sends this same lowercase path to the upstream so a
+// different spelling cannot select a different repository after approval.
+func Canonical(repo string) string { return strings.ToLower(repo) }

@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/zksecurity/baxter/resources"
 )
 
 //go:embed page.html
@@ -31,31 +29,47 @@ var page = template.Must(template.New("page").Parse(
 
 // PolicyPage shows a Datalog policy in words, with symbols and as it is.
 type PolicyPage struct {
-	Agent  string
-	Policy string
-	Prefix string // the agent's own branches
-	Style  string // URL of Baxter's stylesheet
+	Library     *Library // current presentation metadata
+	ShowSymbols bool     // optional alternate notation for the standalone renderer
+	Agent       string
+	Policy      string
+	Prefix      string // the agent's own branches
+	Style       string // URL of Baxter's stylesheet
 }
 
-// service has all rules for GitHub, for example. One without a name is for all.
+// Keep the resource type for groups covering more than one API.
+var serviceGroups = map[string]struct{ group, kind string }{
+	"": {"everywhere", ""}, "Baxter": {"baxter", ""},
+	"Git": {"git", ""}, "GitHub": {"gh", ""}, "GitHub API": {"gh", "API"}, "GitHub GraphQL": {"gh", "GraphQL"}, "GitHub Project": {"gh", "Project"},
+	"Hetzner Cloud": {"hetzner", "Cloud"}, "Hetzner Storage": {"hetzner", "Storage"},
+	"Cloudflare": {"cloudflare", ""}, "SSH": {"ssh", ""}, "AWS": {"aws", ""},
+	"Secret": {"secret-api", ""}, "Stored Secret": {"secret-raw", ""}, "Signing": {"sign", ""},
+}
+
 type service struct {
+	groupIcon
+	group   string
 	Name    string
+	Helpers []helperView
 	Targets []*target
 }
 
-func (s service) Icon() template.HTML {
-	return resources.PermissionIcon(map[string]string{
-		"Git": "git", "GitHub": "github", "GitHub API": "github", "GitHub Project": "github",
-		"Hetzner Cloud": "hetzner", "Hetzner Storage": "hetzner",
-		"Cloudflare": "cloudflare", "SSH": "ssh", "AWS": "aws",
-		"Secret": "secret-api", "Stored Secret": "secret-raw", "Signing": "sign",
-	}[s.Name])
+func (v *PolicyView) section(id string) *service {
+	for _, s := range v.Services {
+		if s.group == id {
+			return s
+		}
+	}
+	g := v.Library.effective().groups[id]
+	s := &service{group: id, Name: g.Title, groupIcon: g.mark()}
+	v.Services = append(v.Services, s)
+	return s
 }
 
 type target struct {
-	Name, Any string
-	Rows      []*row
-	Denied    []Line
+	Name, Any, Kind string
+	Rows            []*row
+	Denied          []Line
 }
 
 // row has all lines with the same action, such as every branch to push to.
@@ -77,39 +91,44 @@ type PolicyView struct {
 	Other    [][]token
 	Symbols  []token
 	Raw      [][]token
+	Imports  []importedFile
 }
 
 func (p PolicyPage) View() PolicyView {
-	lines, err := Describe(p.Policy, p.Prefix)
-	code := tokens(p.Policy)
-	data := PolicyView{PolicyPage: p, Broken: err != nil, Raw: codeLines(code), Symbols: withSymbols(withoutNotes(code))}
+	source, imports := p.Library.separateImports(p.Policy)
+	data := PolicyView{PolicyPage: p, Raw: codeLines(tokens(source)), Imports: imports, Symbols: withSymbols(withoutNotes(tokens(source)))}
+	program := p.Policy
+	if len(imports) > 0 {
+		for _, helper := range p.Library.describeHelpers(source) {
+			program = source
+			section := data.section(helper.group)
+			section.Helpers = append(section.Helpers, helper)
+		}
+	}
+	lines, err := Describe(program, p.Prefix)
+	data.Broken = err != nil
 	for _, l := range lines {
 		switch {
 		case !l.Known():
-			data.Other = append(data.Other, withSymbols(tokens(l.Rule)))
+			data.Other = append(data.Other, tokens(l.Rule))
 		default:
-			data.Services = group(data.Services, l)
+			section := serviceGroups[l.Service]
+			data.section(section.group).add(l, section.kind)
 		}
 	}
 	return data
 }
 
-func group(services []*service, l Line) []*service {
-	i := slices.IndexFunc(services, func(s *service) bool { return s.Name == l.Service })
-	if i < 0 {
-		i = len(services)
-		services = append(services, &service{Name: l.Service})
-	}
-	s := services[i]
-	i = slices.IndexFunc(s.Targets, func(t *target) bool { return t.Name == l.Target && (t.Name != "" || t.Any == l.Any) })
+func (s *service) add(l Line, kind string) {
+	i := slices.IndexFunc(s.Targets, func(t *target) bool { return t.Kind == kind && t.Name == l.Target && (t.Name != "" || t.Any == l.Any) })
 	if i < 0 {
 		i = len(s.Targets)
-		s.Targets = append(s.Targets, &target{Name: l.Target, Any: l.Any})
+		s.Targets = append(s.Targets, &target{Name: l.Target, Any: l.Any, Kind: kind})
 	}
 	t := s.Targets[i]
 	if l.Deny {
 		t.Denied = append(t.Denied, l)
-		return services
+		return
 	}
 	i = slices.IndexFunc(t.Rows, func(r *row) bool { return r.Action == l.Action })
 	if i < 0 {
@@ -117,7 +136,6 @@ func group(services []*service, l Line) []*service {
 		t.Rows = append(t.Rows, &row{Action: l.Action})
 	}
 	t.Rows[i].Lines = append(t.Rows[i].Lines, l)
-	return services
 }
 
 // token is a piece of a program. Kind is a class of the stylesheet.

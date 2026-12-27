@@ -12,6 +12,18 @@
 .policy .service { margin-top: 24px; }
 .policy-service { display: flex; align-items: center; gap: .55rem; }
 .policy .service h3 { margin: 0; font-size: .9375rem; font-weight: 600; }
+.policy .service-rules { margin-top: 10px; }
+.policy .service-rules > div { position: relative; margin-inline-start: .4rem; padding-inline-start: calc(1.15rem + 2px); }
+.policy .service-rules > div + div { padding-top: 14px; }
+.policy .service-rules > div::before, .policy .service-rules > div::after { content: ""; position: absolute; inset-inline-start: 0; border-inline-start: 2px solid var(--line); }
+.policy .service-rules > div::before { top: 0; height: .66rem; width: .75rem; border-block-end: 2px solid var(--line); }
+.policy .service-rules > div + div::before { height: calc(.66rem + 14px); }
+.policy .service-rules > div:not(:last-child)::after { inset-block: 0; }
+.policy .service-rules h4 { margin: 0; font-size: .875rem; font-weight: 600; }
+.policy .service-rules > div > :first-child { margin-top: 0; }
+.policy .service-rules > div > :last-child { margin-bottom: 0; }
+.policy .helper p { margin: 3px 0 0; font-size: .875rem; line-height: 1.55; overflow-wrap: anywhere; }
+.policy .helper p code { color: var(--fg); font-size: .95em; font-weight: 600; }
 .policy .target { display: block; margin-top: 8px; font-size: .875rem; color: var(--muted); }
 .policy .rules { display: grid; grid-template-columns: minmax(14ch, max-content) minmax(0, 1fr); gap: 6px 24px; margin: 6px 0 16px; font-size: .875rem; font-weight: 500; line-height: 1.5; }
 .policy .rules dt, .rules dd { margin: 0; padding: 0; font: inherit; color: var(--fg); }
@@ -21,6 +33,20 @@
 .policy ol.code { margin: 20px 0 0; padding: 0; list-style: none; counter-reset: line; font: .875rem/1.7 var(--mono); }
 .policy ol.code li { counter-increment: line; position: relative; min-height: 1.7em; margin: 0; padding-left: 5ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .policy ol.code li::before { content: counter(line); position: absolute; left: 0; width: 3ch; color: var(--muted); text-align: right; }
+.policy .imports { margin-top: 26px; }
+.policy .source-heading, .policy .imports h2 { margin: 0 0 6px; color: var(--muted); font-size: .8125rem; font-weight: 500; }
+.policy .source-heading { margin-top: 20px; }
+.policy .source-heading + :is(ol.code, pre.code) { margin-top: 10px; }
+.policy .import summary { display: flex; align-items: center; gap: .75rem; min-height: 38px; cursor: pointer; list-style: none; font-size: .875rem; overflow-wrap: anywhere; }
+.policy .import summary::-webkit-details-marker { display: none; }
+.policy .import summary code { font: .875rem/1.6 var(--mono); }
+.policy .import summary::after { content: "+"; color: var(--muted); margin-left: auto; padding: 0 .4rem; font: 1.125rem var(--mono); }
+.policy .import[open] summary::after { content: "−"; }
+.policy .import summary:is(:hover, :focus-visible) code { text-decoration: underline; text-underline-offset: .2em; }
+.policy :is(.in-symbols, .in-raw) :is(ol.code, pre.code) { margin-inline-start: .4rem; border-inline-start: 2px solid var(--line); padding-block: 4px; }
+.policy .in-symbols pre.code { padding-inline-start: 1.15rem; }
+.policy .in-raw ol.code { padding-inline-start: .25rem; }
+.policy .import :is(ol.code, pre.code) { margin-block: 3px 14px; }
 .code .comment { color: var(--muted); font-style: italic; }
 .code .string { color: light-dark(#175fa4, #91c6ff); }
 .code .name { color: light-dark(#74429a, #ceb1ef); }

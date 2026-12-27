@@ -1,0 +1,6 @@
+# gh repo list --json nameWithOwner
+allow() :- request("gh.graphql", "query", "viewer.login").
+
+allow() :- request("gh.graphql", "query", Field),
+    graphql_arg("viewer.repositories", "ownerAffiliations", "[\"OWNER\"]"),
+    matches(Field, "viewer[.]repositories[.](nodes[.]nameWithOwner|totalCount|pageInfo[.](hasNextPage|endCursor))").

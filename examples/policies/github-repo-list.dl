@@ -1,0 +1,12 @@
+# gh repo list
+allow() :- request("gh.graphql", "query", "viewer.login").
+
+allow() :- request("gh.graphql", "query", Field),
+    graphql_arg("viewer.repositories", "ownerAffiliations", "[\"OWNER\"]"),
+    listing(Field).
+
+listing(F) :- request("gh.graphql", "query", F),
+    matches(F, "viewer[.]repositories[.](totalCount|pageInfo[.](hasNextPage|endCursor))").
+
+listing(F) :- request("gh.graphql", "query", F),
+    matches(F, "viewer[.]repositories[.]nodes[.](nameWithOwner|description|isPrivate|isFork|isArchived|createdAt|pushedAt|visibility)").

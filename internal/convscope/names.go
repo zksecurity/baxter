@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"codeberg.org/TauCeti/mangle-go/ast"
-	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 )
 
 // place is an argument of a predicate.
@@ -30,7 +29,7 @@ const (
 )
 
 // lowerCase are the names that Baxter has in lower case.
-var lowerCase = kinds{"Repository": true, "Project": true, "Zone": true, "Record": true, "Host": true, "Account": true,
+var lowerCase = kinds{"Owner": true, "GitRepository": true, "Repository": true, "Project": true, "Zone": true, "Record": true, "Host": true, "Account": true,
 	"Secret": true, "Scope": true, "Service": true, "AWSService": true, "Region": true}
 
 // has reports whether one of k is in other.
@@ -51,6 +50,11 @@ func kindOf(atom ast.Atom, i int) string {
 	switch atom.Predicate.Symbol {
 	case "operation":
 		return kindReadOp
+	case "gh_owner":
+		if i == 0 {
+			return "Repository"
+		}
+		return "Owner"
 	case "workspace", "created":
 		if i == 0 {
 			return "Repository"
@@ -148,7 +152,7 @@ func lowerNames(clauses []ast.Clause) error {
 	found := findKinds(clauses)
 	for at, k := range found {
 		for kind := range k {
-			if k.has(lowerCase) && !lowerCase[kind] && kind != kindFirst || k["GitRepository"] && kind != "GitRepository" && kind != kindFirst {
+			if k.has(lowerCase) && !lowerCase[kind] && kind != kindFirst {
 				return fmt.Errorf("argument %d of %s is for names in lower case, such as repositories, and for others: use two predicates", at.index+1, at.predicate.Symbol)
 			}
 		}
@@ -219,9 +223,6 @@ func anyCase(atom ast.Atom, vars map[ast.Variable]kinds) (ast.Atom, error) {
 				return atom, fmt.Errorf("%s can be a name or an HTTP method such as %s: name the operation, or write methods in upper case", v.Symbol, method)
 			}
 		}
-		// An unnamed operation can also refer to a case-sensitive Git path.
-		// Match the canonical spelling exactly unless the rule opts in to (?i).
-		return atom, nil
 	}
 	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(loose)), nil
 }
@@ -239,9 +240,6 @@ func lowered(term ast.BaseTerm, k kinds) ast.BaseTerm {
 	}
 	if k[kindFirst] && (slices.Contains(methods, c.Symbol) || strings.HasPrefix(c.Symbol, "bxref:")) {
 		return term
-	}
-	if k["GitRepository"] || k[kindFirst] && strings.Count(c.Symbol, "/") >= 2 {
-		return ast.String(gitpolicy.Canonical(c.Symbol))
 	}
 	if k.has(lowerCase) || k[kindFirst] {
 		return ast.String(strings.ToLower(c.Symbol))

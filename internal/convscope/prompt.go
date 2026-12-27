@@ -44,6 +44,10 @@ func (e Explorer) Prompt(goal, policy string, req requestinfo.RequestInfo) (Prom
 		return b.String()
 	}
 	p.Shared = e.Instructions() + "\n# Operations\n\n" + strings.Join(e.Notes(), "\n") + "\n\n" + e.Operations()
+	p.Shared += "\n# Policy Helpers\n\n" +
+		"Each helper is a Datalog predicate. Use the narrowest applicable helper as a fact or rule head. " +
+		"Put an exact # @quote user: line directly above every helper use, even for reads. " +
+		"Baxter adds the definitions. Do not copy them into the policy.\n\n" + e.Library.Documentation() + "\n"
 	p.Agent = "# Configured\n\n" + text(e.Configured) + "Workspace: " + text(e.Facts.Repos)
 	if e.Chat {
 		p.Agent += "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
@@ -138,11 +142,37 @@ func quoted(texts ...string) string {
 }
 
 func (c call) requestFacts() string {
-	out := "request(" + quoted(append([]string{c.op}, c.args...)...) + ")\n"
-	if c.exact != c.op {
-		out += "operation(" + quoted(c.exact) + ")\n"
+	var out strings.Builder
+	// Show a shared input once, even when a mutation returns many fields.
+	// References preserve the binding between arguments and sibling aliases.
+	if len(c.selections) != 0 {
+		for _, field := range c.selections {
+			out.WriteString("request(" + quoted(c.op, c.arg(0), field.Path) + ")")
+			if len(field.Arguments) != 0 {
+				out.WriteString(" # arguments")
+				for _, index := range field.Arguments {
+					fmt.Fprintf(&out, " %d", index+1)
+				}
+			}
+			out.WriteByte('\n')
+		}
+		for i, arg := range c.arguments {
+			fmt.Fprintf(&out, "# argument %d\n", i+1)
+			out.WriteString("graphql_arg(" + quoted(arg.Path, arg.Name, arg.Value) + ")\n")
+			if value, ok := arg.StringValue(); ok {
+				out.WriteString("graphql_string(" + quoted(arg.Path, arg.Name, value) + ")\n")
+			}
+		}
+		return out.String()
 	}
-	return out
+	out.WriteString("request(" + quoted(append([]string{c.op}, c.args...)...) + ")\n")
+	if repo, owner, ok := c.ghOwner(); ok {
+		out.WriteString("gh_owner(" + quoted(repo, owner) + ")\n")
+	}
+	if c.exact != c.op {
+		out.WriteString("operation(" + quoted(c.exact) + ")\n")
+	}
+	return out.String()
 }
 
 // RequestFacts is exactly what the policy evaluates. It excludes the

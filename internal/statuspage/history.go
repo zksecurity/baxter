@@ -98,7 +98,7 @@ func (h *Handler) renderPolicyHistory(w http.ResponseWriter, r *http.Request, se
 			}
 			page.Navigation = "policy"
 			page.Script = "/static/policy.js?v=" + assetVersion(convscope.PolicyJS)
-			policy := convscope.PolicyPage{Agent: history.Agent, Prefix: "agent/" + history.Agent + "/", Policy: event.Policy}
+			policy := convscope.PolicyPage{Library: history.Library, Agent: history.Agent, Prefix: "agent/" + history.Agent + "/", Policy: event.Policy}
 			renderPage(w, http.StatusOK, policyTemplate, struct {
 				pageData
 				Label agentLabel

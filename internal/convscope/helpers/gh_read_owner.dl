@@ -1,0 +1,13 @@
+# gh_read_owner(Owner)
+# @group: gh
+# @title: Read Repositories
+# @description: List and read all current and future repositories owned by {Owner}, including private repositories.
+# List and read all repositories owned by one GitHub account or organization.
+# This includes private and future repositories. For one repo use gh_read_repo.
+# Example: gh_read_owner("acme").
+
+gh_read_repo(Repo) :-
+    gh_read_owner(Owner),
+    gh_owner(Repo, Owner).
+
+gh_list_repos(Owner) :- gh_read_owner(Owner).

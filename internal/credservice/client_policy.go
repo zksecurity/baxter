@@ -54,6 +54,7 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	c.unlock()
 
 	var own convscope.Decision
+	field, _ := ctx.Value(graphQLDecisionKey{}).(*GraphQLDecision)
 	var allowing []*intentState
 	var denying *intentState
 	if _, _, _, err := convscope.NameRequest(request); err != nil {
@@ -61,12 +62,18 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	} else {
 		if client != "" {
 			own = convscope.Policies{Client: client}.Decide(ctx, facts, request)
+			if field != nil && !own.Auto && !own.Approval {
+				field.RefusedField = own.RefusedField
+			}
 		}
 		for _, it := range policies {
 			switch d := (convscope.Policies{Manual: it.policy}).Decide(ctx, facts, request); {
 			case own.Deny:
 			case d.Deny:
 				denying = it
+				if field != nil {
+					field.RefusedField = d.RefusedField
+				}
 			case d.Allow:
 				allowing = append(allowing, it)
 			}

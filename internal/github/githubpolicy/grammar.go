@@ -14,6 +14,8 @@ import (
 // GitHub repository permissions mirroring GitHub's own repository permission
 // categories.
 const (
+	// PermGraphQL identifies a document whose individual selections are checked by policy.
+	PermGraphQL           = "github:graphql"
 	PermFull              = "github:full"
 	PermContentsRead      = "github:contents:read"
 	PermContentsWrite     = "github:contents:write"
