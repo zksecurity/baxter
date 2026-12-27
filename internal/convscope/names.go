@@ -54,13 +54,6 @@ func kindOf(atom ast.Atom, i int) string {
 		if i == 0 {
 			return "Repository"
 		}
-	case "used":
-		switch i {
-		case 0:
-			return kindOp
-		case 1:
-			return kindFirst
-		}
 	case "request":
 		if i == 0 {
 			return kindOp

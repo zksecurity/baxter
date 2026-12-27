@@ -14,13 +14,13 @@ import (
 func TestUnknownOperationsAreRefused(t *testing.T) {
 	for _, op := range []string{"secret.view", "issue.close.view", "bogus.list", "future:delete", "github:contents:write"} {
 		req := requestinfo.RequestInfo{Permission: "github:contents:read", Operation: op, Target: "acme/widgets"}
-		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+		if run := Evaluate(t.Context(), "allow().", Facts{}, req); run.Allow {
 			t.Errorf("%s was allowed", op)
 		}
 	}
 	for _, op := range append([]string{"", "github:contents:read"}, readOperations...) {
 		req := requestinfo.RequestInfo{Permission: "github:contents:read", Operation: op, Target: "acme/widgets"}
-		if run := Evaluate(t.Context(), `allow() :- request("read", "acme/widgets").`, 1, Facts{}, req); !run.Allow {
+		if run := Evaluate(t.Context(), `allow() :- request("read", "acme/widgets").`, Facts{}, req); !run.Allow {
 			t.Errorf("%s was refused: %s", op, run.Error)
 		}
 	}
@@ -132,7 +132,7 @@ func TestGrantsWithFlagsAreRefused(t *testing.T) {
 		{Branch: "release", AllowDelete: true, Operation: "git.push"},
 	} {
 		req.Permission, req.Target = "github:contents:write", "acme/widgets"
-		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+		if run := Evaluate(t.Context(), "allow().", Facts{}, req); run.Allow {
 			t.Errorf("allowed as one operation: %+v", req)
 		}
 	}
@@ -156,14 +156,14 @@ func TestMethodsKeepTheirCase(t *testing.T) {
 		} else if err != nil {
 			t.Errorf("%s: %v", tc.name, err)
 		}
-		if run := Evaluate(t.Context(), tc.policy, 1, Facts{Repos: []string{"Acme/Widgets"}}, post); run.Allow {
+		if run := Evaluate(t.Context(), tc.policy, Facts{Repos: []string{"Acme/Widgets"}}, post); run.Allow {
 			t.Errorf("%s: a denied POST was allowed", tc.name)
 		}
 	}
 	// Names still match in any case.
 	push := requestinfo.RequestInfo{Permission: "github:contents:write", Operation: "git.push", Target: "Acme/Widgets", Branch: "dev"}
 	for _, policy := range []string{`deny() :- request(_, R), matches(R, "ACME/.*"). allow().`, `deny() :- request(_, "ACME/Widgets"). allow().`} {
-		if run := Evaluate(t.Context(), policy, 1, Facts{}, push); run.Allow || run.Error != "" {
+		if run := Evaluate(t.Context(), policy, Facts{}, push); run.Allow || run.Error != "" {
 			t.Errorf("%s: allowed=%v %s", policy, run.Allow, run.Error)
 		}
 	}
@@ -220,17 +220,17 @@ func TestChangeWhileThePermissionAgentThinks(t *testing.T) {
 // rule cannot have any number of conditions.
 func TestTimeIsUpSoon(t *testing.T) {
 	rule := func(conditions int) string {
-		return "allow() :- used(A, _, _, _, _)" + strings.Repeat(", A = A", conditions-1) + "."
+		return "allow() :- created(A, _, _)" + strings.Repeat(", A = A", conditions-1) + "."
 	}
 	if err := Check(rule(maxPremises + 1)); err == nil || !strings.Contains(err.Error(), "conditions") {
 		t.Errorf("a long rule: %v", err)
 	}
-	if run := Evaluate(t.Context(), rule(1500), 1, Facts{}, request("read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "conditions") {
+	if run := Evaluate(t.Context(), rule(1500), Facts{}, request("read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "conditions") {
 		t.Errorf("a long rule ran: %+v", run.Error)
 	}
 	big := requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "workflow.dispatch", Target: "a/b",
 		Workflow: []byte(`{"id":"1","ref":"main","padding":"` + strings.Repeat("x", maxWorkflow) + `"}`)}
-	if run := Evaluate(t.Context(), "allow().", 1, Facts{}, big); run.Allow || run.Error == "" || len(run.Request.Workflow) > 0 {
+	if run := Evaluate(t.Context(), "allow().", Facts{}, big); run.Allow || run.Error == "" || len(run.Request.Workflow) > 0 {
 		t.Errorf("a workflow of %d bytes: allowed %v, %d bytes kept", len(big.Workflow), run.Allow, len(run.Request.Workflow))
 	}
 }
@@ -264,7 +264,7 @@ func TestDeniedVersionOfAFunction(t *testing.T) {
 		if err := Check(policy); err != nil {
 			t.Errorf("%s: %v", tc.deny, err)
 		}
-		if run := Evaluate(t.Context(), policy, 1, Facts{}, remove(tc.name)); run.Allow != tc.want || run.Error != "" {
+		if run := Evaluate(t.Context(), policy, Facts{}, remove(tc.name)); run.Allow != tc.want || run.Error != "" {
 			t.Errorf("%s with a deny for %s: allowed %v, want %v %s", tc.name, tc.deny, run.Allow, tc.want, run.Error)
 		}
 		if got := (Policies{Client: all, Manual: "deny() :- " + tc.deny + "."}).Decide(t.Context(), Facts{}, remove(tc.name)); got.Allow != tc.want {

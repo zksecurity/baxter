@@ -35,7 +35,7 @@ type Person struct {
 }
 
 func (p Person) Authorize(ctx context.Context, req requestinfo.RequestInfo) bool {
-	run := Evaluate(ctx, p.Policy, 0, Facts{}, req)
+	run := Evaluate(ctx, p.Policy, Facts{}, req)
 	if p.Log != nil {
 		p.Log(run)
 	}
@@ -204,7 +204,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		s.key = rand.Text()
 	}
 	explore := Explorer{Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
-		Total: len(turns), Facts: facts, Configured: s.Configured, Key: s.key, Whole: s.Whole}
+		Facts: facts, Configured: s.Configured, Key: s.key, Whole: s.Whole}
 	said := Saids(explore.Turns) // a message that was taken out is no reason either
 	size := 0
 	for _, turn := range explore.Turns {
@@ -227,7 +227,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		}
 		if err == nil && try == 0 {
 			// A deny() for all but some is common. It would also settle what the policy should allow.
-			err = contradiction(ctx, policy, len(turns), facts)
+			err = contradiction(ctx, policy, facts)
 		}
 		if err == nil {
 			run := s.run(ctx, policy, turns, facts, req)
@@ -266,7 +266,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 }
 
 func (s *Session) run(ctx context.Context, policy string, turns []Turn, facts Facts, req requestinfo.RequestInfo) Run {
-	run := Evaluate(ctx, policy, len(turns), facts, req)
+	run := Evaluate(ctx, policy, facts, req)
 	if s.Log != nil {
 		s.Log(run)
 	}

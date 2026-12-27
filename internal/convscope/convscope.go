@@ -81,8 +81,6 @@ type Facts struct {
 	// Created holds "owner/repo#number" for items this agent created, and
 	// the base branch of each.
 	Created map[string]string `json:"created,omitempty"`
-	// Used are the operations the agent has performed that are hard to undo.
-	Used []Use `json:"used,omitempty"`
 }
 
 // Said is a message of the parent, and what of the child it can be an answer to: the
@@ -90,12 +88,4 @@ type Facts struct {
 type Said struct {
 	Text  string
 	After []string
-}
-
-// Use is one performed operation and the number of turns there were by then.
-type Use struct {
-	Op   string `json:"op"`
-	Repo string `json:"repo"`
-	Ref  string `json:"ref"`
-	Turn int    `json:"turn"`
 }

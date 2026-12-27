@@ -12,26 +12,6 @@ import (
 	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
-// The order of facts changes from run to run, and must not matter.
-func TestSameAnswerEveryTime(t *testing.T) {
-	facts := Facts{Created: map[string]string{}}
-	for i := range 20 {
-		facts.Created[fmt.Sprintf("a/b#%d", i)] = "dev"
-	}
-	const first = `l(L) :- created(_, N, _) |> do fn:group_by(), let L = %s. allow() :- l(L), L = "3".`
-	for _, fn := range []string{"fn:pick_any(N)", "fn:list:get(fn:collect(N), 0)"} {
-		if run := Evaluate(t.Context(), fmt.Sprintf(first, fn), 1, facts, request("read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "cannot use fn:") {
-			t.Errorf("%s: %+v", fn, run)
-		}
-	}
-	const count = `n(C) :- created(_, _, _) |> do fn:group_by(), let C = fn:count(). allow() :- n(C), C = 20.`
-	for range 50 {
-		if run := Evaluate(t.Context(), count, 1, facts, request("read", "a/b", "", "")); !run.Allow {
-			t.Fatalf("%+v", run)
-		}
-	}
-}
-
 // A short policy cannot make long strings.
 func TestNoGrowingStrings(t *testing.T) {
 	long := strings.Repeat("a", 30000)
@@ -44,7 +24,7 @@ func TestNoGrowingStrings(t *testing.T) {
 		`allow() :- request(X), !y(fn:string:concat(X, "b")). y("c").`,
 		`allow() :- :list:member(X, [1, 2]), X = 1.`,
 	} {
-		if run := Evaluate(t.Context(), policy, 1, Facts{}, request("read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "cannot use") {
+		if run := Evaluate(t.Context(), policy, Facts{}, request("read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "cannot use") {
 			t.Errorf("%.60s: %.200s", policy, run.Error)
 		}
 	}
@@ -60,10 +40,10 @@ func TestProjectWriteReads(t *testing.T) {
 	read := requestinfo.RequestInfo{Permission: "github:projects:read", Target: "acme/7"}
 	const both = `allow() :- request("project.write", "acme/7"). `
 	for _, req := range []requestinfo.RequestInfo{write, read} {
-		if run := Evaluate(t.Context(), both, 1, Facts{}, req); !run.Allow {
+		if run := Evaluate(t.Context(), both, Facts{}, req); !run.Allow {
 			t.Errorf("%s: %+v", req.Permission, run)
 		}
-		if run := Evaluate(t.Context(), both+`deny() :- request("project.read", "acme/7").`, 1, Facts{}, req); run.Allow {
+		if run := Evaluate(t.Context(), both+`deny() :- request("project.read", "acme/7").`, Facts{}, req); run.Allow {
 			t.Errorf("%s in spite of deny()", req.Permission)
 		}
 	}
@@ -127,12 +107,12 @@ func TestNamesInLowerCase(t *testing.T) {
 		`b("Release"). deny() :- request("git.push", _, B), b(B).`: false,
 		`deny() :- request("git.push", _, B), B = "Release".`:      false,
 	} {
-		run := Evaluate(t.Context(), `allow(). `+rule, 1, Facts{}, push)
+		run := Evaluate(t.Context(), `allow(). `+rule, Facts{}, push)
 		if run.Error != "" || run.Allow != want {
 			t.Errorf("%s: %t %s", rule, run.Allow, run.Error)
 		}
 	}
-	if run := Evaluate(t.Context(), `x("A"). allow() :- request("git.push", R, B), x(R), x(B).`, 1, Facts{}, push); !strings.Contains(run.Error, "two predicates") {
+	if run := Evaluate(t.Context(), `x("A"). allow() :- request("git.push", R, B), x(R), x(B).`, Facts{}, push); !strings.Contains(run.Error, "two predicates") {
 		t.Errorf("%+v", run)
 	}
 }
@@ -146,7 +126,7 @@ func TestOperationFitsPermission(t *testing.T) {
 		{Permission: "github:contents:read", Operation: "git.push", Target: "a/b", Branch: "main"},
 		{Permission: "github:issues:write", Operation: "sign.commit"},
 	} {
-		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+		if run := Evaluate(t.Context(), "allow().", Facts{}, req); run.Allow {
 			t.Errorf("%s as %s", req.Permission, req.Operation)
 		}
 	}
@@ -231,7 +211,7 @@ func TestReadIncludesItsOperations(t *testing.T) {
 	const deny = `deny() :- request("read", "acme/widgets"), operation("issue.view").`
 	for operation, want := range map[string]bool{"": false, "issue.view": false, "pr.view": true} {
 		req := requestinfo.RequestInfo{Permission: "github:issues:read", Operation: operation, Target: "acme/widgets"}
-		if run := Evaluate(t.Context(), `allow() :- request("read", "acme/widgets"). `+deny, 1, Facts{}, req); run.Allow != want {
+		if run := Evaluate(t.Context(), `allow() :- request("read", "acme/widgets"). `+deny, Facts{}, req); run.Allow != want {
 			t.Errorf("%q in one policy: %+v", operation, run)
 		}
 		if got := (Policies{Client: deny + "\n" + "allow()."}).Decide(t.Context(), Facts{}, req); got.Allow != want {
@@ -240,27 +220,14 @@ func TestReadIncludesItsOperations(t *testing.T) {
 	}
 }
 
-// A count can take a permission away without deny() or "!".
-func TestCountIsAnException(t *testing.T) {
-	const policy = `bad("sentinel"). bad(R) :- request("aws", "s3", "GetObject", "eu-west-1", R), matches(R, ".*secret.*").
-		n(C) :- bad(_) |> do fn:group_by(), let C = fn:count().
-		allow() :- request("aws", "s3", "GetObject", "eu-west-1"), n(1).`
-	for resource, want := range map[string]bool{"": false, "arn:aws:s3:::secret": false, "arn:aws:s3:::logs": true} {
-		req := requestinfo.RequestInfo{Permission: "aws:s3:GetObject", AWSRegion: "eu-west-1", AWSResource: resource}
-		if run := Evaluate(t.Context(), policy, 1, Facts{}, req); run.Allow != want || run.Error != "" {
-			t.Errorf("%q: %+v", resource, run)
-		}
-	}
-}
-
 func TestPathInAnotherWay(t *testing.T) {
 	for _, path := range []string{"/v1/%73ervers/7", "/v1/servers/7?x=1", "/v1/servers/7#x", "/v1/servers\\7", "/v1/servers/%37", "/v1//servers/7", "/v1/x/../servers/7"} {
 		req := requestinfo.RequestInfo{Permission: "hcloud:write", Target: "prod", Method: "DELETE", Path: path}
-		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+		if run := Evaluate(t.Context(), "allow().", Facts{}, req); run.Allow {
 			t.Errorf("%s: %+v", path, run)
 		}
 		req = requestinfo.RequestInfo{Permission: "github:full", Operation: "DELETE api.github.com" + path}
-		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+		if run := Evaluate(t.Context(), "allow().", Facts{}, req); run.Allow {
 			t.Errorf("GitHub %s: %+v", path, run)
 		}
 	}
@@ -274,7 +241,7 @@ func TestAWSRequestIsForOneThing(t *testing.T) {
 		{AWSRegion: "eu-west-1", AWSFunctionARN: "arn:f"},
 	} {
 		req.Permission = "aws:lambda:CreateEventSourceMapping"
-		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+		if run := Evaluate(t.Context(), "allow().", Facts{}, req); run.Allow {
 			t.Errorf("%+v", run)
 		}
 	}
@@ -322,7 +289,7 @@ func TestDenyInAnotherWay(t *testing.T) {
 			t.Errorf("%s: %v", tc.deny, err)
 		}
 		got := Policies{Client: tc.deny + "\n" + "allow()."}.Decide(t.Context(), Facts{}, tc.req)
-		if one := Evaluate(t.Context(), "allow(). "+tc.deny, 1, Facts{}, tc.req); got.Allow != tc.want || one.Allow != tc.want {
+		if one := Evaluate(t.Context(), "allow(). "+tc.deny, Facts{}, tc.req); got.Allow != tc.want || one.Allow != tc.want {
 			t.Errorf("%s\n%s %s%s: %+v, in one policy %t %s", tc.deny, tc.req.Permission, tc.req.Operation, tc.req.AWSResource, got, one.Allow, one.Error)
 		}
 	}
@@ -343,13 +310,13 @@ func TestSessionRemembersLittle(t *testing.T) {
 
 // Baxter should give names in lower case. If one is not, the rules still hold.
 func TestFactsInAnotherCase(t *testing.T) {
-	facts := Facts{Repos: []string{"Acme/Widgets"}, Created: map[string]string{"Acme/Widgets#7": "dev"}, Used: []Use{{Op: "git.push", Repo: "Acme/Widgets", Ref: "Release"}}}
-	const policy = `allow() :- request("pr.comment", R, N), workspace(R), created(R, N, "dev"), used("git.push", R, "Release", _, _).`
-	if run := Evaluate(t.Context(), policy, 1, facts, request("pr.comment", "acme/widgets", "", "7")); !run.Allow {
+	facts := Facts{Repos: []string{"Acme/Widgets"}, Created: map[string]string{"Acme/Widgets#7": "dev"}}
+	const policy = `allow() :- request("pr.comment", R, N), workspace(R), created(R, N, "dev").`
+	if run := Evaluate(t.Context(), policy, facts, request("pr.comment", "acme/widgets", "", "7")); !run.Allow {
 		t.Errorf("%+v", run)
 	}
 	// Branches keep their case, also in patterns.
-	if run := Evaluate(t.Context(), `allow() :- request("git.push", _, B), matches(B, "release/.*").`, 1, facts, request("git.push", "acme/widgets", "Release/1", "")); run.Allow {
+	if run := Evaluate(t.Context(), `allow() :- request("git.push", _, B), matches(B, "release/.*").`, facts, request("git.push", "acme/widgets", "Release/1", "")); run.Allow {
 		t.Error("a pattern for a branch matches another case")
 	}
 }

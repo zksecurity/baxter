@@ -128,7 +128,7 @@ func TestSessionFailsClosed(t *testing.T) {
 		case 2:
 			return Verdict{Policy: "allow( :-"}, nil
 		case 3:
-			return Verdict{Policy: "p(0). p(Y) :- p(X) |> let Y = fn:plus(X, 1). allow()."}, nil
+			return Verdict{Policy: "allow() :- fn:plus(1, 1) = 2."}, nil
 		}
 		return Verdict{Policy: "allow()."}, nil
 	})}

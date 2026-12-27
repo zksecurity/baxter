@@ -26,7 +26,6 @@ type Run struct {
 	Policy  string                  `json:"policy"`
 	Request requestinfo.RequestInfo `json:"request"`
 	Facts   Facts                   `json:"facts"`
-	Turns   int                     `json:"turns"`
 	Allow   bool                    `json:"allow"`
 	Deny    bool                    `json:"deny,omitempty"` // refused for good, see Session
 	// DeniesSome says that the policy denies the request or a part of it, such as one
@@ -39,20 +38,20 @@ var errTimeout = errors.New("the policy took too long")
 
 // Evaluate runs a policy on one request. It starts afresh each time. Its only
 // inputs are the request and the facts. An error does not allow.
-func Evaluate(ctx context.Context, source string, turns int, facts Facts, req requestinfo.RequestInfo) Run {
-	return evaluate(ctx, "allow", source, turns, facts, req)
+func Evaluate(ctx context.Context, source string, facts Facts, req requestinfo.RequestInfo) Run {
+	return evaluate(ctx, "allow", source, facts, req)
 }
 
 // evaluate is Evaluate for another predicate than allow(), such as auto().
-func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, req requestinfo.RequestInfo) Run {
+func evaluate(ctx context.Context, yes, source string, facts Facts, req requestinfo.RequestInfo) Run {
 	// The caller can change its own later, but not what is logged for Replay.
 	if len(req.Workflow) > maxWorkflow {
 		req.Workflow = nil
-		return Run{Policy: source, Request: req, Facts: facts, Turns: turns, Error: "the inputs of the workflow are too long"}
+		return Run{Policy: source, Request: req, Facts: facts, Error: "the inputs of the workflow are too long"}
 	}
-	facts.Repos, facts.Created, facts.Used = slices.Clone(facts.Repos), maps.Clone(facts.Created), slices.Clone(facts.Used)
+	facts.Repos, facts.Created = slices.Clone(facts.Repos), maps.Clone(facts.Created)
 	req.Workflow = slices.Clone(req.Workflow)
-	run := Run{Policy: source, Request: req, Facts: facts, Turns: turns}
+	run := Run{Policy: source, Request: req, Facts: facts}
 	if len(source) > MaxPolicyBytes {
 		run.Error = "the policy is too long"
 		return run
@@ -64,7 +63,7 @@ func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, r
 	// up the answer is no, whatever the program is doing.
 	done := make(chan Run, 1)
 	go func(own Run) { // run is also written below
-		allow, deny, some, err := runDatalog(ctx, yes, source, turns, facts, req)
+		allow, deny, some, err := runDatalog(ctx, yes, source, facts, req)
 		if err != nil {
 			own.Error = err.Error()
 		} else {
@@ -84,5 +83,5 @@ func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, r
 
 // Replay runs a logged decision again.
 func Replay(ctx context.Context, logged Run) Run {
-	return Evaluate(ctx, logged.Policy, logged.Turns, logged.Facts, logged.Request)
+	return Evaluate(ctx, logged.Policy, logged.Facts, logged.Request)
 }

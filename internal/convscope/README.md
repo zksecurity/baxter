@@ -353,7 +353,7 @@ It adds 6 modules.
 
 `Describe` turns rules into words, such as "Push dev", and `cmd/policypage` writes a page
 with the policy in words, with logic symbols, and as Datalog. It never guesses: a rule
-that uses helpers, counting or anything else it does not fully understand is shown as
+that uses helpers or anything else it does not fully understand is shown as
 it is. That is 12 of the 298 recorded rules.
 
 ## Open
@@ -370,8 +370,9 @@ What the program that uses this has to make sure of:
 - **Branch or tag of a workflow.** GitHub takes `main` for either. A rule for the branch `main`
   also allows a request that only says `main`, where a tag of that name could be meant.
 - **Facts that change.** The policy of the permission agent stays until the parent writes again,
-  also when the agent has used or created more since. The prompt says so, but code does not
-  check that a limit on these is a condition of the rule.
+  also when the agent has created more since.
+- **How often.** A policy allows something or not. It cannot count, so "at most three pushes"
+  is up to the agent.
 
 1. **Bind an agent to its conversation.** The chat server has to vouch for "this key belongs to
    this thread" and for which thread is the parent. Otherwise an agent could point
@@ -382,13 +383,13 @@ What the program that uses this has to make sure of:
 3. **A fooled permission agent** can allow whatever the parents may do. Nothing in
    the code stops it below the policy of the person. A short list of operations that
    always need a confirmation outside the conversation would.
-4. **Facts that are missing**: time, results of CI, and an identity for each use, so
-   that uses can be counted.
+4. **Facts that are missing**: time, results of CI, and which issues and pull requests the
+   agent opened. `created` is empty in Baxter so far.
 5. **"Yes" to a plan**: does it cover everything in the plan?
 6. **Check on every use**, before existing grants.
 7. **No `github:full`.** There is no permission for the whole account: a request without an
    operation of its own is `github.api` with its method and path, and is decided alone. For
-   GraphQL the path is always `/graphql`, so a rule for it would allow everything. Such a
-   request has to name the fields that it reads or changes, and is refused otherwise. HTTPS Git
+   GraphQL the path is always `/graphql`, so no policy can allow it, and a person has to. It
+   would have to name the fields that it reads or changes. HTTPS Git
    has to become the same operations as over SSH.
 8. **Real conversations** instead of invented ones. With `-log-dir`, the log has what is needed to decide real requests again.

@@ -17,7 +17,6 @@ import (
 type Explorer struct {
 	Turns        []Turn // see Compact
 	Latest       []Turn // what the agent wrote after them
-	Total        int    // turns in the whole conversation
 	Facts        Facts
 	Configured   map[string][]string // by kind, such as "repositories"
 	Key          string              // see Session
@@ -72,11 +71,11 @@ var notes = []string{
 	"For a read, operation(Name) has the exact name, such as issue.view.",
 	"deny() wins over allow(). A request that is neither allowed nor denied comes to you. One that is denied does not, until the parent writes again.",
 	"read covers every view, list and fetch of a repository. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
-	"created lists the working agent's own issues and pull requests, with the base branch. used lists operations it has performed, with the number of turns there were by then. Turns count from 0.",
+	"created lists the working agent's own issues and pull requests, with the base branch.",
 }
 
 // Check runs a policy on a request, as Baxter would. The permission agent can
 // correct its program this way.
 func (e Explorer) Check(ctx context.Context, policy string, req requestinfo.RequestInfo) Run {
-	return Evaluate(ctx, policy, e.Total, e.Facts, req)
+	return Evaluate(ctx, policy, e.Facts, req)
 }

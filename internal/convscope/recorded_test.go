@@ -58,7 +58,7 @@ func TestRecordedPolicies(t *testing.T) {
 				bytes += len(source)
 				failed := ""
 				for _, req := range s.Requests {
-					run := Evaluate(t.Context(), string(source), len(s.Turns), s.Facts, req.Request)
+					run := Evaluate(t.Context(), string(source), s.Facts, req.Request)
 					if run.Error != "" {
 						failed = run.Error
 					}

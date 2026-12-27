@@ -46,8 +46,6 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 		Decl operation(Name) bound [/string].
 		Decl workspace(Repo) bound [/string].
 		Decl created(Repo, Number, Base) bound [/string, /string, /string].
-		Decl used(Op, A, B, Turn, Id) bound [/string, /string, /string, /number, /number].
-		Decl turns(N) bound [/number].
 	`))
 	if err != nil {
 		return nil, err
@@ -97,7 +95,7 @@ func compile(source, agent string) (program, error) {
 	return program{unit.Clauses, info}, err
 }
 
-func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts, req requestinfo.RequestInfo) (allow, deny, deniesSome bool, err error) {
+func runDatalog(ctx context.Context, yes, source string, facts Facts, req requestinfo.RequestInfo) (allow, deny, deniesSome bool, err error) {
 	policy, err := compile(source, facts.Agent)
 	if err != nil {
 		return false, false, false, err
@@ -114,7 +112,7 @@ func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts,
 		if a, ok := known[key]; ok {
 			return a.allow, a.deny, nil
 		}
-		if allow, deny, err = evalDatalog(ctx, yes, policy.info, turns, facts, c); err == nil {
+		if allow, deny, err = evalDatalog(ctx, yes, policy.info, facts, c); err == nil {
 			known[key] = answer{allow, deny}
 		}
 		return allow, deny, err
@@ -126,59 +124,34 @@ func runDatalog(ctx context.Context, yes, source string, turns int, facts Facts,
 	return allow, deny, deniesSome, err
 }
 
-// functions are those a policy can use. They count and calculate. Others would make it
-// depend on the clock or on the order of facts, which changes from run to run, or make
-// ever longer strings and lists, which no limit on the number of facts stops.
-var functions = map[string]bool{
-	"fn:group_by": true, "fn:count": true, "fn:sum": true, "fn:min": true, "fn:max": true,
-	"fn:plus": true, "fn:minus": true, "fn:mult": true,
-}
-
+// checkFunctions refuses all functions, and so everything that counts or calculates. A request
+// is allowed or not, and that does not change with how often. Functions could also make a policy
+// depend on the clock or on the order of facts, or make ever longer strings and lists.
 func checkFunctions(clause ast.Clause) error {
-	var check func(terms ...ast.BaseTerm) error
-	check = func(terms ...ast.BaseTerm) error {
-		for _, term := range terms {
-			fn, ok := term.(ast.ApplyFn)
-			if !ok {
-				continue
-			}
-			if !functions[fn.Function.Symbol] {
-				return fmt.Errorf("a policy cannot use %s", fn.Function.Symbol)
-			}
-			if err := check(fn.Args...); err != nil {
-				return err
-			}
-		}
-		return nil
+	calls := func(terms ...ast.BaseTerm) bool {
+		return slices.ContainsFunc(terms, func(term ast.BaseTerm) bool { _, ok := term.(ast.ApplyFn); return ok })
 	}
-	err := check(clause.Head.Args...)
+	found := clause.Transform != nil || calls(clause.Head.Args...)
 	for _, premise := range clause.Premises {
-		if err != nil {
-			return err
-		}
 		switch p := premise.(type) {
 		case ast.Atom:
-			err = check(p.Args...)
+			found = found || calls(p.Args...)
 		case ast.NegAtom:
-			err = check(p.Atom.Args...)
+			found = found || calls(p.Atom.Args...)
 		case ast.Eq:
-			err = check(p.Left, p.Right)
+			found = found || calls(p.Left, p.Right)
 		case ast.Ineq:
-			err = check(p.Left, p.Right)
+			found = found || calls(p.Left, p.Right)
 		}
 	}
-	for t := clause.Transform; t != nil; t = t.Next {
-		for _, statement := range t.Statements {
-			if err == nil {
-				err = check(statement.Fn)
-			}
-		}
+	if found {
+		return errors.New("a policy cannot use functions or lists: it cannot count or calculate")
 	}
-	return err
+	return nil
 }
 
 // evalDatalog runs a program on one call. yes is the predicate that allows it.
-func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, turns int, facts Facts, asked call) (allow, deny bool, err error) {
+func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, facts Facts, asked call) (allow, deny bool, err error) {
 	store := boundedStore{factstore.NewSimpleInMemoryStore(), ctx}
 	add := func(predicate string, args ...any) {
 		terms := make([]ast.BaseTerm, len(args))
@@ -207,10 +180,6 @@ func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, tu
 		repo, number, _ := strings.Cut(item, "#")
 		add("created", strings.ToLower(repo), number, base)
 	}
-	for i, u := range facts.Used {
-		add("used", u.Op, strings.ToLower(u.Repo), u.Ref, u.Turn, i)
-	}
-	add("turns", turns)
 
 	err = engine.EvalProgram(info, store, engine.WithCreatedFactLimit(maxFacts))
 	if ctx.Err() != nil {

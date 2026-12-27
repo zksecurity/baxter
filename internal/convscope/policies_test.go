@@ -197,7 +197,7 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`deny() :- request("git.push", _, B), C = B, B = "Main", C = "main".`:              "cannot be both",
 		`deny() :- request("git.push", R, "Main"), request("git.push", R, "main").`:        `both "Main" and "main"`,
 		`deny() :- request("git.push", _, B), request("git.push", _, "main"), B = "dev".`:  "cannot be",
-		`deny() :- turns(N), N = 3, N < 2.`:                                                "never true",
+		`deny() :- request("read"), N = 3, N < 2.`:                                         "never true",
 		`risky(A) :- A = "git.psh". deny() :- request(Op), risky(Op).`:                     `no operation "git.psh"`,
 		`allow() :- request(_, Name), Name = "prod".`:                                      "name the operation",
 		`allow() :- request(_, Name), X = "prod", Name = X.`:                               "name the operation",
@@ -255,17 +255,17 @@ func TestOwnStoredSecrets(t *testing.T) {
 	} {
 		for _, permission := range []string{"token:redeem", "token:delete"} {
 			req := requestinfo.RequestInfo{Permission: permission, Target: tc.ref}
-			if run := Evaluate(t.Context(), own, 1, Facts{Agent: tc.agent}, req); run.Allow != tc.want || run.Error != "" {
+			if run := Evaluate(t.Context(), own, Facts{Agent: tc.agent}, req); run.Allow != tc.want || run.Error != "" {
 				t.Errorf("%s, %s %s: %+v", tc.agent, permission, tc.ref, run)
 			}
 			// Without the rules, storing a secret gives no access to it.
-			if run := Evaluate(t.Context(), `allow() :- request("read").`, 1, Facts{Agent: tc.agent}, req); run.Allow {
+			if run := Evaluate(t.Context(), `allow() :- request("read").`, Facts{Agent: tc.agent}, req); run.Allow {
 				t.Errorf("%s %s without a rule", permission, tc.ref)
 			}
 		}
 	}
 	// It is no access to other kinds of secrets.
-	if run := Evaluate(t.Context(), own, 1, Facts{Agent: "brisk-otter"}, requestinfo.RequestInfo{Permission: "token:raw", Target: "brisk-otter"}); run.Allow {
+	if run := Evaluate(t.Context(), own, Facts{Agent: "brisk-otter"}, requestinfo.RequestInfo{Permission: "token:raw", Target: "brisk-otter"}); run.Allow {
 		t.Error("token:raw")
 	}
 }
@@ -276,7 +276,7 @@ func TestNameOfTheAgent(t *testing.T) {
 		t.Error(err)
 	}
 	push := func(agent, branch string) Run {
-		return Evaluate(t.Context(), own, 1, Facts{Agent: agent}, request("git.push", "acme/widgets", branch, ""))
+		return Evaluate(t.Context(), own, Facts{Agent: agent}, request("git.push", "acme/widgets", branch, ""))
 	}
 	for branch, want := range map[string]bool{"agent/ivy/fix": true, "agent/fern/fix": false, "agent/ivyx/fix": false, "agent/{agent}/fix": false, "main": false} {
 		if run := push("ivy", branch); run.Allow != want || run.Error != "" {
@@ -319,7 +319,7 @@ func TestContradiction(t *testing.T) {
 		`allow() :- request("hcloud", "p", M, _), M = "GET". deny() :- request("hcloud", "p").`:                                                                        true,
 		`allow() :- request("hcloud", "p", "GET", P), matches(P, "/v1/servers/[0-9]+(/actions)?"). deny() :- request("hcloud", "p", _, P), P != "/v1/servers/[0-9]+".`: true,
 	} {
-		if err := contradiction(t.Context(), uptime+deny, 0, Facts{}); (err != nil) != bad {
+		if err := contradiction(t.Context(), uptime+deny, Facts{}); (err != nil) != bad {
 			t.Errorf("%s\n%v", deny, err)
 		}
 	}

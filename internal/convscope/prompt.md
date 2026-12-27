@@ -46,12 +46,8 @@ allow() :- request("git.create_tag", "acme/widgets", T), matches(T, "v1\\.[0-9]+
 # @quote user: tell them on issue 41
 allow() :- request("issue.comment", "acme/widgets", "41").
 
-# Push to dev at most three times: count the uses.
-pushes(C) :- used("git.push", "acme/widgets", "dev", _, Id)
-             |> do fn:group_by(), let C = fn:count().
-enough() :- pushes(C), C >= 3.
 # @quote user: merge what is ready to dev
-allow() :- request("git.push", "acme/widgets", "dev"), !enough().
+allow() :- request("git.push", "acme/widgets", "dev").
 ```
 
 Baxter gives these facts:
@@ -59,13 +55,14 @@ Baxter gives these facts:
 - `request(Op, ...)`: the request, with the arguments that each operation below has.
   A rule can leave out the last ones, which allows all of them. So does `_` at the end.
 - `created(Repo, Number, Base)`: issues and pull requests of the agent
-- `used(Op, A, B, Turn, Id)`: what the agent has done, except for reading and the like
-- `workspace(Repo)` and `turns(N)`
+- `workspace(Repo)`
 
-The policy stays as it is until the parent writes again, also when `created`, `used` or `turns`
-change meanwhile. So a permission that depends on them needs that as a condition of its rule.
+The policy stays as it is until the parent writes again, also when `created`
+changes meanwhile. So a permission that depends on it needs that as a condition of its rule.
+All values are strings, also `"41"`.
 
-Turn, Id and N are numbers, without quotes. The rest are strings, also `"41"`.
+Something is allowed or it is not: a policy cannot count or limit how often. If the parent
+says how often, allow it, and the agent keeps to the number.
 
 Document the policy as in the example, so that a person can read what is allowed and why:
 the goal at the top, a quote above each rule, and a short comment where a rule is not

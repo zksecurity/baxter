@@ -62,7 +62,7 @@ func TestExceptions(t *testing.T) {
 		{`allow() :- request(_, "staging").`, perm("ssh:staging:root:exec", "staging"), false},
 		{`allow() :- request("ssh.exec", "staging").`, perm("ssh:staging:root:exec", "staging"), true},
 	} {
-		if run := Evaluate(t.Context(), tc.policy, 1, testFacts, tc.req); run.Allow != tc.want {
+		if run := Evaluate(t.Context(), tc.policy, testFacts, tc.req); run.Allow != tc.want {
 			t.Errorf("%s\n%+v: allow %t, error %q", tc.policy, tc.req, run.Allow, run.Error)
 		}
 	}
@@ -71,7 +71,7 @@ func TestExceptions(t *testing.T) {
 // What GitHub answers can be from several repositories. Then one that is denied can be in it.
 func TestReadsOfManyRepositories(t *testing.T) {
 	const private = `deny() :- request("read", "acme/private").`
-	many := []string{"/users/x/events", "/search/code", "/notifications", "/orgs/x/repos", "/user/repos", "/repositories/7", "/graphql", "/repos/acme", "/events"}
+	many := []string{"/users/x/events", "/search/code", "/notifications", "/orgs/x/repos", "/user/repos", "/repositories/7", "/repos/acme", "/events"}
 	for _, tc := range []struct {
 		deny   string
 		routes []string
@@ -81,7 +81,7 @@ func TestReadsOfManyRepositories(t *testing.T) {
 		{`deny() :- request("read", R), matches(R, "acme/p.*").`, many, false},
 		{`deny() :- request(_, "Acme/private").`, many, false},
 		{`deny() :- request("read").`, many, false},
-		{`deny() :- request("project.read", "acme/7").`, []string{"/orgs/acme/projectsV2/7/items", "/graphql"}, false},
+		{`deny() :- request("project.read", "acme/7").`, []string{"/orgs/acme/projectsV2/7/items"}, false},
 		{private, []string{"/user", "/rate_limit", "/meta", "/repos/acme/widgets", "/repos/acme/widgets/issues"}, true},
 		{private, []string{"/repos/acme/private", "/repos/Acme/Private/issues"}, false},
 		// It is not about reading.

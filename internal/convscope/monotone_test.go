@@ -61,12 +61,11 @@ func TestAskingForLess(t *testing.T) {
 				body = append(body, pick([]string{v + " != " + pick(values), v + " = " + pick(values), "matches(" + v + `, "a|b|/a")`, "!matches(" + v + `, "b|GET|c")`, "!matches(" + v + `, "POST")`}))
 			}
 			if head != "p(1)" && head != "q(1)" {
-				body = append(body, pick([]string{"!p(1)", "!q(1)", "p(1)", "q(1)", "n(1)", "n(2)", "1 = 1", "1 = 1"}))
+				body = append(body, pick([]string{"!p(1)", "!q(1)", "p(1)", "q(1)", "1 = 1", "1 = 1"}))
 			}
 			fmt.Fprintf(&out, "%s :- %s.\n", head, strings.Join(body, ", "))
 		}
-		return out.String() + `p(1) :- request("none"). q(1) :- request("none").
-			c(1). c(2) :- p(1). c(3) :- q(1). n(C) :- c(_) |> do fn:group_by(), let C = fn:count().`
+		return out.String() + `p(1) :- request("none"). q(1) :- request("none").`
 	}
 	allowed, tried := 0, 0
 	for range 4000 {
@@ -82,7 +81,7 @@ func TestAskingForLess(t *testing.T) {
 			}
 		}
 		source := policy(ops)
-		whole := Evaluate(t.Context(), source, 1, Facts{}, group[0])
+		whole := Evaluate(t.Context(), source, Facts{}, group[0])
 		if whole.Error == "" {
 			tried++
 		}
@@ -91,7 +90,7 @@ func TestAskingForLess(t *testing.T) {
 		}
 		allowed++
 		for _, part := range group[1:] {
-			if run := Evaluate(t.Context(), source, 1, Facts{}, part); !run.Allow {
+			if run := Evaluate(t.Context(), source, Facts{}, part); !run.Allow {
 				a, _ := callOf(group[0])
 				b, _ := callOf(part)
 				t.Fatalf("allows %s %q and not %s %q (%s)\n%s", a.op, a.args, b.op, b.args, run.Error, source)
@@ -121,7 +120,7 @@ func TestExceptionsThatApply(t *testing.T) {
 		`deny() :- secret(L), request("aws", "s3", _, _, _, L). secret("arn:f").`:                               false,
 		`deny() :- request("aws", "s3", "PutObject", _, _, _).`:                                                 false,
 	} {
-		run := Evaluate(t.Context(), allow+rule, 1, Facts{}, create)
+		run := Evaluate(t.Context(), allow+rule, Facts{}, create)
 		if run.Error != "" || run.Allow != want {
 			t.Errorf("%s: %v %s", rule, run.Allow, run.Error)
 		}
@@ -133,7 +132,7 @@ func TestExceptionsThatApply(t *testing.T) {
 		`allow() :- request("aws", "s3", "DeleteObject", _, _, _).`:                             false,
 		`allow() :- request("aws", "s3", "PutObject", _, P, L), L != "arn:f".`:                  false,
 	} {
-		run := Evaluate(t.Context(), rule, 1, Facts{}, create)
+		run := Evaluate(t.Context(), rule, Facts{}, create)
 		if run.Error != "" || run.Allow != want {
 			t.Errorf("%s: %v %s", rule, run.Allow, run.Error)
 		}

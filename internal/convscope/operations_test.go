@@ -64,7 +64,7 @@ func TestCalls(t *testing.T) {
 			continue
 		}
 		// What a policy cannot name is refused, also to someone who may do everything.
-		run := Evaluate(t.Context(), Everything, 1, Facts{}, req)
+		run := Evaluate(t.Context(), Everything, Facts{}, req)
 		if run.Allow != (err == nil) {
 			t.Errorf("%s: %+v", want, run)
 		}
@@ -77,7 +77,7 @@ func TestCalls(t *testing.T) {
 			t.Fatal(err)
 		}
 		fact, _, _ := strings.Cut(text, "\n")
-		if run := Evaluate(t.Context(), "allow() :- "+fact+".", 1, Facts{}, req); !run.Allow {
+		if run := Evaluate(t.Context(), "allow() :- "+fact+".", Facts{}, req); !run.Allow {
 			t.Errorf("%s: %+v", fact, run)
 		}
 	}
@@ -109,7 +109,7 @@ func TestOneThing(t *testing.T) {
 		{Permission: "ssh:staging:root", Target: "staging"},
 		{Permission: "token:use", Target: "https://m.example.com"},
 	} {
-		if run := Evaluate(t.Context(), Everything, 1, Facts{}, req); run.Allow || run.Error != errOneThing.Error() {
+		if run := Evaluate(t.Context(), Everything, Facts{}, req); run.Allow || run.Error != errOneThing.Error() {
 			t.Errorf("%+v", run)
 		}
 	}

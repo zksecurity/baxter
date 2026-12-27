@@ -237,7 +237,7 @@ func (c call) parts() []call {
 }
 
 // partExcluded reports whether a policy makes an exception for a part of what a call asks
-// for. An exception is what deny(), a "!" or a count depends on.
+// for. An exception is what deny() or a "!" depends on.
 //
 // It looks at each condition alone, and only at those on arguments of the call. So it can
 // also find an exception that does not apply. Then the agent has to ask for the parts that
@@ -246,9 +246,6 @@ func partExcluded(clauses []ast.Clause, c call) bool {
 	// The predicates that can take a permission away, and what they are made of.
 	excludes := map[ast.PredicateSym]bool{{Symbol: "deny"}: true}
 	for _, clause := range clauses {
-		if clause.Transform != nil { // one more fact can change a count to any side
-			excludes[clause.Head.Predicate] = true
-		}
 		for _, premise := range clause.Premises {
 			if not, ok := premise.(ast.NegAtom); ok {
 				excludes[not.Atom.Predicate] = true

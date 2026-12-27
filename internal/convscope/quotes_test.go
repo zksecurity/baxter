@@ -15,7 +15,7 @@ func checked(t *testing.T, policy string, said []Said, req requestinfo.RequestIn
 	if err != nil {
 		return Run{}, err.Error()
 	}
-	run := Evaluate(t.Context(), policy, 1, testFacts, req)
+	run := Evaluate(t.Context(), policy, testFacts, req)
 	return run, run.Error + strings.Join(dropped, "\n")
 }
 

@@ -48,7 +48,7 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.Reque
 		if policy.source == "" {
 			continue
 		}
-		run := Evaluate(ctx, policy.source, 0, facts, req)
+		run := Evaluate(ctx, policy.source, facts, req)
 		if run.Error != "" || run.DeniesSome {
 			return Decision{Deny: true, By: policy.by, Error: run.Error}
 		}
@@ -61,7 +61,7 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.Reque
 				name string
 				is   *bool
 			}{{"auto", &decided.Auto}, {"decide", &decided.Decide}} {
-				run := evaluate(ctx, rule.name, policy.source, 0, facts, req)
+				run := evaluate(ctx, rule.name, policy.source, facts, req)
 				if run.Error != "" {
 					return Decision{Deny: true, By: policy.by, Error: run.Error}
 				}
@@ -155,7 +155,7 @@ func Check(source string) error {
 			c.args = append(c.args, "a/b")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), policyTimeout)
-		_, _, err := evalDatalog(ctx, "allow", policy.info, 0, Facts{}, c)
+		_, _, err := evalDatalog(ctx, "allow", policy.info, Facts{}, c)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("a request for %s: %w", op.Op, err)
@@ -203,7 +203,7 @@ func checkUsed(clauses []ast.Clause) error {
 // contradiction returns an error if the policy denies what one of its own rules allows, such
 // as with a deny() for all but some commands. deny() would win, and the permission
 // agent would not hear of that request again. A deny() for a part of what a rule allows is fine.
-func contradiction(ctx context.Context, source string, turns int, facts Facts) error {
+func contradiction(ctx context.Context, source string, facts Facts) error {
 	policy, err := compile(source, facts.Agent)
 	if err != nil {
 		return nil // running it tells
@@ -220,7 +220,7 @@ func contradiction(ctx context.Context, source string, turns int, facts Facts) e
 			denied, passed := 0, 0
 			for _, c := range examples(clause, atom) {
 				run, cancel := context.WithTimeout(ctx, policyTimeout)
-				allow, deny, err := evalDatalog(run, "allow", policy.info, turns, facts, c)
+				allow, deny, err := evalDatalog(run, "allow", policy.info, facts, c)
 				cancel()
 				switch {
 				case err != nil || !allow && len(c.args)+1 == len(atom.Args):

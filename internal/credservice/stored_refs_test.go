@@ -333,7 +333,7 @@ func TestStoredRequestForPolicy(t *testing.T) {
 			if req.Target != grantval.StoredRefPrefix+id {
 				t.Fatalf("target = %q", req.Target)
 			}
-			run := convscope.Evaluate(t.Context(), own, 1, convscope.Facts{Agent: name}, req)
+			run := convscope.Evaluate(t.Context(), own, convscope.Facts{Agent: name}, req)
 			if run.Error != "" || run.Allow != (agent.ID() == idA.ID()) {
 				t.Errorf("%s by %s: %+v", permission, name, run)
 			}

@@ -3,6 +3,7 @@ package convscope
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,8 +65,8 @@ func TestPromptIsCacheable(t *testing.T) {
 		{Author: Parent, Text: "thanks"},
 	} {
 		turns = append(turns, turn)
-		facts.Used = append(slices.Clone(facts.Used), Use{"git.push", "acme/widgets", "dev", i})
-		e := Explorer{Turns: Compact(turns), Latest: latest(turns), Total: len(turns), Facts: facts,
+		facts.Created = map[string]string{"acme/widgets#" + strconv.Itoa(i): "dev"}
+		e := Explorer{Turns: Compact(turns), Latest: latest(turns), Facts: facts,
 			Configured: map[string][]string{"b": {"1"}, "a": {"2"}, "c": {"3"}, "d": {"4"}}}
 		p, err := e.Prompt("goal "+turn.Text, "policy", request("git.push", "acme/widgets", "dev", ""))
 		if err != nil {
