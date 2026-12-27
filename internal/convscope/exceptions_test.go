@@ -66,3 +66,36 @@ func TestExceptions(t *testing.T) {
 		}
 	}
 }
+
+// What GitHub answers can be from several repositories. Then one that is denied can be in it.
+func TestReadsOfManyRepositories(t *testing.T) {
+	const private = `deny() :- request("read", "acme/private").`
+	many := []string{"/users/x/events", "/search/code", "/notifications", "/orgs/x/repos", "/user/repos", "/repositories/7", "/graphql", "/repos/acme", "/events"}
+	for _, tc := range []struct {
+		deny   string
+		routes []string
+		want   bool
+	}{
+		{private, many, false},
+		{`deny() :- request("read", R), matches(R, "acme/p.*").`, many, false},
+		{`deny() :- request(_, "Acme/private").`, many, false},
+		{`deny() :- request("read").`, many, false},
+		{`deny() :- request("project.read", "acme/7").`, []string{"/orgs/acme/projectsV2/7/items", "/graphql"}, false},
+		{private, []string{"/user", "/rate_limit", "/meta", "/repos/acme/widgets", "/repos/acme/widgets/issues"}, true},
+		{private, []string{"/repos/acme/private", "/repos/Acme/Private/issues"}, false},
+		// It is not about reading.
+		{`deny() :- request("git.push", "acme/private").`, many, true},
+		{`deny() :- request(Op, "acme/private"), Op != "read", Op != "project.read".`, many, true},
+		{`deny() :- request("ssh.exec", "prod").`, many, true},
+	} {
+		for _, route := range tc.routes {
+			for _, method := range []string{"GET", "HEAD"} {
+				req := requestinfo.RequestInfo{Permission: "github:full", Operation: method + " api.github.com" + route}
+				got := Policies{General: tc.deny, Client: `allow() :- request("github.api").`}.Decide(t.Context(), Facts{}, req)
+				if got.Allow != tc.want || got.Deny == tc.want || got.Error != "" {
+					t.Errorf("%s\n%s %s: %+v", tc.deny, method, route, got)
+				}
+			}
+		}
+	}
+}

@@ -217,6 +217,8 @@ A policy that allows a request allows each part of it (`exceptions.go`). So
 
 - an exception counts for wider requests too: who denies one bucket also stops a
   request for everything in AWS, and the agent has to ask for the buckets it needs;
+- who denies reading one repository also stops requests to the API of GitHub that can return
+  data of several, such as a search or the events of a user;
 - an exception for `hcloud.write` with the method `GET` is one for `hcloud.read` too, as both
   are the same request. One for `hcloud.write` without a method is only about changes;
 - who may run any command may also copy files, and who may change a project may read it.

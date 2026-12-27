@@ -215,6 +215,10 @@ func (c call) whole() (call, bool) {
 	return newCall(c.op, args...), found
 }
 
+// withoutRepositories are what can be read from the API of GitHub and has no data of any
+// repository. Keep it short: a deny() for a repository does not count for these.
+var withoutRepositories = []string{"api.github.com/user", "api.github.com/rate_limit", "api.github.com/meta"}
+
 // apiParts returns what a request to the API of GitHub can do that has its own operation.
 func apiParts(method, route string) []call {
 	repository, rest := repositoryIn(route)
@@ -222,7 +226,11 @@ func apiParts(method, route string) []call {
 		if repository != "" {
 			return []call{newCall("read", repository)}
 		}
-		return nil
+		if slices.Contains(withoutRepositories, route) {
+			return nil
+		}
+		// Such as a search or the events of a user: it can be from any repository or project.
+		return []call{newCall("read"), newCall("project.read")}
 	}
 	first, _, _ := strings.Cut(rest, "/")
 	ops := map[string][]string{
