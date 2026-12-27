@@ -22,6 +22,9 @@ func checkRule(clause ast.Clause, found map[place]kinds) error {
 	if err != nil {
 		return err
 	}
+	if err := ambiguous(clause); err != nil {
+		return err
+	}
 	if err := checkAtom(is.put(clause.Head), found); err != nil {
 		return err
 	}
@@ -47,11 +50,6 @@ func checkRule(clause ast.Clause, found map[place]kinds) error {
 						atom.Args[i] = c
 					}
 				}
-				if clause.Head.Predicate.Symbol != "deny" { // as prepare does
-					if err := namesOperation(atom); err != nil {
-						return err
-					}
-				}
 			}
 			if err := checkAtom(atom, found); err != nil {
 				return err
@@ -73,6 +71,34 @@ func checkRule(clause ast.Clause, found map[place]kinds) error {
 			if err := checkPattern(p.Atom, vars, nil, [maxRequestArgs]ast.BaseTerm{}); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// ambiguous refuses what namesOperation does, also if a variable has the name:
+// request(_, Name), Name = "staging". A deny() may be about all of them, as in prepare.
+func ambiguous(clause ast.Clause) error {
+	if clause.Head.Predicate.Symbol == "deny" {
+		return nil
+	}
+	is, asked, err := settle(clause)
+	if err != nil {
+		return nil // it can never match
+	}
+	for _, premise := range clause.Premises {
+		atom, ok := premise.(ast.Atom)
+		if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) > len(asked) {
+			continue
+		}
+		atom = is.put(atom)
+		for i := range atom.Args {
+			if c, ok := is.of(asked[i]).(ast.Constant); ok {
+				atom.Args[i] = c
+			}
+		}
+		if err := namesOperation(atom); err != nil {
+			return err
 		}
 	}
 	return nil

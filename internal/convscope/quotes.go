@@ -96,7 +96,8 @@ func splitProgram(source string, clauses []ast.Clause) ([]rule, error) {
 const shortQuote = 12
 
 // CheckQuotes returns the policy without each rule that allows more than reading and
-// does not quote words that the parent really wrote. So a permission agent that was
+// does not quote words that the parent really wrote, and without rules that can mean things
+// of several services. So a permission agent that was
 // deceived about who wrote something gives no permission. The other rules stay: without
 // the rule, less is allowed. A rule that denies needs no quote.
 //
@@ -115,7 +116,11 @@ func CheckQuotes(policy string, said []Said) (checked string, dropped []string, 
 	var kept []ast.Clause
 	at := 0
 	for _, r := range rules {
-		if problem := unproven(r, said); problem != "" {
+		problem := unproven(r, said)
+		if err := ambiguous(r.clause); err != nil {
+			problem = "is not clear: " + err.Error()
+		}
+		if problem != "" {
 			dropped = append(dropped, r.clause.String()+" "+problem)
 			checked += policy[at:r.start]
 			at = r.end

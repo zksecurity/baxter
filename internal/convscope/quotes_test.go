@@ -297,3 +297,22 @@ func TestWhatYesAnswers(t *testing.T) {
 		t.Error("words of the agent count as those of the parent")
 	}
 }
+
+// A name can be that of a host, a project and a secret, also if a variable has it.
+func TestCheckQuotesDropsAmbiguousNames(t *testing.T) {
+	said := []Said{{Text: "Please delete the server prod at Hetzner, all of it."}}
+	const quote = "# @quote user: Please delete the server prod at Hetzner, all of it.\n"
+	for rule, kept := range map[string]bool{
+		`allow() :- request(_, Name), Name = "prod".`:                          false,
+		`allow() :- request(Op, Name), Name = "prod", Op = "hcloud.write".`:    true,
+		`allow() :- request("hcloud.write", "prod").`:                          true,
+		`allow() :- request(_, Name), request("hcloud.write"), Name = "prod".`: true,
+		`target() :- request(_, Name), Name = "prod".`:                         false,
+		`deny() :- request(_, Name), Name = "prod".`:                           true,
+	} {
+		policy, dropped, err := CheckQuotes(quote+rule+"\n", said)
+		if err != nil || strings.Contains(policy, rule) != kept || (len(dropped) == 0) != kept {
+			t.Errorf("%s: kept %q, dropped %q, %v", rule, policy, dropped, err)
+		}
+	}
+}
