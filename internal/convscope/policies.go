@@ -28,11 +28,11 @@ type Decision struct {
 	Allow bool
 	Deny  bool   // also what a person approved
 	By    string // the policy that decided: "client" or "manual"
-	// Auto are the people from whose words the permission agent decides, and Approval those who
-	// can approve the request, such as "user:alice" and "idp:ops". Both are only for what is
-	// neither allowed nor denied.
-	Auto, Approval []string
-	Error          string
+	// Intent are the people from whose approved intents the permission agent decides, and Approval
+	// those who can approve the request, such as "user:alice" and "idp:ops". Both are only for
+	// what is neither allowed nor denied.
+	Intent, Approval []string
+	Error            string
 }
 
 // Decide combines the policies. One that allows is enough, and one that denies a part of
@@ -59,7 +59,7 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.Reque
 	for _, rule := range []struct {
 		name string
 		who  *[]string
-	}{{"auto", &decided.Auto}, {"approval", &decided.Approval}} {
+	}{{"intent", &decided.Intent}, {"approval", &decided.Approval}} {
 		for _, person := range peopleIn(p.Client, rule.name) {
 			run := evaluate(ctx, ast.NewAtom(rule.name, ast.String(person)), p.Client, facts, req)
 			if run.Error != "" {
@@ -93,14 +93,17 @@ func (p Policies) Check() error {
 }
 
 // NeedsModel reports whether a policy has a rule that a model has to decide.
-func NeedsModel(source string) bool { return defines(source, "auto") }
+func NeedsModel(source string) bool { return defines(source, "intent") }
 
 // Approvers returns everyone who can approve something under a policy of the configuration.
 func Approvers(source string) []string { return peopleIn(source, "approval") }
 
+// IntentApprovers returns everyone whose approved intents count under a policy of the configuration.
+func IntentApprovers(source string) []string { return peopleIn(source, "intent") }
+
 // noPeople refuses a policy that says who decides. Only the configuration can do that.
 func noPeople(source string) error {
-	for _, name := range []string{"auto", "approval"} {
+	for _, name := range []string{"intent", "approval"} {
 		if defines(source, name) {
 			return fmt.Errorf("only the configuration can have %s(...)", name)
 		}
@@ -170,7 +173,7 @@ func Check(source string) error {
 
 // checkUsed refuses a predicate that no decision needs, such as blok().
 func checkUsed(clauses []ast.Clause) error {
-	used := map[string]bool{"allow": true, "auto": true, "approval": true, "deny": true}
+	used := map[string]bool{"allow": true, "intent": true, "approval": true, "deny": true}
 	for changed := true; changed; {
 		changed = false
 		for _, clause := range clauses {
@@ -191,14 +194,14 @@ func checkUsed(clauses []ast.Clause) error {
 	decides := false
 	for _, clause := range clauses {
 		name := clause.Head.Predicate.Symbol
-		decides = decides || name == "allow" || name == "auto" || name == "approval" || name == "deny"
+		decides = decides || name == "allow" || name == "intent" || name == "approval" || name == "deny"
 	}
 	if !decides {
-		return errors.New("the policy has no allow(), auto(...), approval(...) or deny()")
+		return errors.New("the policy has no allow(), intent(...), approval(...) or deny()")
 	}
 	for _, clause := range clauses {
 		if name := clause.Head.Predicate.Symbol; !used[name] {
-			return fmt.Errorf("%s is never used by allow(), auto(...), approval(...) or deny()", name)
+			return fmt.Errorf("%s is never used by allow(), intent(...), approval(...) or deny()", name)
 		}
 	}
 	return nil
@@ -236,7 +239,7 @@ func contradiction(ctx context.Context, source string, facts Facts) error {
 				}
 			}
 			if denied > 0 && passed == 0 {
-				return fmt.Errorf("a deny() rule also matches %s, which another rule allows. A deny() that leaves out the last arguments is about all of them. Remove it, or make it name exactly what the parent forbids", atom)
+				return fmt.Errorf("a deny() rule also matches %s, which another rule allows. A deny() that leaves out the last arguments is about all of them. Remove it, or make it name exactly what the user forbids", atom)
 			}
 		}
 	}
@@ -275,6 +278,33 @@ func examples(clause ast.Clause, atom ast.Atom) []call {
 		}
 	}
 	return calls
+}
+
+// Refs returns names of branches and tags that the rules of policies are about, and one that they
+// are likely not about. So if no push of these is allowed, there is no use in starting one.
+func Refs(agent string, policies ...string) []string {
+	refs := []string{"agent/" + agent + "/x", "x"}
+	for _, source := range policies {
+		policy, err := compile(source, agent)
+		if err != nil {
+			continue
+		}
+		for _, clause := range policy.clauses {
+			for _, premise := range clause.Premises {
+				atom, ok := premise.(ast.Atom)
+				if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) < 3 {
+					continue
+				}
+				if text, ok := words(atom.Args[2]); ok {
+					refs = append(refs, text)
+				} else if pattern, ok := patternOf(clause, atom.Args[2]); ok {
+					refs = append(refs, exampleOf(pattern, 1))
+				}
+			}
+		}
+	}
+	slices.Sort(refs)
+	return slices.Compact(refs)
 }
 
 // patternOf returns the first pattern that a rule compares a variable with.

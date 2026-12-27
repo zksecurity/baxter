@@ -243,7 +243,9 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 			return errors.New("matches is given by Baxter and cannot be defined")
 		case (head.Symbol == "allow" || head.Symbol == "deny") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
-		case head.Symbol == "auto" || head.Symbol == "approval":
+		case head.Symbol == "auto":
+			return errors.New("auto is for conversations, which Baxter does not read yet. For approved intents, write intent(\"user:alice\")")
+		case head.Symbol == "intent" || head.Symbol == "approval":
 			if _, ok := personIn(clause); !ok {
 				return fmt.Errorf(`%s names one person or group, such as %s("user:alice") or %s("idp:ops")`, clause.Head, head.Symbol, head.Symbol)
 			}
@@ -284,7 +286,7 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 	return lowerNames(clauses)
 }
 
-// personIn returns who a rule for auto(...) or approval(...) names.
+// personIn returns who a rule for intent(...) or approval(...) names.
 func personIn(clause ast.Clause) (string, bool) {
 	if len(clause.Head.Args) != 1 {
 		return "", false

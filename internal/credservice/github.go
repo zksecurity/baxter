@@ -400,6 +400,14 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 	c.mu.Lock()
 	now := c.now().UTC()
 	s, principal, slotErr := src.slotLocked(now)
+	if s == nil && src.identity != nil && errors.Is(slotErr, errNoAuthoritySlot) {
+		var err error
+		if s, err = c.slotForPolicyLocked(s, *src.identity, now); err != nil {
+			c.unlock()
+			return nil, err
+		}
+	}
+	byPolicy, pushAdmitted := s != nil && c.cfg.ClientPolicy(s.client) != "", false
 	if s == nil && !(src.identity != nil && errors.Is(slotErr, errNoAuthoritySlot)) {
 		c.unlock()
 		return nil, slotErr
@@ -413,7 +421,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		}
 		_, standing := c.cfg.StandingAccess(standingTerms(principal, pair))
 		if !checkRepo {
-			if candidate == nil && !standing && s != nil && countsAsUse(ctx) && allowsAutoDecide(ctx) {
+			if candidate == nil && !standing && s != nil && (byPolicy || countsAsUse(ctx) && allowsAutoDecide(ctx)) {
 				autoGrant, autoErr := c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, "")
 				if autoErr != nil {
 					c.unlock()
@@ -424,12 +432,34 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 					candidate = autoGrant
 				}
 			}
+			if candidate == nil && byPolicy {
+				missing := c.missingGrantLocked(s, []grants.Pair{pair})
+				c.pruneSessionLocked(s, now)
+				c.unlock()
+				return nil, missing
+			}
 			res, err := c.authorizeStandingLocked(ctx, src, s, pair, now, candidate, standing, slotErr)
 			c.unlock()
 			return res, err
 		}
 		intentEligible := false
-		if candidate == nil && !standing && s != nil {
+		if candidate == nil && byPolicy {
+			var err error
+			if admitPush {
+				pushAdmitted, err = c.admitsPushLocked(ctx, s, pair)
+				intentEligible = pushAdmitted
+			} else {
+				var v verdict
+				v, err = c.judgeLocked(ctx, s, pair, "")
+				intentEligible = v.allowed || v.by != nil || v.intent && countsAsUse(ctx) && allowsAutoDecide(ctx)
+				intentEligible = intentEligible && !v.denied
+			}
+			if err != nil {
+				c.unlock()
+				return nil, err
+			}
+			now = c.now().UTC()
+		} else if candidate == nil && !standing && s != nil {
 			// Push admission never calls a decider, so passive rechecks of an
 			// intent-admitted receive-pack stream must still find the intent.
 			if admitPush {
@@ -453,6 +483,9 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 	}
 	if len(missingPre) > 0 {
 		missing := c.principalMissingGrantLocked(principal, missingPre)
+		if byPolicy {
+			c.pruneSessionLocked(s, now)
+		}
 		c.unlock()
 		if s == nil {
 			return nil, slotErr
@@ -524,7 +557,15 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 					}, nil
 				}
 			}
-			if matched == nil && !admitPush && countsAsUse(ctx) && allowsAutoDecide(ctx) {
+			if matched == nil && pushAdmitted {
+				// As above: each branch and tag is decided when it is known.
+				return &AuthorizationResult{
+					core: c, SessionID: s.id, Client: s.client, BranchPrefix: s.principal.BranchPrefix(), RepoID: id,
+					ExpiresAt: s.deadline, Ctx: s.ctx, Done: s.ctx.Done(),
+					GrantDone: []<-chan struct{}{s.ctx.Done()}, grantCtxs: []context.Context{s.ctx},
+				}, nil
+			}
+			if matched == nil && !admitPush && (byPolicy || countsAsUse(ctx) && allowsAutoDecide(ctx)) {
 				autoGrant, autoErr := c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{slug: slug, id: id}, "")
 				if autoErr != nil {
 					return nil, autoErr

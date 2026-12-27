@@ -18,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/zksecurity/baxter/internal/config/cfgval"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -714,6 +715,9 @@ func (c *Config) AutoPolicyForApprover(terms ApprovalPair, username string, grou
 	if !c.intentsAllowed() {
 		return AutoPolicy{}, false
 	}
+	if c.ClientPolicy(terms.Client) != "" {
+		return c.intentsByPolicy(terms.Client, username, groups)
+	}
 	for _, p := range c.clientPaths(terms.Client) {
 		if !p.entry.Auto || !c.approverCoversAutoEntry(p.entry, username, groups) || !c.matchesAccess(p, terms) {
 			continue
@@ -783,6 +787,12 @@ func (c *Config) AutoRuleFingerprint(terms ApprovalPair, username string, groups
 	}
 	var parts []string
 	names := c.configuredNamesDigest()
+	if policy := c.ClientPolicy(terms.Client); policy != "" {
+		if _, ok := c.intentsByPolicy(terms.Client, username, groups); !ok {
+			return ""
+		}
+		return fmt.Sprintf("policy|%q|%s|%q|%s", policy, c.Decider.checksFingerprint(), c.Decider.EffectivePolicy(), names)
+	}
 	for _, p := range c.clientPaths(terms.Client) {
 		if !p.entry.Auto || !c.approverCoversAutoEntry(p.entry, username, groups) || !c.matchesAccess(p, terms) {
 			continue
@@ -822,6 +832,9 @@ func (c *Config) AutoCeiling(client string) []RuleSummary {
 	if !c.intentsAllowed() {
 		return nil
 	}
+	if policy := c.ClientPolicy(client); policy != "" {
+		return policyCeiling(client, convscope.IntentApprovers(policy), "", nil)
+	}
 	return c.autoCeiling(client, func(*AccessEntry) bool { return true })
 }
 
@@ -829,8 +842,11 @@ func (c *Config) AutoCeiling(client string) []RuleSummary {
 // covered by "decider" access mappings for client that (username, groups) is
 // authorized to activate by approving an intent.
 func (c *Config) AutoCeilingForApprover(client, username string, groups []string) []RuleSummary {
-	if !c.intentsAllowed() {
+	if !c.intentsAllowed() || username == "" {
 		return nil
+	}
+	if policy := c.ClientPolicy(client); policy != "" {
+		return policyCeiling(client, convscope.IntentApprovers(policy), username, groups)
 	}
 	return c.autoCeiling(client, func(entry *AccessEntry) bool {
 		return c.approverCoversAutoEntry(entry, username, groups)
@@ -862,6 +878,9 @@ func (c *Config) HasIntentApprover(client string) bool {
 	if !c.intentsAllowed() {
 		return false
 	}
+	if policy := c.ClientPolicy(client); policy != "" {
+		return len(convscope.IntentApprovers(policy)) != 0
+	}
 	hasRevoke := c.hasAnyRevokePrincipal()
 	for _, p := range c.clientPaths(client) {
 		if !p.entry.Auto {
@@ -879,6 +898,9 @@ func (c *Config) HasIntentApprover(client string) bool {
 func (c *Config) HasApproverForIntentAndPairs(client string, pairs []ApprovalPair) bool {
 	if !c.intentsAllowed() {
 		return false
+	}
+	if c.ClientPolicy(client) != "" {
+		return len(pairs) == 0 && c.HasIntentApprover(client)
 	}
 	intentNames := make(map[string]bool)
 	intentGroupAccess := false

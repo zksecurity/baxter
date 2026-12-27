@@ -234,6 +234,10 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 	if s != nil && !c.pruneSessionLocked(s, now) {
 		s = nil
 	}
+	var err error
+	if s, err = c.slotForPolicyLocked(s, identity, now); err != nil {
+		return nil, 0, false, err
+	}
 	// Check that the audience can be served before standing access records
 	// anything for it.
 	var origin string
@@ -278,7 +282,7 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 		}
 		ps := pairWithSpec{pair: aud.pair, spec: pairGrantSpec{accessDur: time.Minute}, cloudflareResource: cloudflareResource}
 		it, pol, _, _, _ := c.findEligibleIntentLocked(s, terms, ps, now)
-		if it != nil || c.policyForLocked(s, aud.pair) != nil {
+		if it != nil || c.policyForLocked(s, aud.pair) != nil || c.cfg.ClientPolicy(s.client) != "" {
 			if aud.pair.Target.Kind == grants.TargetCloudflare && cloudflareResource == "" {
 				return nil, 0, false, errCloudflareResolve
 			}

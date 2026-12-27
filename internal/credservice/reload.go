@@ -423,6 +423,9 @@ func grantStillAllowed(next *config.Config, g *grantState) bool {
 			Pair: g.pairs[0], BranchPrefix: g.branchPrefix, AgentName: g.agentName, Client: g.client,
 		})
 	}
+	if g.byManualPolicy && next.ClientPolicy(g.client) != "" {
+		return g.intentApprover == "" || next.PolicyApprover(g.client, g.intentApprover, g.approverGroups)
+	}
 	if g.byManualPolicy {
 		return next.CanApprove(g.intentApprover, g.approverGroups, g.approval().terms)
 	}
@@ -448,7 +451,7 @@ func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
 		}
 		s.deadline = earliestDeadline(s.maxLeafExpiry, deadline)
 		for _, g := range s.grants {
-			if !grantStillAllowed(next, g) || pairBackingChanged(g.pairs[0], old, next) {
+			if old.ClientPolicy(s.client) != next.ClientPolicy(s.client) && !g.storedCreator || !grantStillAllowed(next, g) || pairBackingChanged(g.pairs[0], old, next) {
 				c.revokeGrantLocked(g)
 				c.queueWarnLocked("grant_revoked_policy_change", "session", s.id, "grant", g.id, "client", s.client, "reason", reasonConfigChanged.String())
 			}

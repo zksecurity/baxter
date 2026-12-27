@@ -17,7 +17,8 @@ func (g *grantState) opens() bool { return g.operation.call.opens }
 // openGrantLocked returns an opened grant for pair, if a policy under an intent of s decides about
 // such requests. Otherwise it returns nil.
 func (c *memoryCore) openGrantLocked(s *sessionState, pair grants.Pair, cloudflareResource string, now time.Time) (*grantState, error) {
-	if s == nil || len(s.intentOrder) == 0 {
+	byPolicy := s != nil && c.cfg.ClientPolicy(s.client) != ""
+	if s == nil || len(s.intentOrder) == 0 && !byPolicy {
 		return nil, nil
 	}
 	terms := termsFor(s, pair)
@@ -28,6 +29,9 @@ func (c *memoryCore) openGrantLocked(s *sessionState, pair grants.Pair, cloudfla
 	ps := pairWithSpec{
 		operation: toolOperation{call: call{opens: true}}, pair: pair, spec: spec, branchPrefix: s.principal.BranchPrefix(),
 		agentName: s.principal.Name(), client: s.client, cloudflareResource: cloudflareResource,
+	}
+	if byPolicy {
+		return c.grantByPolicyLocked(s, nil, ps, repoBinding{}, now)
 	}
 	it, pol, _, clamped, _ := c.findEligibleIntentLocked(s, terms, ps, now)
 	if it == nil || pol.Method != config.AutoMethodAuto {
@@ -75,7 +79,7 @@ func (c *memoryCore) decideCallLocked(ctx context.Context, s *sessionState, pair
 
 // openHetznerLocked opens the permissions on project that s has no other grant for.
 func (c *memoryCore) openHetznerLocked(s *sessionState, project string, now time.Time) error {
-	if s == nil || len(s.intentOrder) == 0 {
+	if s == nil || len(s.intentOrder) == 0 && c.cfg.ClientPolicy(s.client) == "" {
 		return nil
 	}
 	for _, permission := range []string{

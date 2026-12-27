@@ -125,6 +125,10 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 	if s != nil && !c.pruneSessionLocked(s, now) {
 		s = nil
 	}
+	s, err = c.slotForPolicyLocked(s, identity, now)
+	if err != nil {
+		return nil, nil, apiProblem{}, 0, err
+	}
 
 	results := make([]rawRedeemResult, len(in.Items))
 	storedValues := make([][]byte, len(in.Items))

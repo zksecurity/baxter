@@ -1753,7 +1753,8 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 // calling an external decider. Returns an existing or newly installed grant if
 // approved, or (nil, nil) when not approved (fail closed).
 func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, cloudflareResource string) (*grantState, error) {
-	if s == nil || len(s.intentOrder) == 0 {
+	byPolicy := s != nil && c.cfg.ClientPolicy(s.client) != ""
+	if s == nil || len(s.intentOrder) == 0 && !byPolicy {
 		return nil, nil
 	}
 	cfg := c.cfg
@@ -1763,6 +1764,9 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 	isStored, stored := pair.Target.Kind == grants.TargetStoredSecret, c.stored[pair.Target.Secret]
 	if g, denied, err := c.decideByPoliciesLocked(ctx, s, pair, binding, cloudflareResource); g != nil || denied || err != nil {
 		return g, err
+	}
+	if byPolicy && !(countsAsUse(ctx) && allowsAutoDecide(ctx)) {
+		return nil, nil // a policy answers such a check too, but no model is asked
 	}
 	now := c.now().UTC()
 	unlocked := false

@@ -34,7 +34,7 @@ func TestCLIRequestPolicy(t *testing.T) {
 		"no such file":       {[]string{"--policy", filepath.Join(dir, "none")}, "", "cannot read"},
 		"an empty file":      {[]string{"--policy", file("empty.dl", " \n")}, "", "empty"},
 		"a wrong operation":  {[]string{"--policy", "-"}, `allow() :- request("git.pusch", "example/repo").`, "git.pusch"},
-		"for the config":     {[]string{"--policy", "-"}, `auto() :- request("read", "example/repo").`, "auto()"},
+		"for the config":     {[]string{"--policy", "-"}, `intent("user:alice") :- request("read", "example/repo").`, "intent(...)"},
 		"hidden characters":  {[]string{"--policy", "-"}, "# read \u202eonly\nallow().", "hidden characters"},
 		"a file that is big": {[]string{"--policy", file("big.dl", strings.Repeat("# x\n", 10000))}, "", "longer than"},
 	} {

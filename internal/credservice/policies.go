@@ -118,88 +118,51 @@ func (c *memoryCore) policyForLocked(s *sessionState, pair grants.Pair) *intentS
 	return nil
 }
 
-// decideByPoliciesLocked runs the approved policies on a request, and returns a grant if one allows
-// it. One that denies is enough to refuse. If there is neither, an intent can still allow it.
+// decideByPoliciesLocked asks the policies about a request, and returns a grant if one allows
+// it. denied says that nothing else can allow it. Otherwise an intent still can.
 // It may release and take c.mu.
 func (c *memoryCore) decideByPoliciesLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, cloudflareResource string) (g *grantState, denied bool, err error) {
-	now := c.now().UTC()
-	var policies []*intentState
-	for _, id := range s.intentOrder {
-		if it := s.intents[id]; it.isLive(now) && it.policy != "" {
-			policies = append(policies, it)
-		}
+	v, err := c.judgeLocked(ctx, s, pair, cloudflareResource)
+	if err != nil || v.denied {
+		return nil, v.denied, err
 	}
-	if len(policies) == 0 {
+	if !v.allowed && v.by == nil {
 		return nil, false, nil
 	}
-	op := operationFrom(ctx)
-	ps := pairWithSpec{operation: op, pair: pair, cloudflareResource: cloudflareResource,
-		branchPrefix: s.principal.BranchPrefix(), agentName: s.principal.Name(), client: s.client}
-	request := c.buildDeciderInputLocked(policies[0], ps, s.principal.Name()).Request
-	facts := convscope.Facts{Agent: s.principal.Name()}
-	cfg := c.cfg
-	c.unlock()
-
-	var allowing []*intentState
-	var denying *intentState
-	for _, it := range policies {
-		if _, _, _, err := convscope.NameRequest(request); err != nil {
-			break // no policy can say anything about it
-		}
-		switch d := (convscope.Policies{Manual: it.policy}).Decide(ctx, facts, request); {
-		case d.Deny:
-			denying = it
-		case d.Allow:
-			allowing = append(allowing, it)
-		}
-	}
-
-	c.mu.Lock()
-	now = c.now().UTC()
-	switch {
-	case ctx.Err() != nil:
-		return nil, false, ctx.Err()
-	case c.isClosedLocked():
-		return nil, false, ErrClosed
-	case cfg != c.cfg:
-		return nil, false, ErrConfigChanged
-	case c.sessionsByID[s.id] != s || !c.pruneSessionLocked(s, now):
-		return nil, false, ErrInvalidSession
-	}
-	if err := c.checkStreamStartLocked(ctx, now); err != nil {
-		return nil, false, err
-	}
-	if denying != nil && denying.isLive(now) {
-		c.auditAutoDecisionLocked(s.id, s.client, denying.id, pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionDeny, decisionDetails{}, "")
-		return nil, true, nil
-	}
+	now, op := c.now().UTC(), operationFrom(ctx)
 	if existing := c.findImplicitLiveGrantLocked(op.grantScope(), s, pair, binding.id, cloudflareResource, now); existing != nil {
 		return existing, false, nil
 	}
-	for _, it := range allowing {
-		if s.intents[it.id] != it || !it.isLive(now) || !c.policyReachesLocked(it, termsFor(s, pair)) {
-			continue
-		}
-		g, err := c.grantByPolicyLocked(s, it, ps, binding, now)
-		if g != nil {
-			c.auditAutoDecisionLocked(s.id, s.client, it.id, pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionApprove, decisionDetails{}, "")
-		}
-		return g, false, err
+	if v.allowed {
+		v.by = nil
 	}
-	return nil, false, nil
+	ps := pairWithSpec{operation: op, pair: pair, cloudflareResource: cloudflareResource,
+		branchPrefix: s.principal.BranchPrefix(), agentName: s.principal.Name(), client: s.client}
+	g, err = c.grantByPolicyLocked(s, v.by, ps, binding, now)
+	if g != nil {
+		c.auditAutoDecisionLocked(s.id, s.client, g.autoIntentID, pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionApprove, decisionDetails{}, "")
+	}
+	return g, false, err
 }
 
-// grantByPolicyLocked gives what the policy of it allows.
+// grantByPolicyLocked gives what an approved policy allows, or that of the client if it is nil.
 func (c *memoryCore) grantByPolicyLocked(s *sessionState, it *intentState, ps pairWithSpec, binding repoBinding, now time.Time) (*grantState, error) {
 	spec, err := parseGrantSpec("default", nil, c.cfg.GrantLifetime(termsFor(s, ps.pair)))
 	if err != nil {
 		return nil, nil
 	}
-	it.use(s, now)
-	var ok bool
-	if ps.spec, ok = clampAutoGrantSpec(spec, it.expiry(), now); !ok {
-		return nil, nil
+	ps.spec = spec
+	meta := autoDecisionGrantMeta{manual: true, intentID: "policy:" + s.client}
+	if it != nil {
+		it.use(s, now)
+		var ok bool
+		if ps.spec, ok = clampAutoGrantSpec(spec, it.expiry(), now); !ok {
+			return nil, nil
+		}
+		meta = autoDecisionGrantMeta{manual: true, intentID: it.id, intentApprover: it.approvedBy,
+			approverGroups: it.approverGroups, approverIssuer: it.approverIssuer, approverSub: it.approverSub}
 	}
+	meta.byPolicy = !ps.operation.call.opens
 	c.makeRoomForPolicyGrantLocked(s)
 	if s.grantCount()+1 > maxLiveGrantsPerIdentity {
 		return nil, errLiveGrantLimit
@@ -208,10 +171,7 @@ func (c *memoryCore) grantByPolicyLocked(s *sessionState, it *intentState, ps pa
 	if err != nil {
 		return nil, err
 	}
-	return c.installAutoIntentGrantLocked(s, ps, binding, id, autoDecisionGrantMeta{
-		manual: true, byPolicy: !ps.operation.call.opens, intentID: it.id, intentApprover: it.approvedBy,
-		approverGroups: it.approverGroups, approverIssuer: it.approverIssuer, approverSub: it.approverSub,
-	}, now), nil
+	return c.installAutoIntentGrantLocked(s, ps, binding, id, meta, now), nil
 }
 
 // dropPolicyGrantsLocked ends what policies gave before it, if the policy of it can deny. What is

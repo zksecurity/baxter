@@ -150,10 +150,10 @@ which this replaces.
 A policy of the configuration has four kinds of rules:
 
 - `allow()` gives access.
-- `auto("user:alice")` lets the permission agent decide from what Alice said. The permission agent
+- `intent("user:alice")` lets the permission agent decide from an intent that Alice approved. The permission agent
   itself does not know who that is.
 - `approval("user:alice")` lets Alice approve it. More rules name more people, and one of them
-  is enough. `"idp:ops"` is a group. With an `auto` for the same request, it is for what the
+  is enough. `"idp:ops"` is a group. With an `intent` for the same request, it is for what the
   permission agent does not allow.
 - `deny()` refuses, also what a person approved.
 
@@ -170,7 +170,7 @@ clients:
       allow() :- request("hcloud", _, "GET").
 
       # Everyday work, if the conversation asks for it.
-      auto("user:alice") :- request(_, Repo), matches(Repo, "acme/.*").
+      intent("user:alice") :- request(_, Repo), matches(Repo, "acme/.*").
 
       # Deleting servers there needs a yes to exactly that.
       approval("user:alice") :- request("hcloud", "ci", "DELETE").

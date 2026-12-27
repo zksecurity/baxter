@@ -25,10 +25,48 @@ func (c *Config) validatePolicies() error {
 		}
 		// Without a model, these rules could never decide anything.
 		if convscope.NeedsModel(policy) && c.Decider == nil {
-			return fmt.Errorf("config: clients.%s.policy: auto(...) needs a model, but there is no decider", name)
+			return fmt.Errorf("config: clients.%s.policy: intent(...) needs a model, but there is no decider", name)
 		}
 	}
 	return nil
+}
+
+// ClientPolicy returns the policy that decides everything about the agents of client, or "" if the
+// rules under access: do.
+func (c *Config) ClientPolicy(client string) string {
+	if c == nil {
+		return ""
+	}
+	return c.Clients[client].Policy
+}
+
+// PolicyApprover reports whether a person can approve something for client. For which requests,
+// only the policy itself says, for each of them.
+func (c *Config) PolicyApprover(client, username string, groups []string) bool {
+	return MatchesPrincipals(convscope.Approvers(c.ClientPolicy(client)), username, groups)
+}
+
+// policyCeiling stands for all that a policy lets the people in it give, if username is one of them. An
+// empty username is for any of them.
+func policyCeiling(client string, people []string, username string, groups []string) []RuleSummary {
+	if len(people) == 0 || username != "" && !MatchesPrincipals(people, username, groups) {
+		return nil
+	}
+	return []RuleSummary{{Permission: "what the policy of " + client + " allows"}}
+}
+
+// intentsByPolicy says how to decide from an intent that a person approved, if the policy of
+// client has an intent(...) for that person.
+func (c *Config) intentsByPolicy(client, username string, groups []string) (AutoPolicy, bool) {
+	if c.Decider == nil || !MatchesPrincipals(convscope.IntentApprovers(c.ClientPolicy(client)), username, groups) {
+		return AutoPolicy{}, false
+	}
+	return AutoPolicy{
+		Group: "policy", Rule: "intent", Method: AutoMethodAuto, Fallback: AutoFallbackRefuse,
+		MaxCallsPerMinute: c.Decider.EffectiveMaxCallsPerMinute(),
+		ApprovalCache:     c.Decider.EffectiveApprovalCache(),
+		DenialCache:       c.Decider.EffectiveDenialCache(),
+	}, true
 }
 
 // What a person approves with a policy of an agent can only give what this person could also
@@ -45,6 +83,9 @@ func (c *Config) manualPaths(client string) []accessPath {
 // PolicyCeiling returns the rules within which a policy of an agent can give access. With an
 // empty username it is for any approver.
 func (c *Config) PolicyCeiling(client, username string, groups []string) []RuleSummary {
+	if policy := c.ClientPolicy(client); policy != "" {
+		return policyCeiling(client, convscope.Approvers(policy), username, groups)
+	}
 	var out []RuleSummary
 	for _, p := range c.manualPaths(client) {
 		if username != "" && !MatchesPrincipals(p.entry.Principals, username, groups) {

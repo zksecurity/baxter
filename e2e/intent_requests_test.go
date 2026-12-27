@@ -154,3 +154,37 @@ func TestIntegrationApprovedPolicyForRequests(t *testing.T) {
 	f.request(t, f.owner, "GET", api+"/echo", token.Token, http.StatusOK)
 	f.request(t, f.owner, "GET", api+"/stream", token.Token, http.StatusForbidden)
 }
+
+// The policy of a client gives bearers without any request, and decides about each request. The access
+// rules, which would allow all of this, do not count.
+func TestIntegrationClientPolicyForRequests(t *testing.T) {
+	policy := strings.Join([]string{
+		`allow() :- request("hcloud", "fixture", "GET", "/v1/servers").`,
+		`allow() :- request("cloudflare", "example.com", "GET").`,
+		`allow() :- request("secret.use", "fixture", _, "GET", "/echo").`,
+		`approval("user:approver") :- request("hcloud", "fixture", "GET").`,
+	}, "\n")
+	f := newConfiguredBearerFixture(t, time.Hour, func(cfg *config.Config) {
+		for name, client := range cfg.Clients {
+			client.Policy = policy
+			cfg.Clients[name] = client
+		}
+	})
+	hcloud, cf, token := f.issue(t, "hetzner/fixture", ""), f.issue(t, "cloudflare/dns@example.com", ""), f.issue(t, "token/fixture@"+f.upstream.URL, "")
+	records := forwardRoute(f.cf.Server.URL) + "/client/v4/zones/" + f.cf.ZoneID("example.com") + "/dns_records"
+	api := forwardRoute(f.upstream.URL)
+	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/servers", hcloud.Token, http.StatusOK)
+	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/networks", hcloud.Token, http.StatusForbidden)
+	f.request(t, f.owner, "GET", records, cf.Token, http.StatusOK)
+	f.request(t, f.owner, "POST", records, cf.Token, http.StatusForbidden)
+	f.request(t, f.owner, "GET", api+"/echo", token.Token, http.StatusOK)
+	f.request(t, f.owner, "GET", api+"/stream", token.Token, http.StatusForbidden)
+
+	var asked struct {
+		RequestID string `json:"request_id"`
+	}
+	f.gateway.expect(t, f.owner, "/gw/v1/intents", "", map[string]any{"policy": `allow() :- request("hcloud", "fixture").`}, http.StatusOK, &asked)
+	f.approve(t, asked.RequestID)
+	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/networks", hcloud.Token, http.StatusCreated)                                                                    // the answer of the fixture
+	f.requestBody(t, f.owner, "POST", "/hcloud/fixture/v1/networks", hcloud.Token, strings.NewReader(`{"name":"n","ip_range":"10.0.0.0/16"}`), http.StatusForbidden) // no one can approve this
+}

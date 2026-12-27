@@ -161,6 +161,7 @@ type sessionState struct {
 	maxLeafExpiry  time.Time
 	deadline       time.Time
 	streams        int
+	judging        int // requests that its policies are being asked about
 	expiryTimer    *time.Timer
 
 	id          string
@@ -1312,8 +1313,13 @@ func (c *memoryCore) pendingPastGraceLocked(pr *pendingRequest, now time.Time) b
 	return pr.state != RequestPending && !pr.terminalAt.IsZero() && !now.Before(pr.terminalAt.Add(c.terminalGrace))
 }
 
+// sessionValidLocked reports whether the agent of s may still do anything.
+func (c *memoryCore) sessionValidLocked(s *sessionState, now time.Time) bool {
+	return !now.Before(s.minLeafStart) && !now.Before(c.issuer.NotBefore) && now.Before(s.deadline) && s.peer.CurrentEnrollment()
+}
+
 func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
-	if now.Before(s.minLeafStart) || now.Before(c.issuer.NotBefore) || !now.Before(s.deadline) || !s.peer.CurrentEnrollment() {
+	if !c.sessionValidLocked(s, now) {
 		enrollmentEnded := !now.Before(c.identityDeadlineLocked(s.principal, now)) || !s.peer.CurrentEnrollment()
 		c.endSlotLocked(s, reasonIdentityAuthorityExpired, now)
 		if enrollmentEnded {
@@ -1348,7 +1354,7 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 
 	c.pruneIntentsLocked(s, now)
 	c.expireSlotRequestsLocked(s, now)
-	if len(s.grants) != 0 || len(s.pending) != 0 || len(s.intents) != 0 || s.streams > 0 {
+	if len(s.grants) != 0 || len(s.pending) != 0 || len(s.intents) != 0 || s.streams > 0 || s.judging > 0 {
 		return true
 	}
 	c.endSlotLocked(s, reasonNoActiveAuthority, now)

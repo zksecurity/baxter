@@ -148,7 +148,7 @@ func TestBadPolicyRefused(t *testing.T) {
 	for policy, want := range map[string]string{
 		`allow() :- request("git.pusch", "acme/widgets").`: "git.pusch",
 		`allow( :-`: "line 1",
-		`auto("user:alice") :- request("read", "acme/widgets").`:     "only the configuration can have auto(...)",
+		`intent("user:alice") :- request("read", "acme/widgets").`:   "only the configuration can have intent(...)",
 		`approval("user:alice") :- request("read", "acme/widgets").`: "only the configuration can have approval(...)",
 		"# nothing": "",
 	} {

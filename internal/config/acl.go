@@ -786,6 +786,9 @@ func (c *Config) groupPaths() []accessPath {
 
 // clientPaths returns the mappings that apply to agents of client.
 func (c *Config) clientPaths(client string) []accessPath {
+	if c.ClientPolicy(client) != "" {
+		return nil // its policy decides, and nothing else
+	}
 	var out []accessPath
 	for _, p := range c.groupPaths() {
 		if p.entry.AppliesToClient(client) {
@@ -1044,6 +1047,9 @@ func (a ApprovalPair) agentName() string {
 }
 
 func (c *Config) matchesAccess(p accessPath, terms ApprovalPair) bool {
+	if c.ClientPolicy(terms.Client) != "" {
+		return false
+	}
 	entry := p.entry
 	if entry == nil || p.group == BuiltinPermSessions || p.group == BuiltinPermRevoke || !entry.AppliesToClient(terms.Client) {
 		return false

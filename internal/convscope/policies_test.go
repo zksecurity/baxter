@@ -26,12 +26,12 @@ func TestPolicies(t *testing.T) {
 		return requestinfo.RequestInfo{Permission: permission, Target: "ci", Method: "GET", Path: path}
 	}
 	const (
-		readCI   = `allow() :- request("hcloud", "ci", "GET").`
-		noMain   = `deny() :- request("git.push", "acme/widgets", "main").`
-		readDNS  = `allow() :- request("cloudflare", _, "GET").`
-		autoAcme = `auto("user:alice") :- request(_, Repo), matches(Repo, "acme/.*").`
-		askAlice = ` approval("user:alice") :- request("git.push").`
-		pushAll  = `allow() :- request("git.push", "acme/widgets").`
+		readCI     = `allow() :- request("hcloud", "ci", "GET").`
+		noMain     = `deny() :- request("git.push", "acme/widgets", "main").`
+		readDNS    = `allow() :- request("cloudflare", _, "GET").`
+		intentAcme = `intent("user:alice") :- request(_, Repo), matches(Repo, "acme/.*").`
+		askAlice   = ` approval("user:alice") :- request("git.push").`
+		pushAll    = `allow() :- request("git.push", "acme/widgets").`
 	)
 	for _, test := range []struct {
 		name     string
@@ -41,23 +41,23 @@ func TestPolicies(t *testing.T) {
 	}{
 		{"nothing", Policies{}, dns, Decision{}},
 		{"client", Policies{Client: noMain + "\n" + readDNS}, dns, Decision{Allow: true, By: "client"}},
-		{"auto", Policies{Client: autoAcme}, push("dev"), Decision{Auto: []string{"user:alice"}, By: "client"}},
-		{"nothing is auto by default", Policies{Client: autoAcme}, dns, Decision{}},
+		{"intent", Policies{Client: intentAcme}, push("dev"), Decision{Intent: []string{"user:alice"}, By: "client"}},
+		{"nothing is given by default", Policies{Client: intentAcme}, dns, Decision{}},
 		{"approval", Policies{Client: askAlice}, push("dev"), Decision{Approval: []string{"user:alice"}, By: "client"}},
 		{"approval of something else", Policies{Client: `approval("user:alice") :- request("issue.comment").`}, push("dev"), Decision{}},
 		{"approval of one of two", Policies{Client: askAlice + ` approval("idp:ops") :- request("git.push", _, B), matches(B, "d.*").`}, push("dev"), Decision{Approval: []string{"user:alice", "idp:ops"}, By: "client"}},
 		{"approval by the other one only", Policies{Client: `approval("user:bob") :- request("hcloud"). ` + askAlice}, push("dev"), Decision{Approval: []string{"user:alice"}, By: "client"}},
-		{"auto and approval", Policies{Client: autoAcme + askAlice}, push("dev"), Decision{Auto: []string{"user:alice"}, Approval: []string{"user:alice"}, By: "client"}},
+		{"intent and approval", Policies{Client: intentAcme + askAlice}, push("dev"), Decision{Intent: []string{"user:alice"}, Approval: []string{"user:alice"}, By: "client"}},
 		{"allow over approval", Policies{Client: askAlice, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
 		{"deny over approval", Policies{Client: noMain + askAlice}, push("main"), Decision{Deny: true, By: "client"}},
 		{"approval of a manual policy", Policies{Manual: askAlice}, push("dev"), Decision{}},
 		{"approval of all with an exception", Policies{Client: `approval("user:alice") :- request("hcloud", "ci"), !gone(). gone() :- request("hcloud", "ci", "DELETE").`}, server(""), Decision{}},
-		{"allow over auto", Policies{Client: autoAcme + "\n" + pushAll}, push("dev"), Decision{Allow: true, By: "client"}},
-		{"manual over auto", Policies{Client: autoAcme, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
-		{"deny over auto", Policies{Client: noMain + "\n" + autoAcme}, push("main"), Decision{Deny: true, By: "client"}},
-		{"auto of a manual policy", Policies{Manual: autoAcme}, push("dev"), Decision{}},
-		{"an exception of auto", Policies{Client: `auto("user:alice") :- request("hcloud", "ci"), !gone(). gone() :- request("hcloud", "ci", "DELETE").`}, server(""), Decision{}},
-		{"an exception of auto that does not apply", Policies{Client: `auto("user:alice") :- request("hcloud", "ci"), !gone(). gone() :- request("hcloud", "ci", "DELETE").`}, server("POST"), Decision{Auto: []string{"user:alice"}, By: "client"}},
+		{"allow over intent", Policies{Client: intentAcme + "\n" + pushAll}, push("dev"), Decision{Allow: true, By: "client"}},
+		{"manual over intent", Policies{Client: intentAcme, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
+		{"deny over intent", Policies{Client: noMain + "\n" + intentAcme}, push("main"), Decision{Deny: true, By: "client"}},
+		{"intent of a manual policy", Policies{Manual: intentAcme}, push("dev"), Decision{}},
+		{"an exception of intent", Policies{Client: `intent("user:alice") :- request("hcloud", "ci"), !gone(). gone() :- request("hcloud", "ci", "DELETE").`}, server(""), Decision{}},
+		{"an exception of intent that does not apply", Policies{Client: `intent("user:alice") :- request("hcloud", "ci"), !gone(). gone() :- request("hcloud", "ci", "DELETE").`}, server("POST"), Decision{Intent: []string{"user:alice"}, By: "client"}},
 		{"no rule for it", Policies{Client: noMain}, dns, Decision{}},
 		{"everything", Policies{Client: "allow(). " + noMain}, push("dev"), Decision{Allow: true, By: "client"}},
 		{"all but main", Policies{Client: "allow(). " + noMain}, push("main"), Decision{Deny: true, By: "client"}},
@@ -86,11 +86,11 @@ func TestPolicies(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	if err := (Policies{Client: `auto("user:alice") :- request("read").`}).Check(); err != nil {
+	if err := (Policies{Client: `intent("user:alice") :- request("read").`}).Check(); err != nil {
 		t.Error(err)
 	}
-	if err := (Policies{Manual: `auto("user:alice") :- request("read").`}).Check(); err == nil {
-		t.Error("a manual policy can have auto(...)")
+	if err := (Policies{Manual: `intent("user:alice") :- request("read").`}).Check(); err == nil {
+		t.Error("a manual policy can have intent(...)")
 	}
 	if err := (Policies{Manual: `approval("user:alice") :- request("read").`}).Check(); err == nil {
 		t.Error("a manual policy can say who approves")
@@ -151,7 +151,7 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`deny() :- request("read", "acme/widgets", "main").`:                                         "takes 1 argument",
 		`deny() :- request("sign.commit", "acme/widgets").`:                                          "takes 0 arguments",
 		`blok() :- request("git.push", "acme/widgets", "main"). allow().`:                            "blok is never used",
-		`helper() :- request("read").`:                                                               "no allow(), auto(...), approval(...) or deny()",
+		`helper() :- request("read").`:                                                               "no allow(), intent(...), approval(...) or deny()",
 		`deny() :- request("cloudflare", _, "delete").`:                                              `no method "delete"`,
 		`deny() :- request("cloudflare", _, M), M = "delete".`:                                       `no method "delete"`,
 		`allow() :- requst("read", "acme/widgets").`:                                                 "requst",
@@ -209,8 +209,9 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`risky(A) :- A = "git.psh". deny() :- request(Op), risky(Op).`:                     `no operation "git.psh"`,
 		`allow() :- request(_, Name), Name = "prod".`:                                      "name the operation",
 		`allow() :- request(_, Name), X = "prod", Name = X.`:                               "name the operation",
-		`auto("user:alice") :- request(Op, Name), Name = "prod", Op != "ssh.exec".`:        "name the operation",
-		`auto() :- request("read").`:                                                       `such as auto("user:alice")`,
+		`intent("user:alice") :- request(Op, Name), Name = "prod", Op != "ssh.exec".`:      "name the operation",
+		`intent() :- request("read").`:                                                     `such as intent("user:alice")`,
+		`auto("user:alice") :- request("read").`:                                           "does not read yet",
 		`approval("alice") :- request("read").`:                                            `such as approval("user:alice")`,
 		`approval("user:") :- request("read").`:                                            "names one person",
 		`approval(X) :- request("read", X).`:                                               "names one person",
@@ -219,7 +220,7 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`decide() :- request("read").`:                                                     "no allow()",
 		`approval("user:alice") :- request("git.pusj").`:                                   `no operation "git.pusj"`,
 		`approval("user:alice") :- request(_, Name), Name = "prod".`:                       "name the operation",
-		"# only comments": "no allow(), auto(...), approval(...) or deny()",
+		"# only comments": "no allow(), intent(...), approval(...) or deny()",
 	} {
 		if err := Check(bad); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", bad, err, want)
@@ -232,7 +233,7 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 
 // The rules that people copy.
 func TestCheckDocumentedRules(t *testing.T) {
-	rule := regexp.MustCompile(`(?m)^[# ]*((?:allow\(\)|auto\(".*"\)|approval\(".*"\)|deny\(\)) :- .*\.)$`)
+	rule := regexp.MustCompile(`(?m)^[# ]*((?:allow\(\)|intent\(".*"\)|approval\(".*"\)|deny\(\)) :- .*\.)$`)
 	for file, least := range map[string]int{"README.md": 10, "../../examples/baxter.yaml": 6} {
 		text, err := os.ReadFile(file)
 		if err != nil {
