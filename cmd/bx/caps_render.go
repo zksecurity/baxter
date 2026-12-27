@@ -182,6 +182,7 @@ func printAccess(w io.Writer, caps gwclient.CapabilitiesResponse, full bool) {
 // can request, its access, and its standing access rules.
 func printCapabilitySummary(w io.Writer, caps gwclient.CapabilitiesResponse) {
 	fmt.Fprintf(w, "name: %s\n", gwclient.SanitizeDisplayText(caps.Name))
+	printSubIdentity(w, caps)
 	fmt.Fprintf(w, "client: %s\n", gwclient.SanitizeDisplayText(caps.Client))
 	printCapabilityList(w, caps.Capabilities, false)
 	printAccess(w, caps, false)

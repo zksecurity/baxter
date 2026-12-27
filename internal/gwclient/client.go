@@ -671,7 +671,11 @@ func NeedsRenewal(gen *LoadedGeneration, now time.Time) bool {
 }
 
 func rotationDue(gen *LoadedGeneration) time.Time {
-	return gen.NotBefore.Add(time.Minute + renewAgeThreshold)
+	age := renewAgeThreshold
+	if lease := time.Duration(gen.Record.LeaseSeconds) * time.Second; lease > 0 {
+		age = min(age, lease/3)
+	}
+	return gen.NotBefore.Add(time.Minute + age)
 }
 
 func newSessionMTLSClient(
@@ -778,6 +782,12 @@ func openGatewaySessionOnce(ctx context.Context, opts SessionOptions, ws *Worksp
 
 	if gen.Record.Origin != endpoint.Origin.Canonical {
 		return nil, &originMismatchError{enrolled: gen.Record.Origin, configured: endpoint.Origin.Canonical}
+	}
+
+	if opts.ExpectedGeneration == "" {
+		if revived := reviveExpired(ctx, ws, gen, endpoint, nowFn); revived != nil {
+			gen = revived
+		}
 	}
 
 	// Gate local refusal strictly on the signed leaf certificate's validity.
@@ -928,9 +938,11 @@ func performRenewal(
 		return fresh, curClient, time.Time{}, false, false, nil, nil
 	}
 
-	key, keyPEM, err := generateMLDSA65Key()
-	if err != nil {
-		return fresh, curClient, time.Time{}, false, false, nil, err
+	key, keyPEM := fresh.PrivateKey, []byte(nil)
+	if fresh.Record.LeaseSeconds == 0 {
+		if key, keyPEM, err = generateMLDSA65Key(); err != nil {
+			return fresh, curClient, time.Time{}, false, false, nil, err
+		}
 	}
 	csr, err := agentpki.CreateCSR(key)
 	if err != nil {
@@ -1086,6 +1098,7 @@ func verifyAndBuildEnrollRecord(
 		CertificatePEM: resp.Certificate,
 		IssuerCertPEM:  resp.IssuerCert,
 		UpdatedAt:      now.UTC().Format(time.RFC3339Nano),
+		LeaseSeconds:   resp.LeaseSeconds,
 	}, enrollmentExpiresAt.UTC(), nil
 }
 
@@ -1159,8 +1172,10 @@ func verifyAndBuildRenewRecord(
 	if len(rec.OriginalSPKI) == 0 {
 		rec.OriginalSPKI = existing.LeafCert.RawSubjectPublicKeyInfo
 	}
-	rec.AlternateKey = !rec.AlternateKey
-	rec.LeafSPKI = principal.LeafSPKIDigest()
+	if leaf := principal.LeafSPKIDigest(); leaf != rec.LeafSPKI {
+		rec.AlternateKey = !rec.AlternateKey
+		rec.LeafSPKI = leaf
+	}
 	rec.CertificatePEM = resp.Certificate
 	rec.NotBefore = principal.NotBefore().Format(time.RFC3339Nano)
 	rec.NotAfter = principal.NotAfter().Format(time.RFC3339Nano)

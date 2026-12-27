@@ -37,6 +37,9 @@ const (
 	keyFilename          = "key.pem"
 	alternateKeyFilename = "key-next.pem"
 	recordFilename       = "record.json"
+	// These come from a bundle and replace BX_ORIGIN and BX_SERVER_CERT.
+	originFilename     = "origin"
+	serverCertFilename = "server.pem"
 
 	recordSchemaVersion = 1
 	maxMetadataBytes    = 128 << 10
@@ -1086,6 +1089,12 @@ type GenerationRecord struct {
 	CertificatePEM string `json:"certificate_pem"`
 	IssuerCertPEM  string `json:"issuer_cert_pem"`
 	UpdatedAt      string `json:"updated_at"`
+	// LeaseSeconds is set for a sub-identity with a lease: its certificates
+	// last that long, and renewals keep the key.
+	LeaseSeconds int64 `json:"lease_seconds,omitempty"`
+	// Minted is set once this identity has minted another. That one can keep it
+	// alive, so an expired certificate is worth an attempt to renew it.
+	Minted bool `json:"minted,omitempty"`
 }
 
 // LoadedGeneration holds the verified private key, certificates, TLS client

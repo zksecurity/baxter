@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/zksecurity/baxter/internal/buildinfo"
@@ -45,6 +46,12 @@ func postRenew(ctx context.Context, client *http.Client, origin string, csr []by
 		return enrollproto.RenewResponse{}, err
 	}
 	return resp, nil
+}
+
+func postMint(ctx context.Context, client *http.Client, origin string, lease time.Duration) (enrollproto.MintResponse, error) {
+	var resp enrollproto.MintResponse
+	err := doJSONPost(ctx, client, origin+enrollproto.RouteMint, "", enrollproto.MintRequest{LeaseSeconds: int64(lease / time.Second)}, &resp)
+	return resp, err
 }
 
 func doJSONPost(ctx context.Context, client *http.Client, urlStr, bearerToken string, reqBody any, dst any) error {

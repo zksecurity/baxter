@@ -393,7 +393,21 @@ func openOrInitWorkspace(ctx context.Context, stateDir string) (*Workspace, erro
 	}, nil
 }
 
-func initStageLayoutTracked(st *stagedTree, stageDir string) error {
+type stageFile struct {
+	name string
+	data []byte
+}
+
+func initStageLayoutTracked(st *stagedTree, stageDir string, extra ...stageFile) error {
+	for _, f := range extra {
+		fileSt, created, err := writeFileExclusiveStatAt(st.stageFD, f.name, f.data)
+		if created {
+			st.rootFiles = append(st.rootFiles, newTrackedEntry(f.name, fileSt))
+		}
+		if err != nil {
+			return fmt.Errorf("write %s: %w", f.name, err)
+		}
+	}
 	lockSt, lockCreated, err := writeFileExclusiveStatAt(st.stageFD, lockFilename, nil)
 	if lockCreated {
 		st.rootFiles = append(st.rootFiles, newTrackedEntry(lockFilename, lockSt))

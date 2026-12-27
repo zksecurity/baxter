@@ -224,6 +224,7 @@ func appendGrantTerms(parts []string, grant gwclient.RequestPairResult) []string
 
 func printOverallStatus(w io.Writer, caps gwclient.CapabilitiesResponse, reqs []gwclient.RequestView, full bool) {
 	fmt.Fprintf(w, "name: %s\n", gwclient.SanitizeDisplayText(caps.Name))
+	printSubIdentity(w, caps)
 	fmt.Fprintf(w, "client: %s\n", gwclient.SanitizeDisplayText(caps.Client))
 	fmt.Fprintf(w, "principal_id: %s\n", gwclient.SanitizeDisplayText(caps.PrincipalID))
 	if !caps.NotAfter.IsZero() {
@@ -283,6 +284,7 @@ func printReleaseResponse(w io.Writer, res gwclient.ReleaseResponse) {
 
 func printCapabilities(w io.Writer, caps gwclient.CapabilitiesResponse) {
 	fmt.Fprintf(w, "name: %s\n", gwclient.SanitizeDisplayText(caps.Name))
+	printSubIdentity(w, caps)
 	fmt.Fprintf(w, "client: %s\n", gwclient.SanitizeDisplayText(caps.Client))
 	printCapabilityList(w, caps.Capabilities, true)
 	fmt.Fprintf(w, "principal_id: %s\n", gwclient.SanitizeDisplayText(caps.PrincipalID))
@@ -619,5 +621,12 @@ func permissionCapabilitySyntax(p gwclient.PermissionCapability) (spec, note str
 			return perm + "=<target>", "target: " + tf
 		}
 		return perm, ""
+	}
+}
+
+// printSubIdentity names the caller when it acts for another agent.
+func printSubIdentity(w io.Writer, caps gwclient.CapabilitiesResponse) {
+	if caps.SubIdentity != "" {
+		fmt.Fprintf(w, "sub_identity: %s\n", gwclient.SanitizeDisplayText(caps.SubIdentity))
 	}
 }

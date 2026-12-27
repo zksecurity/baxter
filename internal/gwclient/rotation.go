@@ -89,7 +89,7 @@ func (r *commandRotation) run(path string, ep EndpointConfig, now func() time.Ti
 		// A deadline can pass between opening the session and starting
 		// this goroutine. Back off only if we already tried the overdue key.
 		if delay <= 0 && attempted {
-			delay = time.Minute
+			delay = min(time.Minute, max(time.Second, g.NotAfter.Sub(at)/4))
 		}
 		timer := time.NewTimer(min(delay, g.NotAfter.Sub(at)))
 		select {
@@ -143,27 +143,27 @@ type rotatingTransport struct {
 	endpoint      EndpointConfig
 	now           func() time.Time
 	headerTimeout time.Duration
-	key           string
+	key           string // the certificate that base uses
 	base          http.RoundTripper
 }
 
 func (s *GatewaySession) followRotation(client *http.Client, g *LoadedGeneration, headerTimeout time.Duration) {
 	if s.rotation != nil {
-		client.Transport = &rotatingTransport{rotation: s.rotation, endpoint: s.Endpoint, now: s.nowFn, headerTimeout: headerTimeout, key: g.Record.LeafSPKI, base: client.Transport}
+		client.Transport = &rotatingTransport{rotation: s.rotation, endpoint: s.Endpoint, now: s.nowFn, headerTimeout: headerTimeout, key: g.Record.CertificatePEM, base: client.Transport}
 	}
 }
 
 func (t *rotatingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.mu.Lock()
 	g := t.rotation.current.Load()
-	if t.key != g.Record.LeafSPKI {
+	if t.key != g.Record.CertificatePEM {
 		cl, err := newSessionMTLSClient(t.endpoint, &g.ClientTLSCert, t.now, tlsutil.PinnedHTTPClientOptions{ResponseHeaderTimeout: t.headerTimeout})
 		if err != nil {
 			t.mu.Unlock()
 			return nil, err
 		}
 		(&http.Client{Transport: t.base}).CloseIdleConnections()
-		t.base, t.key = cl.Transport, g.Record.LeafSPKI
+		t.base, t.key = cl.Transport, g.Record.CertificatePEM
 	}
 	base := t.base
 	t.mu.Unlock()

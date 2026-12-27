@@ -396,6 +396,7 @@ type CapabilitiesResponse struct {
 	MinGWVersion             string                     `json:"min_gw_version"`
 	PrincipalID              string                     `json:"principal_id"`
 	Name                     string                     `json:"name"`
+	SubIdentity              string                     `json:"sub_identity,omitempty"`
 	Client                   string                     `json:"client"`
 	EnrolledAt               time.Time                  `json:"enrolled_at"`
 	NotBefore                time.Time                  `json:"not_before"`
@@ -998,6 +999,7 @@ func SanitizeCapabilities(caps CapabilitiesResponse) CapabilitiesResponse {
 	caps.MinGWVersion = SanitizeDisplayText(caps.MinGWVersion)
 	caps.PrincipalID = SanitizeDisplayText(caps.PrincipalID)
 	caps.Name = SanitizeDisplayText(caps.Name)
+	caps.SubIdentity = SanitizeDisplayText(caps.SubIdentity)
 	caps.Client = SanitizeDisplayText(caps.Client)
 	caps.GitHubScope = SanitizeDisplayText(caps.GitHubScope)
 	caps.SigningPublicKey = SanitizeDisplayText(caps.SigningPublicKey)

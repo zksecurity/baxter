@@ -41,6 +41,7 @@ func (opts cliOptions) sessionOptions() gwclient.SessionOptions {
 func main() {
 	// Routine CLI output must stay clean even on hosts with small UDP buffers.
 	_ = os.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true")
+	gwclient.UseBundledEndpoint("", os.Getenv, os.Setenv)
 	recordInheritedIgnoredSignals()
 	var sigpipeCh chan os.Signal
 	if !signal.Ignored(syscall.SIGPIPE) {
@@ -243,6 +244,8 @@ type gwCommand struct {
 // skill/.
 var gwCommands = map[string]gwCommand{
 	"init":     {run: runInitCommand, flags: initFlagNames()},
+	"mint":     {run: runMint, flags: flagSpecNames(mintFlagSpecs)},
+	"hold":     {run: runHold},
 	"add":      {run: runAdd, flags: flagSpecNames(addFlagSpecs)},
 	"intent":   {run: runIntent, flags: flagSpecNames(intentFlagSpecs)},
 	"wait":     {run: runWait},
@@ -274,6 +277,12 @@ func printTopicHelp(w io.Writer, cmd string) bool {
 	switch cmd {
 	case "init":
 		printInitUsage(w)
+		return true
+	case "mint":
+		printMintUsage(w)
+		return true
+	case "hold":
+		printHoldUsage(w)
 		return true
 	case "add":
 		printAddUsage(w)
@@ -359,7 +368,9 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 	fmt.Fprintln(w, "Usage: bx <command> [options]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
-	fmt.Fprintln(w, "  init [--replace]                       Enroll this workspace (commands also enroll on first use)")
+	fmt.Fprintln(w, "  init [--replace | --bundle <file>]     Enroll this workspace (commands also enroll on first use)")
+	fmt.Fprintln(w, "  mint [--lease <duration>]              Print a bundle that enrolls a sub-identity on another machine")
+	fmt.Fprintln(w, "  hold                                   Keep a sub-identity with a lease alive while this runs")
 	fmt.Fprintln(w, "  add <permission>[=<target>]...         Add permissions (granted if standing, instant, or auto-approved; else pending)")
 	fmt.Fprintln(w, "  intent <text> | list | rm <id>         Submit, list, or revoke an automatic-decision intent")
 	fmt.Fprintln(w, "  wait                                   Wait for the pending request to be decided")
@@ -416,7 +427,7 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 }
 
 func printInitUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bx init [--replace]")
+	fmt.Fprintln(w, "Usage: bx init [--replace | --bundle <file>]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Enroll with Baxter using BX_ORIGIN, BX_SERVER_CERT, and either")
 	fmt.Fprintln(w, "BX_CLIENT_TOKEN or BX_CLIENT_TOKEN_FILE. Baxter chooses the agent's")
@@ -430,26 +441,30 @@ func printInitUsage(w io.Writer) {
 	fmt.Fprintln(w, "Options:")
 	fmt.Fprintln(w, "  --replace   Also replace an enrollment for another Baxter origin, or a")
 	fmt.Fprintln(w, "              rejected one found in a parent directory")
+	fmt.Fprintln(w, "  --bundle    Enroll a sub-identity with a bundle from \"bx mint\". The file - is")
+	fmt.Fprintln(w, "              standard input. The bundle also has the address of Baxter, so")
+	fmt.Fprintln(w, "              BX_ORIGIN, BX_SERVER_CERT and a token are not needed.")
 }
 
-// newInitFlagSet returns the bx init flag set and its --replace value.
-func newInitFlagSet() (*flag.FlagSet, *bool) {
+// newInitFlagSet returns the bx init flag set and its --replace and --bundle values.
+func newInitFlagSet() (*flag.FlagSet, *bool, *string) {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
 	replace := fs.Bool("replace", false, "replace an enrollment for another origin or in a parent directory")
-	return fs, replace
+	bundle := fs.String("bundle", "", "enroll a sub-identity with a bundle from this file")
+	return fs, replace, bundle
 }
 
 func initFlagNames() []string {
-	fs, _ := newInitFlagSet()
+	fs, _, _ := newInitFlagSet()
 	var names []string
 	fs.VisitAll(func(f *flag.Flag) { names = append(names, f.Name) })
 	return names
 }
 
 func runInitCommand(ctx context.Context, args []string, opts cliOptions) exitCode {
-	return runInit(ctx, args, opts.cwd, opts.getenv, opts.stdout, opts.stderr, opts.nowFn)
+	return runInit(ctx, args, opts.cwd, opts.getenv, opts.stdin, opts.stdout, opts.stderr, opts.nowFn)
 }
 
 func runInit(
@@ -457,10 +472,11 @@ func runInit(
 	args []string,
 	cwd string,
 	getenv gwclient.GetenvFunc,
+	stdin io.Reader,
 	stdout, stderr io.Writer,
 	nowFn func() time.Time,
 ) exitCode {
-	fs, replace := newInitFlagSet()
+	fs, replace, bundleFile := newInitFlagSet()
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -475,7 +491,16 @@ func runInit(
 		return exitUsage
 	}
 
+	var bundle *gwclient.Bundle
+	if *bundleFile != "" {
+		var err error
+		if bundle, err = readBundle(*bundleFile, stdin); err != nil {
+			fmt.Fprintf(stderr, "bx init: %s\n", gwclient.FormatClientError(err))
+			return exitError
+		}
+	}
 	res, err := gwclient.Init(ctx, gwclient.InitOptions{
+		Bundle:   bundle,
 		Cwd:      cwd,
 		Replace:  *replace,
 		Getenv:   getenv,

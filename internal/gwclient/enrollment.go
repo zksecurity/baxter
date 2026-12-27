@@ -339,6 +339,9 @@ type InitOptions struct {
 	// enrollment so processes losing a first-use lock race reuse the winner's
 	// identity with zero Baxter requests.
 	keepLocalUsable bool
+	// Bundle enrolls a sub-identity in a workspace without an enrollment. It
+	// has the address of Baxter and replaces the bootstrap token.
+	Bundle *Bundle
 }
 
 // InitOutcome says what Init did.
@@ -403,6 +406,9 @@ func Init(ctx context.Context, opts InitOptions) (InitResult, error) {
 		nowFn = time.Now
 	}
 
+	if opts.Bundle != nil {
+		return initBundle(ctx, opts, getenv, nowFn)
+	}
 	endpoint, err := LoadEndpointConfig(getenv)
 	if err != nil {
 		return InitResult{}, err
@@ -556,6 +562,10 @@ func initNewWorkspace(
 			_ = ws.Close()
 			return InitResult{}, enrollErr
 		}
+		if enrolled && opts.Bundle != nil {
+			_ = ws.Close()
+			return InitResult{}, errBundleNeedsEmpty
+		}
 		if enrolled {
 			unlockParent()
 			lock, existing, err := lockAndLoadEnrollment(ctx, ws)
@@ -660,7 +670,7 @@ func initNewWorkspace(
 		return strings.Join(retained, ", ")
 	}
 
-	if err := initStageLayoutTracked(staged, stagePath); err != nil {
+	if err := initStageLayoutTracked(staged, stagePath, opts.Bundle.files()...); err != nil {
 		ret := cleanupStage(err)
 		return InitResult{}, &LocalCommitError{
 			Operation:     commitOpFromErr(err, "initialize workspace layout"),
@@ -931,6 +941,11 @@ func initExistingWorkspace(
 		replacedBecause    error
 	)
 	if existing != nil {
+		if existing.Record.Origin == endpoint.Origin.Canonical {
+			if revived := reviveExpiredLocked(ctx, ws, existing, endpoint, nowFn); revived != nil {
+				existing = revived
+			}
+		}
 		if existing.Record.Origin != endpoint.Origin.Canonical {
 			if !opts.Replace {
 				return InitResult{}, &ReplaceRequiredError{
@@ -1245,8 +1260,10 @@ func checkExistingIdentityLocked(
 
 	capsResp, probeErr := probeActiveIdentityMTLS(ctx, existing, endpoint, nowFn)
 	if probeErr == nil {
-		if capsResp.PrincipalID != existing.Record.PrincipalID ||
-			capsResp.Name != existing.Record.Name ||
+		// A sub-identity acts for another agent, whose name and ID come first.
+		sub := capsResp.SubIdentity != ""
+		if sub && capsResp.SubIdentity != existing.Record.Name ||
+			!sub && (capsResp.PrincipalID != existing.Record.PrincipalID || capsResp.Name != existing.Record.Name) ||
 			capsResp.Client != existing.Record.Client {
 			return identityStatus{}, errors.New("active enrollment probe returned mismatched identity; keeping current workspace state")
 		}

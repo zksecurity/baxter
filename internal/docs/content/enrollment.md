@@ -76,6 +76,44 @@ starts with none. If `bx init` reports a leftover generation it cannot remove,
 clear any mount under the reported path and remove that generation before
 retrying.
 
+## Sub-identities
+
+An agent can give another machine, such as a container, an identity below its
+own:
+
+```sh
+bx mint | ssh box bx init --bundle -
+```
+
+The bundle holds the address and certificate of Baxter and a ticket, which
+works once and for 10 minutes. The other machine makes its own key, so no key is
+copied. It needs no `BX_ORIGIN`, `BX_SERVER_CERT` or bootstrap token, but it has
+to reach the agent port of Baxter (UDP).
+
+- A sub-identity has the access of the agent that minted it: the same grants,
+  intents, standing access, stored secrets and branches. What one of them is
+  granted, the other has too. `bx status` shows it as `sub_identity`.
+- What it does counts as activity of that agent. While it works, the agent can
+  renew its own certificate even after that expired.
+- It ends when that agent ends. The owner can remove it on its own on the Agents
+  page, which also stops what it is doing. It can mint others below itself, and
+  they end with it.
+
+To end it soon after the machine stops, mint it with a lease and run `bx hold`
+there next to the work:
+
+```sh
+bx mint --lease 5m > box.bundle
+# on the machine
+bx init --bundle box.bundle
+bx hold &
+```
+
+Its certificate then lasts five minutes, and `bx hold` renews it before that. When
+the machine is gone, the certificate runs out, and the identity and what it was
+doing end. This cannot be undone: mint a new one. Any other `bx` command that is
+running renews it as well. Renewals under a lease keep the key.
+
 ## HTTP API
 
 Direct API clients must verify both the server hostname and the pinned server
@@ -96,5 +134,12 @@ certificate:
    `{"csr":"<PEM CSR>"}`. If `renewed` is true, save the replacement key
    and certificate together before using them. The first authenticated
    request with the new pair retires the old key.
+   With a lease, the CSR can be for the key in use. An agent whose certificate
+   expired while a sub-identity was working sends the request without a client
+   certificate, with `certificate` (the expired one) and `proof`: a signature of
+   the CSR by its key, with the ML-DSA context `baxter-renew-expired-v1`.
 5. Use `GET /gw/v1/capabilities` with the new pair to confirm the rotation
    and read `not_before`, `not_after` and `enrollment_expires_at`.
+6. `POST /gw/v1/mint` with the client certificate, and optionally
+   `{"lease_seconds":300}`, returns a `ticket`. It replaces the bootstrap token in
+   one `POST /gw/v1/enroll`, which then enrolls a sub-identity.
