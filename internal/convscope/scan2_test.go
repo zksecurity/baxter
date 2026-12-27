@@ -90,3 +90,34 @@ func TestAnswerToAClippedMessage(t *testing.T) {
 		}
 	}
 }
+
+// A deny() for pushing counts for each way to merge, and an unknown route can do anything.
+func TestMergesArePushes(t *testing.T) {
+	for _, tc := range []struct {
+		route, deny string
+		want        bool
+	}{
+		{"pulls/7/merge", `request("git.push", "acme/app")`, true},
+		{"pulls/7/merge-async", `request("git.push", "acme/app")`, true},
+		{"pulls/7/merge-async", `request("git.push", "acme/app", "main")`, true},
+		{"pulls/7/something-new", `request("git.push", "acme/app")`, true},
+		{"pulls/7/merge", `request("git.push", "acme/other")`, false},
+		// The branch of the pull request can be in a fork.
+		{"pulls/7/update-branch", `request("git.push", "acme/private-fork")`, true},
+		{"pulls/7/update-branch", `request("git.push", "acme/app")`, true},
+		{"pulls/7/update-branch", `request("pr.create", "acme/app")`, false},
+		{"pulls", `request("git.push", "acme/app")`, false},
+		{"pulls/7", `request("git.push", "acme/app")`, false},
+		{"pulls/7/comments", `request("git.push", "acme/app")`, false},
+		{"pulls/comments/9", `request("git.push", "acme/app")`, false},
+		{"pulls/7/reviews/1/events", `request("git.push", "acme/app")`, false},
+		{"pulls/7/reviews", `request("pr.comment", "acme/app")`, true},
+	} {
+		route := "api.github.com/repos/acme/app/" + tc.route
+		allow := `allow() :- request("github.api", "PUT", "` + route + `").`
+		req := requestinfo.RequestInfo{Permission: "github:full", Operation: "PUT " + route}
+		if got := (Policies{Client: allow, Manual: "deny() :- " + tc.deny + "."}).Decide(t.Context(), Facts{}, req); got.Deny != tc.want || got.Error != "" {
+			t.Errorf("%s with a deny for %s: denied %v, want %v %s", tc.route, tc.deny, got.Deny, tc.want, got.Error)
+		}
+	}
+}

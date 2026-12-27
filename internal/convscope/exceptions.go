@@ -239,11 +239,19 @@ func apiParts(method, route string) []call {
 		"issues":     {"issue.create", "issue.comment", "pr.comment", "pr.edit"},
 		"actions":    {"run.rerun", "workflow.dispatch"},
 		"dispatches": {"workflow.dispatch"},
-		"pulls":      {"pr.create", "pr.edit", "pr.comment"},
 		"labels":     {}, "milestones": {}, "statuses": {}, "check-runs": {}, "check-suites": {}, "deployments": {}, "subscription": {},
 	}[first]
-	if first == "pulls" && (strings.HasSuffix(rest, "/merge") || strings.HasSuffix(rest, "/update-branch")) {
-		ops = []string{"git.push"}
+	if first == "pulls" {
+		segments := append(strings.Split(rest, "/"), "", "") // pulls, number, what of it
+		switch what := segments[2]; {
+		case what == "merge" || what == "merge-async":
+			ops = []string{"git.push"}
+		case what == "update-branch":
+			// It pushes to the branch of the pull request, which can be in any repository.
+			return []call{newCall("git.push")}
+		case what == "" || segments[1] == "comments" || what == "comments" || what == "reviews" || what == "requested_reviewers":
+			ops = []string{"pr.create", "pr.edit", "pr.comment"}
+		}
 	}
 	if ops == nil { // such as contents and merges, the repository itself, or GraphQL
 		for _, op := range operations {
