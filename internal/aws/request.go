@@ -170,15 +170,6 @@ func (c *Call) s3(r *http.Request) (string, error) {
 		return "", errRequest
 	}
 	c.Permission = "aws:s3:" + action
-	// HTTP/3 does not require Content-Length on a bodyless request. Confirm
-	// EOF before treating an unspecified length as zero. Never buffer uploads.
-	if r.ContentLength < 0 {
-		var b [1]byte
-		if _, err := io.ReadFull(r.Body, b[:]); err != io.EOF {
-			return "", errRequest
-		}
-		r.ContentLength = 0
-	}
 	if r.Method == http.MethodPut || r.Method == http.MethodPost && q.Has("uploadId") {
 		// Stream single uploads and multipart parts. SigV4 authenticates the
 		// request over HTTPS without reading an entire object into memory.

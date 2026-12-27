@@ -78,3 +78,36 @@ func TestOperationNameInQuery(t *testing.T) {
 		t.Error("a function would run, and its result would be lost")
 	}
 }
+
+// Nobody has reserved memory for an S3 body without a length, so it is not read.
+func TestS3BodyNeedsLength(t *testing.T) {
+	const full = "arn:aws:iam::123456789012:role/baxter-full"
+	for name, cfg := range map[string]Config{"some": {RoleARN: executionRole}, "all": {FullRoleARN: full}, "both": {RoleARN: executionRole, FullRoleARN: full}} {
+		for _, method := range []string{"PUT", "POST", "GET"} {
+			body := &countingBody{left: 1 << 20}
+			r := nativeRequest(method, "s3/us-east-1/example-bucket/a", "")
+			r.Body, r.ContentLength = body, -1
+			if _, err := cfg.ParseCall(r); err == nil || body.read > 1 {
+				t.Errorf("%s, %s: %v after %d bytes", name, method, err, body.read)
+			}
+		}
+		r := nativeRequest("GET", "s3/us-east-1/example-bucket/a", "")
+		r.ContentLength = -1
+		if _, err := cfg.ParseCall(r); err != nil {
+			t.Errorf("%s: a request without a body: %v", name, err)
+		}
+	}
+}
+
+type countingBody struct{ left, read int }
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	n := min(len(p), b.left)
+	if n == 0 {
+		return 0, io.EOF
+	}
+	b.left, b.read = b.left-n, b.read+n
+	return n, nil
+}
+
+func (b *countingBody) Close() error { return nil }

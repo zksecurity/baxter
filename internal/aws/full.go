@@ -22,13 +22,22 @@ var scopedServices = map[string]bool{"s3": true, "ec2": true, "sts": true, "sqs"
 // ParseCall prefers a scoped action. Preserve the bytes consumed by the
 // bounded API parsers for an unmodeled call. S3 uploads stay streaming.
 func (cfg Config) ParseCall(r *http.Request) (*Call, error) {
+	if strings.HasPrefix(r.URL.Path, ProxyRoute+"s3/") && r.ContentLength < 0 {
+		// HTTP/3 gives no length for a request without a body. Nobody has
+		// reserved memory for one with a body, and S3 needs the length too.
+		if _, err := io.ReadFull(r.Body, make([]byte, 1)); err != io.EOF {
+			return nil, errRequest
+		}
+		r = r.Clone(r.Context())
+		r.Body, r.ContentLength = http.NoBody, 0
+	}
 	if cfg.FullRoleARN == "" {
 		return cfg.parseScoped(r)
 	}
 	if cfg.RoleARN != "" {
 		probe := r.Clone(r.Context())
 		var read bytes.Buffer
-		if !strings.HasPrefix(r.URL.Path, ProxyRoute+"s3/") || r.ContentLength < 0 {
+		if !strings.HasPrefix(r.URL.Path, ProxyRoute+"s3/") {
 			if r.ContentLength > 0 && r.ContentLength <= MaxBody {
 				read.Grow(int(r.ContentLength)) // growing step by step takes twice as much
 			}
