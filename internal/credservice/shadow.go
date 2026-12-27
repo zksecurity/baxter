@@ -25,7 +25,7 @@ func newShadow(cfg *config.Config, warn func(event string, args ...any)) *shadow
 	if cfg.Permissions.Auto.Mode != config.AutoShadow {
 		return nil
 	}
-	opts := shadow.Options{Dir: cfg.Permissions.Auto.Log, Policies: map[string]string{}, Warn: warn, Configured: map[string][]string{
+	opts := shadow.Options{Dir: cfg.ShadowLogDir(), Policies: map[string]string{}, Warn: warn, Configured: map[string][]string{
 		"repositories":     slices.Sorted(maps.Keys(cfg.GitHub.Repos)),
 		"secrets":          slices.Sorted(maps.Keys(cfg.Secrets)),
 		"hosts":            slices.Sorted(maps.Keys(cfg.Boxes)),
@@ -34,10 +34,10 @@ func newShadow(cfg *config.Config, warn func(event string, args ...any)) *shadow
 	for name, client := range cfg.Clients {
 		opts.Policies[name] = client.Policy
 	}
-	if p := cfg.Permissions.Auto.Model; p != nil && cfg.Permissions.Auto.Conversations.T3Code != nil {
+	if p := cfg.Permissions.Auto.Model; p != nil && cfg.Permissions.Auto.T3Code != nil {
 		// Neither may send its key to another address.
 		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		full, t3 := p.WithDefaults(), cfg.Permissions.Auto.Conversations.T3Code
+		full, t3 := p.WithDefaults(), cfg.Permissions.Auto.T3Code
 		opts.Agent = &shadow.Model{Endpoint: full.Endpoint, Name: full.Name, Effort: full.Effort, Key: full.APIKey, HTTP: client}
 		opts.MaxCallsPerHour = full.MaxCallsPerHour
 		opts.Readers = map[string]shadow.Reader{"t3code": (&t3chat.Client{URL: t3.URL, Token: t3.Token, HTTP: client}).Turns}

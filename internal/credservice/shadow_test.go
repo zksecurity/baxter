@@ -49,13 +49,14 @@ func shadowLog(t *testing.T, dir string, n int) []shadow.Entry {
 
 // Baxter decides the same with and without shadow mode, whatever the policies say.
 func TestShadowModeChangesNoDecision(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "shadow")
+	var dir string
 	decide := func(mode config.AutoMode, policy string) (answers []string) {
 		cfg := enrolled.Config(t, concConfig(t), time.Now())
 		client := cfg.Clients[enrolled.Client]
 		client.Policy = policy
 		cfg.Clients[enrolled.Client] = client
-		cfg.Permissions.Auto = config.AutoConfig{Mode: mode, Log: dir}
+		cfg.Permissions.Auto = config.AutoConfig{Mode: mode}
+		dir = cfg.ShadowLogDir()
 		m, err := NewUnlocked(cfg, nil, WithGitHubRepoResolver(githubrepo.Resolve))
 		if err != nil {
 			t.Fatal(err)
@@ -112,9 +113,9 @@ func TestShadowModeChangesNoDecision(t *testing.T) {
 
 // A request that Baxter forwards is seen with its method and path.
 func TestShadowModeSeesForwardedRequests(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "shadow")
 	cfg := enrolled.Config(t, concConfig(t), time.Now())
-	cfg.Permissions.Auto = config.AutoConfig{Mode: config.AutoShadow, Log: dir}
+	cfg.Permissions.Auto = config.AutoConfig{Mode: config.AutoShadow}
+	dir := cfg.ShadowLogDir()
 	m, err := NewUnlocked(cfg, nil, WithGitHubRepoResolver(githubrepo.Resolve))
 	if err != nil {
 		t.Fatal(err)
@@ -150,4 +151,17 @@ func TestShadowModeSeesForwardedRequests(t *testing.T) {
 	if got := strings.Join(e.Operation, " "); got != "secret.use "+concSecret+" "+concSecretDest+" DELETE /v1/items/7" || !e.Allowed || e.By == "" {
 		t.Errorf("%s allowed=%v by %q", got, e.Allowed, e.By)
 	}
+	// Baxter starts again with the log in place, and goes on with it.
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m, err = NewUnlocked(cfg, nil, WithGitHubRepoResolver(githubrepo.Resolve))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if _, err := authorizeTool(t, m, admitTestPeer(t, m, req), "github:contents:read", concAutoRepo); err != nil {
+		t.Fatal(err)
+	}
+	shadowLog(t, dir, 2)
 }

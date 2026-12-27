@@ -427,7 +427,7 @@ journalctl -u baxter.service -f
 | Baxter | AWS STS and the selected regional service endpoints | TCP `443` (HTTPS) | Assume the role and forward authorized requests |
 | Baxter | Cloudflare API | TCP `443` (HTTPS) | Per-grant token minting and cleanup |
 | Baxter | Hetzner API | TCP `443` (HTTPS) | Proxied Hetzner Cloud/Storage operations |
-| Baxter | `permissions.auto.model.endpoint` (default: `api.openai.com`) and `permissions.auto.conversations.t3code.url` | TCP `443` (HTTPS) | Shadow mode with a permission agent, if configured |
+| Baxter | `permissions.auto.model.endpoint` (default: `api.openai.com`) and `permissions.auto.t3code.url` | TCP `443` (HTTPS) | Shadow mode with a permission agent, if configured |
 | Baxter | Configured `decider.fast-check.endpoint` and `decider.slow-check.endpoint` (default: `api.openai.com`) | TCP `443` (HTTPS) | Automatic decisions for rules whose `approvers` include `decider` |
 | Baxter | Configured `secrets.*.destinations` | TCP `443` (HTTPS) | Forwarded secret requests (`/fwd/`) |
 | Baxter | Configured `boxes.*.host` | TCP `22` (or configured `port`, SSH) | SSH commands, shells and SFTP |
@@ -511,7 +511,6 @@ request, Baxter writes down what they would have said, next to what it really de
 permissions:
   auto:
     mode: shadow                       # off (default) or shadow
-    log: /var/lib/baxter/shadow        # a folder that only Baxter can read (mode 0700)
 
     # Both are for the permission agent, a model that decides from the conversation. Without
     # them, only clients.<name>.policy is tried.
@@ -521,22 +520,21 @@ permissions:
       # effort: medium
       # max-calls-per-hour: 60         # for all agents together
       # endpoint: https://api.openai.com/v1/responses
-    conversations:
-      t3code:
-        url: https://t3.example/mcp    # what `t3 mcp url` prints, reachable over https
-        token: REPLACE_ME
+    t3code:                            # where Baxter reads the conversations
+      url: https://t3.example/mcp      # what `t3 mcp url` prints, reachable over https
+      token: REPLACE_ME
 ```
 
 **With `model`, Baxter reads the conversations of agents and sends them to the provider of the
 model.** It asks the provider not to store them. The log also has parts of them: goals, quotes and
-the policies. It is up to 64 MiB in two files, `shadow.jsonl` and `shadow.1.jsonl`. Delete
-them when you no longer need them. Run Baxter with write access to the folder, such as
-`ReadWritePaths=/var/lib/baxter/shadow` for systemd.
+the policies. It goes to `shadow.jsonl` and `shadow.1.jsonl` in the folder `shadow` below
+`agent-identity.name-state-dir`, up to 64 MiB in all. It is not encrypted: only the user of Baxter
+and root can read it. Delete the files when you no longer need them.
 
 The token should only be able to read. T3 Code gives out such a token for its MCP endpoint when
 an outside agent signs in as **Read only**. It ends after 30 days.
 
-`baxter -shadow-report /var/lib/baxter/shadow` summarizes the log. The first group matters
+`baxter -shadow-report <name-state-dir>/shadow` summarizes the log. The first group matters
 most: what the policies would allow although Baxter did not.
 
 What to know when reading it:

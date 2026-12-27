@@ -27,12 +27,10 @@ type PermissionsConfig struct {
 // a permission agent that reads the conversation.
 type AutoConfig struct {
 	Mode AutoMode `yaml:"mode,omitempty"`
-	// Log is the folder for what shadow mode writes down.
-	Log string `yaml:"log,omitempty"`
-	// Model and Conversations are for the permission agent. Without them, only the policies
-	// of the clients are used.
-	Model         *AutoModelConfig    `yaml:"model,omitempty"`
-	Conversations ConversationsConfig `yaml:"conversations,omitempty"`
+	// Model decides from the conversation, which Baxter reads from a chat program: so far
+	// only T3Code. Without them, only the policies of the clients are used.
+	Model  *AutoModelConfig `yaml:"model,omitempty"`
+	T3Code *T3CodeConfig    `yaml:"t3code,omitempty"`
 }
 
 // AutoModelConfig is the model of the permission agent.
@@ -43,11 +41,6 @@ type AutoModelConfig struct {
 	Effort   string        `yaml:"effort,omitempty"`
 	// MaxCallsPerHour is for all agents together.
 	MaxCallsPerHour int `yaml:"max-calls-per-hour,omitempty"`
-}
-
-// ConversationsConfig has the chat programs that Baxter can read.
-type ConversationsConfig struct {
-	T3Code *T3CodeConfig `yaml:"t3code,omitempty"`
 }
 
 // T3CodeConfig is a T3 Code server.
@@ -80,7 +73,7 @@ func (p AutoModelConfig) WithDefaults() AutoModelConfig {
 
 func (c *Config) validateAuto() error {
 	refuse := func(text string) error { return cfgval.Check("config: "+text, errors.New("config: "+text)) }
-	agent, chats := c.Permissions.Auto.Model != nil, c.Permissions.Auto.Conversations.T3Code != nil
+	agent, chats := c.Permissions.Auto.Model != nil, c.Permissions.Auto.T3Code != nil
 	switch c.Permissions.Auto.Mode {
 	case "", AutoOff:
 		return nil // the rest can stay in place for later
@@ -90,11 +83,11 @@ func (c *Config) validateAuto() error {
 	default:
 		return refuse("permissions.auto.mode must be off or shadow")
 	}
-	if !filepath.IsAbs(c.Permissions.Auto.Log) || filepath.Clean(c.Permissions.Auto.Log) != c.Permissions.Auto.Log || c.Permissions.Auto.Log == "/" {
-		return refuse("permissions.auto.mode: shadow needs permissions.auto.log, the full path of a folder for its log")
+	if c.AgentIdentity == nil || c.AgentIdentity.NameStateDir == "" {
+		return refuse("permissions.auto.mode: shadow needs agent-identity.name-state-dir, where its log goes")
 	}
 	if agent != chats {
-		return refuse("permissions.auto.model and permissions.auto.conversations belong together: set both or none")
+		return refuse("permissions.auto.model and permissions.auto.t3code belong together: set both or none")
 	}
 	if !agent {
 		return nil
@@ -109,10 +102,14 @@ func (c *Config) validateAuto() error {
 		return refuse("permissions.auto.model.endpoint must be an https:// URL without userinfo, query, or fragment")
 	case p.MaxCallsPerHour < 1 || p.MaxCallsPerHour > maxAutoModelCalls:
 		return refuse("permissions.auto.model.max-calls-per-hour must be between 1 and 10000")
-	case !validateDeciderEndpoint(c.Permissions.Auto.Conversations.T3Code.URL):
-		return refuse("permissions.auto.conversations.t3code.url must be an https:// URL without userinfo, query, or fragment")
-	case strings.TrimSpace(c.Permissions.Auto.Conversations.T3Code.Token.Reveal()) == "":
-		return refuse("permissions.auto.conversations.t3code.token is required")
+	case !validateDeciderEndpoint(c.Permissions.Auto.T3Code.URL):
+		return refuse("permissions.auto.t3code.url must be an https:// URL without userinfo, query, or fragment")
+	case strings.TrimSpace(c.Permissions.Auto.T3Code.Token.Reveal()) == "":
+		return refuse("permissions.auto.t3code.token is required")
 	}
 	return nil
 }
+
+// ShadowLogDir is the folder for what shadow mode writes down. It is next to the other files
+// that only Baxter can read.
+func (c *Config) ShadowLogDir() string { return filepath.Join(c.AgentIdentity.NameStateDir, "shadow") }

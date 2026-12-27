@@ -483,7 +483,7 @@ func (c *Config) CredentialSummaries() []cfgval.CredentialSummary {
 	if c.Permissions.Auto.Model != nil {
 		out = append(out, cfgval.CredentialSummary{Name: "permission_agent", Type: "model-api-key", LoadedAt: c.LoadedAt})
 	}
-	if c.Permissions.Auto.Conversations.T3Code != nil {
+	if c.Permissions.Auto.T3Code != nil {
 		out = append(out, cfgval.CredentialSummary{Name: "t3code_conversations", Type: "t3code-token", LoadedAt: c.LoadedAt})
 	}
 	slices.SortFunc(out, func(a, b cfgval.CredentialSummary) int {
