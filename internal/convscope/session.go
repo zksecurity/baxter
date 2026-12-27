@@ -127,10 +127,12 @@ func (s *Session) turns(ctx context.Context) ([]Turn, error) {
 		now = s.Now
 	}
 	// A longer limit does not resume what was suspended. Only the parent does.
-	last := ""
-	for i, turn := range turns {
+	// So this counts only its messages: the agent may take back its own.
+	last, messages := "", 0
+	for _, turn := range turns {
 		if turn.Author == Parent {
-			last = fmt.Sprintf("%d %q %s", i, turn.Text, turn.At)
+			messages++
+			last = fmt.Sprintf("%d %q %s", messages, turn.Text, turn.At)
 		}
 	}
 	if s.suspended != nil && *s.suspended == last {
@@ -226,7 +228,10 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 			if run.Error == "" {
 				s.Goal, s.Policy, s.heard = verdict.Goal, policy, heard
 				if run.Allow {
-					return true
+					// That took seconds. The parent may have written "stop", or ended an intent.
+					// The next request then looks again.
+					now, err := s.turns(ctx)
+					return err == nil && heardFrom(now) == heardFrom(turns)
 				}
 			} else {
 				err = errors.New(run.Error)

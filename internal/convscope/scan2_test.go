@@ -3,6 +3,7 @@ package convscope
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
@@ -164,6 +165,53 @@ func TestMethodsKeepTheirCase(t *testing.T) {
 	for _, policy := range []string{`deny() :- request(_, R), matches(R, "ACME/.*"). allow().`, `deny() :- request(_, "ACME/Widgets"). allow().`} {
 		if run := Evaluate(t.Context(), policy, 1, Facts{}, push); run.Allow || run.Error != "" {
 			t.Errorf("%s: allowed=%v %s", policy, run.Allow, run.Error)
+		}
+	}
+}
+
+// Only the parent resumes a suspended session, and not the agent by taking back a message.
+func TestTakingBackAMessageDoesNotResume(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := start
+	turns := []Turn{{Author: Child, Text: "Hi", At: start}, {Author: Parent, Text: "Help me", At: start}}
+	s := Session{Parent: anything, UseParent: true, Idle: time.Hour, Now: func() time.Time { return now }, Conversation: chat{turns: &turns}}
+	try := func() bool { return s.Authorize(t.Context(), request("git.push", "a/b", "dev", "")) }
+	if !try() {
+		t.Fatal("refused at first")
+	}
+	now = start.Add(2 * time.Hour)
+	if try() {
+		t.Fatal("allowed after a silence")
+	}
+	s.Idle = 10 * time.Hour
+	turns = turns[1:]
+	if try() {
+		t.Error("the agent resumed the session")
+	}
+	turns = append(turns, Turn{Author: Parent, Text: "Help me", At: start})
+	if !try() {
+		t.Error("the parent wrote the same again, but the session is still suspended")
+	}
+}
+
+// The permission agent takes seconds. What the parent does meanwhile counts.
+func TestChangeWhileThePermissionAgentThinks(t *testing.T) {
+	const push = "Push the fix to dev"
+	for name, during := range map[string]func(turns *[]Turn, intents *[]Intent){
+		"nothing":          func(*[]Turn, *[]Intent) {},
+		"the agent writes": func(turns *[]Turn, _ *[]Intent) { *turns = append(*turns, Turn{Author: Child, Text: "Working"}) },
+		"the parent stops": func(turns *[]Turn, _ *[]Intent) { *turns = append(*turns, Turn{Author: Parent, Text: "Stop"}) },
+		"an intent ends":   func(_ *[]Turn, intents *[]Intent) { *intents = nil },
+	} {
+		turns, intents := []Turn{{Author: Parent, Text: push}}, []Intent{{Text: "Fix the relay test"}}
+		s := Session{Parent: anything, Conversation: chat{turns: &turns}, Intents: func() []Intent { return intents }, Facts: someFacts,
+			Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) {
+				during(&turns, &intents)
+				return Verdict{Policy: `allow() :- request("git.push", _, "dev").`}, nil
+			})}
+		want := name == "nothing" || name == "the agent writes"
+		if got := s.Authorize(t.Context(), request("git.push", "acme/widgets", "dev", "")); got != want {
+			t.Errorf("%s: allowed %v, want %v", name, got, want)
 		}
 	}
 }
