@@ -183,6 +183,7 @@ type CapabilitiesResult struct {
 	MinGWVersion        string                                   `json:"min_gw_version"`
 	PrincipalID         string                                   `json:"principal_id"`
 	Name                string                                   `json:"name"`
+	SubIdentity         string                                   `json:"sub_identity,omitempty"` // the caller, if it acts for Name
 	Client              string                                   `json:"client"`
 	EnrolledAt          time.Time                                `json:"enrolled_at"`
 	NotBefore           time.Time                                `json:"not_before"`

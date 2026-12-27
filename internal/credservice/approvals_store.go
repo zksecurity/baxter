@@ -1,6 +1,7 @@
 package credservice
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/sha256"
@@ -22,10 +23,13 @@ type approvalStore struct {
 	seal cipher.AEAD
 }
 type savedSession struct {
-	Leaf     []byte
-	Deadline time.Time
-	Grants   []savedGrant
-	Intents  []savedIntent
+	Leaf []byte
+	// OtherLeaves are tried when Leaf is no longer valid: that of a removed
+	// sub-identity, for example.
+	OtherLeaves [][]byte `json:",omitempty"`
+	Deadline    time.Time
+	Grants      []savedGrant
+	Intents     []savedIntent
 }
 type savedApproval struct {
 	ID, Actor, Issuer, Subject, Lifetime string
@@ -79,6 +83,14 @@ func (c *memoryCore) snapshotLocked() []savedSession {
 			if obs, ok := c.observedLeaves[s.principal.ID()]; ok && obs.maxExpiry.Equal(s.maxLeafExpiry) {
 				row.Leaf = obs.principal.LeafDER()
 			}
+			if s.ownLeaf != nil && !bytes.Equal(s.ownLeaf, row.Leaf) {
+				row.OtherLeaves = append(row.OtherLeaves, s.ownLeaf)
+			}
+			for _, m := range c.members {
+				if m.peer.Principal().ID() == s.principal.ID() {
+					row.OtherLeaves = append(row.OtherLeaves, m.peer.Principal().LeafDER())
+				}
+			}
 			out = append(out, row)
 		}
 	}
@@ -119,8 +131,11 @@ func (c *memoryCore) restoreApprovals(service *enroll.Service) {
 	peers := make(map[int]enroll.Peer)
 	if err == nil {
 		for i, row := range rows {
-			if peer, ok := service.RestorePeer(row.Leaf); ok {
-				peers[i] = peer
+			for _, leaf := range append([][]byte{row.Leaf}, row.OtherLeaves...) {
+				if peer, ok := service.RestorePeer(leaf); ok {
+					peers[i] = peer
+					break
+				}
 			}
 		}
 	}

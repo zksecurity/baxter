@@ -160,6 +160,8 @@ type Service struct {
 	enrollWindows   map[string][]time.Time
 	renewLast       map[string]time.Time
 	maxTrackedRenew int
+	tickets         map[[32]byte]ticket
+	aliveUntil      map[string]time.Time // see keepAliveLocked
 
 	// Test-only hooks for deterministic race, expiry, and fence tests.
 	afterEnrollDecodeHook func(ctx context.Context)
@@ -221,6 +223,8 @@ func NewService(opts ...Option) *Service {
 		log:             auditlog.New(nil, 200),
 		enrollWindows:   make(map[string][]time.Time),
 		renewLast:       make(map[string]time.Time),
+		tickets:         make(map[[32]byte]ticket),
+		aliveUntil:      make(map[string]time.Time),
 		maxTrackedRenew: maxTrackedRenew,
 		state: runtimeState{
 			epoch:  1,
@@ -317,6 +321,8 @@ func (s *Service) lockLocked() {
 		s.lockedCACert = s.state.ca.Cert
 	}
 	fenced := s.store != nil && s.store.IsFenced()
+	clear(s.tickets)
+	clear(s.aliveUntil)
 	s.publishLocked(&publishedAuthority{pool: s.lockedPool(), fenced: fenced})
 	s.state = runtimeState{
 		epoch:          s.state.epoch + 1,
@@ -677,9 +683,13 @@ func (s *Service) AuthenticateRequest(r *http.Request) (agentpki.SealedPrincipal
 }
 
 // Peer is a certificate authenticated by this service against the active
-// runtime and durable enrollment record.
+// runtime and durable enrollment record. A sub-identity acts as the agent at
+// the top of its tree: principal is that agent, with the certificate of self.
 type Peer struct {
 	principal agentpki.SealedPrincipal
+	self      agentpki.SealedPrincipal
+	lease     time.Duration
+	ownerOnly bool
 	store     *namestore.Store
 	published *atomic.Pointer[publishedAuthority]
 }
@@ -728,12 +738,26 @@ func (p Peer) CurrentEnrollment() bool {
 	if !p.AuthorityAvailable() {
 		return false
 	}
-	claims, ok := p.store.LookupEnrollment(p.principal.Name())
-	return ok && claims.Client == p.principal.Client() &&
-		claims.EnrolledAtUnixNano == p.principal.EnrolledAtUnixNano() &&
-		claims.Nonce == p.principal.Nonce() &&
-		claims.LeafSPKIDigest == p.principal.LeafSPKIDigest() &&
-		claims.IssuerSPKIDigest == p.principal.IssuerSPKIDigest()
+	same := func(q agentpki.SealedPrincipal) (agentpki.IdentityClaims, bool) {
+		claims, ok := p.store.LookupEnrollment(q.Name())
+		return claims, ok && claims.Client == q.Client() &&
+			claims.EnrolledAtUnixNano == q.EnrolledAtUnixNano() &&
+			claims.Nonce == q.Nonce() &&
+			claims.IssuerSPKIDigest == q.IssuerSPKIDigest()
+	}
+	if p.ownerOnly {
+		_, ok := same(p.principal)
+		return ok
+	}
+	claims, ok := same(p.self)
+	if !ok || claims.LeafSPKIDigest != p.self.LeafSPKIDigest() {
+		return false
+	}
+	if p.Member() == "" {
+		return true
+	}
+	above, ok := p.store.Ancestors(p.self.Name())
+	return ok && len(above) > 0 && above[len(above)-1].Nonce == p.principal.Nonce()
 }
 
 // Admit binds the caller's authority to the same runtime that verified its
@@ -754,7 +778,11 @@ func (s *Service) AdmitTLS(state *tls.ConnectionState, capture func(Peer) error)
 	if apiErr != nil {
 		return apiErr
 	}
-	return capture(Peer{principal: principal, store: s.store, published: &s.published})
+	peer, apiErr := s.peerLocked(principal)
+	if apiErr != nil {
+		return apiErr
+	}
+	return capture(peer)
 }
 
 // authenticateLocked verifies a peer leaf certificate ONCE against the active
@@ -775,35 +803,43 @@ func (s *Service) authenticateTLSLocked(state *tls.ConnectionState, now time.Tim
 			Message: "verified client certificate is required",
 		}
 	}
+	if apiErr := s.availableLocked(); apiErr != nil {
+		return agentpki.SealedPrincipal{}, apiErr
+	}
+	return s.verifyEnrollmentLocked(state.PeerCertificates[0], now, true)
+}
+
+// availableLocked returns why no identity can be verified now, if so.
+func (s *Service) availableLocked() *APIError {
 	if s.isClosing() {
-		return agentpki.SealedPrincipal{}, &APIError{
+		return &APIError{
 			Status:  http.StatusServiceUnavailable,
 			Code:    errcode.ShuttingDown,
 			Message: "Baxter is shutting down",
 		}
 	}
 	if s.fencedLocked() {
-		return agentpki.SealedPrincipal{}, &APIError{
+		return &APIError{
 			Status:  http.StatusServiceUnavailable,
 			Code:    errcode.StoreFenced,
 			Message: "namespace store is fenced pending operator verification",
 		}
 	}
 	if s.state.locked {
-		return agentpki.SealedPrincipal{}, &APIError{
+		return &APIError{
 			Status:  http.StatusServiceUnavailable,
 			Code:    errcode.Locked,
 			Message: "Baxter is locked",
 		}
 	}
 	if s.state.ca == nil {
-		return agentpki.SealedPrincipal{}, &APIError{
+		return &APIError{
 			Status:  http.StatusForbidden,
 			Code:    errcode.ClientDisabled,
 			Message: "client identity authority is not active",
 		}
 	}
-	return s.verifyEnrollmentLocked(state.PeerCertificates[0], now, true)
+	return nil
 }
 
 // RestorePeer revalidates the public certificate in a sealed approval record.
@@ -822,7 +858,8 @@ func (s *Service) RestorePeer(der []byte) (Peer, bool) {
 	if apiErr != nil {
 		return Peer{}, false
 	}
-	return Peer{principal: p, store: s.store, published: &s.published}, true
+	peer, apiErr := s.peerLocked(p)
+	return peer, apiErr == nil
 }
 
 // CheckLeaf is read-only. The TLS verifier can run before proof of key possession.
@@ -845,12 +882,15 @@ func (s *Service) CheckLeaf(leaf *x509.Certificate) error {
 }
 
 func (s *Service) publishRotationLocked(p agentpki.SealedPrincipal, commit func() (time.Time, *APIError)) *APIError {
-	var result *APIError
+	peer, result := s.peerLocked(p)
+	if result != nil {
+		return result
+	}
 	if s.renewalGate == nil {
 		_, result = commit()
 	} else {
 		var after func()
-		result, after = s.renewalGate(Peer{principal: p, store: s.store, published: &s.published}, commit)
+		result, after = s.renewalGate(peer, commit)
 		if after != nil {
 			s.postUnlock = append(s.postUnlock, after)
 		}
@@ -930,8 +970,12 @@ func (s *Service) verifyEnrollmentLocked(leaf *x509.Certificate, now time.Time, 
 			Message: "enrolled client is no longer enabled",
 		}
 	}
+	enrolledAt, ok := s.enrolledFromLocked(principal)
+	if !ok {
+		return agentpki.SealedPrincipal{}, errParentGone
+	}
 	if clientCfg.IdentitiesNotBefore != nil {
-		if principal.EnrolledAtUnixNano() <= clientCfg.IdentitiesNotBefore.UnixNano() {
+		if enrolledAt <= clientCfg.IdentitiesNotBefore.UnixNano() {
 			return agentpki.SealedPrincipal{}, &APIError{
 				Status:  http.StatusForbidden,
 				Code:    errcode.ClientDisabled,
@@ -939,7 +983,7 @@ func (s *Service) verifyEnrollmentLocked(leaf *x509.Certificate, now time.Time, 
 			}
 		}
 	}
-	enrollmentExpiresAt := computeEnrollmentExpiresAt(principal.EnrolledAtUnixNano(), s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
+	enrollmentExpiresAt := computeEnrollmentExpiresAt(enrolledAt, s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
 	if !now.Before(enrollmentExpiresAt) {
 		return agentpki.SealedPrincipal{}, &APIError{
 			Status:  http.StatusForbidden,
@@ -1005,10 +1049,14 @@ func (s *Service) allowEnrollRateLocked(client string, limit int, now time.Time,
 // checkRenewThrottleLocked verifies the per-principal cooldown and hard
 // table bound without recording a timestamp; ServeRenew records the timestamp
 // only after signing and final validity checks succeed.
-func (s *Service) checkRenewThrottleLocked(principalID string, now time.Time) (bool, int) {
+func (s *Service) checkRenewThrottleLocked(principalID string, lease time.Duration, now time.Time) (bool, int) {
+	ttl := renewThrottleTTL
+	if lease > 0 {
+		ttl = min(ttl, lease/4)
+	}
 	if last, ok := s.renewLast[principalID]; ok {
-		if elapsed := now.Sub(last); elapsed < renewThrottleTTL {
-			wait := int((renewThrottleTTL - elapsed).Seconds()) + 1
+		if elapsed := now.Sub(last); elapsed < ttl {
+			wait := int((ttl - elapsed).Seconds()) + 1
 			if wait < 1 {
 				wait = 1
 			}

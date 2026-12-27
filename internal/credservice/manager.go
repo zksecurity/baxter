@@ -823,6 +823,28 @@ func (m *Manager) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error) {
 				})
 			}
 		}
+		// Sub-identities have no session of their own. Show them all, so that
+		// each can be removed.
+		for _, session := range snap.Sessions {
+			for _, name := range store.Descendants(session.Identity.Name) {
+				if seen[name] {
+					continue
+				}
+				seen[name] = true
+				sub, ok := store.LookupEnrollment(name)
+				if !ok {
+					continue
+				}
+				until, lastSeen := c.memberTimes(name)
+				if store.Lease(name) > 0 && until.IsZero() {
+					continue // It has ended, or Baxter restarted and it will renew soon.
+				}
+				snap.IdleParents = append(snap.IdleParents, SessionView{
+					Parent: store.Parent(name), LastUsedAt: lastSeen,
+					Identity: IdentityView{Name: sub.Name, Client: sub.Client, EnrolledAt: time.Unix(0, sub.EnrolledAtUnixNano).UTC(), CertificateExpires: until},
+				})
+			}
+		}
 		return nil
 	})
 	return snap, err

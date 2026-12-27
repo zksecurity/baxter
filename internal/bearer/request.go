@@ -35,14 +35,22 @@ const (
 	BootstrapLength = len(BootstrapPrefix) + (bootstrapBytes*8+5)/6
 )
 
+// TicketPrefix marks the one-time ticket for a sub-identity.
+const TicketPrefix = "gwt_"
+
 // ValidBootstrap reports whether token is the canonical encoding of a
 // 32-byte bootstrap value.
-func ValidBootstrap(token string) bool {
-	if len(token) != BootstrapLength || !strings.HasPrefix(token, BootstrapPrefix) {
+func ValidBootstrap(token string) bool { return validEnroll(token, BootstrapPrefix) }
+
+// ValidTicket reports whether token looks like a ticket for a sub-identity.
+func ValidTicket(token string) bool { return validEnroll(token, TicketPrefix) }
+
+func validEnroll(token, prefix string) bool {
+	if len(token) != BootstrapLength || !strings.HasPrefix(token, prefix) {
 		return false
 	}
 	var raw [bootstrapBytes]byte
-	n, err := base64.RawURLEncoding.Strict().Decode(raw[:], []byte(token[len(BootstrapPrefix):]))
+	n, err := base64.RawURLEncoding.Strict().Decode(raw[:], []byte(token[len(prefix):]))
 	return err == nil && n == len(raw)
 }
 

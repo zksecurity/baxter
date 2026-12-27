@@ -123,6 +123,7 @@ type memoryCore struct {
 	recordSeq         uint64
 	newRequestID      func() (string, error)
 	operations        map[string]*requestFence
+	members           map[string]*memberState // sub-identities by name
 	submissions       map[string]int
 	polls             map[string]int
 	logReads          map[string]struct{}
@@ -156,6 +157,7 @@ type sessionState struct {
 	approvalsDirty *atomic.Bool
 	principal      agentpki.SealedPrincipal
 	peer           enroll.Peer
+	ownLeaf        []byte // the last certificate of the agent itself, not of a sub-identity
 	minLeafStart   time.Time
 	maxLeafExpiry  time.Time
 	deadline       time.Time
@@ -1556,6 +1558,7 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 		MinGWVersion:             gwcompat.Minimum,
 		PrincipalID:              p.ID(),
 		Name:                     p.Name(),
+		SubIdentity:              identity.peer.Member(),
 		Client:                   p.Client(),
 		EnrolledAt:               p.EnrolledAt(),
 		NotBefore:                p.NotBefore(),

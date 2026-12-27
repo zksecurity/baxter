@@ -161,6 +161,18 @@ func (p SealedPrincipal) KeyType() string            { return p.keyType }
 func (p SealedPrincipal) NotBefore() time.Time       { return p.notBefore }
 func (p SealedPrincipal) NotAfter() time.Time        { return p.notAfter }
 
+// ActingAs returns the principal of root with the certificate of p, which is a
+// sub-identity of it. The caller has checked that they belong together.
+func (p SealedPrincipal) ActingAs(root IdentityClaims) (SealedPrincipal, error) {
+	if root.PrincipalID == "" || root.Client != p.client || !EqualSPKIDigest(root.IssuerSPKIDigest, p.issuerSPKIDigest) {
+		return SealedPrincipal{}, errors.New("agentpki: not an ancestor of this identity")
+	}
+	p.id, p.name = root.PrincipalID, root.Name
+	p.branchPrefix = BranchPrefix{value: "agent/" + root.Name + "/"}
+	p.enrolledAtUnixNano, p.nonce = root.EnrolledAtUnixNano, root.Nonce
+	return p, nil
+}
+
 // LeafDER returns a copy of the verified leaf certificate DER bytes.
 func (p SealedPrincipal) LeafDER() []byte {
 	return bytes.Clone(p.leafDER)

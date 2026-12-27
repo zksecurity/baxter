@@ -194,7 +194,7 @@ func (c *memoryCore) captureRequestFenceLocked(id string, peer enroll.Peer, coun
 	fence := c.operations[id]
 	if fence == nil {
 		ctx, cancel := context.WithCancel(c.baseCtx)
-		fence = &requestFence{peer: peer, ctx: ctx, cancel: cancel}
+		fence = &requestFence{peer: peer.Owner(), ctx: ctx, cancel: cancel}
 		c.operations[id] = fence
 	}
 	fence.users++

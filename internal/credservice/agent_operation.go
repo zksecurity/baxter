@@ -62,7 +62,7 @@ func JSONAgentOperation[I, O any](maxRequest, maxResult int64,
 		// result has been checked and written.
 		ctx, endOperation := WithOperation(r.Context())
 		defer endOperation()
-		deadline := earliestDeadline(time.Now().Add(25*time.Second), identity.principal().NotAfter())
+		deadline := earliestDeadline(time.Now().Add(25*time.Second), identity.workUntil())
 		ctx, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
 		if gwcompat.Check(ctx) != nil {

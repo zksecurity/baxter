@@ -93,6 +93,7 @@ type derivedBearer struct {
 	audience  bearerAudience
 	origin    string
 	peer      netip.Addr
+	member    string // the sub-identity that asked for it, or ""
 	expiresAt time.Time
 	// ceiling excludes the grant deadline and only moves on explicit reuse.
 	ceiling time.Time
@@ -301,7 +302,7 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 	if aud.project != "" && grantID == "" {
 		g = nil
 	}
-	ceiling := earliestDeadline(now.Add(c.cfg.Lifetimes.EffectiveDerivedTTL()), identity.principal().NotAfter())
+	ceiling := earliestDeadline(now.Add(c.cfg.Lifetimes.EffectiveDerivedTTL()), identity.workUntil())
 	ceiling = earliestDeadline(ceiling, s.deadline)
 	expires := earliestDeadline(ceiling, grantEnd)
 	if !now.Before(expires) {
@@ -339,7 +340,7 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 		return nil, 0, false, err
 	}
 	b := &derivedBearer{id: id, hash: hash, token: secret.New(token), slot: s, grant: g, audience: aud, origin: origin,
-		peer: bearer.PeerIP(ctx), expiresAt: expires, ceiling: ceiling}
+		member: identity.peer.Member(), peer: bearer.PeerIP(ctx), expiresAt: expires, ceiling: ceiling}
 	b.ctx, b.cancel = newGrantContext(s.ctx)
 	if s.bearers == nil {
 		s.bearers = make(map[string]*derivedBearer)
@@ -619,12 +620,15 @@ func (m *Manager) AdmitForwarding(w http.ResponseWriter, r *http.Request) (*http
 		writeOperationError(w, err)
 		return nil, false
 	}
-	return r.WithContext(forwardingContext(r.Context(), identity)), true
+	// The server ends the context of a request when its handler returns.
+	ctx, release := identity.bindMember(r.Context())
+	context.AfterFunc(r.Context(), release)
+	return r.WithContext(forwardingContext(ctx, identity)), true
 }
 
 func (c *memoryCore) bearerOwnerLocked(ctx context.Context, b *derivedBearer, now time.Time) bool {
 	identity, ok := ctx.Value(forwardingIdentityKey{}).(Identity)
-	return ok && c.checkIdentityLocked(identity, now) == nil && identity.ID() == b.slot.principal.ID()
+	return ok && c.checkIdentityLocked(identity, now) == nil && identity.ID() == b.slot.principal.ID() && identity.peer.Member() == b.member
 }
 
 func (c *memoryCore) lookupBearerLocked(ctx context.Context, raw string) (*derivedBearer, error) {

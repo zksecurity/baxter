@@ -70,6 +70,7 @@ func (m *Manager) ManageOperator(ctx context.Context, actor string, groups []str
 				return err
 			}
 			c.revokeMatchingLocked(func(p enroll.Peer) bool { return removed[p.Principal().Name()] })
+			c.endMembersLocked(removed)
 			c.queueInfoLocked("agent_deleted", "agent_id", target, "count", len(removed), "actor", actor)
 			return nil
 		}

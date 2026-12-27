@@ -1470,6 +1470,7 @@ var uiExcludedLogEvents = map[string]string{
 	"github_token_scopes_unchecked":       "startup and reload token scope diagnostic",
 	"gw_control_request":                  "per-request enrollment/check access log",
 	"hcloud_proxy_stream_aborted":         "low-level proxy stream lifecycle diagnostic",
+	"sub_identity_expired":                "the machine of a sub-identity stopped, which is normal; the Agents page no longer shows it",
 	"request_cancelled":                   "pending-request discovery channel (§5.2)",
 	"request_created":                     "pending-request discovery channel (§5.2)",
 	"request_declined":                    "pending-request discovery channel (§5.2)",

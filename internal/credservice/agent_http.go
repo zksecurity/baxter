@@ -88,7 +88,7 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 		r = gwcompat.Mark(r)
 		route, method := "", http.MethodGet
 		switch {
-		case path == enroll.RouteEnroll || path == enroll.RouteEnrollCheck || path == enroll.RouteRenew:
+		case path == enroll.RouteEnroll || path == enroll.RouteEnrollCheck || path == enroll.RouteRenew || path == enroll.RouteMint:
 			if !m.httpProducers.begin() {
 				writeControlError(w, http.StatusServiceUnavailable, errcode.ShuttingDown, "Baxter is shutting down.", nil)
 				return
@@ -188,6 +188,11 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 		opCtx, endOperation := WithOperation(r.Context())
 		defer endOperation()
 		r = r.WithContext(opCtx)
+		if err == nil {
+			ctx, release := identity.bindMember(r.Context())
+			defer release()
+			r = r.WithContext(ctx)
+		}
 		if fence != nil {
 			defer identity.core.dropRequestFence(identity.ID(), fence, countSubmission)
 		}
@@ -213,6 +218,9 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 		}
 		args := []any{"method", r.Method, "route", route, "principal_id", identity.ID(),
 			"status", status, "duration_ms", time.Since(start).Milliseconds()}
+		if sub := identity.peer.Member(); err == nil && sub != "" {
+			args = append(args, "sub_identity", sub)
+		}
 		if !hasVerifiedClientCert(r) {
 			args = append(args, auditlog.Unauthenticated())
 		}

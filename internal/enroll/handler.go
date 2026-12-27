@@ -1,6 +1,7 @@
 package enroll
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/bearer"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/errcode"
@@ -31,10 +33,12 @@ const (
 	RouteEnrollCheck = enrollproto.RouteEnrollCheck
 	// RouteRenew is the mTLS-only leaf renewal endpoint.
 	RouteRenew = enrollproto.RouteRenew
+	// RouteMint gives an enrolled agent a ticket for a sub-identity.
+	RouteMint = enrollproto.RouteMint
 
 	maxEnrollBodyBytes = 64 << 10
 	maxCheckBodyBytes  = 16 << 10
-	maxRenewBodyBytes  = 16 << 10
+	maxRenewBodyBytes  = 32 << 10 // also has the certificate when it has expired
 )
 
 type errorEnvelope struct {
@@ -47,12 +51,13 @@ type errorBody struct {
 }
 
 // Handler returns an http.Handler serving /gw/v1/enroll, /gw/v1/enroll/check,
-// and /gw/v1/renew.
+// /gw/v1/renew and /gw/v1/mint.
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(RouteEnroll, s.ServeEnroll)
 	mux.HandleFunc(RouteEnrollCheck, s.ServeEnrollCheck)
 	mux.HandleFunc(RouteRenew, s.ServeRenew)
+	mux.HandleFunc(RouteMint, s.ServeMint)
 	return mux
 }
 
@@ -229,7 +234,11 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 	case s.state.locked:
 		admitErr = &APIError{Status: http.StatusServiceUnavailable, Code: errcode.Locked, Message: "Baxter is locked"}
 	default:
-		client, authOK = config.AuthenticateClientMap(s.state.clients, token)
+		if t, ok := s.ticketLocked(token, s.now().UTC()); ok {
+			client, authOK = t.client, true
+		} else {
+			client, authOK = config.AuthenticateClientMap(s.state.clients, token)
+		}
 		if !authOK {
 			admitErr = &APIError{Status: http.StatusUnauthorized, Code: errcode.Unauthorized, Message: "invalid bootstrap bearer token"}
 		} else {
@@ -363,7 +372,21 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 			apiErr = &APIError{Status: http.StatusServiceUnavailable, Code: errcode.ClockNotAdvanced, Message: "the Baxter clock is not valid for enrollment"}
 			return
 		}
-		nb, na, enrollmentExpiresAt, err := agentpki.ComputeLeafValidity(now, now.UnixNano(), s.state.certLifetime, s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
+		var sub ticket // of a sub-identity
+		enrolledFrom := now.UnixNano()
+		if bearer.ValidTicket(token) {
+			// The ticket may have been used or have expired since the first look.
+			t, ok := s.ticketLocked(token, now)
+			if ok {
+				enrolledFrom, ok = s.enrolledFromLocked(t.parent)
+			}
+			if !ok {
+				apiErr = &APIError{Status: http.StatusUnauthorized, Code: errcode.Unauthorized, Message: "invalid or expired ticket"}
+				return
+			}
+			sub = t
+		}
+		nb, na, enrollmentExpiresAt, err := agentpki.ComputeLeafValidity(now, enrolledFrom, s.certLifetimeLocked(sub.lease), s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
 		if err != nil {
 			apiErr = &APIError{Status: http.StatusServiceUnavailable, Code: errcode.IssuerUnavailable, Message: "cannot construct valid leaf lifetime"}
 			return
@@ -379,12 +402,16 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 			IssuerSPKI:     s.state.ca.SPKIDigest,
 			Nonce:          nonce,
 			MaxIdentityAge: s.state.maxIdentityAge,
+			Parent:         sub.parent.Name(),
+			ParentID:       sub.parent.ID(),
+			Lease:          sub.lease,
 		}, func() time.Time { return now })
 		if err != nil {
 			s.handleWriteFailureLocked(err)
 			apiErr = mapReserveError(err)
 			return
 		}
+		delete(s.tickets, sha256.Sum256([]byte(token)))
 
 		enrolledAt := time.Unix(0, res.EnrolledAtUnixNano).UTC()
 		leafPEM, leafCert, err := agentpki.IssueLeaf(s.state.ca, agentpki.LeafParams{
@@ -447,6 +474,8 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 			NotBefore:           principal.NotBefore().Format(time.RFC3339Nano),
 			NotAfter:            principal.NotAfter().Format(time.RFC3339Nano),
 			EnrollmentExpiresAt: enrollmentExpiresAt.Format(time.RFC3339Nano),
+			Parent:              sub.parent.Name(),
+			LeaseSeconds:        int64(sub.lease / time.Second),
 		}
 		s.logOutcomeLocked(r.Method, RouteEnroll, client, principalID, "ok", start)
 	}()
@@ -619,11 +648,7 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, &APIError{Status: http.StatusMethodNotAllowed, Code: errcode.MethodNotAllowed, Message: "POST is required"})
 		return
 	}
-	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 {
-		s.logUnauthenticated(r.Method, RouteRenew, "unauthorized", start)
-		writeAPIError(w, &APIError{Status: http.StatusUnauthorized, Code: errcode.Unauthorized, Message: "verified client certificate is required"})
-		return
-	}
+	hasCert := r.TLS != nil && len(r.TLS.PeerCertificates) > 0 && len(r.TLS.VerifiedChains) > 0
 	if apiErr := s.availabilityError(); apiErr != nil {
 		s.logOutcome(r.Method, RouteRenew, "", "", apiErr.Code.String(), start)
 		writeAPIError(w, apiErr)
@@ -636,6 +661,14 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 		s.logOutcome(r.Method, RouteRenew, "", "", decErr.Code.String(), start)
 		writeAPIError(w, decErr)
 		return
+	}
+	var expired *x509.Certificate
+	if !hasCert {
+		if expired = expiredLeaf(req); expired == nil {
+			s.logUnauthenticated(r.Method, RouteRenew, "unauthorized", start)
+			writeAPIError(w, &APIError{Status: http.StatusUnauthorized, Code: errcode.Unauthorized, Message: "verified client certificate is required"})
+			return
+		}
 	}
 
 	pubKey, csrErr := agentpki.ParseAndVerifyCSR([]byte(req.CSR))
@@ -652,17 +685,35 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 		defer s.unlock()
 
 		now := s.now().UTC()
-		principal, authErr := s.authenticateLocked(r, now)
+		var (
+			principal  agentpki.SealedPrincipal
+			origLeaf   *x509.Certificate
+			validUntil time.Time
+			authErr    *APIError
+		)
+		if hasCert {
+			principal, authErr = s.authenticateLocked(r, now)
+			origLeaf = r.TLS.PeerCertificates[0]
+			validUntil = origLeaf.NotAfter
+		} else {
+			origLeaf = expired
+			principal, validUntil, authErr = s.authenticateExpiredLocked(expired, now)
+		}
 		if authErr != nil {
 			apiErr = authErr
 			return
 		}
 		client = principal.Client()
 		principalID = principal.ID()
+		lease := s.store.Lease(principal.Name())
+		enrolledFrom, ok := s.enrolledFromLocked(principal)
+		if !ok {
+			apiErr = errParentGone
+			return
+		}
 
-		origLeaf := r.TLS.PeerCertificates[0]
-		enrollmentExpiresAt := computeEnrollmentExpiresAt(principal.EnrolledAtUnixNano(), s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
-		candidate := now.Add(s.state.certLifetime)
+		enrollmentExpiresAt := computeEnrollmentExpiresAt(enrolledFrom, s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
+		candidate := now.Add(s.certLifetimeLocked(lease))
 		if enrollmentExpiresAt.Before(candidate) {
 			candidate = enrollmentExpiresAt
 		}
@@ -679,7 +730,7 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 			case s.isClosing():
 				apiErr = &APIError{Status: http.StatusServiceUnavailable, Code: errcode.ShuttingDown, Message: "Baxter is shutting down"}
 				return
-			case pubNow.Before(origLeaf.NotBefore) || !pubNow.Before(origLeaf.NotAfter):
+			case pubNow.Before(origLeaf.NotBefore) || !pubNow.Before(validUntil):
 				apiErr = &APIError{Status: http.StatusUnauthorized, Code: errcode.CertificateExpired, Message: "client certificate expired before renewal completed"}
 				return
 			case agentpki.ValidateCAForIssuance(s.state.ca, pubNow) != nil:
@@ -708,7 +759,7 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		if allowed, retryAfter := s.checkRenewThrottleLocked(principal.ID(), now); !allowed {
+		if allowed, retryAfter := s.checkRenewThrottleLocked(principal.ID(), lease, now); !allowed {
 			apiErr = &APIError{Status: http.StatusTooManyRequests, Code: errcode.RateLimited, Message: "renewal rate limit exceeded", RetryAfter: retryAfter}
 			return
 		}
@@ -717,7 +768,7 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 			apiErr = &APIError{Status: http.StatusServiceUnavailable, Code: errcode.IssuerUnavailable, Message: "client CA is outside its validity window"}
 			return
 		}
-		nb, na, enrollmentExpiresAt, err := agentpki.ComputeLeafValidity(now, principal.EnrolledAtUnixNano(), s.state.certLifetime, s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
+		nb, na, enrollmentExpiresAt, err := agentpki.ComputeLeafValidity(now, enrolledFrom, s.certLifetimeLocked(lease), s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
 		if err != nil {
 			apiErr = &APIError{Status: http.StatusForbidden, Code: errcode.EnrollmentExpired, Message: "cannot extend leaf within enrollment lifetime"}
 			return
@@ -726,7 +777,10 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 			apiErr = upgradeRequired
 			return
 		}
-		if csrErr != nil || pubKey.Equal(origLeaf.PublicKey) {
+		// Renewals of a lease come so often that they keep the key. Commands
+		// that run meanwhile then need not notice them.
+		sameKey := csrErr == nil && pubKey.Equal(origLeaf.PublicKey)
+		if csrErr != nil || sameKey && lease == 0 {
 			apiErr = &APIError{Status: http.StatusBadRequest, Code: errcode.InvalidCSR, Message: "a signed CSR with a fresh ML-DSA-65 key is required"}
 			return
 		}
@@ -757,7 +811,7 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case s.isClosing():
 				return pubNow, &APIError{Status: http.StatusServiceUnavailable, Code: errcode.ShuttingDown, Message: "Baxter is shutting down"}
-			case pubNow.Before(origLeaf.NotBefore) || !pubNow.Before(origLeaf.NotAfter):
+			case pubNow.Before(origLeaf.NotBefore) || !pubNow.Before(validUntil):
 				return pubNow, &APIError{Status: http.StatusUnauthorized, Code: errcode.CertificateExpired, Message: "presented client certificate expired before renewal completed"}
 			case agentpki.ValidateCAForIssuance(s.state.ca, pubNow) != nil:
 				return pubNow, &APIError{Status: http.StatusServiceUnavailable, Code: errcode.IssuerUnavailable, Message: "client CA is no longer valid at publication"}
@@ -767,8 +821,10 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 				return pubNow, &APIError{Status: http.StatusServiceUnavailable, Code: errcode.CertificateExpired, Message: "renewed certificate is not valid at publication"}
 			}
 
-			if err := s.store.RotateKey(principal, agentpki.SPKIDigest(newLeafCert.RawSubjectPublicKeyInfo)); err != nil {
-				return pubNow, &APIError{Status: http.StatusServiceUnavailable, Code: errcode.StoreUnavailable, Message: "could not stage replacement key"}
+			if !sameKey {
+				if err := s.store.RotateKey(principal, agentpki.SPKIDigest(newLeafCert.RawSubjectPublicKeyInfo)); err != nil {
+					return pubNow, &APIError{Status: http.StatusServiceUnavailable, Code: errcode.StoreUnavailable, Message: "could not stage replacement key"}
+				}
 			}
 			s.renewLast[principal.ID()] = pubNow
 			outcome = "renewed"

@@ -1085,10 +1085,10 @@ func TestUnlockRecoveredGatingForFencedAndRestoredStore(t *testing.T) {
 	// Test maxTrackedRenew hard table bound (protects live cooldowns and reclaims at 1h).
 	svc.mu.Lock()
 	svc.maxTrackedRenew = 1
-	ok1, _ := svc.checkRenewThrottleLocked("p1", base)
+	ok1, _ := svc.checkRenewThrottleLocked("p1", 0, base)
 	svc.renewLast["p1"] = base
-	ok2, _ := svc.checkRenewThrottleLocked("p2", base.Add(time.Minute))
-	ok3, _ := svc.checkRenewThrottleLocked("p2", base.Add(time.Hour+time.Second))
+	ok2, _ := svc.checkRenewThrottleLocked("p2", 0, base.Add(time.Minute))
+	ok3, _ := svc.checkRenewThrottleLocked("p2", 0, base.Add(time.Hour+time.Second))
 	svc.mu.Unlock()
 	if !ok1 || ok2 || !ok3 {
 		t.Fatalf("maxTrackedRenew bound check = (%v, %v, %v), want (true, false, true)", ok1, ok2, ok3)

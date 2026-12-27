@@ -89,14 +89,16 @@ func (i Identity) openStream(ctx context.Context) (*SSHSession, error) {
 	s.lastUsedAt.record(now)
 	// Renewing an identity on a different connection must never extend
 	// this connection past the certificate it actually presented.
-	until := earliestDeadline(s.deadline, i.principal().NotAfter())
+	until := earliestDeadline(s.deadline, i.workUntil())
 	live, cancel := context.WithTimeout(ctx, until.Sub(now))
+	live, release := i.bindMember(live)
 	live = context.WithValue(live, streamStartKey{}, &streamStart{identity: i})
 	stop := context.AfterFunc(s.ctx, cancel)
 	return &SSHSession{
 		Context: live, SessionID: s.id, Client: s.client,
 		Close: sync.OnceFunc(func() {
 			stop()
+			release()
 			cancel()
 			c.mu.Lock()
 			defer c.unlock()

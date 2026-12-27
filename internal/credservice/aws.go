@@ -48,7 +48,7 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 		if err != nil {
 			return aws.WriteProxyError(w, service, http.StatusBadRequest, "Unsupported AWS operation, resource or request options. See bx docs aws.")
 		}
-		ctx, cancel := context.WithDeadline(r.Context(), identity.principal().NotAfter())
+		ctx, cancel := context.WithDeadline(r.Context(), identity.workUntil())
 		defer cancel()
 		defer holdOpen(ctx, w)()
 		var uses []awsUse
@@ -140,7 +140,7 @@ type awsUse struct {
 // Recheck every grant around the unlocked STS call. A multi-action operation
 // gets a fresh session so a grant can never retain another grant's authority.
 func (c *memoryCore) signAWSCall(ctx context.Context, id Identity, signer *aws.Signer, uses []awsUse, call *aws.Call) error {
-	deadline := id.principal().NotAfter()
+	deadline := id.workUntil()
 	for _, use := range uses {
 		deadline = earliestDeadline(deadline, use.auth.ExpiresAt)
 	}

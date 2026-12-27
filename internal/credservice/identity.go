@@ -30,6 +30,7 @@ type Identity struct {
 	coreVersion         uint64
 	enrollmentVersion   uint64
 	enrollmentExpiresAt time.Time
+	member              *memberState // of a sub-identity, else nil
 }
 
 // ErrCertificateExpired reports that the presented client certificate is
@@ -118,6 +119,10 @@ func (m *Manager) admitTLS(ctx context.Context, state *tls.ConnectionState, fenc
 		if gwcompat.Check(ctx) == nil {
 			c.observeLeafLocked(p, p.NotBefore(), p.NotAfter(), now)
 		}
+		i.member = c.memberLocked(peer, now)
+		if s := c.active[p.ID()]; s != nil {
+			s.keepOwnLeafLocked(peer)
+		}
 		identity = i
 		if fenced {
 			fence, err = c.captureRequestFenceLocked(i.ID(), i.peer, countSubmission)
@@ -183,7 +188,7 @@ func (c *memoryCore) observeRotationLocked(peer enroll.Peer, now time.Time) {
 	p := peer.Principal()
 	id := p.ID()
 	if slot := c.active[id]; slot != nil && slot.principal.LeafSPKIDigest() != p.LeafSPKIDigest() {
-		slot.peer, slot.principal = peer, p
+		slot.peer, slot.principal = peer.Owner(), p
 		// Do not revive an expired session if the timer is still queued.
 		if c.pruneSessionLocked(slot, now) {
 			slot.minLeafStart, slot.maxLeafExpiry = p.NotBefore(), p.NotAfter()
@@ -193,10 +198,10 @@ func (c *memoryCore) observeRotationLocked(peer enroll.Peer, now time.Time) {
 		}
 	}
 	if st := c.identities[id]; st != nil {
-		st.peer, st.principal = peer, p
+		st.peer, st.principal = peer.Owner(), p
 	}
 	if st, ok := c.identityResets[id]; ok {
-		st.peer = peer
+		st.peer = peer.Owner()
 		c.identityResets[id] = st
 	}
 
@@ -204,6 +209,7 @@ func (c *memoryCore) observeRotationLocked(peer enroll.Peer, now time.Time) {
 		delete(c.observedLeaves, id)
 	}
 	c.observeLeafLocked(p, p.NotBefore(), p.NotAfter(), now)
+	c.memberLocked(peer, now)
 }
 
 func (c *memoryCore) observeLeafLocked(p agentpki.SealedPrincipal, notBefore, notAfter, now time.Time) {
@@ -368,13 +374,14 @@ func (c *memoryCore) startSlotLocked(i Identity, now time.Time, purpose slotPurp
 	minLeafStart, maxLeafExpiry := c.observedLeafWindowLocked(p, now)
 	ctx, cancel := context.WithCancel(c.baseCtx)
 	s := &sessionState{
-		approvalsDirty: &c.approvalsDirty, id: generation, principal: p, peer: i.peer, client: client,
+		approvalsDirty: &c.approvalsDirty, id: generation, principal: p, peer: i.peer.Owner(), client: client,
 		countedSlot: purpose != slotForStream, createdAt: now,
 		minLeafStart: minLeafStart, maxLeafExpiry: maxLeafExpiry,
 		deadline: earliestDeadline(maxLeafExpiry, c.identityDeadlineLocked(p, now)),
 		ctx:      ctx, cancel: cancel, grants: make(map[string]*grantState),
 		pending: make(map[string]*pendingRequest),
 	}
+	s.keepOwnLeafLocked(i.peer)
 	s.lastUsedAt.record(now)
 	c.active[p.ID()] = s
 	c.sessionsByID[generation] = s
@@ -417,7 +424,7 @@ func (c *memoryCore) endSlotLocked(s *sessionState, reason terminalReason, now t
 
 func (c *memoryCore) resetPrincipalAdmissionsLocked(id string, peer enroll.Peer) {
 	c.fenceRequestsLocked(id)
-	c.identityResets[id] = identityReset{peer: peer, version: c.identityResets[id].version + 1}
+	c.identityResets[id] = identityReset{peer: peer.Owner(), version: c.identityResets[id].version + 1}
 }
 
 func (c *memoryCore) resetSlotLocked(s *sessionState, reason terminalReason, now time.Time) {
@@ -503,6 +510,7 @@ func (c *memoryCore) pruneAllLocked(now time.Time) {
 		c.pruneSessionLocked(s, now)
 	}
 	c.pruneObservedLeavesLocked(now)
+	c.pruneMembersLocked(now)
 	c.pruneExpiredIdentitiesLocked(now)
 	for entry := c.terminal.Front(); entry != nil; {
 		next := entry.Next()
@@ -643,7 +651,7 @@ func (c *memoryCore) setLatestLocked(identity Identity, rec *requestRecord) {
 		delete(c.latestByID, st.latest.id)
 	}
 	st.principal = identity.principal()
-	st.peer = identity.peer
+	st.peer = identity.peer.Owner()
 	st.latest = rec
 	c.latestByID[rec.id] = rec
 	if rec.pending != nil {

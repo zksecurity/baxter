@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -100,6 +101,63 @@ func (s *Store) Parent(name string) string {
 		return ""
 	}
 	return snap.Enrollments[name].Parent
+}
+
+// maxAncestors bounds how deep sub-identities can be nested.
+const maxAncestors = 8
+
+// Ancestors returns the records above name, its parent first. ok is false when
+// one of them is gone, which ends the authority of everything below it.
+func (s *Store) Ancestors(name string) (above []agentpki.IdentityClaims, ok bool) {
+	snap := s.readSnapshot.Load()
+	if snap == nil || s.fenced.Load() {
+		return nil, false
+	}
+	rec, ok := snap.Enrollments[name]
+	if !ok {
+		return nil, false
+	}
+	for rec.Parent != "" {
+		claims, ok := s.LookupEnrollment(rec.Parent)
+		if !ok || claims.Client != rec.Client || claims.IssuerSPKIDigest != rec.IssuerSPKI || len(above) == maxAncestors {
+			return nil, false
+		}
+		above = append(above, claims)
+		if rec, ok = snap.Enrollments[rec.Parent]; !ok {
+			return nil, false
+		}
+	}
+	return above, true
+}
+
+// Lease returns how long certificates of a sub-identity last, or 0 when it has
+// the ordinary lifetime.
+func (s *Store) Lease(name string) time.Duration {
+	snap := s.readSnapshot.Load()
+	if snap == nil {
+		return 0
+	}
+	return time.Duration(snap.Enrollments[name].LeaseSeconds) * time.Second
+}
+
+// Descendants returns the identities below name.
+func (s *Store) Descendants(name string) []string {
+	snap := s.readSnapshot.Load()
+	if snap == nil || s.fenced.Load() {
+		return nil
+	}
+	children := make(map[string][]string)
+	for id, rec := range snap.Enrollments {
+		if rec.Parent != "" {
+			children[rec.Parent] = append(children[rec.Parent], id)
+		}
+	}
+	var out []string
+	for queue := children[name]; len(queue) > 0; queue = queue[1:] {
+		out = append(out, queue[0])
+		queue = append(queue, children[queue[0]]...)
+	}
+	return out
 }
 
 // DeleteTree retires an enrollment and its descendants in one snapshot.

@@ -10,8 +10,15 @@ const (
 	RouteEnroll = "/gw/v1/enroll"
 	// RouteEnrollCheck is the nonallocating bootstrap issuer check endpoint.
 	RouteEnrollCheck = "/gw/v1/enroll/check"
-	// RouteRenew is the mTLS-only leaf renewal endpoint.
+	// RouteRenew is the leaf renewal endpoint. It needs mTLS, except for an
+	// expired certificate that a sub-identity kept alive.
 	RouteRenew = "/gw/v1/renew"
+	// RouteMint gives an enrolled agent a ticket for a sub-identity.
+	RouteMint = "/gw/v1/mint"
+
+	// ReviveContext separates the signatures in RenewRequest.Proof from
+	// all others by the same key.
+	ReviveContext = "baxter-renew-expired-v1"
 
 	// EnrollmentExpiresHeader carries the authenticated identity's RFC3339Nano
 	// enrollment deadline on Baxter control responses so gw can warn near expiry
@@ -51,6 +58,22 @@ type EnrollResponse struct {
 	NotBefore           string `json:"not_before"`
 	NotAfter            string `json:"not_after"`
 	EnrollmentExpiresAt string `json:"enrollment_expires_at"`
+	// Parent and LeaseSeconds are only set for a sub-identity. With a lease,
+	// certificates last that long, and renewals keep the key.
+	Parent       string `json:"parent,omitempty"`
+	LeaseSeconds int64  `json:"lease_seconds,omitempty"`
+}
+
+// MintRequest is the JSON body for POST /gw/v1/mint.
+type MintRequest struct {
+	LeaseSeconds int64 `json:"lease_seconds,omitempty"`
+}
+
+// MintResponse has the ticket that enrolls one sub-identity, in place of a
+// bootstrap token.
+type MintResponse struct {
+	Ticket    string `json:"ticket"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 // CheckRequest is the JSON body for POST /gw/v1/enroll/check.
@@ -68,6 +91,10 @@ type CheckResponse struct {
 // RenewRequest proves possession of the replacement key.
 type RenewRequest struct {
 	CSR string `json:"csr"`
+	// Certificate and Proof replace mTLS for an expired certificate: its PEM,
+	// and a signature by its key over CSR.
+	Certificate string `json:"certificate,omitempty"`
+	Proof       []byte `json:"proof,omitempty"`
 }
 
 // RenewResponse is the JSON response from POST /gw/v1/renew.

@@ -122,6 +122,9 @@ type EnrollmentRecord struct {
 	NonceHex           string `json:"nonce_hex"`
 	LeafSPKI           string `json:"leaf_spki"`
 	IssuerSPKI         string `json:"issuer_spki"`
+	// LeaseSeconds, when set, is how long a certificate of a sub-identity lasts.
+	// It ends unless something keeps renewing it.
+	LeaseSeconds int64 `json:"lease_seconds,omitempty"`
 }
 
 // Snapshot is the on-disk versioned namespace state.
@@ -178,6 +181,8 @@ type VerificationReport struct {
 // name and timestamp reservation before signing.
 type ReserveParams struct {
 	Parent         string // Authenticated parent enrollment name, empty for a client enrollment.
+	ParentID       string // Principal ID of Parent, which its record keeps from now on.
+	Lease          time.Duration
 	Client         string
 	LeafSPKI       string
 	IssuerSPKI     string
@@ -619,6 +624,9 @@ func parseAndValidateSnapshot(raw []byte, maxGlobalSlugs, maxSnapshotBytes int) 
 			if parent, ok := snap.Enrollments[enr.Parent]; ok && (parent.Client != enr.Client || parent.IssuerSPKI != enr.IssuerSPKI || parent.EnrolledAtUnixNano >= enr.EnrolledAtUnixNano) {
 				return nil, "", ErrUnknownRecord
 			}
+		}
+		if enr.LeaseSeconds < 0 || enr.LeaseSeconds > 0 && enr.Parent == "" {
+			return nil, "", fmt.Errorf("namestore: enrollment %q has an invalid lease", name)
 		}
 		if !validLabel(enr.DisplayName) {
 			return nil, "", ErrInvalidLabel
@@ -1186,6 +1194,9 @@ func enrollmentEntryBytes(name string, rec EnrollmentRecord) int {
 	if rec.PendingSPKI != "" {
 		extra += len(rec.PendingSPKI) + len("      \"pending_spki\": \"\",\n")
 	}
+	if rec.LeaseSeconds != 0 {
+		extra += len(strconv.FormatInt(rec.LeaseSeconds, 10)) + len("      \"lease_seconds\": ,\n")
+	}
 	return extra + 140 + len(name) + len(rec.Client) + digits + len(rec.NonceHex) + len(rec.LeafSPKI) + len(rec.IssuerSPKI)
 }
 
@@ -1371,6 +1382,13 @@ func (s *Store) Reserve(params ReserveParams, nowFn func() time.Time) (Reservati
 			(params.MaxIdentityAge > 0 && !now.Before(time.Unix(0, parent.EnrolledAtUnixNano).Add(params.MaxIdentityAge))) {
 			return Reservation{}, ErrUnknownRecord
 		}
+		if parent.PrincipalID == "" && params.ParentID != "" {
+			parent.PrincipalID = params.ParentID
+			nextSnap.Enrollments[params.Parent] = parent
+		}
+		if parent.PrincipalID != params.ParentID {
+			return Reservation{}, ErrUnknownRecord
+		}
 	}
 	nextSnap.Enrollments[name] = EnrollmentRecord{
 		Parent:             params.Parent,
@@ -1379,6 +1397,7 @@ func (s *Store) Reserve(params ReserveParams, nowFn func() time.Time) (Reservati
 		NonceHex:           hex.EncodeToString(params.Nonce[:]),
 		LeafSPKI:           params.LeafSPKI,
 		IssuerSPKI:         params.IssuerSPKI,
+		LeaseSeconds:       int64(params.Lease / time.Second),
 	}
 	nextSnap.Revision++
 
