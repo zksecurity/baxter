@@ -286,6 +286,7 @@ type grantState struct {
 	autoIntentID          string
 	autoModel             string
 	autoConfidence        *float64
+	byManualPolicy        bool // of an approved policy, see policies.go
 	byPolicy              bool // a Datalog policy gave it, and can give it again without a model
 	pairs                 []grants.Pair
 	lifetime              string

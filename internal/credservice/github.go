@@ -414,7 +414,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		_, standing := c.cfg.StandingAccess(standingTerms(principal, pair))
 		if !checkRepo {
 			if candidate == nil && !standing && s != nil && countsAsUse(ctx) && allowsAutoDecide(ctx) {
-				autoGrant, autoErr := c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, "", now)
+				autoGrant, autoErr := c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, "")
 				if autoErr != nil {
 					c.unlock()
 					return nil, autoErr
@@ -443,7 +443,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 				}
 				ps := pairWithSpec{operation: operationFrom(ctx), pair: pair, spec: pairGrantSpec{accessDur: time.Minute}}
 				it, _, _, _, _ := c.findEligibleIntentLocked(s, terms, ps, now)
-				intentEligible = it != nil
+				intentEligible = it != nil || c.policyForLocked(s, pair) != nil
 			}
 		}
 		if candidate == nil && !standing && !intentEligible {
@@ -525,7 +525,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 				}
 			}
 			if matched == nil && !admitPush && countsAsUse(ctx) && allowsAutoDecide(ctx) {
-				autoGrant, autoErr := c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{slug: slug, id: id}, "", now)
+				autoGrant, autoErr := c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{slug: slug, id: id}, "")
 				if autoErr != nil {
 					return nil, autoErr
 				}

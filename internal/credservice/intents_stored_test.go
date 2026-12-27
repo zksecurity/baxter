@@ -367,7 +367,7 @@ func TestIntentOperatorCredentialDescriptionsInDeciderInput(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.core.mu.Lock()
-		g, err := m.core.tryAutoDecideImplicitLocked(t.Context(), m.core.active[id.ID()], pair, repoBinding{}, "", m.core.now())
+		g, err := m.core.tryAutoDecideImplicitLocked(t.Context(), m.core.active[id.ID()], pair, repoBinding{}, "")
 		m.core.unlock()
 		if g == nil || err != nil {
 			t.Fatalf("%s: %v", tc.name, err)

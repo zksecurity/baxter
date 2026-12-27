@@ -129,3 +129,28 @@ func sendRaw(t *testing.T, f *bearerFixture, method, path, token string, header 
 	}
 	return resp, err
 }
+
+// A policy that a person approved decides about the same requests, without any model.
+func TestIntegrationApprovedPolicyForRequests(t *testing.T) {
+	f := newConfiguredBearerFixture(t, time.Hour, nil)
+	forwarded := "token/fixture@" + f.upstream.URL
+	f.gateway.expect(t, f.owner, bearerRoute, "", map[string]string{"audience": "hetzner/fixture"}, http.StatusForbidden, nil)
+	var asked struct {
+		RequestID string `json:"request_id"`
+	}
+	f.gateway.expect(t, f.owner, "/gw/v1/intents", "", map[string]any{"policy": strings.Join([]string{
+		`allow() :- request("hcloud.read", "fixture", "/v1/servers").`,
+		`allow() :- request("cloudflare", "dns", "example.com", "GET").`,
+		`allow() :- request("secret.use", "fixture", _, "GET", "/echo").`,
+	}, "\n")}, http.StatusOK, &asked)
+	f.approve(t, asked.RequestID)
+	hcloud, cf, token := f.issue(t, "hetzner/fixture", ""), f.issue(t, "cloudflare/dns@example.com", ""), f.issue(t, forwarded, "")
+	records := forwardRoute(f.cf.Server.URL) + "/client/v4/zones/" + f.cf.ZoneID("example.com") + "/dns_records"
+	api := forwardRoute(f.upstream.URL)
+	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/servers", hcloud.Token, http.StatusOK)
+	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/networks", hcloud.Token, http.StatusForbidden)
+	f.request(t, f.owner, "GET", records, cf.Token, http.StatusOK)
+	f.request(t, f.owner, "POST", records, cf.Token, http.StatusForbidden)
+	f.request(t, f.owner, "GET", api+"/echo", token.Token, http.StatusOK)
+	f.request(t, f.owner, "GET", api+"/stream", token.Token, http.StatusForbidden)
+}

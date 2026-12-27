@@ -811,7 +811,7 @@ func (c *memoryCore) checkRepoBindingsLocked(s *sessionState, existing *pendingR
 	return nil
 }
 
-func mergePendingSpecs(cfg *config.Config, existing *pendingRequest, incoming []requestPair, withIntent bool, client string, bad *batchError) ([]pairWithSpec, []requestPair, error) {
+func mergePendingSpecs(cfg *config.Config, existing *pendingRequest, incoming []requestPair, with *pendingIntent, client string, bad *batchError) ([]pairWithSpec, []requestPair, error) {
 	existingByPair := make(map[grants.Pair]pairWithSpec, len(existing.pairSpecs))
 	for _, ps := range existing.pairSpecs {
 		existingByPair[ps.pair] = ps
@@ -851,13 +851,7 @@ func mergePendingSpecs(cfg *config.Config, existing *pendingRequest, incoming []
 	for _, ps := range merged {
 		approvalPairs = append(approvalPairs, ps.approvalPair())
 	}
-	approverOK := false
-	if withIntent {
-		approverOK = cfg.HasApproverForIntentAndPairs(client, approvalPairs)
-	} else {
-		approverOK = cfg.HasApprover(approvalPairs)
-	}
-	if !approverOK {
+	if !hasApproverFor(cfg, with, client, approvalPairs) {
 		if len(incoming) == 0 {
 			return nil, nil, &intentValidationError{
 				code:    errcode.NoBatchApprover,
@@ -889,7 +883,7 @@ func (c *memoryCore) recordAddLocked(identity Identity, recID string, entries []
 	return rec
 }
 
-func checkBatchApprover(cfg *config.Config, manual []requestPair, withIntent bool, client string, bad *batchError) {
+func checkBatchApprover(cfg *config.Config, manual []requestPair, with *pendingIntent, client string, bad *batchError) {
 	if len(manual) == 0 {
 		return
 	}
@@ -897,13 +891,7 @@ func checkBatchApprover(cfg *config.Config, manual []requestPair, withIntent boo
 	for _, item := range manual {
 		pairs = append(pairs, item.approvalPair())
 	}
-	approverOK := false
-	if withIntent {
-		approverOK = cfg.HasApproverForIntentAndPairs(client, pairs)
-	} else {
-		approverOK = cfg.HasApprover(pairs)
-	}
-	if !approverOK {
+	if !hasApproverFor(cfg, with, client, pairs) {
 		for _, item := range manual {
 			bad.addFor(item.index, item.pair.Permission, item.from, errcode.NoBatchApprover, "No one can approve all the pairs in this batch.", "Request these pairs separately or ask Baxter owner to update access.")
 		}
@@ -954,11 +942,21 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 			return nil, &intentValidationError{code: errcode.InvalidInput, status: http.StatusBadRequest, message: fmt.Sprintf("Intent text must be at most %d bytes (16 KiB).", MaxIntentBytes)}
 		}
 		var err error
-		normalizedIntentText, err = termtext.NormalizeIntentText(req.Intent.Text)
-		if err != nil {
-			return nil, &intentValidationError{code: errcode.InvalidInput, status: http.StatusBadRequest, message: err.Error() + "."}
+		if req.Intent.Text != "" || req.Intent.Policy == "" {
+			normalizedIntentText, err = termtext.NormalizeIntentText(req.Intent.Text)
+			if err != nil {
+				return nil, &intentValidationError{code: errcode.InvalidInput, status: http.StatusBadRequest, message: err.Error() + "."}
+			}
 		}
-		if !cfg.HasIntentApprover(req.Identity.Client()) {
+		if req.Intent.Policy != "" {
+			if err := checkPolicy(req.Intent.Policy); err != nil {
+				return nil, err
+			}
+			if len(cfg.PolicyCeiling(req.Identity.Client(), "", nil)) == 0 {
+				return nil, &intentValidationError{code: errcode.PermissionDenied, status: http.StatusForbidden, message: "No one can approve a policy for this client."}
+			}
+		}
+		if normalizedIntentText != "" && !cfg.HasIntentApprover(req.Identity.Client()) {
 			return nil, &intentValidationError{code: errcode.PermissionDenied, status: http.StatusForbidden, message: "Intents are disabled for this client. Use bx add for individual permissions."}
 		}
 		intentLifetime := req.Intent.Lifetime
@@ -972,6 +970,17 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 		intentSpec, err = parseIntentSpec(intentLifetime, intentRefresh, cfg.IntentLifetime(req.Identity.Client()))
 		if err != nil {
 			return nil, &intentValidationError{code: errcode.InvalidLifetime, status: http.StatusBadRequest, message: err.Error()}
+		}
+	}
+	// intentOf returns the intent that the request has once this is added to existing.
+	intentOf := func(existing *pendingRequest) *pendingIntent {
+		switch {
+		case req.Intent != nil:
+			return &pendingIntent{text: normalizedIntentText, policy: req.Intent.Policy}
+		case existing != nil:
+			return existing.intent
+		default:
+			return nil
 		}
 	}
 	if req.Lifetime != "" && !validLifetime(req.Lifetime) {
@@ -1007,7 +1016,7 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 		}
 		existing := c.activePendingLocked(s, now)
 		if req.Intent != nil && existing != nil && existing.intent != nil {
-			if existing.intent.text != normalizedIntentText || !sameIntentTerms(existing.intent.spec, intentSpec) {
+			if existing.intent.text != normalizedIntentText || existing.intent.policy != req.Intent.Policy || !sameIntentTerms(existing.intent.spec, intentSpec) {
 				c.unlock()
 				return nil, &intentValidationError{
 					code:    errcode.ConflictingPair,
@@ -1042,15 +1051,15 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 			manual = append(manual, item)
 		}
 		checkCombinedScopeConflicts(existing, specs, heldFlags, combinedScopePairs, bad)
-		withIntent := req.Intent != nil || (existing != nil && existing.intent != nil)
+		with := intentOf(existing)
 		if len(bad.issues) == 0 {
 			if len(manual) > 0 && existing != nil {
-				if _, _, err := mergePendingSpecs(cfg, existing, manual, withIntent, req.Identity.Client(), bad); err != nil {
+				if _, _, err := mergePendingSpecs(cfg, existing, manual, with, req.Identity.Client(), bad); err != nil {
 					c.unlock()
 					return nil, err
 				}
 			} else {
-				checkBatchApprover(cfg, manual, withIntent, req.Identity.Client(), bad)
+				checkBatchApprover(cfg, manual, with, req.Identity.Client(), bad)
 			}
 		}
 		c.unlock()
@@ -1081,13 +1090,16 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 	}
 	existing := c.activePendingLocked(s, now)
 	if req.Intent != nil && existing != nil && existing.intent != nil {
-		if existing.intent.text != normalizedIntentText || !sameIntentTerms(existing.intent.spec, intentSpec) {
+		if existing.intent.text != normalizedIntentText || existing.intent.policy != req.Intent.Policy || !sameIntentTerms(existing.intent.spec, intentSpec) {
 			return nil, &intentValidationError{
 				code:    errcode.ConflictingPair,
 				status:  http.StatusConflict,
 				message: "This pending request already includes a different intent. Clear the pending request with \"bx clear\" first.",
 			}
 		}
+	}
+	if req.Intent != nil && normalizedIntentText == "" && s != nil && c.policyCountLocked(s, now) >= maxPoliciesPerIdentity {
+		return nil, &intentValidationError{code: errcode.LimitReached, status: http.StatusTooManyRequests, message: "This identity has 16 policies. End one with bx intent rm, or ask for one policy that has all of it."}
 	}
 	heldGrants := make([]*grantState, len(specs))
 	heldFlags := make([]bool, len(specs))
@@ -1222,17 +1234,17 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 		approvalPairs = append(approvalPairs, specs[i].pair)
 		manualItems = append(manualItems, specs[i])
 	}
-	hasPendingIntent := req.Intent != nil || (existing != nil && existing.intent != nil)
+	with := intentOf(existing)
 	var mergedSpecs []pairWithSpec
 	var addedManual []requestPair
 	if (len(manual) > 0 || req.Intent != nil) && existing != nil {
 		var err error
-		mergedSpecs, addedManual, err = mergePendingSpecs(cfg, existing, manualItems, hasPendingIntent, req.Identity.Client(), bad)
+		mergedSpecs, addedManual, err = mergePendingSpecs(cfg, existing, manualItems, with, req.Identity.Client(), bad)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		checkBatchApprover(cfg, manualItems, hasPendingIntent, req.Identity.Client(), bad)
+		checkBatchApprover(cfg, manualItems, with, req.Identity.Client(), bad)
 	}
 	if len(bad.issues) != 0 {
 		return nil, bad
@@ -1406,6 +1418,7 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 			existing.intent = &pendingIntent{
 				intentID: newIntentID,
 				text:     normalizedIntentText,
+				policy:   req.Intent.Policy,
 				spec:     intentSpec,
 			}
 			addedIntent = true
@@ -1446,6 +1459,7 @@ func (c *memoryCore) requestAccess(ctx context.Context, req RequestAccessInput, 
 		pendingIt = &pendingIntent{
 			intentID: newIntentID,
 			text:     normalizedIntentText,
+			policy:   req.Intent.Policy,
 			spec:     intentSpec,
 		}
 	}
@@ -1613,6 +1627,9 @@ func (c *memoryCore) auditRequestDetailLocked(s *sessionState, pr *pendingReques
 			return
 		}
 		args = append(args, "intent", it.intentID, "text", text)
+		if it.policy != "" {
+			args = append(args, "policy", it.policy)
+		}
 	}
 	c.queueDebugLocked("request_detail", args...)
 }

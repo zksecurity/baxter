@@ -423,6 +423,9 @@ func grantStillAllowed(next *config.Config, g *grantState) bool {
 			Pair: g.pairs[0], BranchPrefix: g.branchPrefix, AgentName: g.agentName, Client: g.client,
 		})
 	}
+	if g.byManualPolicy {
+		return next.CanApprove(g.intentApprover, g.approverGroups, g.approval().terms)
+	}
 	if g.autoIntentID != "" {
 		return next.AutoGrantStillAllowed(g.approval().terms, g.intentApprover, g.approverGroups)
 	}
@@ -461,7 +464,7 @@ func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
 			approverOK := next.HasApprover(terms)
 			intentLifetimeInvalid := false
 			if pr.intent != nil {
-				approverOK = next.HasApproverForIntentAndPairs(s.client, terms)
+				approverOK = hasApproverFor(next, pr.intent, s.client, terms)
 				lt := next.IntentLifetime(s.client)
 				if pr.intent.spec.lifetimeLabel != "default" && lt.HasMax() && !lt.Admits(pr.intent.spec.accessDur) {
 					intentLifetimeInvalid = true

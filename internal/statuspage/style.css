@@ -758,3 +758,8 @@ thead th { font-weight: 500; }
 .agent-body .permission-row, .agent-body .agent-footer, .agent-body .agent-empty { padding-inline: 0; border: 0; }
 .intent-panel .intent-quote, .current-intent { margin-top: 12px; }
 .review .agent-summary .agent-name { font-size: inherit; }
+
+.policy-rules { list-style: none; margin: 0.75rem 0; padding: 0; display: grid; gap: 0.35rem; }
+.policy-rules li { overflow-wrap: anywhere; }
+.policy-rules strong { display: inline-block; min-width: 3.5rem; }
+.policy-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: none; font-style: normal; }

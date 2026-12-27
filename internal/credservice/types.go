@@ -452,6 +452,7 @@ type ApprovePairView struct {
 type ApproveIntentView struct {
 	IntentID         string
 	Text             string
+	Policy           string
 	ReplacesIntentID string
 	ReplacesText     string
 	Lifetime         time.Duration
@@ -633,6 +634,7 @@ type IntentView struct {
 	RequestID       string               `json:"request_id,omitempty"`
 	Status          RequestState         `json:"status"`
 	Text            string               `json:"text"`
+	Policy          string               `json:"policy,omitempty"`
 	Lifetime        string               `json:"lifetime"`
 	AccessDuration  time.Duration        `json:"-"`
 	MaxLifetime     string               `json:"max_lifetime,omitempty"`

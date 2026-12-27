@@ -21,7 +21,8 @@ const (
 
 // CreateIntentInput is the JSON body sent to POST /gw/v1/intents.
 type CreateIntentInput struct {
-	Text     string `json:"text"`
+	Text     string `json:"text,omitempty"`
+	Policy   string `json:"policy,omitempty"`
 	Lifetime string `json:"lifetime,omitempty"`
 	Refresh  *bool  `json:"refresh,omitzero"`
 }
@@ -45,6 +46,7 @@ type IntentView struct {
 	RequestID       string       `json:"request_id,omitempty"`
 	Status          RequestState `json:"status"`
 	Text            string       `json:"text"`
+	Policy          string       `json:"policy,omitempty"`
 	Lifetime        string       `json:"lifetime"`
 	MaxLifetime     string       `json:"max_lifetime,omitempty"`
 	Refresh         bool         `json:"refresh"`
@@ -73,13 +75,13 @@ func (s *GatewaySession) CreateIntent(ctx context.Context, in CreateIntentInput)
 	if err := s.requireInitialized(); err != nil {
 		return CreateIntentResult{}, err
 	}
-	if !utf8.ValidString(in.Text) {
+	if !utf8.ValidString(in.Text) || !utf8.ValidString(in.Policy) {
 		return CreateIntentResult{}, ErrInvalidUTF8
 	}
 	if len(in.Text) > MaxIntentBytes {
 		return CreateIntentResult{}, fmt.Errorf("intent text exceeds %d-byte limit", MaxIntentBytes)
 	}
-	if strings.TrimSpace(in.Text) == "" {
+	if strings.TrimSpace(in.Text) == "" && in.Policy == "" {
 		return CreateIntentResult{}, fmt.Errorf("intent text must not be empty")
 	}
 	var out CreateIntentResult

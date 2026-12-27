@@ -92,6 +92,11 @@ Rules of thumb:
   (`bx gh`, `bx git`, etc.) is not auto-approved it fails closed without
   creating a request—run `bx add` explicitly when human approval is needed.
   `bx add` still works normally without an intent.
+- To ask for exactly what you may do, write a policy in Datalog and run
+  `bx request --policy <file>`, then `bx wait`. Baxter runs an approved policy on
+  each command, push and API request, so a rule can name them. A policy adds to
+  what you have. With `bx request --policy <file> --intent <file>`, the request also has the text of
+  your task, which replaces your current intent. `bx docs policy` has the language and all operations.
 - Standing access needs no `bx add`: just use it. `bx add` of a standing pair
   prints `standing` and creates nothing.
 - Use `bx git` for scoped pushes and signing. Native `bx gh` supports scoped

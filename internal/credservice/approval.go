@@ -184,6 +184,7 @@ func (c *memoryCore) reviewTermsLocked(pr *pendingRequest, specs []pairWithSpec,
 	}
 	if pr.intent != nil {
 		fmt.Fprintf(digest, "intent %q %d %t %d %q %q %q\n", pr.intent.intentID, pr.intent.spec.accessDur, pr.intent.spec.refresh, pr.intent.spec.maxDur, pr.intent.text, replacesIntentID, replacesText)
+		fmt.Fprintf(digest, "policy %q\n", pr.intent.policy)
 		for _, r := range intentCeiling {
 			fmt.Fprintf(digest, "ceiling %q %q\n", r.Permission, r.Target)
 		}
@@ -432,12 +433,8 @@ func (c *memoryCore) approvePageView(ctx context.Context, requestID, actor strin
 	if pr.intent != nil {
 		intentCeiling = pr.intent.ceiling
 		if pr.state == RequestPending {
-			if actor != "" {
-				intentCeiling = c.cfg.AutoCeilingForApprover(pr.identity.Client, actor, groups)
-			} else {
-				intentCeiling = c.cfg.AutoCeiling(pr.identity.Client)
-			}
-			if cur := c.activeIntentLocked(active, now); cur != nil {
+			intentCeiling = ceilingOf(c.cfg, pr.intent.text, pr.intent.policy, pr.identity.Client, actor, groups)
+			if cur := c.replacedIntentLocked(active, pr.intent, now); cur != nil {
 				replacesID, replacesText = cur.id, cur.text
 			}
 		} else {
@@ -447,6 +444,7 @@ func (c *memoryCore) approvePageView(ctx context.Context, requestID, actor strin
 		intentView = &ApproveIntentView{
 			IntentID:         pr.intent.intentID,
 			Text:             pr.intent.text,
+			Policy:           pr.intent.policy,
 			ReplacesIntentID: replacesID,
 			ReplacesText:     replacesText,
 			Lifetime:         pr.intent.spec.accessDur,
@@ -526,7 +524,7 @@ func (c *memoryCore) ApproveRequest(ctx context.Context, requestID, actorUsernam
 		return nil, ErrInvalidSession
 	}
 	canApprove := func(actor string, groups []string) bool {
-		if pr.intent != nil && !c.cfg.CanApproveIntent(actor, groups, pr.identity.Client) {
+		if pr.intent != nil && !canApproveIntent(c.cfg, pr.intent, pr.identity.Client, actor, groups) {
 			return false
 		}
 		if len(pr.pairSpecs) > 0 && !c.canApproveAllPairs(actor, groups, pr.pairSpecs) {
@@ -667,8 +665,8 @@ func (c *memoryCore) ApproveRequest(ctx context.Context, requestID, actorUsernam
 	var intentCeiling []config.RuleSummary
 	var replacesID, replacesText string
 	if pr.intent != nil {
-		intentCeiling = c.cfg.AutoCeilingForApprover(pr.identity.Client, actorUsername, actorGroups)
-		if cur := c.activeIntentLocked(s, now); cur != nil {
+		intentCeiling = ceilingOf(c.cfg, pr.intent.text, pr.intent.policy, pr.identity.Client, actorUsername, actorGroups)
+		if cur := c.replacedIntentLocked(s, pr.intent, now); cur != nil {
 			replacesID, replacesText = cur.id, cur.text
 		}
 	}
@@ -798,7 +796,7 @@ func (c *memoryCore) DeclineRequest(ctx context.Context, requestID, actorUsernam
 	if pr.state != RequestPending {
 		return ErrRequestNotPending
 	}
-	if pr.intent != nil && !c.cfg.CanApproveIntent(actorUsername, actorGroups, pr.identity.Client) {
+	if pr.intent != nil && !canApproveIntent(c.cfg, pr.intent, pr.identity.Client, actorUsername, actorGroups) {
 		c.queueWarnLocked("approval_decline_denied", "request", pr.id, "actor", actorUsername)
 		return ErrNotAuthorized
 	}
@@ -814,7 +812,7 @@ func (c *memoryCore) DeclineRequest(ctx context.Context, requestID, actorUsernam
 	if declined {
 		if pr.intent != nil {
 			if active := c.active[pr.principalID]; active != nil && c.pruneSessionLocked(active, now) {
-				if cur := c.activeIntentLocked(active, now); cur != nil {
+				if cur := c.replacedIntentLocked(active, pr.intent, now); cur != nil {
 					pr.intent.replacesIntentID, pr.intent.replacesText = cur.id, cur.text
 				}
 			}

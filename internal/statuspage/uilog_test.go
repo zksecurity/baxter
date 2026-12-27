@@ -2375,3 +2375,22 @@ func TestStatusShowsWhatGrantIsFor(t *testing.T) {
 		t.Errorf("%d grants for one request, want 2", got)
 	}
 }
+
+// The person sees the rules of a policy in words, and the policy itself.
+func TestApprovePageShowsPolicy(t *testing.T) {
+	view := credservice.ApprovePageView{
+		Identity: credservice.IdentityView{Name: "ivy", Client: "dev"}, RequestID: "abcdefgh", RequestNonce: "n", Terms: "t", State: credservice.RequestPending,
+		Intent: &credservice.ApproveIntentView{IntentID: "int_1", Lifetime: time.Hour, Policy: `# Fix the docs <b>
+allow() :- request("read", "acme/widgets").
+allow() :- request("git.push", "acme/widgets", B), matches(B, "agent/ivy/.*").
+deny() :- request("git.push", "acme/widgets", "main").
+ok("x"). allow() :- request("ssh.exec", "staging", "deploy", C), ok(C).`},
+	}
+	page := renderTestUI(t, &reviewRenderService{view: view}, auditlog.New(io.Discard, 10))(http.MethodGet, "/approve/abcdefgh", nil)
+	expectPage(t, page, http.StatusOK, []string{
+		">Policy</h2>", "# Fix the docs &lt;b&gt;", "GitHub · acme/widgets · ", ">Never</strong>", `<code><bdi>allow() :- `,
+	}, []string{"Fix the docs <b>"})
+	if dir := os.Getenv("PAGE_OUT"); dir != "" {
+		_ = os.WriteFile(filepath.Join(dir, "policy.html"), page.Body.Bytes(), 0o600)
+	}
+}

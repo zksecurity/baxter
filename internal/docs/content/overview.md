@@ -29,6 +29,7 @@ Run `bx docs <topic>` to read any topic below:
 - `raw` ([/gw/v1/docs/raw](/gw/v1/docs/raw)) — request and redeem raw secrets into child environments with `bx run`.
 - `tokenize` ([/gw/v1/docs/tokenize](/gw/v1/docs/tokenize)) — store encrypted agent-supplied secrets on Baxter with `bx tokenize`, share them by approval with `token:redeem` and `token:delete`, and redeem them with `bx run`.
 - `logs` ([/gw/v1/docs/logs](/gw/v1/docs/logs)) — read Baxter's log with `bx logs` (needs a `gateway:logs` grant).
+- `policy` ([/gw/v1/docs/policy](/gw/v1/docs/policy)) — ask for access with a policy in Datalog (`bx request --policy`): the language and all operations.
 
 When `bx` is invoked through a symlink named `aws`, `cf`, `gh`, `git`, `hcloud`,
 `scp` or `ssh`, it behaves the same as `bx <tool> <args...>`. Global installations create

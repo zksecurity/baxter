@@ -46,6 +46,7 @@ type savedGrant struct {
 type savedIntent struct {
 	savedApproval
 	Request, Text string
+	Policy        string
 	Created       time.Time
 	Deadline      time.Time
 }
@@ -68,11 +69,12 @@ func (c *memoryCore) snapshotLocked() []savedSession {
 				Pair:          g.pairs[0], RepoID: g.repoBindings[repoSlug(g.pairs[0])].id, Capability: g.capability, Description: g.capabilityDescription, Definition: g.capabilityDefID, Resource: g.cloudflareResource, Members: g.capabilityPairs, Scope: g.hetznerScope, Limit: g.maxRedemptions, Remaining: g.rawRemaining,
 			})
 		}
-		for _, it := range s.intents {
+		for _, id := range s.intentOrder {
+			it := s.intents[id]
 			if it.revoked || it.approvedBy == "" || it.approvedCfg == nil || it.approvedCfg.SourceDigest() != c.cfg.SourceDigest() {
 				continue
 			}
-			row.Intents = append(row.Intents, savedIntent{savedApproval{it.id, it.approvedBy, it.approverIssuer, it.approverSub, it.lifetimeLabel, it.approverGroups, it.approvedAt, it.lastUsedAt.at(), it.accessDuration, it.maxLifetime, it.refreshable}, it.requestID, it.text, it.createdAt, it.sessionDeadline})
+			row.Intents = append(row.Intents, savedIntent{savedApproval{it.id, it.approvedBy, it.approverIssuer, it.approverSub, it.lifetimeLabel, it.approverGroups, it.approvedAt, it.lastUsedAt.at(), it.accessDuration, it.maxLifetime, it.refreshable}, it.requestID, it.text, it.policy, it.createdAt, it.sessionDeadline})
 		}
 		if len(row.Grants)+len(row.Intents) > 0 {
 			row.Leaf = s.principal.LeafDER()
@@ -194,11 +196,11 @@ func (c *memoryCore) restoreGrantLocked(s *sessionState, v savedGrant, now time.
 }
 
 func (c *memoryCore) restoreIntentLocked(s *sessionState, v savedIntent, now time.Time) {
-	ceiling := c.cfg.AutoCeilingForApprover(s.client, v.Actor, v.Groups)
+	ceiling := ceilingOf(c.cfg, v.Text, v.Policy, s.client, v.Actor, v.Groups)
 	if len(ceiling) == 0 {
 		return
 	}
-	it := &intentState{id: v.ID, requestID: v.Request, sessionID: s.id, principalID: s.principal.ID(), client: s.client, text: v.Text,
+	it := &intentState{id: v.ID, requestID: v.Request, sessionID: s.id, principalID: s.principal.ID(), client: s.client, text: v.Text, policy: v.Policy,
 		lifetimeLabel: v.Lifetime, accessDuration: v.Duration, maxLifetime: v.Maximum, refreshable: v.Refresh, createdAt: v.Created, approvedAt: v.Approved, sessionDeadline: earliestDeadline(v.Deadline, s.deadline),
 		approvedBy: v.Actor, approverGroups: v.Groups, approverIssuer: v.Issuer, approverSub: v.Subject, approvedCfg: c.cfg, approvedCeiling: ceiling, ceiling: ceiling,
 		cache: make(map[decisionCacheKey]cachedDecision), denyCache: make(map[decisionCacheKey]cachedDenial), inflight: make(map[decisionCacheKey]*inflightDecision)}
@@ -210,8 +212,11 @@ func (c *memoryCore) restoreIntentLocked(s *sessionState, v savedIntent, now tim
 		it.cancel()
 		return
 	}
-	s.intents = map[string]*intentState{it.id: it}
-	s.intentOrder = []string{it.id}
+	if s.intents == nil {
+		s.intents = map[string]*intentState{}
+	}
+	s.intents[it.id] = it
+	s.intentOrder = append(s.intentOrder, it.id)
 	c.scheduleIntentExpiryLocked(s, it, now)
 }
 

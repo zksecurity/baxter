@@ -676,7 +676,7 @@ func (m *Manager) ReviewRequest(ctx context.Context, requestID, actor string, gr
 }
 
 func (c *memoryCore) canReviewRequestLocked(pr *pendingRequest, actor string, groups []string) bool {
-	return (pr.intent == nil || c.cfg.CanApproveIntent(actor, groups, pr.identity.Client)) && (len(pr.pairSpecs) == 0 || c.canApproveAllPairs(actor, groups, pr.pairSpecs))
+	return (pr.intent == nil || canApproveIntent(c.cfg, pr.intent, pr.identity.Client, actor, groups)) && (len(pr.pairSpecs) == 0 || c.canApproveAllPairs(actor, groups, pr.pairSpecs))
 }
 
 // ApproveRequest approves a pending request on behalf of the signed-in UI user.

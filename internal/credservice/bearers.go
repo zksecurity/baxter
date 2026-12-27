@@ -277,15 +277,16 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 			Client:       s.client,
 		}
 		ps := pairWithSpec{pair: aud.pair, spec: pairGrantSpec{accessDur: time.Minute}, cloudflareResource: cloudflareResource}
-		if it, pol, _, _, _ := c.findEligibleIntentLocked(s, terms, ps, now); it != nil {
+		it, pol, _, _, _ := c.findEligibleIntentLocked(s, terms, ps, now)
+		if it != nil || c.policyForLocked(s, aud.pair) != nil {
 			if aud.pair.Target.Kind == grants.TargetCloudflare && cloudflareResource == "" {
 				return nil, 0, false, errCloudflareResolve
 			}
 			var err error
-			if pol.Method == config.AutoMethodAuto {
+			if it == nil || pol.Method == config.AutoMethodAuto {
 				g, err = c.openGrantLocked(s, aud.pair, cloudflareResource, now)
 			} else {
-				g, err = c.tryAutoDecideImplicitLocked(ctx, s, aud.pair, repoBinding{}, cloudflareResource, now)
+				g, err = c.tryAutoDecideImplicitLocked(ctx, s, aud.pair, repoBinding{}, cloudflareResource)
 			}
 			if err != nil {
 				return nil, 0, false, err

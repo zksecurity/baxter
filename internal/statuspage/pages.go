@@ -2,6 +2,7 @@ package statuspage
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/aws"
 	"github.com/zksecurity/baxter/internal/cloudflare"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -501,9 +503,37 @@ func newPermissionRow(pair grants.Pair, repoName string, scope []grants.Pair) (p
 }
 
 type intentApproveView struct {
+	Policy       string // in Datalog, or empty
 	Text         string
 	ReplacesText string
 	Term         grantTerm
+	Rules        []policyRule // of Policy
+}
+
+// policyRule is a rule of a policy in words. One that Baxter cannot put in words has only Code.
+type policyRule struct {
+	Deny        bool
+	Words, Code string
+}
+
+func policyRules(policy, agent string) []policyRule {
+	if policy == "" {
+		return nil
+	}
+	lines, err := convscope.Describe(policy, "agent/"+agent+"/")
+	if err != nil {
+		return nil // the policy itself is on the page
+	}
+	var out []policyRule
+	for _, l := range lines {
+		rule := policyRule{Deny: l.Deny, Code: l.Rule}
+		if l.Known() {
+			parts := []string{l.Service, cmp.Or(l.Target, l.Any), l.Action, l.Object}
+			rule.Words = strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), " · ")
+		}
+		out = append(out, rule)
+	}
+	return out
 }
 
 type approveViewData struct {
@@ -582,7 +612,7 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		return data, approvalDetailsMissing
 	}
 	if view.Intent != nil {
-		if view.Intent.IntentID == "" || strings.TrimSpace(view.Intent.Text) == "" {
+		if view.Intent.IntentID == "" || strings.TrimSpace(view.Intent.Text+view.Intent.Policy) == "" {
 			return data, approvalDetailsMissing
 		}
 		term := grantTerm{
@@ -590,6 +620,8 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		}
 		data.Intent = &intentApproveView{
 			Text:         view.Intent.Text,
+			Policy:       view.Intent.Policy,
+			Rules:        policyRules(view.Intent.Policy, view.Identity.Name),
 			ReplacesText: view.Intent.ReplacesText,
 			Term:         term,
 		}
@@ -1129,6 +1161,7 @@ func (h *Handler) writeReview(w http.ResponseWriter, r *http.Request, sess *uiSe
 }
 
 type activeIntentView struct {
+	Policy          string // in Datalog, or empty
 	Anchor          string
 	RequestID       string
 	AuthorityID     string
@@ -1439,6 +1472,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				AuthorityID:     identity.ID,
 				ID:              it.ID,
 				Text:            it.Text,
+				Policy:          it.Policy,
 				Lifetime:        it.Lifetime,
 				Term:            term,
 				ApprovedBy:      it.ApprovedBy,

@@ -41,6 +41,7 @@ var (
 	InvalidPair               = define("invalid_pair")
 	InvalidPairs              = define("invalid_pairs")
 	InvalidPeer               = define("invalid_peer")
+	InvalidPolicy             = define("invalid_policy")
 	InvalidQuery              = define("invalid_query")
 	InvalidRawSelector        = define("invalid_raw_selector")
 	InvalidRawValue           = define("invalid_raw_value")

@@ -235,7 +235,7 @@ func TestControlVerbsOfflineHelpAndUsage(t *testing.T) {
 			t.Fatalf("bx --help missing %q:\n%s", want, topHelp.String())
 		}
 	}
-	for _, removed := range []string{"  request ", "  release ", "[--wait]"} {
+	for _, removed := range []string{"  release ", "[--wait]"} {
 		if strings.Contains(topHelp.String(), removed) {
 			t.Fatalf("bx --help still lists removed command or flag %q:\n%s", removed, topHelp.String())
 		}

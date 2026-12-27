@@ -593,10 +593,14 @@ const approvePageHTML = `
   {{with .Intent}}
   <section class="card panel intent-panel" aria-labelledby="intent-heading">
     <div class="repo-heading">
-      <h2 id="intent-heading" class="repo-title"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>{{if .ReplacesText}}Replace Intent{{else}}Intent{{end}}</h2>
+      <h2 id="intent-heading" class="repo-title"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>{{if .ReplacesText}}Replace Intent{{else if .Text}}Intent{{else}}Policy{{end}}</h2>
       <div class="shared-lifetime">{{template "lifetime" .Term.Lifetime}}{{with .Term.Lifetime.Note}}<span class="term-inline">{{.}}</span>{{end}}</div>
     </div>
-    <blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.Text}}</bdi></pre></blockquote>
+    {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
+    {{with .Rules}}<ul class="policy-rules">{{range .}}
+      <li><strong class="{{if .Deny}}event-deny{{else}}event-ok{{end}}">{{if .Deny}}Never{{else}}Allow{{end}}</strong> {{if .Words}}<bdi>{{.Words}}</bdi>{{else}}<code><bdi>{{.Code}}</bdi></code>{{end}}</li>{{end}}
+    </ul>{{end}}
+    {{with .Policy}}<pre class="intent-text policy-text" aria-label="Policy"><code><bdi>{{.}}</bdi></code></pre>{{end}}
     {{with .ReplacesText}}
     <details class="current-intent">
       <summary>Current Intent</summary>
@@ -709,7 +713,7 @@ const sessionsPageHTML = `
           {{range .ActiveIntents}}
           <li class="intent-item" id="{{.Anchor}}">
             <div class="intent-item-head">
-              {{if .RequestID}}<a href="/approve/{{.RequestID}}">Approved Intent</a>{{else}}Approved Intent{{end}}
+              {{if .RequestID}}<a href="/approve/{{.RequestID}}">Approved {{if .Text}}Intent{{else}}Policy{{end}}</a>{{else}}Approved {{if .Text}}Intent{{else}}Policy{{end}}{{end}}
               {{template "lifetime" .Term.Lifetime}}
               <span class="term">{{if .Term.EndsBy}}Ends no later than {{.Term.EndsBy}} · {{end}}{{count .CachedDecisions "cached decision" "cached decisions"}}</span>
               {{if .CanManage}}
@@ -721,7 +725,8 @@ const sessionsPageHTML = `
               </form>
               {{end}}
             </div>
-            <blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.Text}}</bdi></pre></blockquote>
+            {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
+    {{with .Policy}}<pre class="intent-text policy-text" aria-label="Policy"><code><bdi>{{.}}</bdi></code></pre>{{end}}
             {{if and .CanManage (gt .CachedDecisions 0)}}
             <div class="intent-actions">
               <form method="post" action="/intents/clear-cache">

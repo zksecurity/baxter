@@ -18,7 +18,6 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/zksecurity/baxter/internal/config/cfgval"
-	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -848,13 +847,7 @@ func (c *Config) autoCeiling(client string, admit func(*AccessEntry) bool) []Rul
 			out = append(out, RuleSummary{Permission: r.Permission, Target: r.Target})
 		}
 	}
-	slices.SortFunc(out, func(a, b RuleSummary) int {
-		if n := strings.Compare(a.Permission, b.Permission); n != 0 {
-			return n
-		}
-		return strings.Compare(a.Target, b.Target)
-	})
-	return slices.Compact(out)
+	return sortedRules(out)
 }
 
 // CanApproveIntent reports whether (username, groups) is authorized to approve
@@ -984,13 +977,8 @@ func (c *Config) AutoCanAdmitGitPush(client, owner, repo, username string, group
 		if c.Decider == nil {
 			continue
 		}
-		for _, r := range c.rulesForGroup(p.group) {
-			if r.Permission != githubpolicy.PermContentsWrite || r.Capability != "" {
-				continue
-			}
-			if r.RepoRule.RepoPattern == "" || r.RepoRule.RepoPattern == "*" || grantval.MatchGlobNoSep(r.RepoRule.RepoPattern, slug) {
-				return true
-			}
+		if slices.ContainsFunc(c.rulesForGroup(p.group), func(r CredentialRule) bool { return pushesTo(r, slug) }) {
+			return true
 		}
 	}
 	return false
@@ -1004,8 +992,11 @@ func IntersectAutoCeilings(approvedCfg, currentCfg *Config, client, username str
 	if approvedCfg == nil || currentCfg == nil {
 		return nil
 	}
-	approvedRules := approvedCfg.AutoCeilingForApprover(client, username, groups)
-	currentRules := currentCfg.AutoCeilingForApprover(client, username, groups)
+	return IntersectCeilings(approvedCfg.AutoCeilingForApprover(client, username, groups), currentCfg.AutoCeilingForApprover(client, username, groups))
+}
+
+// IntersectCeilings is IntersectAutoCeilings for ceilings of any kind.
+func IntersectCeilings(approvedRules, currentRules []RuleSummary) []RuleSummary {
 	if len(approvedRules) == 0 || len(currentRules) == 0 {
 		return nil
 	}

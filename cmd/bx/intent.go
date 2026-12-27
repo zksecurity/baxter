@@ -103,13 +103,18 @@ func runIntent(ctx context.Context, args []string, opts cliOptions) exitCode {
 	}
 	text = normalized
 
+	return submitIntent(ctx, "bx intent", pf, gwclient.CreateIntentInput{Text: text}, opts)
+}
+
+// submitIntent sends the request of bx intent or bx request, and prints how it can be approved.
+func submitIntent(ctx context.Context, name string, pf parsedFlags, in gwclient.CreateIntentInput, opts cliOptions) exitCode {
 	lifetime := pf.strings["lifetime"]
 	if pf.stringSet["lifetime"] && lifetime == "" {
-		fmt.Fprintln(opts.stderr, "bx intent: --lifetime requires a non-empty value")
+		fmt.Fprintln(opts.stderr, name+": --lifetime requires a non-empty value")
 		return exitUsage
 	}
 	if !utf8.ValidString(lifetime) {
-		fmt.Fprintf(opts.stderr, "bx intent: %s\n", gwclient.ErrInvalidUTF8.Error())
+		fmt.Fprintf(opts.stderr, "%s: %s\n", name, gwclient.ErrInvalidUTF8.Error())
 		return exitUsage
 	}
 	var refreshPtr *bool
@@ -120,22 +125,19 @@ func runIntent(ctx context.Context, args []string, opts cliOptions) exitCode {
 
 	sess, err := openControlSession(ctx, opts)
 	if err != nil {
-		printControlAPIError(opts.stderr, "bx intent", err, false)
+		printControlAPIError(opts.stderr, name, err, false)
 		return exitError
 	}
 	defer sess.Close()
 
-	if caps, capErr := sess.GetCapabilities(ctx); capErr == nil && !caps.HasAutoRules {
-		fmt.Fprintln(opts.stderr, `bx intent: notice: no automatic access rules apply to this client; this intent will not grant anything automatically — use "bx add" to request each permission`)
+	if caps, capErr := sess.GetCapabilities(ctx); in.Text != "" && capErr == nil && !caps.HasAutoRules {
+		fmt.Fprintln(opts.stderr, name+`: notice: no automatic access rules apply to this client; this intent will not grant anything automatically — use "bx add" to request each permission`)
 	}
 
-	res, err := sess.CreateIntent(ctx, gwclient.CreateIntentInput{
-		Text:     text,
-		Lifetime: lifetime,
-		Refresh:  refreshPtr,
-	})
+	in.Lifetime, in.Refresh = lifetime, refreshPtr
+	res, err := sess.CreateIntent(ctx, in)
 	if err != nil {
-		printControlAPIError(opts.stderr, "bx intent", err, false)
+		printControlAPIError(opts.stderr, name, err, false)
 		return exitError
 	}
 
@@ -157,7 +159,7 @@ func runIntent(ctx context.Context, args []string, opts cliOptions) exitCode {
 		fmt.Fprintf(&outBuf, "approval_expires_at: %s\n", res.ExpiresAt.UTC().Format(time.RFC3339))
 	}
 	note := fmt.Sprintf("intent %s was submitted on Baxter", gwclient.SanitizeDisplayText(res.IntentID))
-	if !writeCheckedOutput(opts.stdout, opts.stderr, "bx intent", outBuf.Bytes(), note) {
+	if !writeCheckedOutput(opts.stdout, opts.stderr, name, outBuf.Bytes(), note) {
 		return exitError
 	}
 	return exitCodeForRequestState(res.Status)
@@ -213,6 +215,9 @@ func runIntentList(ctx context.Context, args []string, opts cliOptions) exitCode
 			}
 			if !it.Deadline.IsZero() && it.Refresh && it.Deadline.After(it.ExpiresAt) {
 				line += fmt.Sprintf(" deadline=%s", it.Deadline.UTC().Format(time.RFC3339))
+			}
+			if it.Policy != "" {
+				line += " policy=true"
 			}
 			if it.Status == gwclient.RequestStateApproved {
 				line += fmt.Sprintf(" cached=%d", it.CachedDecisions)

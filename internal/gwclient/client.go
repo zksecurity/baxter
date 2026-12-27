@@ -316,6 +316,7 @@ var remoteErrors = []remoteErrorInfo{
 	{http.StatusBadRequest, errcode.InvalidCSR, "invalid enrollment CSR", false},
 	{http.StatusBadRequest, errcode.InvalidJSON, "invalid JSON request body", false},
 	{http.StatusBadRequest, errcode.LogNotKept, "this Baxter keeps its log for 24 hours only; its operator can keep all of it with -log-dir", false},
+	{http.StatusBadRequest, errcode.InvalidPolicy, "Baxter does not take this policy; check it against bx docs policy, or use the bx of the same version", false},
 	{http.StatusBadRequest, errcode.InvalidQuery, "invalid request query parameters", false},
 	{http.StatusBadRequest, errcode.InvalidRequest, "invalid request parameters", false},
 	{http.StatusBadRequest, errcode.InvalidPairs, "one or more pairs in the request are invalid", false},

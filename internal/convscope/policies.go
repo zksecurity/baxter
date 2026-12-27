@@ -115,8 +115,8 @@ func Check(source string) error {
 	if strings.TrimSpace(source) == "" {
 		return errors.New("the policy is empty")
 	}
-	if len(source) > maxPolicyBytes {
-		return fmt.Errorf("the policy is longer than %d bytes", maxPolicyBytes)
+	if len(source) > MaxPolicyBytes {
+		return fmt.Errorf("the policy is longer than %d bytes", MaxPolicyBytes)
 	}
 	unit, err := parse.Unit(strings.NewReader(source))
 	if err != nil {
@@ -239,3 +239,6 @@ func contradiction(ctx context.Context, source string, turns int, facts Facts) e
 	}
 	return nil
 }
+
+// Denies reports whether a policy has a deny().
+func Denies(source string) bool { return defines(source, "deny") }

@@ -266,6 +266,8 @@ func (d cachedDecision) isExpired(now time.Time) bool {
 type DecidedBy string
 
 const (
+	// DecidedByPolicy is a policy that a person approved.
+	DecidedByPolicy    DecidedBy = "policy"
 	DecidedByCache     DecidedBy = "cache"
 	DecidedByBudget    DecidedBy = "budget"
 	DecidedByRateLimit DecidedBy = "rate_limit"
@@ -326,7 +328,8 @@ type inflightDecision struct {
 
 type pendingIntent struct {
 	intentID         string
-	text             string
+	text             string // empty for a policy alone
+	policy           string // or empty, see policies.go
 	replacesIntentID string
 	replacesText     string
 	spec             pairGrantSpec
@@ -338,7 +341,11 @@ type pendingIntent struct {
 // is submitted, so declined and expired intents are recorded too. Escaping
 // keeps it on one line: a newline is logged as \x0a and a backslash doubled.
 func submittedIntentLogArgs(it *pendingIntent) []any {
-	return []any{"intent", it.intentID, "intent_text", logtext.EscapeHashed(it.text, maxLoggedIntentBytes)}
+	args := []any{"intent", it.intentID, "intent_text", logtext.EscapeHashed(it.text, maxLoggedIntentBytes)}
+	if it.policy != "" {
+		args = append(args, "policy", logtext.EscapeHashed(it.policy, maxLoggedIntentBytes))
+	}
+	return args
 }
 
 type intentState struct {
@@ -347,7 +354,8 @@ type intentState struct {
 	sessionID       string
 	principalID     string
 	client          string
-	text            string
+	text            string // empty for a policy alone
+	policy          string // or empty, see policies.go
 	lifetimeLabel   string
 	accessDuration  time.Duration
 	maxLifetime     time.Duration
@@ -592,6 +600,7 @@ func (it *intentState) view(actor actorIdentity) IntentView {
 		RequestID:       it.requestID,
 		Status:          RequestApproved,
 		Text:            it.text,
+		Policy:          it.policy,
 		Lifetime:        grantval.FormatLifetime(it.accessDuration),
 		AccessDuration:  it.accessDuration,
 		MaxLifetime:     maxLifetimeStr,
@@ -635,7 +644,9 @@ func validIntentID(id string) bool {
 
 // CreateIntentInput is the JSON body for POST /gw/v1/intents.
 type CreateIntentInput struct {
-	Text     string `json:"text"`
+	Text string `json:"text,omitempty"`
+	// Policy is a policy in Datalog that the agent asks a person to approve, with Text or alone.
+	Policy   string `json:"policy,omitempty"`
 	Lifetime string `json:"lifetime,omitempty"`
 	Refresh  *bool  `json:"refresh,omitzero"`
 }
@@ -682,12 +693,14 @@ func parseIntentSpec(raw string, refresh *bool, lt config.GrantLifetime) (pairGr
 	return spec, nil
 }
 
-func (c *memoryCore) activeIntentLocked(s *sessionState, now time.Time) *intentState {
-	if s == nil {
+// replacedIntentLocked returns the live intent that an approval of next replaces. An agent has one
+// text at a time, with the policy that came with it. Policies alone add to it.
+func (c *memoryCore) replacedIntentLocked(s *sessionState, next *pendingIntent, now time.Time) *intentState {
+	if s == nil || next.text == "" {
 		return nil
 	}
 	for i := len(s.intentOrder) - 1; i >= 0; i-- {
-		if it := s.intents[s.intentOrder[i]]; it != nil && it.isLive(now) {
+		if it := s.intents[s.intentOrder[i]]; it != nil && it.text != "" && it.isLive(now) {
 			return it
 		}
 	}
@@ -826,6 +839,7 @@ func (c *memoryCore) ListIntents(ctx context.Context, identity Identity) (*ListI
 					RequestID:      pr.id,
 					Status:         RequestPending,
 					Text:           pr.intent.text,
+					Policy:         pr.intent.policy,
 					Lifetime:       grantval.FormatLifetime(pr.intent.spec.accessDur),
 					AccessDuration: pr.intent.spec.accessDur,
 					MaxLifetime:    maxLifetimeStr,
@@ -1076,7 +1090,7 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 	var replacedID, replacedText string
 	for _, oldID := range slices.Clone(s.intentOrder) {
 		old := s.intents[oldID]
-		if old == nil || old.id == pr.intent.intentID {
+		if old == nil || old.id == pr.intent.intentID || old.text == "" || pr.intent.text == "" {
 			continue
 		}
 		wasLive := old.isLive(now)
@@ -1094,6 +1108,7 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 		clear(old.cache)
 		clear(old.denyCache)
 		delete(s.intents, old.id)
+		s.intentOrder = slices.DeleteFunc(s.intentOrder, func(id string) bool { return id == old.id })
 		if wasLive {
 			c.queueInfoLocked("intent_replaced",
 				"session", s.id,
@@ -1104,8 +1119,6 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 			)
 		}
 	}
-	s.intentOrder = nil
-
 	itCtx, itCancel := newGrantContext(s.ctx)
 	it := &intentState{
 		id:              pr.intent.intentID,
@@ -1114,6 +1127,7 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 		principalID:     s.principal.ID(),
 		client:          s.client,
 		text:            pr.intent.text,
+		policy:          pr.intent.policy,
 		lifetimeLabel:   pr.intent.spec.lifetimeLabel,
 		accessDuration:  pr.intent.spec.accessDur,
 		maxLifetime:     pr.intent.spec.maxDur,
@@ -1139,8 +1153,9 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 		s.intents = make(map[string]*intentState)
 	}
 	s.intents[it.id] = it
-	s.intentOrder = []string{it.id}
+	s.intentOrder = append(s.intentOrder, it.id)
 	c.scheduleIntentExpiryLocked(s, it, now)
+	c.dropPolicyGrantsLocked(s, it)
 	pr.intent.ceiling = slices.Clone(ceiling)
 	pr.intent.replacesIntentID = replacedID
 	pr.intent.replacesText = replacedText
@@ -1207,7 +1222,11 @@ func (c *memoryCore) findIntentForGitPushAdmissionLocked(s *sessionState, owner,
 		if !cand.isLive(now) || cand.approvedCfg == nil {
 			continue
 		}
-		if cand.approvedCfg.AutoCanAdmitGitPush(s.client, owner, repo, cand.approvedBy, cand.approverGroups) &&
+		if cand.policy != "" && cand.approvedCfg.PolicyCanAdmitGitPush(s.client, owner, repo, cand.approvedBy, cand.approverGroups) &&
+			c.cfg.PolicyCanAdmitGitPush(s.client, owner, repo, cand.approvedBy, cand.approverGroups) {
+			return cand
+		}
+		if cand.text != "" && cand.approvedCfg.AutoCanAdmitGitPush(s.client, owner, repo, cand.approvedBy, cand.approverGroups) &&
 			c.cfg.AutoCanAdmitGitPush(s.client, owner, repo, cand.approvedBy, cand.approverGroups) {
 			return cand
 		}
@@ -1231,7 +1250,7 @@ func (c *memoryCore) findEligibleIntentLocked(s *sessionState, terms config.Appr
 	var firstClamped pairGrantSpec
 	for i := len(s.intentOrder) - 1; i >= 0; i-- {
 		cand := s.intents[s.intentOrder[i]]
-		if !cand.isLive(now) {
+		if !cand.isLive(now) || cand.text == "" {
 			continue
 		}
 		p, ok := c.autoPolicyForIntentLocked(cand, terms)
@@ -1593,6 +1612,7 @@ func classifyDecisionAuditLabel(res decider.Result, err error) AutoDecisionLabel
 }
 
 type autoDecisionGrantMeta struct {
+	manual         bool // by a policy that a person approved, see policies.go
 	decisionID     string
 	intentID       string
 	intentApprover string
@@ -1637,6 +1657,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		approverIssuer:        meta.approverIssuer,
 		approverSub:           meta.approverSub,
 		autoIntentID:          meta.intentID,
+		byManualPolicy:        meta.manual,
 		operation:             ps.operation.grantScope(),
 		autoModel:             meta.model,
 		byPolicy:              meta.byPolicy && ps.maxRedemptions == 0, // a new one would have a new budget
@@ -1710,7 +1731,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 // release and reacquire c.mu while waiting on singleflight/concurrency slot or
 // calling an external decider. Returns an existing or newly installed grant if
 // approved, or (nil, nil) when not approved (fail closed).
-func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, cloudflareResource string, now time.Time) (*grantState, error) {
+func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, cloudflareResource string) (*grantState, error) {
 	if s == nil || len(s.intentOrder) == 0 {
 		return nil, nil
 	}
@@ -1719,6 +1740,10 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 	// nil for a reference that no secret has. The decider is asked as for any
 	// other, so that the agent cannot tell, but nothing is granted.
 	isStored, stored := pair.Target.Kind == grants.TargetStoredSecret, c.stored[pair.Target.Secret]
+	if g, denied, err := c.decideByPoliciesLocked(ctx, s, pair, binding, cloudflareResource); g != nil || denied || err != nil {
+		return g, err
+	}
+	now := c.now().UTC()
 	unlocked := false
 	for {
 		if unlocked {
@@ -2072,7 +2097,8 @@ func (c *memoryCore) reconcileIntentsLocked(old, next *config.Config, now time.T
 			if it == nil {
 				continue
 			}
-			effective := config.IntersectAutoCeilings(it.approvedCfg, next, s.client, it.approvedBy, it.approverGroups)
+			effective := config.IntersectCeilings(ceilingOf(it.approvedCfg, it.text, it.policy, s.client, it.approvedBy, it.approverGroups),
+				ceilingOf(next, it.text, it.policy, s.client, it.approvedBy, it.approverGroups))
 			if len(effective) == 0 {
 				c.revokeIntentLocked(s, it)
 				c.revokeIntentGrantsLocked(s, it)

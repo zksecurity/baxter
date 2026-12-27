@@ -20,7 +20,7 @@ func (c *memoryCore) openGrantLocked(s *sessionState, pair grants.Pair, cloudfla
 	if s == nil || len(s.intentOrder) == 0 {
 		return nil, nil
 	}
-	terms := config.ApprovalPair{Pair: pair, BranchPrefix: s.principal.BranchPrefix(), AgentName: s.principal.Name(), Client: s.client}
+	terms := termsFor(s, pair)
 	spec, err := parseGrantSpec("default", nil, c.cfg.GrantLifetime(terms))
 	if err != nil {
 		return nil, nil
@@ -31,6 +31,9 @@ func (c *memoryCore) openGrantLocked(s *sessionState, pair grants.Pair, cloudfla
 	}
 	it, pol, _, clamped, _ := c.findEligibleIntentLocked(s, terms, ps, now)
 	if it == nil || pol.Method != config.AutoMethodAuto {
+		if it := c.policyForLocked(s, pair); it != nil {
+			return c.grantByPolicyLocked(s, it, ps, repoBinding{}, now)
+		}
 		return nil, nil
 	}
 	ps.spec = clamped
@@ -59,7 +62,7 @@ func (c *memoryCore) decideCallLocked(ctx context.Context, s *sessionState, pair
 	g := c.findImplicitLiveGrantLocked(op.grantScope(), s, pair, 0, cloudflareResource, now)
 	if g == nil {
 		var err error
-		if g, err = c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, cloudflareResource, now); err != nil {
+		if g, err = c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, cloudflareResource); err != nil {
 			return nil, err
 		}
 	}

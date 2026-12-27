@@ -35,7 +35,6 @@ func TestTopicsGWFirstAndNoRemovedCommands(t *testing.T) {
 		"bx wire",
 		"bx sign",
 		"bx whoami",
-		"bx request",
 		"bx release",
 		"mcp",
 		"```yaml",

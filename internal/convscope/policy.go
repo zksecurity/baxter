@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	maxPolicyBytes = 32 << 10
+	MaxPolicyBytes = 32 << 10
 	// maxPremises limits the conditions of one rule. Mangle goes through them without looking
 	// at the time, for each fact, so a policy that was given up could go on for seconds.
 	maxPremises = 64
@@ -53,7 +53,7 @@ func evaluate(ctx context.Context, yes, source string, turns int, facts Facts, r
 	facts.Repos, facts.Created, facts.Used = slices.Clone(facts.Repos), maps.Clone(facts.Created), slices.Clone(facts.Used)
 	req.Workflow = slices.Clone(req.Workflow)
 	run := Run{Policy: source, Request: req, Facts: facts, Turns: turns}
-	if len(source) > maxPolicyBytes {
+	if len(source) > MaxPolicyBytes {
 		run.Error = "the policy is too long"
 		return run
 	}

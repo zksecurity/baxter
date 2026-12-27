@@ -245,6 +245,7 @@ var gwCommands = map[string]gwCommand{
 	"init":     {run: runInitCommand, flags: initFlagNames()},
 	"add":      {run: runAdd, flags: flagSpecNames(addFlagSpecs)},
 	"intent":   {run: runIntent, flags: flagSpecNames(intentFlagSpecs)},
+	"request":  {run: runRequest, flags: flagSpecNames(requestFlagSpecs)},
 	"wait":     {run: runWait},
 	"clear":    {run: runClear},
 	"status":   {run: runStatus, flags: flagSpecNames(statusFlagSpecs)},
@@ -280,6 +281,9 @@ func printTopicHelp(w io.Writer, cmd string) bool {
 		return true
 	case "intent":
 		printIntentUsage(w)
+		return true
+	case "request":
+		printRequestUsage(w)
 		return true
 	case "wait":
 		printWaitUsage(w)
@@ -361,6 +365,7 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  init [--replace]                       Enroll this workspace (commands also enroll on first use)")
 	fmt.Fprintln(w, "  add <permission>[=<target>]...         Add permissions (granted if standing, instant, or auto-approved; else pending)")
+	fmt.Fprintln(w, "  request --policy <f> | --intent <f>    Ask a person for access with a Datalog policy, an intent, or both")
 	fmt.Fprintln(w, "  intent <text> | list | rm <id>         Submit, list, or revoke an automatic-decision intent")
 	fmt.Fprintln(w, "  wait                                   Wait for the pending request to be decided")
 	fmt.Fprintln(w, "  clear                                  Cancel the pending request (grants untouched)")
