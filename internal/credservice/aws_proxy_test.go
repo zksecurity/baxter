@@ -295,16 +295,20 @@ func TestAWSRequestLimits(t *testing.T) {
 		}
 	}
 	const list = "lambda/us-east-1/2015-03-31/functions"
-	for range 4 { // these do not finish, and leave room for others
+	// A body where there must be none is refused at its first byte. The connection stays open,
+	// but the memory is given back.
+	var refused sync.WaitGroup
+	for range 4 {
 		pr, pw := io.Pipe()
 		defer pw.Close()
-		go func() {
+		refused.Go(func() {
 			r := httptest.NewRequestWithContext(t.Context(), "GET", enrolled.Origin+aws.ProxyRoute+list, pr)
 			r.ContentLength, r.TLS = -1, peer.TLS
 			h.ServeHTTP(httptest.NewRecorder(), r)
-		}()
+		})
 		_, _ = pw.Write([]byte(" "))
 	}
+	refused.Wait()
 	var stuck []*io.PipeWriter
 	done := make(chan *deadlines)
 	for range 2 {
