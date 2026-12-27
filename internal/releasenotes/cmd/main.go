@@ -79,6 +79,7 @@ func checkRange(fsys fs.FS, base, commitRange string, includeTaggedVersions bool
 		return "", err
 	}
 	added, err := changedNotes(commitRange, "A")
+	added = slices.DeleteFunc(added, released)
 	if err != nil || len(added) == 0 {
 		return "", err
 	}
@@ -126,6 +127,27 @@ func noteVersions(base string) ([]string, error) {
 		}
 	}
 	return versions, nil
+}
+
+// released reports whether the version of these notes was tagged at an earlier commit of this
+// branch that has them. That is a pre-release from the branch: when it goes into main, there
+// is nothing left to release for it. A tag at HEAD itself may still need its release.
+func released(name string) bool {
+	tag, err := releasenotes.VersionOf(name)
+	if err != nil {
+		return false
+	}
+	ref := "refs/tags/" + tag
+	commit := ref + "^{commit}"
+	if _, err := gitLines("cat-file", "-e", ref+":"+name); err != nil {
+		return false
+	}
+	if _, err := gitLines("merge-base", "--is-ancestor", commit, "HEAD"); err != nil {
+		return false
+	}
+	tagged, err1 := gitLines("rev-parse", "--verify", commit)
+	head, err2 := gitLines("rev-parse", "--verify", "HEAD")
+	return err1 == nil && err2 == nil && !slices.Equal(tagged, head)
 }
 
 func changedNotes(commitRange, filter string) ([]string, error) {

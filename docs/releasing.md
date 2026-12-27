@@ -15,7 +15,8 @@ that it adds no release-notes file, or exactly one whose version is valid,
 higher than the latest `v*` tag and every version already recorded on
 `main`, and whose notes are non-empty. The tag and generated asset filenames
 must be valid. Pull requests into `main` without a new release-notes file
-do not create a release. To remove or rename notes for a pending release,
+do not create a release. Notes of a pre-release that was already
+tagged on an earlier commit of the branch do not count. To remove or rename notes for a pending release,
 tag the release commit first, or ask the owner to handle the pending release
 manually.
 

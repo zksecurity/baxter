@@ -202,3 +202,42 @@ func TestPendingReleaseNotesCannotBeRemoved(t *testing.T) {
 		})
 	}
 }
+
+// A pre-release is tagged on its branch. Later pull requests and the merge of that branch still
+// add its notes, but do not release it again.
+func TestNotesOfAnEarlierPreRelease(t *testing.T) {
+	git := gitRepo(t)
+	base := git("rev-parse", "HEAD")
+	commit := func(name, text string) {
+		t.Helper()
+		writeFile(t, name, text)
+		git("add", ".")
+		git("commit", "-q", "-m", name)
+	}
+	git("checkout", "-q", "-b", "next")
+	commit("release-notes/v0.4.0-rc.1.md", "first try\n")
+	git("tag", "v0.4.0-rc.1")
+	// A run for the tagged commit itself may have to finish the release.
+	if code, out, errOut := runCmd("push", base); code != 0 || out != "v0.4.0-rc.1\n" {
+		t.Fatalf("push of the tagged commit: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	commit("main.go", "package main\n")
+	for _, command := range []string{"check", "push"} {
+		if code, out, errOut := runCmd(command, base); code != 0 || out != "" || errOut != "" {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", command, code, out, errOut)
+		}
+	}
+	commit("release-notes/v0.4.0.md", "the release\n")
+	if code, out, errOut := runCmd("check", base); code != 0 || out != "release v0.4.0\n" {
+		t.Errorf("check with the next release: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCmd("push", base); code != 0 || out != "v0.4.0\n" {
+		t.Errorf("push with the next release: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	// A tag on another branch does not count.
+	git("checkout", "-q", "-b", "other", base)
+	commit("release-notes/v0.4.0-rc.1.md", "first try\n")
+	if code, _, errOut := runCmd("check", base); code != 1 || !strings.Contains(errOut, "not higher than the latest release") {
+		t.Errorf("notes tagged elsewhere: exit %d, stderr %q", code, errOut)
+	}
+}
