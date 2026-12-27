@@ -217,3 +217,15 @@ func TestDefaultGitHubHostKeysParse(t *testing.T) {
 		t.Fatalf("unexpected default host keys=%d algos=%v", len(keys), algos)
 	}
 }
+
+func TestRemoteExec(t *testing.T) {
+	for _, raw := range []string{"@github.com/org/r", "@ssh.github.com/org/r", "@bx.invalid/org/r", "@host:2222/org/r", "@git.example/org/../r", "@git.example/org/./r", "@git.example/org/r.git.git", "@git.example/-x/r", "@git.example/org/r;ls", "@git.example//org/r", "@git.example/r", "@git.example/org/", "@git.example/../x/r"} {
+		if _, err := ParseExecCommand("git-upload-pack '/" + raw + "'"); !errors.Is(err, ErrInvalidRepositoryPath) {
+			t.Errorf("accepted remote %q", raw)
+		}
+	}
+	c, err := ParseExecCommand("git-receive-pack '/@git.example/Team/Tools/Repo.git'")
+	if err != nil || c.RepoSlug() != "git.example/team/tools/repo" || c.UpstreamExecCommand() != "git-receive-pack 'team/tools/repo.git'" || c.pair().Target.String() != c.RepoSlug() {
+		t.Fatalf("remote = %+v, %v", c, err)
+	}
+}

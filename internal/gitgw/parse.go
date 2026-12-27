@@ -1,5 +1,5 @@
 // Package gitgw implements a stateless git-over-SSH relay (`git@`) that
-// enforces session and grant authorization, relays fetches verbatim to GitHub,
+// enforces session and grant authorization, relays fetches verbatim to the configured host,
 // and checks receive-pack command lists before forwarding pushes upstream.
 package gitgw
 
@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 )
@@ -23,13 +24,35 @@ const (
 type ParsedCommand struct {
 	Direction string // DirectionFetch or DirectionPush
 	GitCmd    string // "git-upload-pack" or "git-receive-pack"
+	Host      string // empty for the built-in GitHub relay
 	Owner     string // case-preserving owner
 	Repo      string // case-preserving repo (without .git)
 }
 
-// RepoSlug returns the canonical lowercase `owner/repo` string.
+// RepoSlug returns the canonical path, qualified with the host for custom remotes.
 func (c ParsedCommand) RepoSlug() string {
-	return strings.ToLower(c.Owner + "/" + c.Repo)
+	slug := gitpolicy.Canonical(c.Owner + "/" + c.Repo)
+	if c.Host != "" {
+		return c.Host + "/" + slug
+	}
+	return slug
+}
+
+// pair keeps the built-in GitHub identity check separate from remotes,
+// where the policy and upstream both use the same host and path.
+func (c ParsedCommand) pair() grants.Pair {
+	perm := githubpolicy.PermContentsRead
+	if c.Direction == DirectionPush {
+		perm = githubpolicy.PermContentsWrite
+	}
+	name, path, _ := strings.Cut(c.RepoSlug(), "/")
+	if c.Host != "" {
+		perm = gitpolicy.PermFetch
+		if c.Direction == DirectionPush {
+			perm = gitpolicy.PermPush
+		}
+	}
+	return grants.Pair{Permission: perm, Target: grants.Target{Kind: grants.TargetRepo, Owner: name, Repo: path}}
 }
 
 // UpstreamExecCommand returns the case-preserving upstream SSH exec command, e.g.
@@ -66,10 +89,11 @@ var (
 )
 
 // ParseExecCommand strictly parses a git@ SSH exec command.
-// It accepts only `git-upload-pack '<owner>/<repo>.git'` or
+// It accepts `git-upload-pack '<owner>/<repo>.git'` or
 // `git-receive-pack '<owner>/<repo>.git'` (with optional single leading `/`
 // for ssh:// URLs and optional `.git` suffix), rejecting extra arguments,
-// path traversal, shell metacharacters, or malformed repo names.
+// path traversal, shell metacharacters, or malformed repo names. An
+// @host prefix selects a configured remote with a possibly nested path.
 func ParseExecCommand(raw string) (ParsedCommand, error) {
 	var (
 		dir    string
@@ -103,6 +127,18 @@ func ParseExecCommand(raw string) (ParsedCommand, error) {
 	inner = strings.TrimPrefix(inner, "/")
 	// Strip a single trailing .git suffix if present.
 	slug := strings.TrimSuffix(inner, ".git")
+
+	// The @ prefix cannot be a GitHub owner. Never interpret a rejected
+	// host or path as an ordinary GitHub command.
+	if route, remote := strings.CutPrefix(slug, "@"); remote {
+		host, path, _ := strings.Cut(route, "/")
+		if !gitpolicy.RemoteHost(host) || !gitpolicy.ValidPath(path) {
+			return ParsedCommand{}, ErrInvalidRepositoryPath
+		}
+		path = gitpolicy.Canonical(path)
+		i := strings.LastIndexByte(path, '/')
+		return ParsedCommand{Direction: dir, GitCmd: gitCmd, Host: host, Owner: path[:i], Repo: path[i+1:]}, nil
+	}
 
 	owner, repo, ok := strings.Cut(slug, "/")
 	if !ok || strings.Contains(repo, "/") {

@@ -13,6 +13,7 @@ import (
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/config/cfgval"
 	"github.com/zksecurity/baxter/internal/enroll"
+	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
@@ -302,6 +303,8 @@ func checkRestartFields(old, next *config.Config) error {
 		return errors.New("github.ssh-upstream-addr change requires restart")
 	case (strings.TrimSpace(old.GitHub.SSHKey.Reveal()) != "") != (strings.TrimSpace(next.GitHub.SSHKey.Reveal()) != ""):
 		return errors.New("enabling or disabling Git SSH requires restart")
+	case (len(old.Git) == 0) != (len(next.Git) == 0) && old.GitHub.SSHKey.IsEmpty():
+		return errors.New("enabling or disabling Git SSH requires restart")
 	case old.Owner != next.Owner:
 		return errors.New("owner change requires restart")
 	}
@@ -321,6 +324,10 @@ func githubBackingChanged(old, next *config.Config) bool {
 }
 
 func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
+	if gitpolicy.IsPermission(pair.Permission) {
+		host := pair.Target.Owner
+		return !old.Git[host].Equal(next.Git[host])
+	}
 	if aws.IsPermission(pair.Permission) {
 		before, after := old.AWS, next.AWS
 		return before.RoleFor(pair.Permission) != after.RoleFor(pair.Permission) || before.Region != after.Region || before.STSEndpointURL != after.STSEndpointURL ||
@@ -385,6 +392,11 @@ func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
 // intent was approved. A new key for the same thing is no such change: it ends the grants,
 // and the intent can lead to new ones.
 func pairReachChanged(pair grants.Pair, old, next *config.Config) bool {
+	if gitpolicy.IsPermission(pair.Permission) {
+		host := pair.Target.Owner
+		before, after := old.Git[host], next.Git[host]
+		return before.Address(host) != after.Address(host) || before.User() != after.User() || before.SSHKey.IsEmpty() != after.SSHKey.IsEmpty()
+	}
 	if aws.IsPermission(pair.Permission) || pair.Permission == aws.PermAPI {
 		return old.AWS.RoleFor(pair.Permission) != next.AWS.RoleFor(pair.Permission) || old.AWS.Region != next.AWS.Region
 	}

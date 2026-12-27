@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 )
 
 const (
@@ -81,13 +83,22 @@ type GitExecPlan struct {
 // applied by gw git. Ordinary insteadOf rewrites both fetch URLs and explicit
 // pushurl entries without discarding foreign push URLs on multi-URL remotes or
 // overriding longer caller insteadOf mirror rules on push.
-func TransientHostConfigEntries() []GitConfigEntry {
+func TransientHostConfigEntries(hosts ...string) []GitConfigEntry {
 	entries := make([]GitConfigEntry, 0, len(GitHubHostPrefixes))
 	for _, prefix := range GitHubHostPrefixes {
 		entries = append(entries, GitConfigEntry{
 			Key:   "url." + GitGatewayAliasPrefix + ".insteadOf",
 			Value: prefix,
 		})
+	}
+	for _, host := range hosts {
+		if !gitpolicy.RemoteHost(host) {
+			continue
+		}
+		key := "url." + GitGatewayAliasPrefix + "@" + host + "/.insteadOf"
+		for _, prefix := range []string{"git@" + host + ":", "ssh://git@" + host + "/", "ssh://" + host + "/", "https://" + host + "/"} {
+			entries = append(entries, GitConfigEntry{Key: key, Value: prefix})
+		}
 	}
 	return entries
 }
@@ -223,8 +234,11 @@ func PrepareGitExec(ctx context.Context, args []string, opts GitExecOptions) (Gi
 	if _, _, err := enrollBeforeExecOrWarn(enrollCtx, SessionOptions{Cwd: opts.Cwd, Getenv: opts.Getenv, Now: opts.Now, Warnings: opts.Notices, Notices: opts.Notices}, true); err != nil {
 		return GitExecPlan{}, err
 	}
+	// Enrollment advertises only the host names. The relay verifies the
+	// current binding on every operation, even if this cache is stale.
+	hosts := enrolledGitHosts(enrollCtx, opts)
 	shimCmd := shellQuote(exe) + " " + GitSSHInternalFlag
-	env := buildRoutedGitEnv(opts.Environ, opts.Cwd, opts.Getenv, shimCmd, exe, opts.GitBin)
+	env := buildRoutedGitEnv(opts.Environ, opts.Cwd, opts.Getenv, shimCmd, exe, opts.GitBin, hosts...)
 	return GitExecPlan{
 		Args: append([]string(nil), args...),
 		Env:  env,
@@ -316,6 +330,23 @@ func resolveHelperGitBinary(environ []string, getenv GetenvFunc) (string, error)
 	return lookPathExcludingSelf("git", getenv)
 }
 
+func enrolledGitHosts(ctx context.Context, opts GitExecOptions) []string {
+	endpoint, err := LoadEndpointConfig(defaultGetenv(opts.Getenv))
+	if err != nil {
+		return nil
+	}
+	ws, err := DiscoverExisting(ctx, opts.Cwd, opts.Getenv)
+	if err != nil {
+		return nil
+	}
+	defer ws.Close()
+	gen, err := ws.LoadCurrentGenerationContext(ctx)
+	if err != nil || gen.Record.Origin != endpoint.Origin.Canonical {
+		return nil
+	}
+	return gen.Record.GitHosts
+}
+
 func buildRoutedGitEnv(
 	environ []string,
 	cwd string,
@@ -323,6 +354,7 @@ func buildRoutedGitEnv(
 	shimCmd string,
 	signProgram string,
 	gitBin string,
+	hosts ...string,
 ) []string {
 	getenv = defaultGetenv(getenv)
 	env := StripBootstrapEnv(environ)
@@ -334,7 +366,7 @@ func buildRoutedGitEnv(
 	// If the caller supplied an invalid or overflowing GIT_CONFIG_COUNT, leave
 	// it untouched without adding any config entries so native git reports its
 	// own error (or runs commands that ignore config).
-	entries := TransientHostConfigEntries()
+	entries := TransientHostConfigEntries(hosts...)
 	if signProgram != "" {
 		entries = append(entries, GitConfigEntry{Key: "gpg.ssh.program", Value: signProgram})
 	}

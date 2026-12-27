@@ -435,6 +435,7 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 		}
 
 		resp = enrollproto.EnrollResponse{
+			GitHosts:            s.state.gitHosts,
 			Origin:              canonOrigin.Canonical,
 			Name:                principal.Name(),
 			Client:              principal.Client(),
@@ -695,6 +696,7 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 			}
 			outcome = "noop"
 			resp = enrollproto.RenewResponse{
+				GitHosts:            s.state.gitHosts,
 				Renewed:             false,
 				Name:                principal.Name(),
 				Client:              principal.Client(),
@@ -773,6 +775,7 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 			s.renewLast[principal.ID()] = pubNow
 			outcome = "renewed"
 			resp = enrollproto.RenewResponse{
+				GitHosts:            s.state.gitHosts,
 				Renewed:             true,
 				Name:                principal.Name(),
 				Client:              principal.Client(),

@@ -15,6 +15,7 @@ import (
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/enroll"
+	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/namestore"
@@ -566,7 +567,7 @@ func (m *Manager) AuthorizeSession(ctx context.Context, sessionID string, pair g
 		return nil, err
 	}
 	// Upload-pack requests identify a repository before any ref negotiation.
-	if pair.Permission == githubpolicy.PermContentsRead {
+	if pair.Permission == githubpolicy.PermContentsRead || pair.Permission == gitpolicy.PermFetch {
 		ctx = WithGitHubOperation(ctx, "git.fetch", nil)
 	}
 	return c.AuthorizeSession(ctx, sessionID, pair)
@@ -576,12 +577,21 @@ func (m *Manager) AuthorizeSession(ctx context.Context, sessionID string, pair g
 // supplied. Otherwise it requires a live github:contents:write grant covering
 // each target (branch or tag, including delete/update options).
 func (m *Manager) AuthorizeGitPush(ctx context.Context, sessionID, owner, repo string, refs ...grants.Target) (*AuthorizationResult, error) {
+	return m.authorizePush(ctx, sessionID, githubpolicy.PermContentsWrite, owner, repo, refs)
+}
+
+// AuthorizeRemoteGitPush checks a configured SSH remote and all its updates.
+func (m *Manager) AuthorizeRemoteGitPush(ctx context.Context, sessionID, host, path string, refs ...grants.Target) (*AuthorizationResult, error) {
+	return m.authorizePush(ctx, sessionID, gitpolicy.PermPush, host, path, refs)
+}
+
+func (m *Manager) authorizePush(ctx context.Context, sessionID, permission, owner, repo string, refs []grants.Target) (*AuthorizationResult, error) {
 	c, err := m.getCore()
 	if err != nil {
 		return nil, err
 	}
 	if len(refs) == 0 {
-		pair := grants.Pair{Permission: githubpolicy.PermContentsWrite, Target: grants.Target{
+		pair := grants.Pair{Permission: permission, Target: grants.Target{
 			Kind: grants.TargetRepo, Owner: owner, Repo: repo,
 		}}
 		return c.authorizeSession(ctx, sessionID, []grants.Pair{pair}, true)
@@ -590,7 +600,7 @@ func (m *Manager) AuthorizeGitPush(ctx context.Context, sessionID, owner, repo s
 	for i, target := range refs {
 		target.Owner = owner
 		target.Repo = repo
-		pairs[i] = grants.Pair{Permission: githubpolicy.PermContentsWrite, Target: target}
+		pairs[i] = grants.Pair{Permission: permission, Target: target}
 	}
 	return c.authorizeSession(WithGitHubOperation(ctx, "git.push", nil), sessionID, pairs, false)
 }

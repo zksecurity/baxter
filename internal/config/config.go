@@ -18,6 +18,7 @@ import (
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config/cfgval"
 	"github.com/zksecurity/baxter/internal/convscope"
+	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
@@ -57,6 +58,7 @@ type Config struct {
 	Lifetimes        LifetimesConfig                      `yaml:"lifetimes"`
 	Requests         RequestsConfig                       `yaml:"requests,omitempty"`
 	Tokenize         TokenizeConfig                       `yaml:"tokenize,omitempty"`
+	Git              map[string]gitpolicy.Remote          `yaml:"git,omitempty"`
 	GitHub           githubpolicy.GitHubConfig            `yaml:"github"`
 	Signing          sshpolicy.SigningConfig              `yaml:"signing,omitempty"`
 	Boxes            map[string]sshpolicy.BoxConfig       `yaml:"boxes"`
@@ -368,8 +370,16 @@ func (c *Config) Validate() error {
 		return cfgval.Check(ErrInvalidDerivedTTL.Error(), ErrInvalidDerivedTTL)
 	}
 
-	if err := githubpolicy.ValidateGitHub(&c.GitHub); err != nil {
-		return cfgval.Check("invalid github configuration", err)
+	for host, remote := range c.Git {
+		if err := remote.Validate(host); err != nil {
+			return cfgval.Check(err.Error(), err)
+		}
+	}
+	gh := c.GitHub
+	if len(c.Git) == 0 || !gh.Token.IsEmpty() || !gh.SSHKey.IsEmpty() || gh.SSHUpstreamAddr != "" || gh.APIBaseURL != "" || len(gh.Repos) != 0 || len(gh.HostKeys) != 0 {
+		if err := githubpolicy.ValidateGitHub(&c.GitHub); err != nil {
+			return cfgval.Check("invalid github configuration", err)
+		}
 	}
 
 	if err := sshpolicy.ValidateSigning(c.Signing); err != nil {

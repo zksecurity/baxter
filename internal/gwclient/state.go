@@ -1067,6 +1067,7 @@ func cleanupStaleRecordTempsLocked(genFD int) {
 // GenerationRecord is the single atomic JSON file storing one generation's
 // certificate, issuer certificate, identity metadata, origin, and creation path.
 type GenerationRecord struct {
+	GitHosts []string `json:"git_hosts,omitempty"`
 	// The enrollment key is public and binds the stable principal ID.
 	OriginalSPKI   []byte `json:"original_spki,omitempty"`
 	AlternateKey   bool   `json:"alternate_key,omitempty"`

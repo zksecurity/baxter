@@ -16,6 +16,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/sshgw"
@@ -36,7 +37,9 @@ type Authorizer interface {
 
 // Config configures the stateless git-over-SSH relay handler.
 type Config struct {
-	// SSHKeyPEM is the owner's SSH private key PEM for upstream GitHub. Required.
+	Remotes     map[string]gitpolicy.Remote
+	LiveRemotes func() map[string]gitpolicy.Remote
+	// SSHKeyPEM holds the private key for GitHub when enabled.
 	SSHKeyPEM string
 	// UpstreamAddr defaults to github.com:22; overridable for tests.
 	UpstreamAddr string
@@ -52,11 +55,14 @@ type Config struct {
 	RecheckInterval time.Duration
 }
 
-// Handler implements sshgw.GitHandler as a stateless SSH relay to GitHub.
+// Handler implements sshgw.GitHandler as a stateless SSH relay to configured Git hosts.
 type Handler struct {
 	auth                Authorizer
 	liveConfig          func() *githubpolicy.GitHubConfig
 	operationConfig     *githubpolicy.GitHubConfig
+	remotes             func() map[string]gitpolicy.Remote
+	remoteHost          string
+	remote              gitpolicy.Remote
 	log                 *auditlog.Logger
 	now                 func() time.Time
 	dialTimeout         time.Duration
@@ -105,9 +111,25 @@ func New(cfg Config, auth Authorizer, log *auditlog.Logger) (*Handler, error) {
 	if log == nil {
 		log = auditlog.New(nil, 200)
 	}
-	ownerSigner, hostKeys, hostKeyAlgos, upstreamAddr, err := parseUpstream(cfg.SSHKeyPEM, cfg.UpstreamAddr, cfg.HostKeys)
-	if err != nil {
-		return nil, err
+	for host, remote := range cfg.Remotes {
+		if err := remote.Validate(host); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.LiveRemotes == nil {
+		remotes := cfg.Remotes
+		cfg.LiveRemotes = func() map[string]gitpolicy.Remote { return remotes }
+	}
+	var ownerSigner ssh.Signer
+	var hostKeys []ssh.PublicKey
+	var hostKeyAlgos []string
+	var upstreamAddr string
+	if cfg.SSHKeyPEM != "" || len(cfg.Remotes) == 0 {
+		var err error
+		ownerSigner, hostKeys, hostKeyAlgos, upstreamAddr, err = parseUpstream(cfg.SSHKeyPEM, cfg.UpstreamAddr, cfg.HostKeys)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	upstreamUser := strings.TrimSpace(cfg.UpstreamUser)
@@ -138,6 +160,7 @@ func New(cfg Config, auth Authorizer, log *auditlog.Logger) (*Handler, error) {
 	return &Handler{
 		auth:               auth,
 		liveConfig:         cfg.LiveConfig,
+		remotes:            cfg.LiveRemotes,
 		log:                log,
 		now:                nowFn,
 		dialTimeout:        dialTimeout,
@@ -181,7 +204,21 @@ func parseUpstream(key, addr string, pins []string) (ssh.Signer, []ssh.PublicKey
 	return signer, hostKeys, algos, addr, nil
 }
 
-func (h *Handler) forOperation() (*Handler, error) {
+func (h *Handler) forOperation(host string) (*Handler, error) {
+	if host != "" {
+		r, ok := h.remotes()[host]
+		if !ok || len(r.HostKeys) == 0 {
+			return nil, errors.New("gitgw: unconfigured Git host")
+		}
+		op := *h
+		op.remoteHost, op.remote, op.upstreamUser = host, r, r.User()
+		var err error
+		op.ownerSigner, op.hostKeys, op.hostKeyAlgos, op.upstreamAddr, err = parseUpstream(r.SSHKey.Reveal(), r.Address(host), r.HostKeys)
+		return &op, err
+	}
+	if h.liveConfig == nil && h.ownerSigner == nil {
+		return nil, errors.New("gitgw: GitHub SSH is disabled")
+	}
 	if h.liveConfig == nil {
 		return h, nil
 	}
@@ -199,6 +236,10 @@ func (h *Handler) forOperation() (*Handler, error) {
 // A new grant may appear while an old operation is being rechecked.
 // Keep that grant from authorizing use of the operation's retired upstream credentials.
 func (h *Handler) configStillCurrent() bool {
+	if h.remoteHost != "" {
+		current, ok := h.remotes()[h.remoteHost]
+		return ok && h.remote.Equal(current)
+	}
 	if h.liveConfig == nil {
 		return true
 	}
@@ -401,18 +442,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 		return
 	}
 
-	perm := githubpolicy.PermContentsRead
-	if parsed.Direction == DirectionPush {
-		perm = githubpolicy.PermContentsWrite
-	}
-	pair := grants.Pair{
-		Permission: perm,
-		Target: grants.Target{
-			Kind:  grants.TargetRepo,
-			Owner: strings.ToLower(parsed.Owner),
-			Repo:  strings.ToLower(parsed.Repo),
-		},
-	}
+	pair := parsed.pair()
 
 	sessDone, live := h.auth.SessionLive(req.SessionID)
 	if !live {
@@ -433,7 +463,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 	if authRes != nil && authRes.Client != "" {
 		req.Client = authRes.Client
 	}
-	if err != nil || authRes.RepoID <= 0 {
+	if err != nil || authRes == nil || (parsed.Host == "" && authRes.RepoID <= 0) {
 		var reason auditlog.DenialCode
 		var message string
 		var missing *credservice.MissingGrantError
@@ -468,7 +498,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 	}
 	// Take a config snapshot after authorization. Reload revokes the grant
 	// if any GitHub settings changed, including during snapshot selection.
-	op, err := h.forOperation()
+	op, err := h.forOperation(parsed.Host)
 	if err != nil {
 		h.logWarn(req.Client, "git_op",
 			"session", req.SessionID,
@@ -518,9 +548,20 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 	}
 }
 
-func (h *Handler) authorizeExec(ctx context.Context, sessionID string, pair grants.Pair) (*credservice.AuthorizationResult, error) {
+type remotePushAuthorizer interface {
+	AuthorizeRemoteGitPush(context.Context, string, string, string, ...grants.Target) (*credservice.AuthorizationResult, error)
+}
+
+func (h *Handler) authorizeExec(ctx context.Context, sessionID string, pair grants.Pair, refs ...grants.Target) (*credservice.AuthorizationResult, error) {
+	if pair.Permission == gitpolicy.PermPush {
+		a, ok := h.auth.(remotePushAuthorizer)
+		if !ok {
+			return nil, credservice.ErrAccessDenied
+		}
+		return a.AuthorizeRemoteGitPush(ctx, sessionID, pair.Target.Owner, pair.Target.Repo, refs...)
+	}
 	if pair.Permission == githubpolicy.PermContentsWrite {
-		return h.auth.AuthorizeGitPush(ctx, sessionID, pair.Target.Owner, pair.Target.Repo)
+		return h.auth.AuthorizeGitPush(ctx, sessionID, pair.Target.Owner, pair.Target.Repo, refs...)
 	}
 	// Upload-pack serves the whole repository, so fetch requires contents read
 	// (also satisfied by any contents write grant on the repo).
@@ -610,13 +651,7 @@ func (h *Handler) verifyRepoIdentity(ctx context.Context, req sshgw.GitExecReque
 		h.failOp(req, auth, "Baxter: Git configuration changed; retry\n")
 		return false
 	}
-	perm := githubpolicy.PermContentsRead
-	if parsed.Direction == DirectionPush {
-		perm = githubpolicy.PermContentsWrite
-	}
-	pair := grants.Pair{Permission: perm, Target: grants.Target{
-		Kind: grants.TargetRepo, Owner: strings.ToLower(parsed.Owner), Repo: strings.ToLower(parsed.Repo),
-	}}
+	pair := parsed.pair()
 	current, err := h.authorizeExec(ctx, req.SessionID, pair)
 	if err == nil && current.RepoID == auth.RepoID {
 		return true
@@ -663,7 +698,11 @@ func (h *Handler) handleUpstreamConnectFailure(req sshgw.GitExecRequest, parsed 
 		"result", "upstream_error",
 		"reason", auditlog.DenialUpstreamConnectFailed,
 	}, connectErr.LogFields()...)...)
-	h.failOp(req, auth, githubConnectMessage(connectErr)+"\n")
+	message := githubConnectMessage(connectErr)
+	if parsed.Host != "" {
+		message = "Baxter: could not connect to " + parsed.Host + " (log " + connectErr.LogID + ")"
+	}
+	h.failOp(req, auth, message+"\n")
 }
 
 func (h *Handler) handleFetch(ctx context.Context, req sshgw.GitExecRequest, parsed ParsedCommand, auth *credservice.AuthorizationResult, agentDropped *atomic.Bool) {
@@ -854,6 +893,16 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 		return
 	}
 
+	// Provider-specific push options can perform extra actions, such as
+	// opening a merge request. A ref update authorizes none of these.
+	if parsed.Host != "" && parsedPush.Caps.PushOptions {
+		msg := "Baxter: push options are not supported for this Git host"
+		updates := parsedPush.Updates()
+		reason := auditlog.DenialGrantMissing
+		refusePush(repoSlug, "rejected", reason, len(updates), parsedPush.Caps, denyAllUpdates(updates, reason, msg), msg, true)
+		return
+	}
+
 	// Empty push (e.g. git push when already up to date, or client closed cleanly).
 	if parsedPush.UpdateCount() == 0 {
 		if len(parsedPush.RawBytes) > 0 {
@@ -900,7 +949,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 		return
 	}
 
-	pushAuth, authErr := h.auth.AuthorizeGitPush(ctx, req.SessionID, parsed.Owner, parsed.Repo, targets...)
+	pushAuth, authErr := h.authorizeExec(ctx, req.SessionID, parsed.pair(), targets...)
 	targets = nil
 	repoVerified := authErr == nil && pushAuth != nil && pushAuth.RepoID == auth.RepoID
 	if !repoVerified || pushAuth.BranchPrefix != auth.BranchPrefix {
@@ -1042,7 +1091,11 @@ func (h *Handler) reportRelayFailure(req sshgw.GitExecRequest, direction, verifi
 		fields = append(fields, "repo", verifiedRepo)
 	}
 	h.logWarn(req.Client, "git_relay_failed", fields...)
-	writeChannelStderr(req.Channel, gitRelayFailureMessage(res.reason, logID))
+	message := gitRelayFailureMessage(res.reason, logID)
+	if h.remoteHost != "" {
+		message = strings.ReplaceAll(message, "GitHub", h.remoteHost)
+	}
+	writeChannelStderr(req.Channel, message)
 }
 
 func gitRelayFailureMessage(reason sshgw.RelayFailure, logID string) string {
@@ -1383,7 +1436,7 @@ func gitPushAuthFailure(
 		byRef := make(map[string]refDenial)
 		firstSet := false
 		for i, pair := range missing.MissingPairs() {
-			if pair.Permission != githubpolicy.PermContentsWrite {
+			if pair.Permission != githubpolicy.PermContentsWrite && pair.Permission != gitpolicy.PermPush {
 				continue
 			}
 			pair, advice := credservice.WithRepoSpelling(pair, missing.AdviceFor(i), owner, repo)

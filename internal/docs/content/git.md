@@ -9,18 +9,27 @@ git config --global user.signingKey bx:baxter
 
 Add `git config --global commit.gpgSign true` if you want every commit signed
 automatically, and `git config --global tag.gpgSign true` if you want every
-annotated tag signed automatically. Commit signing needs `sign:commit` and tag
-signing needs `sign:tag`; neither permission implies the other. Then use
-`bx git <args>` for GitHub remotes and Baxter signing:
+annotated tag signed automatically. Commit signing needs `sign.commit` and tag
+signing needs `sign.tag`; neither permission implies the other. Then use
+`bx git <args>` for configured remotes and Baxter signing:
 
 ```sh
-bx add github:contents:read=OWNER/REPO 'github:contents:write=OWNER/REPO@agent/<your-name>/*' sign:commit
-bx wait
 bx git clone https://github.com/OWNER/REPO.git
 bx git -C REPO checkout -b agent/<your-name>/change
 bx git -C REPO commit -S -m "fix: handle empty response"
 bx git -C REPO push -u origin HEAD
 ```
+
+## Git Hosts
+
+Use the host and complete repository path in the policy, for example
+`allow() :- request("git.fetch", "code.example.org/team/widgets").`
+For a configured GitLab or private server, run
+`bx git clone git@code.example.org:team/widgets.git`. Baxter uses the SSH
+destination and host keys configured by the operator. Repository paths
+are lowercase on custom servers. Branch and tag names retain case.
+The operator can also enable GitHub with its own SSH and API credentials.
+A policy for the GitHub API does not authorize Git pushes or signing.
 
 ## What `bx git` adds per invocation
 
@@ -32,8 +41,8 @@ Baxter request. It adds transient environment settings
 (`GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` and
 `GIT_SSH_COMMAND`):
 
-- `url.ssh://git@bx.invalid/.insteadOf` for GitHub URLs and `GIT_SSH_COMMAND`
-  for Baxter SSH transport (non-GitHub hosts keep your own SSH launcher).
+- `url.ssh://git@bx.invalid/.insteadOf` for GitHub URLs, host-specific rewrites for configured servers and `GIT_SSH_COMMAND`
+  for Baxter SSH transport (other hosts keep your own SSH launcher).
 - `gpg.ssh.program` pointing to `bx`.
 
 `bx git` never sets `gpg.format`, `gpg.ssh.defaultKeyCommand`,
@@ -69,17 +78,10 @@ Your existing signing setups work unchanged while fetching or pushing through
 - Signature verification (`verify-commit`, `verify-tag`, `log --show-signature`) passes
   through to your configured `gpg.ssh.program` (or `ssh-keygen`) offline.
 
-## Grants, identity, tags, and caveats
+## Signing Policy and Identity
 
-- **Missing `sign:commit` grant**: commit signing fails naming
-  `bx add sign:commit` (or advising to ask the human when Baxter policy
-  refuses `sign:commit`) and committing unsigned (`--no-gpg-sign` or
-  `commit.gpgSign=false`). If Baxter has no signing key configured,
-  signing fails suggesting `--no-gpg-sign`.
-- **Missing `sign:tag` grant**: tag signing (`git tag -s`, `tag.gpgSign=true`)
-  is separate from `sign:commit`. Without `sign:tag`, signing fails naming
-  `bx add sign:tag` (or advising to ask the human when Baxter policy refuses
-  `sign:tag`) and tagging unsigned (`--no-sign` or `tag.gpgSign=false`).
+- A commit signature requires `allow() :- request("sign.commit").`
+- A tag signature requires `allow() :- request("sign.tag").`
   Lightweight tags and unsigned annotated tags never contact Baxter.
 - **Mismatched identity**: both commit author and committer (for commits) or
   tagger (for tags) must match Baxter's `commit_identity` (shown by

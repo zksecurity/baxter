@@ -380,6 +380,9 @@ func (e *MissingGrantError) WithRepoSpelling(owner, repo string) *MissingGrantEr
 // WithRepoSpelling returns pair and advice with the repository spelled as
 // the agent wrote it, for messages shown back to the agent.
 func WithRepoSpelling(pair grants.Pair, advice PairAdvice, owner, repo string) (grants.Pair, PairAdvice) {
+	if strings.HasPrefix(pair.Permission, "git:") {
+		return pair, advice
+	}
 	pair.Target.Owner, pair.Target.Repo = owner, repo
 	if advice.HasAlternative() {
 		advice.Alternative.Target.Owner, advice.Alternative.Target.Repo = owner, repo

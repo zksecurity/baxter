@@ -48,6 +48,33 @@ type repoGateway struct {
 // entries and access its approvers ("none" for approval-free).
 func startRepoGateway(t *testing.T, owner, repo, access string, rules ...string) *repoGateway {
 	t.Helper()
+	return startConfiguredRepoGateway(t, owner, repo, func(base string, up *integrationUpstreamGit, api string) string {
+		var group strings.Builder
+		for _, r := range rules {
+			fmt.Fprintf(&group, "    - %q\n", r)
+		}
+		return base + fmt.Sprintf(`github:
+  token: "ghp_git_repo_fixture"
+  api-base-url: %q
+  ssh-key: %q
+  ssh-upstream-addr: %q
+  host-keys: [%q]
+  identity: {name: Fixture Owner, email: owner@example.com}
+credential-groups:
+  git:
+%saccess:
+  "gateway:sessions": ["idp:ops"]
+  "gateway:revoke": ["idp:ops"]
+  git: %s
+clients:
+  test-agent:
+    token-hash: %q
+`, api, up.owner.privPEM, up.addr, up.host.pubAuth, group.String(), access, config.HashClientToken(enrolled.Token))
+	})
+}
+
+func startConfiguredRepoGateway(t *testing.T, owner, repo string, configure func(string, *integrationUpstreamGit, string) string) *repoGateway {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Fatalf("git for the bx git tests: %v", err)
 	}
@@ -74,12 +101,8 @@ func startRepoGateway(t *testing.T, owner, repo, access string, rules ...string)
 	enrolled.WritePrivateFile(t, keyPath, []byte(identity.String()+"\n"))
 	recipient := identity.Recipient().String()
 
-	var group strings.Builder
-	for _, r := range rules {
-		fmt.Fprintf(&group, "    - %q\n", r)
-	}
 	configYAML := func(ca *config.AgentIdentityConfig) string {
-		return fmt.Sprintf(`# baxter-bootstrap
+		base := fmt.Sprintf(`# baxter-bootstrap
 instance: git-repo-e2e
 # baxter-bootstrap
 listen: {addr: %q, cert: %q, key: %q}
@@ -88,13 +111,6 @@ status-page: {addr: %q, cert: %q, key: %q, base-url: %q}
 agent:
   https-origin: %q
 lifetimes: {idle: 1h}
-github:
-  token: %q
-  api-base-url: %q
-  ssh-key: %q
-  ssh-upstream-addr: %q
-  host-keys: [%q]
-  identity: {name: Fixture Owner, email: owner@example.com}
 # baxter-bootstrap
 idp:
   issuer: %q
@@ -103,20 +119,12 @@ idp:
   groups-scope: groups
   username-claim: preferred_username
   username-claim-unique: true
-credential-groups:
-  git:
-%saccess:
-  "gateway:sessions": ["idp:ops"]
-  "gateway:revoke": ["idp:ops"]
-  git: %s
-clients:
-  test-agent:
-    token-hash: %q
+owner: owner
 `, strings.TrimPrefix(f.agentOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn,
 			strings.TrimPrefix(f.uiOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn, f.uiOrigin,
 			f.agentOrigin,
-			ghToken, ghAPI, upGit.owner.privPEM, upGit.addr, upGit.host.pubAuth,
-			issuer, group.String(), access, config.HashClientToken(enrolled.Token)) + enrolled.YAML(ca)
+			issuer)
+		return configure(base, upGit, ghAPI) + enrolled.YAML(ca)
 	}
 	cfgPath := filepath.Join(root, "baxter.yaml")
 	writeConfig := func(t *testing.T, ca *config.AgentIdentityConfig) {
@@ -499,5 +507,71 @@ func TestIntegrationGWInitGuards(t *testing.T) {
 	if replaced.code != 0 || !strings.HasPrefix(replaced.out, "status: replaced\n") ||
 		extractCLIField(t, replaced.out, "name: ") == prod.name || !strings.Contains(replaced.out, "workspace: "+gwState+"\n") {
 		t.Fatalf("bx init --replace from the subdirectory: %+v", replaced)
+	}
+}
+
+func TestIntegrationSelfHostedGit(t *testing.T) {
+	const remote = "git.example.test/team/nested/widgets"
+	g := startConfiguredRepoGateway(t, "team/nested", "widgets", func(base string, up *integrationUpstreamGit, _ string) string {
+		badPin := makeSSHKeyPair(t)
+		return base + fmt.Sprintf(`git:
+  git.example.test:
+    ssh-key: %q
+    ssh-upstream-addr: %q
+    host-keys: [%q]
+  other.example.test:
+    ssh-key: %q
+    ssh-upstream-addr: %q
+    host-keys: [%q]
+  wrong-pin.example.test:
+    ssh-key: %q
+    ssh-upstream-addr: %q
+    host-keys: [%q]
+clients:
+  test-agent:
+    token-hash: %q
+    policy: |
+      allow() :- request("git.fetch", "%s").
+      allow() :- request("git.fetch", "wrong-pin.example.test/team/nested/widgets").
+      allow() :- request("git.push", "%s", "feature").
+      allow() :- request("git.create_tag", "%s", "v1").
+`, up.owner.privPEM, up.addr, up.host.pubAuth, up.owner.privPEM, up.addr, up.host.pubAuth, up.owner.privPEM, up.addr, badPin.pubAuth, config.HashClientToken(enrolled.Token), remote, remote, remote)
+	})
+	run := func(dir string, ok bool, args ...string) string {
+		t.Helper()
+		got := g.gwIn(t, dir, append([]string{"git"}, args...)...)
+		if (got.code == 0) != ok {
+			t.Fatalf("bx git %v returned %d: %s", args, got.code, got.err)
+		}
+		return got.out + got.err
+	}
+	run(g.work, true, "clone", "git@git.example.test:Team/Nested/Widgets.git", "clone")
+	repo := filepath.Join(g.work, "clone")
+	run(repo, true, "fetch", "origin")
+	run(repo, true, "ls-remote", "https://"+remote+".git")
+	run(repo, true, "ls-remote", "ssh://git@"+remote)
+	run(repo, false, "ls-remote", "git@other.example.test:team/nested/widgets.git")
+	if msg := run(repo, false, "ls-remote", "git@wrong-pin.example.test:team/nested/widgets.git"); !strings.Contains(msg, "could not connect to wrong-pin.example.test") {
+		t.Fatalf("wrong host pin: %s", msg)
+	}
+	run(repo, false, "ls-remote", "ssh://git@bx.invalid/@unconfigured.example.test/team/nested/widgets.git")
+	run(repo, true, "commit", "--allow-empty", "-m", "change")
+	head := strings.TrimSpace(mustIntegrationGit(t, repo, nil, "rev-parse", "HEAD"))
+	run(repo, true, "push", "origin", "HEAD:refs/heads/feature")
+	run(repo, true, "push", "origin", "HEAD:refs/tags/v1")
+	for _, ref := range []string{"refs/heads/feature", "refs/tags/v1"} {
+		if got := strings.TrimSpace(mustIntegrationGit(t, g.upGit.bare, nil, "rev-parse", ref)); got != head {
+			t.Fatalf("%s = %s, want %s", ref, got, head)
+		}
+	}
+	before := mustIntegrationGit(t, g.upGit.bare, nil, "show-ref")
+	run(repo, true, "commit", "--allow-empty", "-m", "another change")
+	run(repo, false, "push", "origin", "HEAD:refs/heads/main")
+	run(repo, false, "push", "origin", "HEAD:refs/heads/feature", "HEAD:refs/heads/main")
+	run(repo, false, "push", "origin", ":refs/heads/feature")
+	run(repo, false, "push", "origin", ":refs/tags/v1")
+	run(repo, false, "push", "--force", "origin", "HEAD:refs/tags/v1")
+	if after := mustIntegrationGit(t, g.upGit.bare, nil, "show-ref"); after != before {
+		t.Fatalf("refused pushes changed refs:\n%s\n%s", before, after)
 	}
 }

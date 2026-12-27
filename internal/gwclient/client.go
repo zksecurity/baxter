@@ -954,7 +954,7 @@ func performRenewal(
 		return fresh, curClient, time.Time{}, false, true, nil, err
 	}
 
-	if !resp.Renewed && resp.IssuerCert == fresh.Record.IssuerCertPEM {
+	if !resp.Renewed && resp.IssuerCert == fresh.Record.IssuerCertPEM && slices.Equal(resp.GitHosts, fresh.Record.GitHosts) {
 		return fresh, curClient, renewExp, false, true, nil, nil
 	}
 
@@ -1079,6 +1079,7 @@ func verifyAndBuildEnrollRecord(
 	return GenerationRecord{
 		Version:        recordSchemaVersion,
 		Origin:         resp.Origin,
+		GitHosts:       resp.GitHosts,
 		Name:           principal.Name(),
 		Client:         principal.Client(),
 		PrincipalID:    principal.ID(),
@@ -1119,6 +1120,7 @@ func verifyAndBuildRenewRecord(
 	}
 
 	rec := existing.Record
+	rec.GitHosts = resp.GitHosts
 	rec.IssuerCertPEM = resp.IssuerCert
 	rec.UpdatedAt = now.UTC().Format(time.RFC3339Nano)
 

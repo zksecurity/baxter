@@ -12,6 +12,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 )
@@ -319,7 +320,7 @@ func (c *memoryCore) findGitPushGrantLocked(s *sessionState, pair grants.Pair, n
 			continue
 		}
 		if slices.ContainsFunc(g.pairs, func(held grants.Pair) bool {
-			return held.Permission == githubpolicy.PermContentsWrite &&
+			return held.Permission == pair.Permission &&
 				strings.EqualFold(held.Target.Owner, pair.Target.Owner) &&
 				strings.EqualFold(held.Target.Repo, pair.Target.Repo)
 		}) {
@@ -384,6 +385,7 @@ func WithKnownRepo(ctx context.Context, slug string, id int64) context.Context {
 func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair, src authoritySource, admitPush bool) (*AuthorizationResult, error) {
 	slug := repoSlug(pairs[0])
 	checkRepo := githubpolicy.IsPermission(pairs[0].Permission)
+	remote := gitpolicy.IsPermission(pairs[0].Permission)
 	if checkRepo {
 		for i := range pairs {
 			pairs[i].Target.Owner = strings.ToLower(pairs[i].Target.Owner)
@@ -412,6 +414,13 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		c.unlock()
 		return nil, slotErr
 	}
+	if remote {
+		host, path := pairs[0].Target.Owner, pairs[0].Target.Repo
+		if _, ok := c.cfg.Git[host]; !ok || !byPolicy || !gitpolicy.RemoteHost(host) || !gitpolicy.ValidPath(path) || path != gitpolicy.Canonical(path) {
+			c.unlock()
+			return nil, ErrAccessDenied
+		}
+	}
 	var missingPre []grants.Pair
 	needSlot := false
 	for _, pair := range pairs {
@@ -420,7 +429,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 			candidate = findGrant(s, pair, now, 0)
 		}
 		_, standing := c.cfg.StandingAccess(standingTerms(principal, pair))
-		if !checkRepo {
+		if !checkRepo && !remote {
 			if candidate == nil && !standing && s != nil && (byPolicy || countsAsUse(ctx) && allowsAutoDecide(ctx)) {
 				autoGrant, autoErr := c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, "")
 				if autoErr != nil {
@@ -496,8 +505,11 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 	c.unlock()
 
 	known, _ := ctx.Value(knownRepoKey{}).(knownRepo)
-	id := known.id
-	if id <= 0 || !strings.EqualFold(known.slug, slug) {
+	var id int64
+	if checkRepo {
+		id = known.id
+	}
+	if checkRepo && (id <= 0 || !strings.EqualFold(known.slug, slug)) {
 		resolved, err := c.resolveRepo(ctx, slug, resolver)
 		if err != nil {
 			c.mu.Lock()

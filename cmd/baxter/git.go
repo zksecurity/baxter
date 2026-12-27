@@ -8,14 +8,15 @@ import (
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/gitgw"
+	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 )
 
 // newGitHandler builds the stateless git-over-SSH relay handler that startSSH
-// passes to the SSH server if the upstream GitHub SSH key is configured, and
+// passes to the SSH server if a Git SSH destination is configured, and
 // otherwise returns a nil *gitgw.Handler.
 func (g *runningGateway) newGitHandler(cfg *config.Config, log *auditlog.Logger) (*gitgw.Handler, error) {
-	if strings.TrimSpace(cfg.GitHub.SSHKey.Reveal()) == "" {
+	if len(cfg.Git) == 0 && strings.TrimSpace(cfg.GitHub.SSHKey.Reveal()) == "" {
 		return nil, nil
 	}
 	if cfg.GitHub.EffectiveAPIBaseURL() != githubpolicy.DefaultGitHubAPIBaseURL && strings.TrimSpace(cfg.GitHub.SSHUpstreamAddr) == "" {
@@ -25,6 +26,14 @@ func (g *runningGateway) newGitHandler(cfg *config.Config, log *auditlog.Logger)
 		SSHKeyPEM:    cfg.GitHub.SSHKey.Reveal(),
 		UpstreamAddr: cfg.GitHub.SSHUpstreamAddr,
 		HostKeys:     cfg.GitHub.HostKeys,
+		Remotes:      cfg.Git,
+		LiveRemotes: func() map[string]gitpolicy.Remote {
+			current := g.svc.Config()
+			if current == nil {
+				return nil
+			}
+			return current.Git
+		},
 		LiveConfig: func() *githubpolicy.GitHubConfig {
 			current := g.svc.Config()
 			if current == nil {

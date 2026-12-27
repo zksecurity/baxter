@@ -39,18 +39,19 @@ type EnrollRequest struct {
 
 // EnrollResponse is the JSON response from POST /gw/v1/enroll.
 type EnrollResponse struct {
-	Origin              string `json:"origin"`
-	Name                string `json:"name"`
-	Client              string `json:"client"`
-	PrincipalID         string `json:"principal_id"`
-	Nonce               string `json:"nonce"`
-	Certificate         string `json:"certificate"`
-	IssuerCert          string `json:"issuer_cert"`
-	IssuerSPKI          string `json:"issuer_spki"`
-	EnrolledAt          string `json:"enrolled_at"`
-	NotBefore           string `json:"not_before"`
-	NotAfter            string `json:"not_after"`
-	EnrollmentExpiresAt string `json:"enrollment_expires_at"`
+	GitHosts            []string `json:"git_hosts,omitempty"`
+	Origin              string   `json:"origin"`
+	Name                string   `json:"name"`
+	Client              string   `json:"client"`
+	PrincipalID         string   `json:"principal_id"`
+	Nonce               string   `json:"nonce"`
+	Certificate         string   `json:"certificate"`
+	IssuerCert          string   `json:"issuer_cert"`
+	IssuerSPKI          string   `json:"issuer_spki"`
+	EnrolledAt          string   `json:"enrolled_at"`
+	NotBefore           string   `json:"not_before"`
+	NotAfter            string   `json:"not_after"`
+	EnrollmentExpiresAt string   `json:"enrollment_expires_at"`
 }
 
 // CheckRequest is the JSON body for POST /gw/v1/enroll/check.
@@ -72,14 +73,15 @@ type RenewRequest struct {
 
 // RenewResponse is the JSON response from POST /gw/v1/renew.
 type RenewResponse struct {
-	Renewed             bool   `json:"renewed"`
-	Name                string `json:"name"`
-	Client              string `json:"client"`
-	PrincipalID         string `json:"principal_id"`
-	Certificate         string `json:"certificate,omitempty"`
-	IssuerCert          string `json:"issuer_cert"`
-	IssuerSPKI          string `json:"issuer_spki"`
-	NotBefore           string `json:"not_before,omitempty"`
-	NotAfter            string `json:"not_after"`
-	EnrollmentExpiresAt string `json:"enrollment_expires_at"`
+	GitHosts            []string `json:"git_hosts,omitempty"`
+	Renewed             bool     `json:"renewed"`
+	Name                string   `json:"name"`
+	Client              string   `json:"client"`
+	PrincipalID         string   `json:"principal_id"`
+	Certificate         string   `json:"certificate,omitempty"`
+	IssuerCert          string   `json:"issuer_cert"`
+	IssuerSPKI          string   `json:"issuer_spki"`
+	NotBefore           string   `json:"not_before,omitempty"`
+	NotAfter            string   `json:"not_after"`
+	EnrollmentExpiresAt string   `json:"enrollment_expires_at"`
 }

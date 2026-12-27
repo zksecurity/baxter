@@ -46,6 +46,7 @@ var (
 // RuntimeConfig holds the validated configuration inputs needed to activate or
 // reload the enrollment runtime.
 type RuntimeConfig struct {
+	GitHosts         []string
 	Clients          map[string]config.ClientConfig
 	AgentIdentity    *config.AgentIdentityConfig
 	AdvertisedOrigin string
@@ -60,12 +61,14 @@ func RuntimeConfigFromConfig(cfg *config.Config) RuntimeConfig {
 	maps.Copy(clientsCopy, cfg.Clients)
 	return RuntimeConfig{
 		Clients:          clientsCopy,
+		GitHosts:         slices.Sorted(maps.Keys(cfg.Git)),
 		AgentIdentity:    cfg.AgentIdentity,
 		AdvertisedOrigin: cfg.Agent.HTTPSOrigin,
 	}
 }
 
 type runtimeState struct {
+	gitHosts         []string
 	nameStateDir     string
 	namespaceID      string
 	epoch            uint64
@@ -635,6 +638,7 @@ func (s *Service) activate(rc RuntimeConfig, isReload bool, recoveryCP *namestor
 		locked:           false,
 		ca:               ca,
 		clients:          clientsCopy,
+		gitHosts:         slices.Clone(rc.GitHosts),
 		advertisedOrigin: advertised,
 		certLifetime:     certLife,
 		maxIdentityAge:   maxAge,
