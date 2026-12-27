@@ -79,6 +79,8 @@ type call struct {
 	command, method, path string
 	// service, region and action are of a request to AWS.
 	service, region, action string
+	// github is a request that needs github:full, as "METHOD host/path".
+	github string
 	// opens marks a grant that allows nothing itself. It only lets an agent have a bearer, and
 	// each request with that bearer is decided, see openedGrant.
 	opens bool
@@ -134,6 +136,12 @@ func WithGitHubOperation(ctx context.Context, name string, workflow *decider.Wor
 		op.dispatch = string(data)
 	}
 	return context.WithValue(ctx, toolOperationKey{}, op)
+}
+
+// WithGitHubRequest records a request, "METHOD host/path", that has no operation of its own and
+// needs github:full. That is access to everything, and a policy decides about this request.
+func WithGitHubRequest(ctx context.Context, request string) context.Context {
+	return context.WithValue(ctx, toolOperationKey{}, toolOperation{name: request, call: call{github: request}})
 }
 
 // WithRequest records the HTTP request that an agent sends to an API. The path has no query.

@@ -29,7 +29,7 @@ func WithProxyOrigins(origins map[string]string) Option {
 func (s *Service) proxyAuthorization(ctx context.Context, identity credservice.Identity, method, host, path string) (*credservice.AuthorizationResult, error) {
 	// Only the bounded path goes to the decider. Query strings, headers and
 	// bodies may contain private data unrelated to this access decision.
-	ctx = credservice.WithGitHubOperation(ctx, auditlog.HTTPMethod(method)+" "+host+path, nil)
+	ctx = credservice.WithGitHubRequest(ctx, auditlog.HTTPMethod(method)+" "+host+path)
 	return s.auth.Authorize(ctx, identity, grants.Pair{Permission: githubpolicy.PermFull})
 }
 

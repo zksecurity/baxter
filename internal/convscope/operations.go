@@ -83,6 +83,10 @@ func (o Operation) String() string {
 // stop a request for all of them.
 var errOneThing = errors.New("a request is for one operation on one thing")
 
+// errGraphQL refuses requests that all have the same path and can do anything. Those of gh that
+// Baxter reads have operations of their own.
+var errGraphQL = errors.New("the path of a GraphQL request does not say what it does")
+
 var errPath = errors.New("the path is not written in the usual way")
 
 // call is what a request asks for, as an operation of the table.
@@ -159,6 +163,9 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		}
 		if !plainPath(route) {
 			return call{}, errPath
+		}
+		if strings.EqualFold(route, "api.github.com/graphql") {
+			return call{}, errGraphQL
 		}
 		return c("github.api", method, lowerRepositoryIn(route))
 	}
