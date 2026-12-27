@@ -104,7 +104,7 @@ func (s *Server) ServeQUIC(conn *quic.Conn) {
 	bc := &boxConn{
 		srv: s, transport: transport,
 		sessionID: session.SessionID, client: session.Client,
-		box: open.Box, account: open.Account, pty: open.PTY,
+		box: open.Box, account: open.Account, pty: open.PTY, command: open.Command,
 		ctx: ctx, cancel: cancel,
 	}
 	defer bc.wg.Wait()

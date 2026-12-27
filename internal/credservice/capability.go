@@ -427,7 +427,7 @@ func (c *memoryCore) capabilityAccessLocked(p agentpki.SealedPrincipal, s *sessi
 func coveringGrant(live []*grantState, ref config.CapabilityRef, defID string, pair grants.Pair) *grantState {
 	var sameRef, found *grantState
 	for _, g := range live {
-		if !slices.ContainsFunc(g.pairs, func(held grants.Pair) bool { return grants.Covers(held, pair) }) {
+		if !g.allowsCall(toolOperation{}) || !slices.ContainsFunc(g.pairs, func(held grants.Pair) bool { return grants.Covers(held, pair) }) {
 			continue
 		}
 		if g.capability == ref {

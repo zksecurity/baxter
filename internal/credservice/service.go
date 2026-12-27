@@ -249,7 +249,17 @@ func (g *grantState) matchesOperation(operation toolOperation, pair grants.Pair)
 	if pair.Permission == githubpolicy.PermContentsWrite && !slices.Contains(g.pairs, pair) {
 		return false
 	}
+	if !g.allowsCall(operation) {
+		return false
+	}
+	operation.call = g.operation.call
 	return g.operation == operation
+}
+
+// allowsCall reports whether g is for all calls or for this one. Every lookup of a grant for use
+// has to ask it.
+func (g *grantState) allowsCall(operation toolOperation) bool {
+	return g.operation.call == callOfAll || g.operation.call == operation.call
 }
 
 type grantState struct {
@@ -1433,7 +1443,7 @@ func (c *memoryCore) usePairLocked(s *sessionState, pair grants.Pair, now time.T
 	}
 	use := func(list []*grantState) {
 		for _, g := range list {
-			if c.isGrantLiveLocked(g, now) && matchesRepoBinding(g, pair, repoID) {
+			if g.allowsCall(operation) && c.isGrantLiveLocked(g, now) && matchesRepoBinding(g, pair, repoID) {
 				g.use(s, now)
 			}
 		}
@@ -1469,7 +1479,7 @@ func (c *memoryCore) findOperationGrantLocked(s *sessionState, pair grants.Pair,
 	longest := func(candidates []*grantState) *grantState {
 		var best *grantState
 		for _, g := range candidates {
-			if !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
+			if !g.allowsCall(operation) || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
 				continue
 			}
 			if preferredGrant(g, best) {

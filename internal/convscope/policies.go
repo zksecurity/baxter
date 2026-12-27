@@ -198,3 +198,44 @@ func checkUsed(clauses []ast.Clause) error {
 	}
 	return nil
 }
+
+// contradiction returns an error if the policy denies a request that one of its rules allows by
+// name, such as with a deny() for all but some commands. deny() would win, and the permission
+// agent would not hear of that request again.
+func contradiction(ctx context.Context, source string, turns int, facts Facts) error {
+	policy, err := compile(source, facts.Agent)
+	if err != nil {
+		return nil // running it tells
+	}
+	for _, clause := range policy.clauses {
+		if clause.Head.Predicate.Symbol != "allow" {
+			continue
+		}
+		for _, premise := range clause.Premises {
+			atom, ok := premise.(ast.Atom)
+			if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) == 0 {
+				continue
+			}
+			var args []string
+			for _, term := range atom.Args {
+				if c, ok := term.(ast.Constant); ok && c.Type == ast.StringType {
+					if text, err := c.StringValue(); err == nil {
+						args = append(args, text)
+					}
+				}
+			}
+			if len(args) != len(atom.Args) || ctx.Err() != nil {
+				continue
+			}
+			c := newCall(args[0])
+			c.args = args[1:]
+			run, cancel := context.WithTimeout(ctx, policyTimeout)
+			_, deny, err := evalDatalog(run, "allow", policy.info, turns, facts, c)
+			cancel()
+			if err == nil && deny {
+				return fmt.Errorf("a deny() rule also matches %s, which another rule allows. Remove that deny(), or make it name exactly what the parent forbids", atom)
+			}
+		}
+	}
+	return nil
+}

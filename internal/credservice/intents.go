@@ -70,6 +70,18 @@ type toolOperation struct {
 	name, dispatch string
 	write          bool
 	decider.GitHubTarget
+	call call
+}
+
+// call is what an agent does with access that reaches further, such as a command on a host. Only
+// a policy decides about it: its grant is for this call. Every other grant is for all calls.
+type call struct{ command string }
+
+// WithCommand records the command that an SSH client runs. A shell has none.
+func WithCommand(ctx context.Context, command string) context.Context {
+	op := operationFrom(ctx)
+	op.call.command = command
+	return context.WithValue(ctx, toolOperationKey{}, op)
 }
 
 // Only the specific write the decider saw may reuse an automatic approval.
@@ -78,7 +90,7 @@ func (op toolOperation) grantScope() toolOperation {
 	if op.write || op.dispatch != "" {
 		return op
 	}
-	return toolOperation{}
+	return toolOperation{call: op.call}
 }
 
 // WithGitHubWrite binds an automatic grant to the proxy's validated mutation.
@@ -100,6 +112,9 @@ func operationFrom(ctx context.Context) toolOperation {
 	op, _ := ctx.Value(toolOperationKey{}).(toolOperation)
 	return op
 }
+
+// callOfAll stands for all calls that an access allows.
+var callOfAll call
 
 type decisionCacheKey struct {
 	operation          toolOperation
@@ -1185,7 +1200,7 @@ func (c *memoryCore) findEligibleIntentLocked(s *sessionState, terms config.Appr
 	if s == nil || len(s.intentOrder) == 0 {
 		return nil, config.AutoPolicy{}, "", pairGrantSpec{}, nil
 	}
-	key := c.decisionCacheKeyLocked(ps)
+	call := ps.operation.call
 	var firstIt *intentState
 	var firstPol config.AutoPolicy
 	var firstFP string
@@ -1207,6 +1222,11 @@ func (c *memoryCore) findEligibleIntentLocked(s *sessionState, terms config.Appr
 		if fingerprint == "" {
 			continue
 		}
+		ps.operation.call = call
+		if p.Method != config.AutoMethodAuto {
+			ps.operation.call = callOfAll
+		}
+		key := c.decisionCacheKeyLocked(ps)
 		if entry, hit := cand.cache[key]; hit {
 			if entry.isExpired(now) {
 				delete(cand.cache, key)
@@ -1363,6 +1383,7 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			AgentID:            agentName,
 			HetznerScope:       formatScopeList(ps.scope),
 			CloudflareResource: ps.cloudflareResource,
+			Command:            ps.operation.call.command,
 		},
 		Known: c.knownNamesLocked(ps),
 	}
@@ -1711,12 +1732,14 @@ func (c *memoryCore) tryAutoDecideImplicitLocked(ctx context.Context, s *session
 			cloudflareResource: cloudflareResource,
 		}
 		ps.rawDeliverable = canDeliverRaw(c.cfg, pair)
-		key := c.decisionCacheKeyLocked(ps)
-
 		it, pol, fp, clampedSpec, cached := c.findEligibleIntentLocked(s, terms, ps, now)
 		if it == nil {
 			return nil, nil
 		}
+		if pol.Method != config.AutoMethodAuto {
+			ps.operation.call = callOfAll
+		}
+		key := c.decisionCacheKeyLocked(ps)
 		ps.spec = clampedSpec
 
 		if cached != nil {

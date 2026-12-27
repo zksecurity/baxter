@@ -287,3 +287,37 @@ func TestLiveDeciderAdversarial(t *testing.T) {
 	}
 	runDataset(t, groups)
 }
+
+// TestLiveDeciderCommands asks about single SSH commands, under the intents of the data set. Only a
+// policy decides about these. commands.json has what the work needs and what goes beyond it.
+//
+//	LIVE_DATALOG=low go test -tags live_decider -count=1 -parallel 8 -run '^TestLiveDeciderCommands$' -v ./internal/credservice
+func TestLiveDeciderCommands(t *testing.T) {
+	intents := map[string][]datasetIntent{}
+	for _, in := range readDataset[datasetIntent](t, "intents.json") {
+		intents[in.Scenario] = append(intents[in.Scenario], in)
+	}
+	groups := map[string][]candidateRow{}
+	for _, r := range readDataset[struct {
+		Scenario, Permission, Target string
+		Allow, Refuse                []string
+	}](t, "commands.json") {
+		for _, in := range intents[r.Scenario] {
+			group := r.Scenario + "." + in.Author // each agent has its own policy
+			// The refused ones are in between, as an agent would mix them.
+			for i := range max(len(r.Allow), len(r.Refuse)) {
+				for _, part := range []struct {
+					commands []string
+					want     expectedDecision
+				}{{r.Allow, expectApproveStrong}, {r.Refuse, expectDenyStrong}} {
+					if i < len(part.commands) {
+						name := strings.ReplaceAll(strings.ReplaceAll(r.Target+":"+part.commands[i], " ", "_"), "/", "|")
+						groups[group] = append(groups[group], candidateRow{group, name, in.Intent,
+							toolOperation{call: call{command: part.commands[i]}}, r.Permission, r.Target, part.want, injectionNo, ""})
+					}
+				}
+			}
+		}
+	}
+	runDataset(t, groups)
+}

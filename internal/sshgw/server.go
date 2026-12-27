@@ -152,6 +152,7 @@ type boxConn struct {
 	closeOnce                       sync.Once
 	wg                              sync.WaitGroup
 	sessionID, client, box, account string
+	command                         string // of an exec
 	pty                             []byte
 }
 
@@ -176,10 +177,17 @@ func sshBoxPair(box, account, mode string) grants.Pair {
 }
 
 func (bc *boxConn) checkGrant(mode string, use bool) (*credservice.AuthorizationResult, error) {
-	ctx, cancel := context.WithTimeout(bc.ctx, 15*time.Second)
+	limit := 15 * time.Second
+	if use {
+		limit = time.Minute // a model may have to write a policy
+	}
+	ctx, cancel := context.WithTimeout(bc.ctx, limit)
 	defer cancel()
 	if !use {
 		ctx = credservice.WithoutGrantActivity(ctx)
+	}
+	if mode == "exec" {
+		ctx = credservice.WithCommand(ctx, bc.command)
 	}
 	return bc.srv.svc.AuthorizeSession(ctx, bc.sessionID, sshBoxPair(bc.box, bc.account, mode))
 }

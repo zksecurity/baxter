@@ -225,6 +225,9 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		if s.LogDropped != nil && len(problems) > 0 {
 			s.LogDropped(problems)
 		}
+		if err == nil && try == 0 {
+			err = contradiction(ctx, policy, len(turns), facts)
+		}
 		if err == nil {
 			run := s.run(ctx, policy, turns, facts, req)
 			if run.Error == "" {

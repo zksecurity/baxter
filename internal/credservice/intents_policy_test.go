@@ -13,6 +13,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/secret"
+	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 )
 
 // With decider-method: auto, a policy decides under an intent. The rules of the operator still
@@ -203,4 +204,80 @@ func TestDeceptionIsLogged(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A policy decides about each command, and its grant is for that one. The old way and a person
+// give access to all commands.
+func TestPolicyDecidesEachCommand(t *testing.T) {
+	const text = "Report the uptime of staging, read-only commands only"
+	var written, judged atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/decisions" {
+			judged.Add(1)
+			_, _ = w.Write([]byte(openAIApproveAtJSON("gpt-6-luna", 0.95)))
+			return
+		}
+		written.Add(1)
+		policy := "# @quote user: " + text + "\nallow() :- request(\"ssh.exec\", \"staging\", \"readonly\", \"uptime\").\n" +
+			"allow() :- request(\"ssh.exec\", \"staging\", \"readonly\", \"free -m\")."
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{
+			map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": policy}}}}})
+	}))
+	defer srv.Close()
+	for _, method := range []config.AutoMethod{config.AutoMethodAuto, config.AutoMethodDecide} {
+		t.Run(string(method), func(t *testing.T) {
+			written.Store(0)
+			judged.Store(0)
+			cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
+			cfg.Decider.Policy = &config.DeciderPolicy{Endpoint: srv.URL + "/v1/responses"}
+			cfg.Boxes = map[string]sshpolicy.BoxConfig{"staging": {Host: "staging.example", HostKey: "k", Accounts: accountsForTest("readonly")}}
+			cfg.CredentialGroups["ssh"] = []string{"ssh:staging:readonly:exec staging"}
+			cfg.Access["ssh"] = &config.AccessEntry{Principals: []string{"user:alice"}, Auto: true, AutoMethod: method}
+			m, _, id := newIntentTestManager(t, cfg, srv.Client(), nil)
+			created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			approveIntentForTest(t, m, created.RequestID, "alice")
+			pair := concPair(t, "ssh:staging:readonly:exec", "staging")
+			run := func(command string) error {
+				_, err := m.Authorize(WithCommand(t.Context(), command), id, pair)
+				return err
+			}
+			for _, tc := range []struct {
+				command string
+				allowed bool
+			}{{"uptime", true}, {"rm -rf /srv", false}, {"uptime; rm -rf /srv", false}, {"free -m", true}, {"uptime", true}, {"", false}} {
+				want := tc.allowed || method == config.AutoMethodDecide
+				if err := run(tc.command); (err == nil) != want {
+					t.Errorf("%q: %v, want allowed %v", tc.command, err, want)
+				}
+			}
+			if method == config.AutoMethodDecide {
+				if judged.Load() != 1 || written.Load() != 0 {
+					t.Errorf("the old way: %d calls, %d policies, want 1 and 0", judged.Load(), written.Load())
+				}
+				return
+			}
+			// A person allows all commands.
+			res, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: id, Pairs: []PairInput{{Permission: "ssh:staging:readonly:exec", Target: "staging"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.ApproveRequest(approveCtxWithTerms(t.Context(), m, res.RequestID), res.RequestID, "alice", nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := run("systemctl status"); err != nil {
+				t.Errorf("allowed by a person: %v", err)
+			}
+		})
+	}
+}
+
+func accountsForTest(names ...string) map[string]sshpolicy.BoxAccountConfig {
+	out := map[string]sshpolicy.BoxAccountConfig{}
+	for _, name := range names {
+		out[name] = sshpolicy.BoxAccountConfig{}
+	}
+	return out
 }

@@ -298,3 +298,21 @@ func TestNameOfTheAgent(t *testing.T) {
 		t.Error("{agent} outside matches")
 	}
 }
+
+func TestContradiction(t *testing.T) {
+	const uptime = `allow() :- request("ssh.exec", "staging", "readonly", "uptime").` + "\n"
+	for deny, bad := range map[string]bool{
+		``: false,
+		`deny() :- request("ssh.exec", "staging", "readonly", "reboot").`:                        false,
+		`deny() :- request("ssh.exec", "staging", "root").`:                                      false,
+		`deny() :- request("ssh.exec", "staging", "readonly", C), C != "uptime".`:                false,
+		`deny() :- request("ssh.exec", "staging", "readonly").`:                                  true,
+		`deny() :- request("ssh.exec").`:                                                         true,
+		`ok("w"). deny() :- request("ssh.exec", "staging", "readonly", C), !ok(C).`:              true,
+		`allow() :- request("git.push", "a/b", "dev"). deny() :- request("git.push", "a/b", _).`: true,
+	} {
+		if err := contradiction(t.Context(), uptime+deny, 0, Facts{}); (err != nil) != bad {
+			t.Errorf("%s\n%v", deny, err)
+		}
+	}
+}
