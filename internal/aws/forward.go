@@ -1,6 +1,7 @@
 package aws
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -85,7 +86,7 @@ func (c *Call) Forward(ctx context.Context, w http.ResponseWriter, rt http.Round
 		return writeError(w, c.service, resp.StatusCode, code, "AWS refused this request.")
 	}
 	if c.service == "lambda" && !c.invokes() && resp.StatusCode != http.StatusNoContent {
-		return lambdaMetadata(w, resp)
+		return lambdaMetadata(ctx, w, resp)
 	}
 	for _, k := range []string{"X-Amz-Function-Error", "X-Amz-Log-Result", "X-Amz-Executed-Version", "X-Amzn-Requestid", "Content-Type", "Content-Length", "Content-Encoding", "Content-Range", "Content-Disposition", "Accept-Ranges", "ETag", "Last-Modified", "X-Amz-Version-Id", "X-Amz-Delete-Marker", "X-Amz-Storage-Class", "X-Amz-Server-Side-Encryption", "X-Amz-Request-Id"} {
 		if v := resp.Header.Get(k); v != "" {
@@ -125,9 +126,12 @@ func (c *Call) invokes() bool {
 
 // Lambda returns environment values in configuration responses and a
 // pre-signed download URL in GetFunction. Neither belongs in a metadata grant.
-func lambdaMetadata(w http.ResponseWriter, resp *http.Response) int {
+func lambdaMetadata(ctx context.Context, w http.ResponseWriter, resp *http.Response) int {
 	const limit = 8 << 20
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	body, err := io.ReadAll(io.LimitReader(liveReader{ctx, resp.Body}, limit+1))
+	if ctx.Err() != nil {
+		return WriteProxyError(w, "lambda", http.StatusForbidden, "Baxter access ended.")
+	}
 	if err == nil && len(body) == 0 {
 		w.WriteHeader(resp.StatusCode)
 		return resp.StatusCode
@@ -151,9 +155,13 @@ func lambdaMetadata(w http.ResponseWriter, resp *http.Response) int {
 			}
 		}
 	}
+	clean, err := json.Marshal(result)
+	if err != nil {
+		return WriteProxyError(w, "lambda", http.StatusBadGateway, "Invalid Lambda metadata response.")
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
-	if err := json.NewEncoder(w).Encode(result); err != nil {
+	if _, err := io.Copy(w, liveReader{ctx, bytes.NewReader(append(clean, '\n'))}); err != nil {
 		panic(http.ErrAbortHandler)
 	}
 	return resp.StatusCode

@@ -77,3 +77,30 @@ func (w *revokingWriter) WriteHeader(status int) {
 	w.revoke()
 	w.ResponseRecorder.WriteHeader(status)
 }
+
+// The same for metadata, which Baxter reads as a whole before it answers.
+func TestLambdaMetadataEndsWithGrant(t *testing.T) {
+	const metadata = `{"FunctionName":"secret"}`
+	for _, when := range []string{"while AWS answers", "while Baxter answers"} {
+		t.Run(when, func(t *testing.T) {
+			ctx, revoke := context.WithCancel(t.Context())
+			w := &revokingWriter{httptest.NewRecorder(), func() {}}
+			var body io.Reader = strings.NewReader(metadata)
+			if when == "while AWS answers" {
+				body = readerFunc(func(p []byte) (int, error) { revoke(); return copy(p, metadata), io.EOF })
+			} else {
+				w.revoke = revoke
+			}
+			defer func() {
+				if err := recover(); err != nil && err != http.ErrAbortHandler || strings.Contains(w.Body.String(), "secret") {
+					t.Errorf("%v, and after the revoke: %s", err, w.Body)
+				}
+			}()
+			lambdaMetadata(ctx, w, &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(body)})
+		})
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }

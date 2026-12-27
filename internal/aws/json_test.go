@@ -129,7 +129,7 @@ func TestAWSLambdaResponseScope(t *testing.T) {
 	const upstream = `{"Configuration":{"FunctionName":"worker","Environment":{"Variables":{"NAME":"hidden"}}},"Code":{"Location":"hidden"},"Environment":{"Variables":{"NAME":"hidden"}},"Functions":[{"FunctionName":"worker","Environment":{"Variables":{"NAME":"hidden"}}}],"Versions":[{"Environment":{"Variables":{"NAME":"hidden"}}}]}`
 	w := httptest.NewRecorder()
 	resp := &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(upstream))}
-	if lambdaMetadata(w, resp) != 200 || strings.Contains(w.Body.String(), "hidden") || !strings.Contains(w.Body.String(), "worker") {
+	if lambdaMetadata(t.Context(), w, resp) != 200 || strings.Contains(w.Body.String(), "hidden") || !strings.Contains(w.Body.String(), "worker") {
 		t.Fatal("function metadata response did not preserve the requested scope")
 	}
 }
