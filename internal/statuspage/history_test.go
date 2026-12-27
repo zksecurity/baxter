@@ -1,0 +1,113 @@
+package statuspage
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/idp"
+)
+
+func TestHistoryAndPolicyPages(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	path := "/policy/" + id
+	now := time.Now().UTC()
+	svc := &reviewRenderService{}
+	svc.history = credservice.PolicyHistory{
+		Agent: "golden-thistle", Sequence: 9, Current: 2,
+		Events: []credservice.PolicyEvent{
+			{At: now, Origin: "T3", Source: "User Message", Text: "<script>stolen()</script>"},
+			{At: now, Revision: 1, Policy: `allow() :- request("read", "acme/old").`},
+			{At: now, Source: "Approved Message", Text: "Push the fix"},
+			{At: now, Key: 4, Operation: "git.push", Request: `request("git.push", "acme/widgets", "agent/golden-thistle/<fix>")`},
+			{At: now, Revision: 2, Policy: `# @goal: Update <widgets>
+allow() :- request("git.push", "acme/widgets", "agent/golden-thistle/dev").`},
+			{At: now, Pending: true},
+		},
+	}
+	h := NewHandler(svc, &stubUIAuth{}, auditlog.New(io.Discard, 8), "history", WithBaseURL("https://ui.example"), WithSessionLifetime(config.UISessionLifetime{Idle: time.Minute, Max: time.Hour}))
+	h.now = func() time.Time { return now }
+	cookie := httptest.NewRecorder()
+	if err := h.createSession(cookie, "https://idp.example", idp.User{Sub: "1", Username: "approver-1"}); err != nil {
+		t.Fatal(err)
+	}
+	get := func(url, seq string, auth bool) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "https://ui.example"+url, nil)
+		if auth {
+			r.AddCookie(cookie.Result().Cookies()[0])
+		}
+		if seq != "" {
+			r.Header.Set("X-Baxter-History", seq)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	for _, url := range []string{path, path + "/2"} {
+		if sanitizeNextPath(url, false) != url {
+			t.Fatal("lost return path", url)
+		}
+		if r := get(url, "", false); r.Code == 200 || strings.Contains(r.Body.String(), "acme/") {
+			t.Fatal("unauthenticated", r.Code)
+		}
+	}
+	for _, bad := range []string{path + "/0", path + "/-1", path + "/02", path + "/2/3", path + "/", path + "?x", strings.ToUpper(path), path + "/+2"} {
+		if sanitizeNextPath(bad, false) != "/" {
+			t.Error("unsafe return path", bad)
+		}
+	}
+	expect := func(url string, yes, no []string) string {
+		t.Helper()
+		r := get(url, "", true)
+		if r.Code != 200 {
+			t.Fatalf("%s returned %d", url, r.Code)
+		}
+		body := r.Body.String()
+		for _, s := range yes {
+			if !strings.Contains(body, s) {
+				t.Errorf("%s missing %q", url, s)
+			}
+		}
+		for _, s := range no {
+			if strings.Contains(body, s) {
+				t.Errorf("%s includes %q", url, s)
+			}
+		}
+		return body
+	}
+	body := expect(path, []string{"<h1>History</h1>", `action="/agents/name"`, `value="` + path + `"`, "timeline-writing", "Show More", "Show Changes", "View Policy", `href="` + path + `/1"`, `href="` + path + `/2"`, "&lt;script&gt;stolen()", "&lt;fix&gt;", `class="added"`, `class="removed"`, `class="allow"`, `class="string"`}, []string{"Current Policy", "Policy 2", "bx intent", "<script>stolen()", "<fix>", `aria-current="page">Agents`, `<details open`, `<details class="timeline-diff" open`, "View Datalog"})
+	pos := -1
+	for _, s := range []string{"timeline-writing", "View Policy", "Show Changes", "Show More", "Approved Message", "User Message"} {
+		i := strings.Index(body, s)
+		if i <= pos {
+			t.Errorf("wrong order at %q", s)
+		}
+		pos = i
+	}
+	if strings.Count(body, ">View Policy</a>") != 2 {
+		t.Error("expected a link per finished policy")
+	}
+	expect(path+"/2", []string{"<h1>Policy</h1>", `name="agent_id"`, "Description", "Symbols", "Datalog", `data-icon="github"`, "@goal: Update &lt;widgets&gt;", "Push", `class="string"`, "⇐"}, []string{"Everything Else", "Ask Policy Agent", "acme/old", "timeline-writing", "stolen()"})
+	expect(path+"/1", []string{"acme/old"}, []string{"acme/widgets"})
+	if r := get(path+"/3", "", true); r.Code != 404 {
+		t.Errorf("missing version: %d", r.Code)
+	}
+	now = now.Add(30 * time.Second)
+	if r := get(path, "9", true); r.Code != 204 || r.Body.Len() != 0 {
+		t.Errorf("unchanged: %d", r.Code)
+	}
+	if r := get(path, "8", true); r.Code != 200 || !strings.Contains(r.Body.String(), `data-history="9"`) || strings.Contains(r.Body.String(), "csrf_token") {
+		t.Errorf("fragment: %d", r.Code)
+	}
+	now = now.Add(35 * time.Second)
+	if r := get(path, "9", true); r.Code == 204 || strings.Contains(r.Body.String(), "acme/") {
+		t.Fatal("poll extended the sign-in")
+	}
+}

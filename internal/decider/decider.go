@@ -154,7 +154,8 @@ type Result struct {
 	// not run.
 	SlowCheckChoice Choice
 	// Policy is the Datalog policy that decided, if one did.
-	Policy string
+	Policy  string
+	Written bool // the policy agent wrote this version on this request
 }
 
 // ErrorKind classifies a decider call failure.

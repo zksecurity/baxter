@@ -28,8 +28,8 @@ func (c *Config) validatePolicies() error {
 			return fmt.Errorf("config: clients.%s.policy: %w", name, err)
 		}
 		// Without a model, these rules could never decide anything.
-		if convscope.NeedsModel(policy) && c.Decider == nil {
-			return fmt.Errorf("config: clients.%s.policy: auto() needs a model, but there is no decider", name)
+		if convscope.NeedsModel(policy) && c.PolicyAgent == nil {
+			return fmt.Errorf("config: clients.%s.policy: auto() needs a model configured under policy-agent", name)
 		}
 	}
 	return nil

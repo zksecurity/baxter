@@ -221,6 +221,7 @@ func (c *memoryCore) restoreIntentLocked(s *sessionState, v savedIntent, now tim
 		s.intents = map[string]*intentState{}
 	}
 	s.intents[it.id] = it
+	s.history.approved(it)
 	s.intentOrder = append(s.intentOrder, it.id)
 	c.scheduleIntentExpiryLocked(s, it, now)
 }

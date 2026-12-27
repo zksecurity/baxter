@@ -107,8 +107,14 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 	if d.Deceives != nil {
 		p.agent.asked = check
 	}
+	before := p.session.Writes
 	allowed := p.session.Authorize(ctx, in.Request)
+	res.Written = p.session.Writes != before
+	// Do not retain the service, conversation reader or request context in a cached policy.
+	p.session.Conversation, p.session.Intents = nil, nil
+	p.agent.mayCall = nil
 	checked := d.Deceives != nil && p.agent.asked == nil
+	p.agent.asked = nil
 	if d.Deceives != nil && !checked && !allowed && p.checks < maxChecksOfRefused {
 		// The policy refused it without Agent. What it allows can be many, such as files.
 		p.checks++
@@ -124,7 +130,7 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 		case <-time.After(maxWarningWait):
 		}
 	}
-	res.Policy = p.session.Policy
+	res.Policy = p.session.ActivePolicy()
 	if allowed {
 		res.Approved, res.Choice = true, decider.ChoiceApprove
 		if res.Reason != decider.ReasonDeception {
@@ -134,14 +140,14 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 	}
 	var limit *decider.RateLimitError
 	if errors.As(p.agent.failure, &limit) {
-		return decider.Result{}, limit
+		return res, limit
 	}
 	if p.agent.failure != nil {
 		kind := decider.ErrKindTransport
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			kind = decider.ErrKindTimeout
 		}
-		return decider.Result{}, &decider.CallError{Kind: kind, Err: p.agent.failure}
+		return res, &decider.CallError{Kind: kind, Err: p.agent.failure}
 	}
 	return res, nil
 }

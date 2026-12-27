@@ -26,7 +26,7 @@ func TestPolicies(t *testing.T) {
 		}
 	}
 	// Rules that a model decides need one, and others do not.
-	const model = "decider:\n  api-key: key\n"
+	const model = "policy-agent:\n  intents: true\n  api-key: key\n"
 	for rule, needs := range map[string]bool{"auto": true, "approval": false} {
 		client := "    policy: |\n      " + rule + "() :- request(\"git.push\", \"acme/widgets\").\n"
 		if err := add("", client); (err != nil) != needs || needs && !strings.Contains(err.Error(), "auto() needs a model") {
@@ -61,7 +61,7 @@ func TestExamplePolicies(t *testing.T) {
 		t.Errorf("no rules for an agent's own secrets:\n%s", policy.String())
 	}
 	text = strings.Replace(text, "\nclients:\n  claude:\n", "\nclients:\n  claude:\n    policy: |\n"+policy.String(), 1)
-	if _, err := ParseStrict([]byte(text + "\ndecider:\n  api-key: key\n")); err != nil {
+	if _, err := ParseStrict([]byte(text + "\npolicy-agent:\n  intents: true\n  api-key: key\n")); err != nil {
 		t.Error(err)
 	}
 }
@@ -91,6 +91,33 @@ func TestDeciderMethod(t *testing.T) {
 			if p := c.Decider.EffectivePolicy(); p.Model == "" || p.Effort == "" || !strings.HasPrefix(p.Endpoint, "https://") {
 				t.Errorf("settings %+v", p)
 			}
+		}
+	}
+}
+
+func TestPolicyAgentSources(t *testing.T) {
+	example := string(loadFilledExampleGatewayYAML(t))
+	text := strings.Replace(example, "\nclients:\n  claude:\n", "\nclients:\n  claude:\n    policy: |\n      auto() :- request(\"git.push\").\n", 1)
+	for _, tc := range []struct {
+		options       string
+		intents, chat bool
+		problem       string
+	}{
+		{"  intents: true\n", true, false, ""},
+		{"  t3: {socket: /run/t3.sock}\n", false, true, ""},
+		{"  t3: {socket: /run/t3.sock}\n  intents: true\n", true, true, ""},
+		{"", false, false, "enable intents"},
+		{"  t3: {socket: relative}\n", false, false, "absolute path"},
+		{"  intents: true\n  max-calls-per-minute: 0\n", false, false, "max-calls-per-minute"},
+		{"  intents: true\n  endpoint: http://example.org\n", false, false, "HTTPS"},
+	} {
+		cfg, err := ParseStrict([]byte(text + "\npolicy-agent:\n  api-key: sample\n" + tc.options))
+		if tc.problem != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.problem) {
+				t.Errorf("%s: %v, want %s", tc.options, err, tc.problem)
+			}
+		} else if err != nil || cfg.HasIntentApprover("claude") != tc.intents || cfg.HasConversation() != tc.chat {
+			t.Errorf("wrong sources for %s: %v", tc.options, err)
 		}
 	}
 }

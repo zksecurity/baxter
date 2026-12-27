@@ -292,8 +292,38 @@ func TestGenerateOperatorPreviews(t *testing.T) {
 	get("Login", "/login")
 	const path = "/approve/kiv2baep"
 	intent := &credservice.ApproveIntentView{IntentID: "int_hidden", Text: "Fix the flaky tests in acme/widgets. Read the CI logs and open a pull request.", Lifetime: 8 * time.Hour, Refresh: true}
+	svc.view.SessionID = strings.Repeat("a", 64)
 	svc.view.Intent = intent
 	get("Intent", path)
+	at := time.Date(2026, 12, 27, 15, 12, 0, 0, time.UTC)
+	svc.history = credservice.PolicyHistory{Agent: "golden-thistle", Client: "test-agent", Current: 2, Events: []credservice.PolicyEvent{
+		{At: at, Source: "User Message", Origin: "T3", Text: "Find out why the relay test is failing in acme/widgets."},
+		{At: at.Add(time.Minute), Operation: "run.view", Key: 2, Request: `request("read", "acme/widgets")
+operation("run.view")`},
+		{At: at.Add(time.Minute + 3*time.Second), Revision: 1, Policy: `# @goal: Investigate the relay failure
+allow() :- request("read", "acme/widgets").`},
+		{At: at.Add(3 * time.Minute), Source: "Approved Message", Text: "Push the fix to your own branch and open a pull request."},
+		{At: at.Add(4 * time.Minute), Operation: "git.push", Key: 5, Request: `request("git.push", "acme/widgets", "agent/golden-thistle/fix-relay")`},
+		{At: at.Add(4*time.Minute + 3*time.Second), Revision: 2, Policy: `# @goal: Fix the relay test and open a pull request
+allow() :- request("read", "acme/widgets").
+# @quote user: Push the fix to your own branch
+allow() :- request("git.push", "acme/widgets", B),
+           matches(B, "agent/golden-thistle/.*").
+# @quote user: open a pull request
+allow() :- request("pr.create", "acme/widgets").`},
+	}}
+	get("Policy", "/policy/"+svc.view.SessionID)
+	n := len(svc.history.Events) - 1
+	written := svc.history.Events[n]
+	svc.history.Events[n] = credservice.PolicyEvent{At: written.At, Pending: true, Revision: 2}
+	svc.history.Current = 1
+	get("Updating", "/policy/"+svc.view.SessionID)
+	svc.history.Events[n] = written
+	svc.history.Current = 2
+	get("Policy1", "/policy/"+svc.view.SessionID+"/1")
+	get("Policy2", "/policy/"+svc.view.SessionID+"/2")
+	intent.Text = "Rerun the failed CI jobs on my pull request. Leave the passing jobs alone."
+	get("Message", path)
 	svc.view.State = credservice.RequestApproved
 	svc.view.ApprovedGrantsActive = true
 	get("Approved", path)
@@ -306,8 +336,6 @@ func TestGenerateOperatorPreviews(t *testing.T) {
 		svc.view.PairViews = append(svc.view.PairViews, credservice.ApprovePairView{Pair: p, RepoFullName: "acme/widgets", RepoID: 101, AccessDuration: 12 * time.Hour, Refresh: true})
 	}
 	get("Intent-permissions", path)
-	intent.Previous = []credservice.ApprovedMessage{{ID: "int_old", Text: "Fix the flaky tests in acme/widgets."}}
-	get("Replace", path)
 	svc.view.Intent = nil
 	get("Main", path)
 }

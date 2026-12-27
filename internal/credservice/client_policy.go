@@ -90,7 +90,7 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 		return verdict{}, err
 	}
 	if client != "" {
-		s.rememberAsk(pair, own, now)
+		s.rememberAsk(pair, own, now, cfg.HasIntentApprover(s.client))
 	}
 	if own.Deny || denying != nil && denying.isLive(now) {
 		id := "policy:" + s.client
@@ -110,10 +110,10 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 		}
 	}
 	if client != "" {
-		v.intent = slices.ContainsFunc(s.intentOrder, func(id string) bool {
+		v.intent = own.Auto && (cfg.HasConversation() || cfg.HasIntentApprover(s.client) && slices.ContainsFunc(s.intentOrder, func(id string) bool {
 			it := s.intents[id]
-			return it.isLive(now) && it.text != "" && own.Auto && cfg.IsOwner(it.approvedBy)
-		})
+			return it.isLive(now) && it.text != "" && cfg.IsOwner(it.approvedBy)
+		}))
 		v.denied = !v.gives()
 	}
 	return v, nil
@@ -123,16 +123,16 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 const maxAsks = 100
 
 // rememberAsk notes what helps if the request is refused.
-func (s *sessionState) rememberAsk(pair grants.Pair, own convscope.Decision, now time.Time) {
+func (s *sessionState) rememberAsk(pair grants.Pair, own convscope.Decision, now time.Time, intents bool) {
 	ask := grantval.AskNobody
 	hasIntent := slices.ContainsFunc(s.intentOrder, func(id string) bool { return s.intents[id].isLive(now) && s.intents[id].text != "" })
 	switch {
 	case own.Deny:
-	case own.Auto && !hasIntent:
+	case own.Auto && intents && !hasIntent:
 		ask = grantval.AskIntent
 	case own.Approval:
 		ask = grantval.AskPolicy
-	case own.Auto:
+	case own.Auto && intents:
 		ask = grantval.AskNewIntent
 	}
 	if s.asks == nil || len(s.asks) >= maxAsks {

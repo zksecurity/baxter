@@ -183,7 +183,9 @@ type sessionState struct {
 	revision    uint64
 	policyEpoch uint64
 	deciding    chan struct{}
+	history     policyTimeline
 	autoPolicy  string
+	modelCalls  []time.Time
 
 	bearers map[string]*derivedBearer
 
@@ -298,6 +300,7 @@ type grantState struct {
 	autoIntentID          string
 	autoModel             string
 	autoConfidence        *float64
+	fromChat              bool // re-read the thread before authorizing a new operation
 	byManualPolicy        bool // of an approved policy, see policies.go
 	byPolicy              bool // a Datalog policy gave it, and can give it again without a model
 	pairs                 []grants.Pair
@@ -1365,7 +1368,7 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 
 	c.pruneIntentsLocked(s, now)
 	c.expireSlotRequestsLocked(s, now)
-	if len(s.grants) != 0 || len(s.pending) != 0 || len(s.intents) != 0 || s.streams > 0 || s.judging > 0 {
+	if len(s.grants) != 0 || len(s.pending) != 0 || len(s.intents) != 0 || s.streams > 0 || s.judging > 0 || s.deciding != nil || c.cfg.HasConversation() && len(s.modelCalls) > 0 && now.Sub(s.modelCalls[len(s.modelCalls)-1]) < time.Minute {
 		return true
 	}
 	c.endSlotLocked(s, reasonNoActiveAuthority, now)
@@ -1488,7 +1491,7 @@ func (c *memoryCore) findOperationGrantLocked(s *sessionState, pair grants.Pair,
 			if g.isStanding() && g.standing.Pair != pair {
 				continue
 			}
-			if !g.matchesOperation(operation, pair) || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
+			if g.fromChat || !g.matchesOperation(operation, pair) || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
 				continue
 			}
 			if slices.ContainsFunc(g.pairs, func(held grants.Pair) bool { return grants.Covers(held, pair) }) && preferredGrant(g, best) {
@@ -1500,7 +1503,7 @@ func (c *memoryCore) findOperationGrantLocked(s *sessionState, pair grants.Pair,
 	longest := func(candidates []*grantState) *grantState {
 		var best *grantState
 		for _, g := range candidates {
-			if !g.matchesOperation(operation, pair) || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
+			if g.fromChat || !g.matchesOperation(operation, pair) || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
 				continue
 			}
 			if preferredGrant(g, best) {

@@ -346,6 +346,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if id, revision := historyPath(r.URL.Path); id != "" {
+		h.renderPolicyHistory(w, r, sess, id, revision)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/approve/") {
 		h.routeApprove(w, r, sess)
 		return
@@ -501,9 +505,8 @@ func (h *Handler) authenticatedSession(r *http.Request) (*uiSession, bool) {
 	if sess == nil {
 		return nil, false
 	}
-	// Each authenticated request restarts the idle timeout; the maximum
-	// from sign-in still applies.
-	if now.After(sess.lastUsed) {
+	// Background history updates are not user activity.
+	if now.After(sess.lastUsed) && r.Header.Get("X-Baxter-History") == "" {
 		sess.lastUsed = now
 	}
 	cp := *sess
@@ -751,6 +754,9 @@ func sanitizeNextPath(raw string, allowUnlock bool) string {
 			return "/"
 		}
 	}
+	if id, _ := historyPath(raw); id != "" {
+		return raw
+	}
 	switch raw {
 	case "/", "/log", "/secrets":
 		return raw
@@ -767,6 +773,9 @@ func sanitizeNextPath(raw string, allowUnlock bool) string {
 }
 
 func isUIGETRoute(path string) bool {
+	if id, _ := historyPath(path); id != "" {
+		return true
+	}
 	switch path {
 	case "/", "/log", "/secrets", "/unlock":
 		return true

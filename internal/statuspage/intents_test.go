@@ -93,7 +93,7 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 		t.Fatalf("intent text was not HTML-escaped on approval page")
 	}
 	for _, want := range []string{
-		"Access Request",
+		"Review Message",
 		"&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;",
 		`<span class="pill">3h Idle</span>`,
 	} {
@@ -742,7 +742,7 @@ func TestMessageApprovalPageUI(t *testing.T) {
 	}
 	approve(it1.RequestID)
 
-	// 2. Show the proposal first, with the old text collapsed by default.
+	// 2. Only the proposed message belongs on the approval page.
 	it2, err := svc.CreateIntent(t.Context(), id, credservice.CreateIntentInput{
 		Text: "Read acme/app\nFix unit and e2e tests\nOpen PR\nCheck CI",
 	})
@@ -753,14 +753,9 @@ func TestMessageApprovalPageUI(t *testing.T) {
 	if strings.Contains(repHTML, it1.IntentID) || strings.Contains(repHTML, it2.IntentID) {
 		t.Fatal("intent ID visible on approval page")
 	}
-	proposal, current, ok := strings.Cut(repHTML, `<details class="current-intent">`)
-	if !ok || !strings.Contains(proposal, "Message to the policy agent") ||
-		!strings.Contains(proposal, "Read acme/app\nFix unit and e2e tests\nOpen PR\nCheck CI") ||
-		!strings.Contains(current, "<summary>Earlier approved messages (1)</summary>") ||
-		!strings.Contains(current, "Read acme/app\nFix unit test\nOpen PR") {
-		t.Fatal("expected the draft followed by earlier approved messages")
+	if !strings.Contains(repHTML, "Policy Update") || !strings.Contains(repHTML, "Read acme/app\nFix unit and e2e tests\nOpen PR\nCheck CI") || strings.Contains(repHTML, "Read acme/app\nFix unit test\nOpen PR") || !strings.Contains(repHTML, `href="/policy/`) {
+		t.Fatal("expected only the draft and a link to its history")
 	}
-
 	// 3. Both messages belong to the same agent.
 	approve(it2.RequestID)
 	agentsHTML := get("/")

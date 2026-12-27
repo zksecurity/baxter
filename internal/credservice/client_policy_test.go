@@ -43,7 +43,7 @@ func clientPolicyFixture(t *testing.T, policy string, answer *atomic.Value) (*Ma
 	t.Cleanup(srv.Close)
 	cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
 	cfg.Owner = "alice"
-	cfg.Decider.Policy = &config.DeciderPolicy{Endpoint: srv.URL + "/v1/responses"}
+	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: cfg.Decider.APIKey, DeciderPolicy: config.DeciderPolicy{Endpoint: srv.URL + "/v1/responses"}}
 	cfg.CredentialGroups = map[string][]string{"all": {"github:contents:read *", "github:contents:write *", "ssh:staging:readonly:exec staging", "sign:commit"}}
 	cfg.Access = map[string]*config.AccessEntry{
 		config.BuiltinPermRevoke: {Principals: []string{"user:alice"}},

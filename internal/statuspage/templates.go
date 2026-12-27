@@ -10,13 +10,19 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/resources"
 )
 
 //go:generate go run ./ts/gen.go
 
 //go:embed style.css
-var statusCSS string
+var baseCSS string
+
+var statusCSS = baseCSS + "\n" + convscope.PolicyCSS
+
+//go:embed history.js
+var historyJS []byte
 
 //go:embed countdown.js
 var countdownJS []byte
@@ -78,6 +84,8 @@ func themeIcon(icon []byte, black, white string) []byte {
 var staticAssets = map[string]staticAsset{
 	"/static/rename.js":         {"text/javascript; charset=utf-8", renameJS},
 	"/static/log.js":            {"text/javascript; charset=utf-8", logJS},
+	"/static/history.js":        {"text/javascript; charset=utf-8", historyJS},
+	"/static/policy.js":         {"text/javascript; charset=utf-8", convscope.PolicyJS},
 	"/static/local-time.js":     {"text/javascript; charset=utf-8", localTimeJS},
 	"/static/style.css":         {"text/css; charset=utf-8", []byte(statusCSS)},
 	"/static/countdown.js":      {"text/javascript; charset=utf-8", countdownJS},
@@ -115,8 +123,9 @@ var (
 
 func parsePage(name, body string) *template.Template {
 	return template.Must(template.New(name).Funcs(template.FuncMap{
-		"date":  displayDate,
-		"asset": func(path string) string { return path + "?v=" + assetVersion(staticAssets[path].body) },
+		"date":      displayDate,
+		"highlight": convscope.Highlight,
+		"asset":     func(path string) string { return path + "?v=" + assetVersion(staticAssets[path].body) },
 		"logValue": func(attr auditlog.Attr) string {
 			if t, err := time.Parse(time.RFC3339, attr.Value); err == nil {
 				return displayDate(t)
@@ -212,7 +221,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{.Title}} · Baxter</title>
+  <title>{{.Title}} | Baxter</title>
   <link rel="icon" href="{{asset "/favicon.ico"}}" sizes="16x16 32x32 48x48">
   {{if ne .Theme "dark"}}<link rel="icon" href="{{asset "/static/icon.svg"}}" type="image/svg+xml">{{end}}
   {{if ne .Theme "light"}}<link rel="icon" href="{{asset "/static/icon-dark.svg"}}" type="image/svg+xml"{{if ne .Theme "dark"}} media="(prefers-color-scheme: dark)"{{end}}>{{end}}
@@ -302,6 +311,10 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 <span class="pill{{if .Class}} {{.Class}}{{end}}">{{.Label}}</span>
 {{- end -}}
 {{- define "rawSecretWarning" -}}When the agent redeems this grant, its process receives the secret value. It can be copied and used outside Baxter. Revoking access cannot recall copies. Rotate the secret to invalidate them.{{- end -}}
+{{define "agentSummary"}}<section class="card panel agent-summary" aria-labelledby="requesting-agent">
+    <h2 id="requesting-agent">Agent:</h2>
+    <div class="identity-name">{{template "label" .}}</div>
+  </section>{{end}}
 {{- define "label" -}}
 {{if .Editable}}<details class="rename"><summary class="rename-button" title="{{.ID}}" aria-label="Rename agent {{.ID}}">{{end}}
 <strong class="agent-name"><code><bdi title="{{.ID}}">{{or .Name .ID}}</bdi></code></strong>
@@ -315,7 +328,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 </form></details>{{end}}
 {{- end -}}
 {{- define "approver" -}}{{if .IntentAnchor}}<a href="#{{.IntentAnchor}}">Approved Intent</a>{{else if or .AutoApproved .AutoIntentID}}<span class="auto-approved">Auto-Approved</span>{{else}}Approved by {{if .ApproverName}}<bdi title="{{.Approver}}">{{.ApproverName}}</bdi>{{else}}<code><bdi>{{.Approver}}</bdi></code>{{end}}{{end}}{{- end -}}
-{{- define "grantRowMeta" -}}{{with .Grant.Only}}Only <code><bdi>{{.}}</bdi></code> · {{end}}{{if .ShowApprover}}{{template "approver" .Grant}}{{if .Grant.LastUsedAt}} · {{end}}{{end}}{{if .Grant.LastUsedAt}}Last used {{.Grant.LastUsedAt}}{{end}}{{- end -}}
+{{- define "grantRowMeta" -}}{{with .Grant.Only}}Only <code><bdi>{{.}}</bdi></code>, {{end}}{{if .ShowApprover}}{{template "approver" .Grant}}{{if .Grant.LastUsedAt}}, {{end}}{{end}}{{if .Grant.LastUsedAt}}Last used {{.Grant.LastUsedAt}}{{end}}{{- end -}}
 {{- define "revokeButton" -}}
 <form class="revoke-form" method="post" action="/revoke/grant"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="authority_id" value="{{.Grant.AuthorityID}}"><input type="hidden" name="grant_id" value="{{.Grant.GrantID}}"><button class="revoke-x" type="submit" aria-label="{{.Grant.RevokeLabel}}" title="{{.Grant.RevokeLabel}}">{{revokeIcon}}</button></form>
 {{- end -}}
@@ -495,7 +508,7 @@ const loginPageHTML = `
 {{template "bar" .}}
 <main class="login card">
   <h1>Baxter</h1>
-  <p class="muted">{{.Host}}{{if .Instance}} · {{.Instance}}{{end}}</p>
+  <p class="muted">{{.Host}}{{if .Instance}}, {{.Instance}}{{end}}</p>
   <p>{{.Prompt}}</p>
   {{if .Error}}<p class="notice danger" role="alert">{{.Error}}</p>{{end}}
   <form method="post" action="/login">
@@ -520,7 +533,7 @@ const unlockPageHTML = `
     <h2>Key Groups ({{$.GroupsReady}} of {{.Threshold}} Required)</h2>
     <ul class="key-groups">
       {{range .Groups}}
-      <li>Group {{.Index}} · {{if .Satisfied}}Ready{{else}}<span class="pill warning">Key Missing</span>{{end}}</li>
+      <li>Group {{.Index}}, {{if .Satisfied}}Ready{{else}}<span class="pill warning">Key Missing</span>{{end}}</li>
       {{end}}
     </ul>
     {{end}}
@@ -579,29 +592,20 @@ const approvePageHTML = `
   <p class="notice">The agent canceled the request before approval.</p>
   {{end}}
 
-  <section class="card panel agent-summary" aria-labelledby="requesting-agent">
-    <h2 id="requesting-agent">Agent:</h2>
-    <div class="identity-name">{{template "label" .Label}}</div>
-  </section>
+  {{template "agentSummary" .Label}}
   {{if .Intent}}
   {{with .Intent}}
   <section class="card panel intent-panel" aria-labelledby="intent-heading">
     <div class="repo-heading">
-      <h2 id="intent-heading" class="repo-title"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>{{if .Text}}Message to the policy agent{{else}}Policy{{end}}</h2>
+      <h2 id="intent-heading" class="repo-title"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>{{if .Text}}Policy Update{{else}}Policy{{end}}</h2>
       <div class="shared-lifetime">{{template "lifetime" .Term.Lifetime}}{{with .Term.Lifetime.Note}}<span class="term-inline">{{.}}</span>{{end}}</div>
     </div>
-    {{if .Text}}<p>The agent drafted this message. Approving it adds it to your instructions for this agent.</p>{{end}}
     {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
     {{with .Rules}}<ul class="policy-rules">{{range .}}
       <li><strong class="{{if .Deny}}event-deny{{else}}event-ok{{end}}">{{if .Deny}}Never{{else}}Allow{{end}}</strong> {{if .Words}}<bdi>{{.Words}}</bdi>{{else}}<code><bdi>{{.Code}}</bdi></code>{{end}}</li>{{end}}
     </ul>{{end}}
     {{with .Policy}}<pre class="intent-text policy-text" aria-label="Policy"><code><bdi>{{.}}</bdi></code></pre>{{end}}
-    {{with .Previous}}
-    <details class="current-intent">
-      <summary>Earlier approved messages ({{len .}})</summary>
-      {{range .}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.Text}}</bdi></pre></blockquote>{{end}}
-    </details>
-    {{end}}
+    {{with $.View.SessionID}}<a class="draft-history" href="/policy/{{.}}" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1.8 7M12 7v5l3 2"/></svg>History</a>{{end}}
   </section>
   {{end}}
   {{end}}
@@ -635,7 +639,7 @@ const approvePageHTML = `
         {{template "csrf" .}}
         <input type="hidden" name="approval_terms" value="{{.View.Terms}}">
         <input type="hidden" name="request_nonce" value="{{.View.RequestNonce}}">
-        <button class="button primary full" type="submit">Approve</button>
+        <button class="button primary full" type="submit">{{if eq .Title "Review Message"}}Approve Message{{else}}Approve{{end}}</button>
       </form>
       {{end}}
     </div>
@@ -710,7 +714,7 @@ const sessionsPageHTML = `
             <div class="intent-item-head">
               {{if .RequestID}}<a href="/approve/{{.RequestID}}">Approved {{if .Text}}Intent{{else}}Policy{{end}}</a>{{else}}Approved {{if .Text}}Intent{{else}}Policy{{end}}{{end}}
               {{template "lifetime" .Term.Lifetime}}
-              <span class="term">{{if .Term.EndsBy}}Ends no later than {{.Term.EndsBy}} · {{end}}{{count .CachedDecisions "cached decision" "cached decisions"}}</span>
+              <span class="term">{{if .Term.EndsBy}}Ends no later than {{.Term.EndsBy}}, {{end}}{{count .CachedDecisions "cached decision" "cached decisions"}}</span>
               {{if .CanManage}}
               <form class="revoke-form" method="post" action="/revoke/intent">
                 {{template "csrf" $agent.Label}}
@@ -720,9 +724,8 @@ const sessionsPageHTML = `
               </form>
               {{end}}
             </div>
-            {{if .Text}}<p>The agent drafted this message. Approving it adds it to your instructions for this agent.</p>{{end}}
-    {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
-    {{with .Policy}}<pre class="intent-text policy-text" aria-label="Policy"><code><bdi>{{.}}</bdi></code></pre>{{end}}
+            {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
+              {{if .PolicyVersion}}<a href="/policy/{{.AuthorityID}}/{{.PolicyVersion}}">View Policy</a>{{end}}
             {{if and .CanManage (gt .CachedDecisions 0)}}
             <div class="intent-actions">
               <form method="post" action="/intents/clear-cache">
@@ -747,6 +750,7 @@ const sessionsPageHTML = `
       {{end}}
       {{if .HasDetails}}
       <div class="agent-footer">
+        {{if .ID}}<a class="history-link" href="/policy/{{.ID}}">History</a>{{end}}
         {{if .HasDetails}}
         <details class="agent-details">
           <summary>Details</summary>

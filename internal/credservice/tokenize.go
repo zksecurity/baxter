@@ -132,7 +132,7 @@ func (c *memoryCore) storedGrantLocked(s *sessionState, permission, id string, n
 	}
 	var best *grantState
 	for _, g := range s.grantIndex[pairIndexKey(secretpolicy.StoredPair(permission, id))] {
-		if !c.isGrantLiveLocked(g, now) {
+		if g.fromChat || !c.isGrantLiveLocked(g, now) {
 			continue
 		}
 		if best == nil || earliestDeadline(g.expiry(), s.deadline).After(earliestDeadline(best.expiry(), s.deadline)) {
@@ -398,27 +398,43 @@ func (c *memoryCore) storedNoAccessLocked(identity Identity, permission, id stri
 	}
 }
 
-// deleteStoredLocked checks the whole batch and commits one encrypted snapshot.
-func (c *memoryCore) deleteStoredLocked(identity Identity, s *sessionState, ids []string, now time.Time) (apiProblem, int) {
+// deleteStoredLocked authorizes each reference, then checks the whole batch
+// again under the lock before committing a single encrypted snapshot. Asking
+// the policy agent about a later item can invalidate an earlier grant.
+func (c *memoryCore) deleteStoredLocked(ctx context.Context, identity Identity, s *sessionState, ids []string) (apiProblem, int, error) {
 	doomed := make([]*storedSecret, len(ids))
-	grantIDs := make([]string, len(ids))
+	chosen := make([]*grantState, len(ids))
 	for i, id := range ids {
-		sec := c.stored[id]
-		g := c.storedGrantLocked(s, secretpolicy.PermTokenDelete, id, now)
-		if sec == nil || g == nil {
-			return c.storedNoAccessLocked(identity, secretpolicy.PermTokenDelete, id), http.StatusForbidden
+		doomed[i] = c.stored[id]
+		g := c.storedGrantLocked(s, secretpolicy.PermTokenDelete, id, c.now().UTC())
+		if g == nil && s != nil {
+			var err error
+			g, err = c.tryAutoDecideImplicitLocked(ctx, s, secretpolicy.StoredPair(secretpolicy.PermTokenDelete, id), repoBinding{}, "")
+			if err != nil {
+				return apiProblem{}, 0, err
+			}
 		}
-		doomed[i], grantIDs[i] = sec, g.id
+		chosen[i] = g
 	}
-	if len(doomed) != 0 {
+	now := c.now().UTC()
+	if err := c.checkIdentityLocked(identity, now); err != nil {
+		return apiProblem{}, 0, err
+	}
+	for i, id := range ids {
+		g := chosen[i]
+		if doomed[i] == nil || c.stored[id] != doomed[i] || g == nil || c.active[identity.ID()] != s || !now.Before(s.deadline) || !c.isGrantLiveLocked(g, now) {
+			return c.storedNoAccessLocked(identity, secretpolicy.PermTokenDelete, id), http.StatusForbidden, nil
+		}
+	}
+	if len(doomed) > 0 {
 		if err := c.updateStoredLocked(nil, doomed, now); err != nil {
-			return apiProblem{Code: errcode.TokenizeUnavailable, Message: err.Error()}, http.StatusServiceUnavailable
+			return apiProblem{Code: errcode.TokenizeUnavailable, Message: err.Error()}, http.StatusServiceUnavailable, nil
 		}
 	}
 	for i, sec := range doomed {
-		c.queueInfoLocked("stored_secret_deleted", "ref", sec.id, "owner", sec.creatorID, "principal_id", identity.ID(), "grant", grantIDs[i], "client", identity.principal().Client())
+		c.queueInfoLocked("stored_secret_deleted", "ref", sec.id, "owner", sec.creatorID, "principal_id", identity.ID(), "grant", chosen[i].id, "client", identity.principal().Client())
 	}
-	return apiProblem{}, http.StatusNoContent
+	return apiProblem{}, http.StatusNoContent, nil
 }
 
 func (c *memoryCore) serveDeleteTokenize(w http.ResponseWriter, r *http.Request, identity Identity) int {
@@ -440,23 +456,16 @@ func (c *memoryCore) serveDeleteTokenize(w http.ResponseWriter, r *http.Request,
 	if s != nil && !c.pruneSessionLocked(s, now) {
 		s = nil
 	}
-	if s != nil && c.storedGrantLocked(s, secretpolicy.PermTokenDelete, id, now) == nil {
-		if _, err := c.tryAutoDecideImplicitLocked(r.Context(), s, secretpolicy.StoredPair(secretpolicy.PermTokenDelete, id), repoBinding{}, ""); err != nil {
-			c.unlock()
-			return writeOperationError(w, err)
-		}
-		now = c.now().UTC()
-		if err := c.checkIdentityLocked(identity, now); err != nil {
-			c.unlock()
-			return writeOperationError(w, err)
-		}
-		s = c.active[identity.ID()]
-		if s != nil && !c.pruneSessionLocked(s, now) {
-			s = nil
-		}
+	s, err := c.slotForPolicyLocked(s, identity, now)
+	if err != nil {
+		c.unlock()
+		return writeOperationError(w, err)
 	}
-	problem, status := c.deleteStoredLocked(identity, s, []string{id}, now)
+	problem, status, err := c.deleteStoredLocked(r.Context(), identity, s, []string{id})
 	c.unlock()
+	if err != nil {
+		return writeOperationError(w, err)
+	}
 	if status != http.StatusNoContent {
 		return writeControlProblem(w, status, problem)
 	}
@@ -487,8 +496,11 @@ func (c *memoryCore) serveDeleteAllTokenize(w http.ResponseWriter, r *http.Reque
 		}
 		slices.Sort(ids)
 	}
-	problem, status := c.deleteStoredLocked(identity, s, slices.Compact(ids), now)
+	problem, status, err := c.deleteStoredLocked(r.Context(), identity, s, slices.Compact(ids))
 	c.unlock()
+	if err != nil {
+		return writeOperationError(w, err)
+	}
 	if status != http.StatusNoContent {
 		return writeControlProblem(w, status, problem)
 	}

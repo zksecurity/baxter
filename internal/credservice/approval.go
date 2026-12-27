@@ -163,7 +163,7 @@ func approvalTerms(requestID string, specs []pairWithSpec) string {
 // reviewTermsLocked binds the displayed pair terms, optional intent terms and
 // current messages and policy, and provider evidence
 // to the requesting enrollment and the configuration under which they were reviewed.
-func (c *memoryCore) reviewTermsLocked(pr *pendingRequest, specs []pairWithSpec, coverage []reviewCoverage, enrollmentExpires time.Time, defaultBranches map[string]string, intentCeiling []config.RuleSummary, previous []ApprovedMessage) string {
+func (c *memoryCore) reviewTermsLocked(pr *pendingRequest, specs []pairWithSpec, coverage []reviewCoverage, enrollmentExpires time.Time, defaultBranches map[string]string, intentCeiling []config.RuleSummary, previous []approvedMessage) string {
 	digest := sha256.New()
 	fmt.Fprintf(digest, "%q %q %q %q %d\n", approvalTerms(pr.id, specs), pr.principalID, pr.identity.Client, pr.identity.Name, enrollmentExpires.UnixNano())
 	for i, ps := range specs {
@@ -433,7 +433,7 @@ func (c *memoryCore) approvePageView(ctx context.Context, requestID, actor strin
 
 	var intentView *ApproveIntentView
 	var intentCeiling []config.RuleSummary
-	var previous []ApprovedMessage
+	var previous []approvedMessage
 	if pr.intent != nil {
 		intentCeiling = pr.intent.ceiling
 		if pr.state == RequestPending {
@@ -445,7 +445,6 @@ func (c *memoryCore) approvePageView(ctx context.Context, requestID, actor strin
 			IntentID:    pr.intent.intentID,
 			Text:        pr.intent.text,
 			Policy:      pr.intent.policy,
-			Previous:    previous,
 			Lifetime:    pr.intent.spec.accessDur,
 			MaxLifetime: pr.intent.spec.maxDur,
 			Refresh:     pr.intent.spec.refresh,
@@ -662,7 +661,7 @@ func (c *memoryCore) ApproveRequest(ctx context.Context, requestID, actorUsernam
 	}
 
 	var intentCeiling []config.RuleSummary
-	var previous []ApprovedMessage
+	var previous []approvedMessage
 	if pr.intent != nil {
 		intentCeiling = ceilingOf(c.cfg, pr.intent.text, pr.intent.policy, pr.identity.Client, actorUsername, actorGroups)
 		previous = approvedMessages(s, pr.intent, now)

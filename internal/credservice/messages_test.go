@@ -17,6 +17,11 @@ import (
 
 func messageFixture(t *testing.T, now func() time.Time, judge func([]string) string) (*Manager, Identity) {
 	t.Helper()
+	return sourceFixture(t, now, true, nil, judge)
+}
+
+func sourceFixture(t *testing.T, now func() time.Time, intents bool, chat *config.T3Config, judge func([]string) string) (*Manager, Identity) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/decisions" {
 			_, _ = w.Write([]byte(openAIApproveAtJSON("gpt-6-luna", 0.95)))
@@ -35,7 +40,7 @@ func messageFixture(t *testing.T, now func() time.Time, judge func([]string) str
 			texts = append(texts, strings.TrimSpace(p.Text))
 		}
 		for _, s := range []string{"# Conversation", "The agent wrote since", "@quote agent", "user:alice", "the parent", "the child"} {
-			if strings.Contains(parts[0].Text+body.Input[0].Content[0].Text+parts[len(parts)-1].Text, s) {
+			if chat == nil && strings.Contains(parts[0].Text+body.Input[0].Content[0].Text+parts[len(parts)-1].Text, s) {
 				t.Errorf("intent-only prompt contains %q", s)
 			}
 		}
@@ -45,7 +50,7 @@ func messageFixture(t *testing.T, now func() time.Time, judge func([]string) str
 	t.Cleanup(server.Close)
 	cfg := intentTestConfig(t, server.URL+"/v1/decisions")
 	cfg.Owner = "alice"
-	cfg.Decider.Policy = &config.DeciderPolicy{Endpoint: server.URL + "/v1/responses"}
+	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: intents, T3: chat, APIKey: cfg.Decider.APIKey, DeciderPolicy: config.DeciderPolicy{Endpoint: server.URL + "/v1/responses"}}
 	cfg.Clients = map[string]config.ClientConfig{enrolled.Client: {TokenHash: config.HashClientToken(enrolled.Token), Policy: `auto() :- request("git.push", "acme/widgets"). deny() :- request("git.push", "acme/widgets", "main").`}}
 	m, _, id := newIntentTestManager(t, cfg, server.Client(), now)
 	return m, id
@@ -109,8 +114,8 @@ func TestApprovedMessagesAmendPolicy(t *testing.T) {
 		t.Fatalf("got %d calls, want 2", calls.Load())
 	}
 	view, err := m.ReviewRequest(t.Context(), two.RequestID, "alice", nil)
-	if err != nil || view.Intent == nil || !reflect.DeepEqual(view.Intent.Previous, []ApprovedMessage{{one.IntentID, firstMessage}}) {
-		t.Fatalf("previous messages %+v, %v", view, err)
+	if err != nil || view.Intent == nil || view.Intent.Text != followUp || view.SessionID == "" {
+		t.Fatalf("draft and history link %+v, %v", view, err)
 	}
 	approveIntentForTest(t, m, two.RequestID, "alice")
 	if !isClosed(g.Done) {

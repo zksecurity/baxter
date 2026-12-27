@@ -178,7 +178,19 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 		if s != nil && raw {
 			g = c.rawGrantLocked(s, pair, item.Grant, now)
 		}
-		if g == nil && raw && item.Grant == nil {
+		if g != nil && g.fromChat {
+			// Even a pinned redemption must re-read the current conversation.
+			// A pin never authorizes switching to a different grant.
+			pinned := g
+			g, err = c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, "")
+			if err != nil {
+				return nil, nil, apiProblem{}, 0, err
+			}
+			now = c.now().UTC()
+			if item.Grant != nil && g != pinned {
+				g = nil
+			}
+		} else if g == nil && raw && item.Grant == nil {
 			// An approval-free raw rule without a redemption budget is
 			// standing access.
 			if st, ok := c.cfg.StandingAccess(standingTerms(identity.principal(), pair)); ok {

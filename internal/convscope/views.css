@@ -1,0 +1,32 @@
+.standalone.policy { max-width: 800px; margin: 28px auto; padding: 0 1rem; }
+.standalone.policy h1 { margin-bottom: 20px; }
+.policy .in-words h2 { margin: 28px 0 10px; font-size: 1.125rem; font-weight: 600; }
+.views { min-inline-size: 0; display: flex; margin: 20px 0 0; padding: 0; border: 1px solid var(--line); }
+.views label { flex: 1; padding: 6px 14px; text-align: center; cursor: pointer; color: var(--muted); font-size: .875rem; font-weight: 500; }
+.views label + label { border-left: 1px solid var(--line); }
+.views label:has(:checked) { background: var(--soft); color: var(--accent); }
+.views label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.policy { touch-action: pan-y pinch-zoom; }
+.policy .view { display: none; }
+.policy:has(#words:checked) .in-words, .policy:has(#symbols:checked) .in-symbols, .policy:has(#raw:checked) .in-raw { display: block; }
+.policy .service { margin-top: 24px; }
+.policy-service { display: flex; align-items: center; gap: .55rem; }
+.policy .service h3 { margin: 0; font-size: .9375rem; font-weight: 600; }
+.policy .target { display: block; margin-top: 8px; font-size: .875rem; color: var(--muted); }
+.policy .rules { display: grid; grid-template-columns: minmax(14ch, max-content) minmax(0, 1fr); gap: 6px 24px; margin: 6px 0 16px; font-size: .875rem; font-weight: 500; line-height: 1.5; }
+.policy .rules dt, .rules dd { margin: 0; padding: 0; font: inherit; color: var(--fg); }
+.policy .rules .risky { color: var(--warning); }
+.policy .rules .denied, .rules dd.denied { color: var(--danger); }
+.policy pre { margin: 20px 0 0; padding: 0; font: .875rem/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.policy ol.code { margin: 20px 0 0; padding: 0; list-style: none; counter-reset: line; font: .875rem/1.7 var(--mono); }
+.policy ol.code li { counter-increment: line; position: relative; min-height: 1.7em; margin: 0; padding-left: 5ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.policy ol.code li::before { content: counter(line); position: absolute; left: 0; width: 3ch; color: var(--muted); text-align: right; }
+.code .comment { color: var(--muted); font-style: italic; }
+.code .string { color: light-dark(#175fa4, #91c6ff); }
+.code .name { color: light-dark(#74429a, #ceb1ef); }
+.code .number { color: light-dark(#7a3ea8, #d3b0f0); }
+.code .variable { color: var(--warning); }
+.code .operator { color: var(--muted); }
+.code .allow { color: var(--success); font-weight: 600; }
+.code .deny { color: var(--danger); font-weight: 600; }
+@media (max-width: 520px) { .policy .rules { column-gap: 16px; } .views label { padding: 8px 4px; } }

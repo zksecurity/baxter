@@ -8,12 +8,26 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/zksecurity/baxter/resources"
 )
 
 //go:embed page.html
 var pageHTML string
 
-var page = template.Must(template.New("page").Parse(pageHTML))
+// Shared by the standalone renderer and the authenticated owner pages.
+//
+//go:embed views.html
+var PolicyViews string
+
+//go:embed views.css
+var PolicyCSS string
+
+//go:embed views.js
+var PolicyJS []byte
+
+var page = template.Must(template.New("page").Parse(
+	strings.NewReplacer("/* views.css */", PolicyCSS, "/* views.js */", string(PolicyJS)).Replace(pageHTML) + PolicyViews))
 
 // PolicyPage shows a Datalog policy in words, with symbols and as it is.
 type PolicyPage struct {
@@ -27,6 +41,15 @@ type PolicyPage struct {
 type service struct {
 	Name    string
 	Targets []*target
+}
+
+func (s service) Icon() template.HTML {
+	return resources.PermissionIcon(map[string]string{
+		"GitHub": "github", "GitHub API": "github", "GitHub Project": "github",
+		"Hetzner Cloud": "hetzner", "Hetzner Storage": "hetzner",
+		"Cloudflare": "cloudflare", "SSH": "ssh", "AWS": "aws",
+		"Secret": "secret-api", "Stored Secret": "secret-raw", "Signing": "sign",
+	}[s.Name])
 }
 
 type target struct {
@@ -43,16 +66,23 @@ type row struct {
 
 // Render writes the page. A policy that does not parse is only shown as it is.
 func (p PolicyPage) Render(w io.Writer) error {
+	return page.Execute(w, p.View())
+}
+
+// PolicyView holds the three representations of one policy.
+type PolicyView struct {
+	PolicyPage
+	Broken   bool
+	Services []*service
+	Other    [][]token
+	Symbols  []token
+	Raw      [][]token
+}
+
+func (p PolicyPage) View() PolicyView {
 	lines, err := Describe(p.Policy, p.Prefix)
-	code := withoutNotes(tokens(p.Policy))
-	data := struct {
-		PolicyPage
-		Broken   bool
-		Services []*service
-		Other    [][]token
-		Symbols  []token
-		Raw      [][]token
-	}{PolicyPage: p, Broken: err != nil, Raw: codeLines(code), Symbols: withSymbols(code)}
+	code := tokens(p.Policy)
+	data := PolicyView{PolicyPage: p, Broken: err != nil, Raw: codeLines(code), Symbols: withSymbols(withoutNotes(code))}
 	for _, l := range lines {
 		switch {
 		case !l.Known():
@@ -61,7 +91,7 @@ func (p PolicyPage) Render(w io.Writer) error {
 			data.Services = group(data.Services, l)
 		}
 	}
-	return page.Execute(w, data)
+	return data
 }
 
 func group(services []*service, l Line) []*service {
@@ -94,6 +124,9 @@ func group(services []*service, l Line) []*service {
 type token struct{ Kind, Text string }
 
 var lexer = regexp.MustCompile(`(#[^\n]*)|("(?:[^"\\\n]|\\.)*")|((?:fn:|:)?[a-z][\w:]*)|([A-Z_]\w*)|([0-9]+)|(:-|\|>|!=|<=|>=|[!=<>])|([(),.\[\]])|(\s+)|(.)`)
+
+// Highlight returns the tokens for the shared code template.
+func Highlight(source string) []token { return tokens(source) }
 
 // tokens splits a program for highlighting. The texts together are the program.
 func tokens(source string) []token {

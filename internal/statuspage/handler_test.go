@@ -449,7 +449,12 @@ func TestUILoginApproveSessionsLogRevokeAndLogout(t *testing.T) {
 	}
 }
 
+func (m *mockLockableService) PolicyHistory(context.Context, string, string) (credservice.PolicyHistory, error) {
+	return m.history, nil
+}
+
 type mockLockableService struct {
+	history             credservice.PolicyHistory
 	locked              bool
 	pass                string
 	allowEmptyPass      bool

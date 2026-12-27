@@ -69,7 +69,9 @@ type Session struct {
 	// LogDropped gets the rules that CheckQuotes left out of a new policy, and why.
 	LogDropped func([]string)
 	Goal       string
-	Policy     string // a Datalog program
+	Policy     string // the last Datalog program, also used to propose amendments
+	Writes     uint64 // successful policy writes, including a rewrite with identical text
+	active     bool
 	// Whole says that requests are for access as a whole, without a command, method or path.
 	Whole bool
 	// Configured is what the working agent may see of the configuration.
@@ -167,17 +169,37 @@ func activity(ctx context.Context, c Conversation) []time.Time {
 // are looked at again.
 const maxRemembered = 2000
 
+// ActivePolicy returns only a policy checked against the latest input.
+// An old policy can still help the agent write a new one after a user message.
+func (s *Session) ActivePolicy() string {
+	if !s.active {
+		return ""
+	}
+	return s.Policy
+}
+
 // allows decides by the conversation. Most requests need no permission agent.
 //
 // The goal follows the conversation. When the parent has written since the
 // policy was made, the permission agent looks again before the policy is used,
 // so that what belonged to an earlier goal ends.
 func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool {
+	s.active = false
 	if _, _, _, err := NameRequest(req); err != nil {
 		return false // no policy can say yes
 	}
 	turns, err := s.turns(ctx)
 	if err != nil {
+		return false
+	}
+	hasUser := false
+	for _, turn := range turns {
+		if turn.Author == Parent && strings.TrimSpace(turn.Text) != "" {
+			hasUser = true
+			break
+		}
+	}
+	if !hasUser {
 		return false
 	}
 	facts, heard := s.Facts(), heardFrom(turns)
@@ -188,6 +210,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		heard += string(configured)
 	}
 	if s.Policy != "" && s.heard == heard {
+		s.active = true
 		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Deny {
 			return run.Allow
 		}
@@ -235,12 +258,18 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		if err == nil {
 			run := s.run(ctx, policy, turns, facts, req)
 			if run.Error == "" {
+				// Writing takes time. Recheck even a denial before publishing:
+				// a new user instruction may have superseded the entire policy.
+				now, readErr := s.turns(ctx)
+				if readErr != nil || ctx.Err() != nil || heardFrom(now) != heardFrom(turns) {
+					s.active = false
+					return false
+				}
 				s.Goal, s.Policy, s.heard = verdict.Goal, policy, heard
+				s.active = true
+				s.Writes++
 				if run.Allow {
-					// That took seconds. The parent may have written "stop", or ended an intent.
-					// The next request then looks again.
-					now, err := s.turns(ctx)
-					return err == nil && heardFrom(now) == heardFrom(turns)
+					return true
 				}
 			} else {
 				err = errors.New(run.Error)

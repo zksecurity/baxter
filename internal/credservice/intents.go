@@ -355,6 +355,7 @@ func submittedIntentLogArgs(it *pendingIntent) []any {
 }
 
 type intentState struct {
+	policyVersion   int
 	id              string
 	requestID       string
 	sessionID       string
@@ -592,6 +593,13 @@ func (it *intentState) isLive(now time.Time) bool {
 	return end.IsZero() || now.Before(end)
 }
 
+func (it *intentState) historyLabel() string {
+	if it.text == "" {
+		return "Policy"
+	}
+	return "Message"
+}
+
 func (it *intentState) view(actor actorIdentity) IntentView {
 	var maxLifetimeStr string
 	if it.maxLifetime > 0 {
@@ -607,6 +615,7 @@ func (it *intentState) view(actor actorIdentity) IntentView {
 		Status:          RequestApproved,
 		Text:            it.text,
 		Policy:          it.policy,
+		PolicyVersion:   it.policyVersion,
 		Lifetime:        grantval.FormatLifetime(it.accessDuration),
 		AccessDuration:  it.accessDuration,
 		MaxLifetime:     maxLifetimeStr,
@@ -634,6 +643,15 @@ func buildDecider(cfg *config.Config, httpClient *http.Client) decider.Decider {
 
 // buildPolicyDecider returns the decider for rules with decider-method: auto.
 func buildPolicyDecider(cfg *config.Config, httpClient *http.Client) decider.Decider {
+	if cfg != nil && cfg.PolicyAgent != nil {
+		p := cfg.PolicyAgent
+		httpClient = decider.NoRedirectClient(httpClient)
+		httpClient.Timeout = p.EffectiveTimeout()
+		name := cmp.Or(p.Model, config.DefaultDeciderSlowCheckModel)
+		return &permagent.Decider{Model: name, Agent: &permagent.Model{
+			Endpoint: cmp.Or(p.Endpoint, config.DefaultOpenAISlowCheckEndpoint), Name: name, Effort: cmp.Or(p.Effort, config.DefaultDeciderPolicyEffort), Key: p.APIKey, HTTP: httpClient,
+		}}
+	}
 	if cfg == nil || cfg.Decider == nil {
 		return nil
 	}
@@ -700,15 +718,15 @@ func parseIntentSpec(raw string, refresh *bool, lt config.GrantLifetime) (pairGr
 }
 
 // approvedMessages is the exact history the owner is adding to. No draft is
-// part of it, and an approval is valid only for the history shown at review.
-func approvedMessages(s *sessionState, next *pendingIntent, now time.Time) []ApprovedMessage {
+// part of it, and an approval is valid only for the history at review time.
+func approvedMessages(s *sessionState, next *pendingIntent, now time.Time) []approvedMessage {
 	if s == nil || next.text == "" {
 		return nil
 	}
-	var out []ApprovedMessage
+	var out []approvedMessage
 	for _, id := range s.intentOrder {
 		if it := s.intents[id]; it.isLive(now) && it.text != "" {
-			out = append(out, ApprovedMessage{id, it.text})
+			out = append(out, approvedMessage{id, it.text})
 		}
 	}
 	return out
@@ -894,6 +912,7 @@ func (c *memoryCore) revokeIntentLocked(s *sessionState, it *intentState) {
 	}
 	if s != nil {
 		delete(s.intents, it.id)
+		s.history.record(PolicyEvent{At: c.now().UTC(), Source: it.historyLabel() + " Revoked"})
 		c.messagesChangedLocked(s, it, true)
 		s.intentOrder = slices.DeleteFunc(s.intentOrder, func(id string) bool { return id == it.id })
 	}
@@ -953,6 +972,7 @@ func (c *memoryCore) pruneIntentsLocked(s *sessionState, now time.Time) {
 			it.cancel()
 		}
 		delete(s.intents, id)
+		s.history.record(PolicyEvent{At: now, Source: it.historyLabel() + " Expired"})
 		c.messagesChangedLocked(s, it, true)
 		c.queueInfoLocked("intent_expired", "session", s.id, "intent", id, "client", s.client)
 	}
@@ -1105,6 +1125,7 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 	c.dropPolicyGrantsLocked(s, it)
 	pr.intent.ceiling = slices.Clone(ceiling)
 	c.messagesChangedLocked(s, it, false)
+	s.history.approved(it)
 	auditArgs := []any{
 		"session", s.id,
 		"intent", it.id,
@@ -1602,6 +1623,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		approverSub:           meta.approverSub,
 		autoIntentID:          meta.intentID,
 		byManualPolicy:        meta.manual,
+		fromChat:              !meta.manual && c.cfg.HasConversation(),
 		operation:             ps.operation,
 		autoModel:             meta.model,
 		byPolicy:              meta.byPolicy && ps.maxRedemptions == 0, // a new one would have a new budget
@@ -2043,6 +2065,10 @@ func (c *memoryCore) reconcileIntentsLocked(old, next *config.Config, now time.T
 	c.intentDecider = buildDecider(next, c.deciderHTTPClient)
 	c.intentPolicies = buildPolicyDecider(next, c.deciderHTTPClient)
 	for _, s := range c.sessionsByID {
+		if s.autoPolicy != "" {
+			c.clearAutoPolicyLocked(s)
+		}
+		s.history.finish(now, "Update Canceled")
 		for _, id := range slices.Clone(s.intentOrder) {
 			it := s.intents[id]
 			if it == nil {

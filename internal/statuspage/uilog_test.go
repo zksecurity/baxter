@@ -2375,7 +2375,7 @@ ok("x"). allow() :- request("ssh.exec", "staging", "deploy", C), ok(C).`},
 	}
 	page := renderTestUI(t, &reviewRenderService{view: view}, auditlog.New(io.Discard, 10))(http.MethodGet, "/approve/abcdefgh", nil)
 	expectPage(t, page, http.StatusOK, []string{
-		">Policy</h2>", "# Fix the docs &lt;b&gt;", "GitHub · acme/widgets · ", ">Never</strong>", `<code><bdi>allow() :- `,
+		">Policy</h2>", "# Fix the docs &lt;b&gt;", "GitHub, acme/widgets, ", ">Never</strong>", `<code><bdi>allow() :- `,
 	}, []string{"Fix the docs <b>"})
 	if dir := os.Getenv("PAGE_OUT"); dir != "" {
 		_ = os.WriteFile(filepath.Join(dir, "policy.html"), page.Body.Bytes(), 0o600)

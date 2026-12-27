@@ -64,7 +64,7 @@ func (c *memoryCore) decideCallLocked(ctx context.Context, s *sessionState, pair
 	}
 	now := c.now().UTC()
 	g := c.findImplicitLiveGrantLocked(op, s, pair, 0, cloudflareResource, now)
-	if g == nil {
+	if g == nil || g.fromChat {
 		var err error
 		if g, err = c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, cloudflareResource); err != nil {
 			return nil, err

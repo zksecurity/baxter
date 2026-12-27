@@ -503,11 +503,10 @@ func newPermissionRow(pair grants.Pair, repoName string, scope []grants.Pair) (p
 }
 
 type intentApproveView struct {
-	Policy   string // in Datalog, or empty
-	Text     string
-	Previous []credservice.ApprovedMessage
-	Term     grantTerm
-	Rules    []policyRule // of Policy
+	Policy string // in Datalog, or empty
+	Text   string
+	Term   grantTerm
+	Rules  []policyRule // of Policy
 }
 
 // policyRule is a rule of a policy in words. One that Baxter cannot put in words has only Code.
@@ -529,7 +528,7 @@ func policyRules(policy, agent string) []policyRule {
 		rule := policyRule{Deny: l.Deny, Code: l.Rule}
 		if l.Known() {
 			parts := []string{l.Service, cmp.Or(l.Target, l.Any), l.Action, l.Object}
-			rule.Words = strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), " · ")
+			rule.Words = strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), ", ")
 		}
 		out = append(out, rule)
 	}
@@ -619,11 +618,10 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 			Lifetime: grantLifetime("", view.Intent.Lifetime, view.Intent.Refresh, view.Intent.MaxLifetime),
 		}
 		data.Intent = &intentApproveView{
-			Text:     view.Intent.Text,
-			Policy:   view.Intent.Policy,
-			Rules:    policyRules(view.Intent.Policy, view.Identity.Name),
-			Previous: view.Intent.Previous,
-			Term:     term,
+			Text:   view.Intent.Text,
+			Policy: view.Intent.Policy,
+			Rules:  policyRules(view.Intent.Policy, view.Identity.Name),
+			Term:   term,
 		}
 	}
 	if len(view.Pairs) == 0 {
@@ -1107,6 +1105,9 @@ func (h *Handler) writeReview(w http.ResponseWriter, r *http.Request, sess *uiSe
 	switch data.View.State {
 	case credservice.RequestPending:
 		title = "Access Request"
+		if data.Intent != nil && data.Intent.Text != "" && data.Intent.Policy == "" && len(data.View.Pairs) == 0 {
+			title = "Review Message"
+		}
 	case credservice.RequestApproved:
 		title = "Access Approved"
 	case credservice.RequestDeclined:
@@ -1161,7 +1162,7 @@ func (h *Handler) writeReview(w http.ResponseWriter, r *http.Request, sess *uiSe
 }
 
 type activeIntentView struct {
-	Policy          string // in Datalog, or empty
+	PolicyVersion   int
 	Anchor          string
 	RequestID       string
 	AuthorityID     string
@@ -1251,7 +1252,7 @@ func agentSummary(identity credservice.SessionView) string {
 		parts = append(parts, countText(identity.ActiveStreams, "active stream", "active streams"))
 	}
 
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }
 
 func shortGrantID(id string) string {
@@ -1472,7 +1473,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				AuthorityID:     identity.ID,
 				ID:              it.ID,
 				Text:            it.Text,
-				Policy:          it.Policy,
+				PolicyVersion:   it.PolicyVersion,
 				Lifetime:        it.Lifetime,
 				Term:            term,
 				ApprovedBy:      it.ApprovedBy,

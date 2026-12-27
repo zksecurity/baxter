@@ -429,6 +429,9 @@ func grantStillAllowed(next *config.Config, g *grantState) bool {
 	if g.byManualPolicy {
 		return next.CanApprove(g.intentApprover, g.approverGroups, g.approval().terms)
 	}
+	if g.autoIntentID != "" && next.ClientPolicy(g.client) != "" {
+		return false
+	}
 	if g.autoIntentID != "" {
 		return next.AutoGrantStillAllowed(g.approval().terms, g.intentApprover, g.approverGroups)
 	}

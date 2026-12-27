@@ -1074,4 +1074,9 @@ func ruleTargetSubsumed(broader, narrower string) bool {
 	return false
 }
 
-func (c *Config) intentsAllowed() bool { return c.Intents == nil || *c.Intents }
+func (c *Config) intentsAllowed() bool {
+	if c.PolicyAgent != nil {
+		return c.PolicyAgent.Intents
+	}
+	return c.Intents == nil || *c.Intents
+}

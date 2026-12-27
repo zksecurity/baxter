@@ -1577,7 +1577,7 @@ func TestSessionsPageCollapsedGroupedAndRevokeForms(t *testing.T) {
 
 		`<span>5 grants</span>`,
 
-		`<span>0 grants · 1 pending request</span>`,
+		`<span>0 grants, 1 pending request</span>`,
 
 		// Repo grouping & right badges & icons
 		`data-icon="github"`, `data-icon="sign"`, `data-icon="aws"`, `data-icon="secret-raw"`,

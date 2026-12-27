@@ -140,6 +140,7 @@ type Service interface {
 	RevokeIdentity(ctx context.Context, principalID, actorUsername string, actorGroups []string) error
 	RevokeAll(ctx context.Context, actorUsername string, actorGroups []string) (int, error)
 	StatusSnapshot(ctx context.Context) (*StatusSnapshot, error)
+	PolicyHistory(ctx context.Context, id, owner string) (PolicyHistory, error)
 	// Stored secrets page: StoredSecrets needs gateway:sessions (checked
 	// by the caller), DeleteStoredSecrets gateway:revoke.
 	StoredSecrets(ctx context.Context) ([]StoredSecretView, error)
@@ -449,8 +450,8 @@ type ApprovePairView struct {
 	CapabilityDefID       string
 }
 
-// ApprovedMessage is a previous message shown when reviewing the next one.
-type ApprovedMessage struct {
+// approvedMessage binds the review digest to the active instructions.
+type approvedMessage struct {
 	ID   string
 	Text string
 }
@@ -461,7 +462,6 @@ type ApproveIntentView struct {
 	IntentID    string
 	Text        string
 	Policy      string
-	Previous    []ApprovedMessage
 	Lifetime    time.Duration
 	MaxLifetime time.Duration
 	Refresh     bool
@@ -637,6 +637,7 @@ type SessionView struct {
 
 // IntentView is a non-secret view of one active or pending intent.
 type IntentView struct {
+	PolicyVersion   int                  `json:"-"`
 	ID              string               `json:"id"`
 	RequestID       string               `json:"request_id,omitempty"`
 	Status          RequestState         `json:"status"`

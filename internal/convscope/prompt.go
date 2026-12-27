@@ -114,21 +114,7 @@ func describeRequest(req requestinfo.RequestInfo) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	quoted := func(texts ...string) string {
-		var out []string
-		for _, text := range texts {
-			var b strings.Builder
-			enc := json.NewEncoder(&b)
-			enc.SetEscapeHTML(false)
-			_ = enc.Encode(text) // a string always works
-			out = append(out, strings.TrimSpace(b.String()))
-		}
-		return strings.Join(out, ", ")
-	}
-	out := "request(" + quoted(append([]string{c.op}, c.args...)...) + ")\n"
-	if c.exact != c.op {
-		out += "operation(" + quoted(c.exact) + ")\n"
-	}
+	out := c.requestFacts()
 	if req.Description != "" {
 		who := "the operator"
 		if operationByName[c.op].Service == "Stored Secret" {
@@ -137,4 +123,34 @@ func describeRequest(req requestinfo.RequestInfo) (string, error) {
 		out += "Description by " + who + ": " + quoted(req.Description) + "\n"
 	}
 	return out, nil
+}
+
+func quoted(texts ...string) string {
+	var out []string
+	for _, text := range texts {
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(text) // a string always works
+		out = append(out, strings.TrimSpace(b.String()))
+	}
+	return strings.Join(out, ", ")
+}
+
+func (c call) requestFacts() string {
+	out := "request(" + quoted(append([]string{c.op}, c.args...)...) + ")\n"
+	if c.exact != c.op {
+		out += "operation(" + quoted(c.exact) + ")\n"
+	}
+	return out
+}
+
+// RequestFacts is exactly what the policy evaluates. It excludes the
+// optional description, credentials, headers, request body and model input.
+func RequestFacts(req requestinfo.RequestInfo) (operation, facts string) {
+	c, err := callOf(req)
+	if err != nil {
+		return "", ""
+	}
+	return c.exact, strings.TrimSpace(c.requestFacts())
 }

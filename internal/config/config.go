@@ -46,6 +46,7 @@ type Config struct {
 	CredentialGroups map[string][]string                  `yaml:"credential-groups,omitempty"`
 	Capabilities     map[string]CapabilityConfig          `yaml:"capabilities,omitempty"`
 	Intents          *bool                                `yaml:"intents,omitempty"`
+	PolicyAgent      *PolicyAgentConfig                   `yaml:"policy-agent,omitempty"`
 	Decider          *DeciderConfig                       `yaml:"decider,omitempty"`
 	Access           map[string]*AccessEntry              `yaml:"access,omitempty"`
 	Lifetimes        LifetimesConfig                      `yaml:"lifetimes"`
@@ -321,6 +322,9 @@ func (c *Config) Validate() error {
 	if err := c.validateClients(); err != nil {
 		return cfgval.Check("invalid clients configuration", err)
 	}
+	if err := c.validatePolicyAgent(); err != nil {
+		return err
+	}
 	if err := c.validatePolicies(); err != nil {
 		return cfgval.Check(err.Error(), err)
 	}
@@ -474,7 +478,7 @@ func (c *Config) CredentialSummaries() []cfgval.CredentialSummary {
 	out = append(out, cloudflare.CredentialSummaries(c.Cloudflare, c.LoadedAt)...)
 	out = append(out, secretpolicy.CredentialSummaries(c.Secrets, c.LoadedAt)...)
 	out = append(out, hetznerpolicy.CredentialSummaries(c.Hetzner, c.LoadedAt)...)
-	if c.Decider != nil {
+	if c.Decider != nil || c.PolicyAgent != nil {
 		out = append(out, cfgval.CredentialSummary{
 			Name:     DeciderCredentialName,
 			Type:     "decider-api-key",

@@ -1318,8 +1318,8 @@ func TestApprovedMessageLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if declView.Intent == nil || len(declView.Intent.Previous) != 1 || declView.Intent.Previous[0].ID != it1.IntentID || declView.Intent.Previous[0].Text != "Step 1: read acme/app" {
-		t.Fatalf("review missing previous message: %+v", declView.Intent)
+	if declView.Intent == nil || declView.SessionID == "" || !strings.Contains(declView.Intent.Text, "declined expansion") {
+		t.Fatalf("review missing draft or history link: %+v", declView.Intent)
 	}
 	declCtx := WithActorIdentity(WithRequestNonce(t.Context(), declView.RequestNonce), "https://idp.example.com", "alice")
 	if err := mgr.DeclineRequest(declCtx, declReq.RequestID, "alice", nil); err != nil {
