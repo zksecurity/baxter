@@ -347,6 +347,12 @@ func ruledOut(clause ast.Clause, atom ast.Atom, c call) bool {
 		}
 		return words(term)
 	}
+	// open is for a value that also stands for the versions of a function.
+	open := func(term ast.BaseTerm) (string, bool) {
+		v, _ := term.(ast.Variable)
+		text, ok := known[v]
+		return text, ok && c.hasVersions(text)
+	}
 	matches := func(atom ast.Atom) (match, sure bool) {
 		if atom.Predicate.Symbol != rawMatches {
 			return false, false
@@ -364,20 +370,40 @@ func ruledOut(clause ast.Clause, atom ast.Atom, c call) bool {
 		case ast.Eq:
 			a, ok1 := value(p.Left)
 			b, ok2 := value(p.Right)
+			if function, ok := open(p.Left); ok && canBeVersion(p.Right, function) {
+				return false
+			}
+			if function, ok := open(p.Right); ok && canBeVersion(p.Left, function) {
+				return false
+			}
 			return ok1 && ok2 && a != b
 		case ast.Ineq:
 			a, ok1 := value(p.Left)
 			b, ok2 := value(p.Right)
-			return ok1 && ok2 && a == b
+			_, left := open(p.Left)
+			_, right := open(p.Right)
+			return ok1 && ok2 && a == b && !left && !right
 		case ast.Atom:
 			match, sure := matches(p)
+			if function, ok := open(first(p)); ok && sure && !match {
+				pattern, _ := words(p.Args[1])
+				match = matchesVersion(pattern, function)
+			}
 			return sure && !match
 		case ast.NegAtom:
 			match, sure := matches(p.Atom)
-			return sure && match
+			_, versions := open(first(p.Atom))
+			return sure && match && !versions
 		}
 		return false
 	})
+}
+
+func first(atom ast.Atom) ast.BaseTerm {
+	if len(atom.Args) == 0 {
+		return nil
+	}
+	return atom.Args[0]
 }
 
 // asked returns the arguments of a request for c. An empty one is for all values.
@@ -402,6 +428,10 @@ func isPart(atom ast.Atom, c call) bool {
 	// The first arguments can be those of the request.
 	for i, want := range asked[:min(len(asked), len(atom.Args))] {
 		if want == "" { // every zone
+			missing = true
+			continue
+		}
+		if c.hasVersions(want) && canBeVersion(atom.Args[i], want) {
 			missing = true
 			continue
 		}

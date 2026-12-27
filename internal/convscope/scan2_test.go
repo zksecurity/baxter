@@ -234,3 +234,41 @@ func TestTimeIsUpSoon(t *testing.T) {
 		t.Errorf("a workflow of %d bytes: allowed %v, %d bytes kept", len(big.Workflow), run.Allow, len(run.Request.Workflow))
 	}
 }
+
+// A request for a function reaches all of its versions.
+func TestDeniedVersionOfAFunction(t *testing.T) {
+	const arn = "arn:aws:lambda:us-east-1:123456789012:function:"
+	remove := func(name string) requestinfo.RequestInfo {
+		return requestinfo.RequestInfo{Permission: "aws:lambda:DeleteFunction", AWSRegion: "us-east-1", AWSResource: arn + name}
+	}
+	const all = `allow() :- request("aws", "lambda"). `
+	for _, tc := range []struct {
+		deny, name string
+		want       bool // allowed
+	}{
+		{`request("aws", "lambda", "DeleteFunction", _, "` + arn + `pay:7")`, "pay", false},
+		{`request("aws", "lambda", "DeleteFunction", _, "` + arn + `pay:7")`, "pay:7", false},
+		{`request("aws", "lambda", "DeleteFunction", _, "` + arn + `pay:7")`, "pay:8", true},
+		{`request("aws", "lambda", "DeleteFunction", _, "` + arn + `pay:7")`, "pay-old", true},
+		{`request("aws", "lambda", "InvokeFunction", _, "` + arn + `pay:7")`, "pay", true},
+		{`request("aws", "lambda", _, _, R), matches(R, ".*:live")`, "pay", false},
+		{`request("aws", "lambda", _, _, R), matches(R, ".*:function:pay:[0-9]+")`, "pay", false},
+		{`request("aws", "lambda", _, _, R), matches(R, ".*:function:pay:[0-9]+")`, "mail", true},
+		{`request("aws", "lambda", _, _, R), matches(R, ".*:function:db.*")`, "pay", true},
+		{`request("aws", "lambda", _, _, R), matches(R, ".*:function:db.*")`, "db-1", false},
+		{`request("aws", "lambda", _, _, R), R = "` + arn + `pay:7"`, "pay", false},
+		{`request("aws", "lambda", _, _, R), R = "` + arn + `pay:7"`, "mail", true},
+		{`request("aws", "lambda", _, _, R), R != "` + arn + `pay"`, "pay", false},
+	} {
+		policy := all + "deny() :- " + tc.deny + "."
+		if err := Check(policy); err != nil {
+			t.Errorf("%s: %v", tc.deny, err)
+		}
+		if run := Evaluate(t.Context(), policy, 1, Facts{}, remove(tc.name)); run.Allow != tc.want || run.Error != "" {
+			t.Errorf("%s with a deny for %s: allowed %v, want %v %s", tc.name, tc.deny, run.Allow, tc.want, run.Error)
+		}
+		if got := (Policies{Client: all, Manual: "deny() :- " + tc.deny + "."}).Decide(t.Context(), Facts{}, remove(tc.name)); got.Allow != tc.want {
+			t.Errorf("%s with a deny for %s in another policy: allowed %v, want %v", tc.name, tc.deny, got.Allow, tc.want)
+		}
+	}
+}
