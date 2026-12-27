@@ -94,6 +94,8 @@ var staticAssets = map[string]staticAsset{
 	"/static/icon-dark.svg":     {"image/svg+xml", themeIcon(resources.LogoDarkSVG, "#161616", "#e6e6e6")},
 	"/static/history.svg":       {"image/svg+xml", themeIcon(resources.HistorySVG, "#3c3c3c", "#fcfcfc")},
 	"/static/history-dark.svg":  {"image/svg+xml", themeIcon(resources.HistoryDarkSVG, "#161616", "#e6e6e6")},
+	"/static/policy.svg":        {"image/svg+xml", themeIcon(resources.PolicySVG, "#3c3c3c", "#fcfcfc")},
+	"/static/policy-dark.svg":   {"image/svg+xml", themeIcon(resources.PolicyDarkSVG, "#161616", "#e6e6e6")},
 	"/static/approved.svg":      {"image/svg+xml", themeIcon(resources.ApprovedSVG, "#3c3c3c", "#fcfcfc")},
 	"/static/approved-dark.svg": {"image/svg+xml", themeIcon(resources.ApprovedDarkSVG, "#161616", "#e6e6e6")},
 	"/static/declined.svg":      {"image/svg+xml", themeIcon(resources.DeclinedSVG, "#3c3c3c", "#fcfcfc")},
@@ -237,7 +239,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 {{- define "csrf" -}}<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">{{end}}
 {{- define "logo" -}}
 {{- $icon := "icon" -}}
-{{- if eq .Navigation "history" }}{{ $icon = "history" }}{{ end -}}
+{{- if eq .Navigation "history" "policy" }}{{ $icon = .Navigation }}{{ end -}}
 <picture>
  {{if ne .Theme "light"}}<source {{if ne .Theme "dark"}}media="(prefers-color-scheme: dark)" {{end}}srcset="{{asset (printf "/static/%s-dark.svg" $icon)}}">{{end}}
  <img src="{{asset (printf "/static/%s.svg" $icon)}}" alt="Baxter" width="32" height="32">
@@ -292,6 +294,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
         {{if .ResultIcon}}{{template "resultLogo" .}}{{else}}{{template "logo" .}}{{end}}
         {{if .PendingApproval}}<span class="request-question" aria-hidden="true">?</span>{{end}}
       </span>
+      <span class="mobile-title{{with .ResultIcon}} {{.}}{{end}}" aria-hidden="true">{{if .PendingApproval}}Review{{else}}{{.Title}}{{end}}</span>
       <span class="sr-only">Menu</span>
       {{if .Actor}}<bdi title="{{.Principal}}">{{.Actor}}</bdi>{{end}}
     </summary>

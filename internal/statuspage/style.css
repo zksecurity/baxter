@@ -710,10 +710,35 @@ thead th { font-weight: 500; }
   .mobile-menu summary { padding-block: 6px; cursor: pointer; list-style: none; font-weight: 500; font-size: 1.125rem; }
   .mobile-menu summary::-webkit-details-marker { display: none; }
   .mobile-menu summary:focus-visible { outline-offset: -2px; border-radius: 6px; }
-  .mobile-menu .brand { margin-right: auto; }
+  .mobile-menu .brand { flex: none; }
+  .mobile-title {
+    flex: 0 0 auto;
+    max-width: min(62%, 100% - 7.5rem);
+    margin-inline-end: auto;
+    font-size: clamp(1.125rem, 5.6vw, 1.5rem);
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--accent);
+    overflow-wrap: anywhere;
+  }
+  /* The summary is a menu button. Keep the document heading in main
+     for assistive technology while the title appears in the menu bar. */
+  .bar + main.wrap > h1, .bar ~ main .page-heading h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .bar ~ main .page-heading:has(h1:only-child) { margin: 0; }
+  .bar ~ main.history, .bar ~ main.review:not(:has(.decision)) { margin-top: .75rem; }
+  .review:not(:has(.decision)) .agent-summary { padding-top: 0; }
+  .review:not([data-close-tab]) .decision:not(:has(p + p)) { padding: 0; margin-bottom: 0; }
+  .mobile-title.approved { color: var(--success); }
+  .mobile-title.declined { color: var(--danger); }
   .mobile-menu .brand img { width: 52px; height: 52px; }
   .request-question { font-size: 2.5rem; line-height: 1; transform: rotate(12deg); }
-  .mobile-menu summary bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mobile-menu summary bdi { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .mobile-menu summary::after {
     content: ""; flex: none; width: 8px; height: 8px; margin: -4px 4px 0 0;
     border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg);
@@ -728,6 +753,13 @@ thead th { font-weight: 500; }
   .mobile-menu .menu-actions:not(:empty) { border-top: 1px solid var(--line); padding-block: 12px; flex-wrap: wrap; }
   .mobile-menu .text-button { text-decoration: none; }
   .mobile-menu .account > span { display: none; }
+  @media (max-width: 359px) {
+    .mobile-menu summary { gap: 8px; }
+    .mobile-menu .brand { gap: 3px; }
+    .mobile-menu .brand img { width: 44px; height: 44px; }
+    .request-question { font-size: 1.8rem; }
+    .mobile-menu summary bdi { font-size: .95rem; }
+  }
   .mobile-menu .theme-switch button, .mobile-menu .account button { min-width: 44px; min-height: 44px; }
   .mobile-menu .theme-switch svg { width: 20px; height: 20px; margin: auto; }
   .log { border: 0; background: transparent; margin: 0; }

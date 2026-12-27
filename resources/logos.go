@@ -30,3 +30,9 @@ var HistorySVG []byte
 
 //go:embed baxter-history-dark.svg
 var HistoryDarkSVG []byte
+
+//go:embed baxter-policy.svg
+var PolicySVG []byte
+
+//go:embed baxter-policy-dark.svg
+var PolicyDarkSVG []byte

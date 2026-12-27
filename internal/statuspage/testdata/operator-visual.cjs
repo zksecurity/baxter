@@ -7,9 +7,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
 const { DESIGN_DIR, BASE_CSS, CHROMIUM } = process.env;
-const pages = ["Main", "Intent", "Intent-permissions", "Replace", "Approved", "Declined", "agents-collapsed",
+const pages = ["Main", "Intent", "Intent-permissions", "Message", "Updating", "Policy", "Policy2", "Approved", "Declined", "agents-collapsed",
   "agents-expanded", "Credentials", "Log", "Login"];
-const widths = [1280, 390, 360];
+const widths = [1280, 601, 600, 390, 360, 320];
 
 function reference(scheme) {
   const read = file => fs.readFileSync(path.join(DESIGN_DIR, file), "utf8");
@@ -57,6 +57,7 @@ async function run(browser, scheme, js) {
       errors.push(url.origin);
       return route.abort();
     }
+    if (route.request().headers()["x-baxter-history"]) return route.fulfill({status: 204});
     if (url.pathname === "/reference") return route.fulfill({contentType: "text/html", body: reference(scheme)});
     return route.fulfill({path: "." + url.pathname});
   });
@@ -91,21 +92,38 @@ async function run(browser, scheme, js) {
     for (const width of widths) {
       await page.setViewportSize({width, height: 940});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " " + width);
-      const pending = ["Main", "Intent", "Intent-permissions", "Replace"].includes(name);
-      assert.equal(await page.locator(".mobile-menu .request-question").isVisible(), pending && width <= 600);
-      if (!js) await page.screenshot({path: ["actual", name, scheme, width].join("-") + ".png"});
-      if (name === "Replace") {
-        const old = page.locator(".current-intent");
-        const toggle = old.locator("summary");
-        const proposal = page.locator(".intent-panel > .intent-quote pre");
-        assert.ok(await proposal.isVisible());
-        assert.ok(await old.locator("pre").isHidden());
-        const box = await proposal.boundingBox();
-        assert.ok((await toggle.boundingBox()).y >= box.y + box.height);
-        await toggle.click();
-        assert.ok(await old.locator("pre").isVisible());
-        await toggle.click();
+      const mobile = width <= 600;
+      const title = page.locator(".mobile-title");
+      assert.equal(await title.isVisible(), mobile, name);
+      const pending = ["Main", "Intent", "Intent-permissions", "Message"].includes(name);
+      assert.equal(await page.locator(".mobile-menu .request-question").isVisible(), pending && mobile);
+      assert.equal(await title.textContent(), pending ? "Review" : (await page.title()).split(" | ")[0]);
+      const heading = page.locator("main h1");
+      assert.equal(await heading.count(), 1);
+      const clipped = await heading.evaluate(el => getComputedStyle(el).clipPath !== "none");
+      assert.equal(clipped, mobile && name !== "Login" || name === "Credentials" || name === "Log", name);
+      if (mobile) {
+        const [logo, label, actor] = await page.locator(".mobile-menu summary img,.mobile-title,.mobile-menu summary bdi")
+          .evaluateAll(items => items.map(el => el.getBoundingClientRect().toJSON()));
+        assert.ok(logo.right < label.left && (!actor || label.right < actor.left), name);
+        assert.ok(label.right <= width, name);
       }
+      if (["Policy", "Policy2", "Updating"].includes(name)) {
+        const mark = page.locator(".bar img:visible");
+        const file = (name === "Policy2" ? "policy" : "history") + (scheme === "dark" ? "-dark.svg" : ".svg");
+        assert.ok(await mark.evaluate((img, file) =>
+          img.naturalWidth > 0 && new URL(img.currentSrc).pathname === "/static/" + file, file));
+        assert.equal(await page.locator(".timeline-writing").count(), name === "Updating" ? 1 : 0);
+        if (name === "Updating") {
+          const animated = await page.locator(".timeline-writing").evaluate(e => getComputedStyle(e, "::after").animationName);
+          assert.equal(animated, "policy-spin");
+        }
+      }
+      if (name === "Message") {
+        assert.equal(await page.locator(".draft-history").count(), 1);
+        assert.equal(await page.locator(".current-intent").count(), 0);
+      }
+      if (!js) await page.screenshot({path: ["actual", name, scheme, width].join("-") + ".png"});
       if (name === "Approved" || name === "Declined") {
         const mark = page.locator(width <= 600 ? ".mobile-menu summary img" : ".decision-mark img");
         const file = name.toLowerCase() + (scheme === "dark" ? "-dark.svg" : ".svg");
