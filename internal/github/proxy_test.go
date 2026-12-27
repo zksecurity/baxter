@@ -13,6 +13,8 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/grants/grantval"
+
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
@@ -76,13 +78,12 @@ func TestGitHubProxyRefusesNonPublicInstallation(t *testing.T) {
 }
 
 func TestGitHubProxyAuthorizationFailureReasons(t *testing.T) {
-	tokenPair := grants.Pair{Permission: githubpolicy.PermFull}
+	tokenPair := grants.Pair{Permission: githubpolicy.PermAPI}
 	cases := []struct {
 		name               string
 		err                error
 		wantStatus         int
 		wantCode           errcode.Code
-		wantGrantMissingHd bool
 		wantBodyContains   string
 		forbidBodyContains string
 	}{
@@ -159,20 +160,18 @@ func TestGitHubProxyAuthorizationFailureReasons(t *testing.T) {
 			}),
 			wantStatus:         http.StatusForbidden,
 			wantCode:           errcode.PermissionDenied,
-			wantGrantMissingHd: false,
-			forbidBodyContains: wire.TokenGrantAdvice,
+			forbidBodyContains: "bx request --policy",
 		},
 		{
 			name: "no_slot_wrapped_missing_grant_requestable",
 			err: fmt.Errorf("%w: %w", credservice.ErrInvalidSession, &credservice.MissingGrantError{
 				Pair:   tokenPair,
 				Pairs:  []grants.Pair{tokenPair},
-				Advice: []credservice.PairAdvice{{Refused: false}},
+				Advice: []credservice.PairAdvice{{Refused: true, Ask: grantval.AskPolicy}},
 			}),
-			wantStatus:         http.StatusForbidden,
-			wantCode:           errcode.GrantMissing,
-			wantGrantMissingHd: true,
-			wantBodyContains:   wire.TokenGrantAdvice,
+			wantStatus:       http.StatusForbidden,
+			wantCode:         errcode.PermissionDenied,
+			wantBodyContains: "bx request --policy",
 		},
 		{
 			name: "missing_grant_refused_by_policy",
@@ -183,20 +182,18 @@ func TestGitHubProxyAuthorizationFailureReasons(t *testing.T) {
 			},
 			wantStatus:         http.StatusForbidden,
 			wantCode:           errcode.PermissionDenied,
-			wantGrantMissingHd: false,
-			forbidBodyContains: wire.TokenGrantAdvice,
+			forbidBodyContains: "bx request --policy",
 		},
 		{
 			name: "missing_grant_requestable",
 			err: &credservice.MissingGrantError{
 				Pair:   tokenPair,
 				Pairs:  []grants.Pair{tokenPair},
-				Advice: []credservice.PairAdvice{{Refused: false}},
+				Advice: []credservice.PairAdvice{{Refused: true, Ask: grantval.AskPolicy}},
 			},
-			wantStatus:         http.StatusForbidden,
-			wantCode:           errcode.GrantMissing,
-			wantGrantMissingHd: true,
-			wantBodyContains:   wire.TokenGrantAdvice,
+			wantStatus:       http.StatusForbidden,
+			wantCode:         errcode.PermissionDenied,
+			wantBodyContains: "bx request --policy",
 		},
 		{
 			name:               "unexpected_error",
@@ -222,10 +219,6 @@ func TestGitHubProxyAuthorizationFailureReasons(t *testing.T) {
 			}
 			if got := w.Header().Get(wire.ErrorHeader); got != tc.wantCode.String() {
 				t.Fatalf("%s = %q, want %q", wire.ErrorHeader, got, tc.wantCode.String())
-			}
-			gotMissingHdr := w.Header().Get(wire.TokenGrantMissingHeader) == "1"
-			if gotMissingHdr != tc.wantGrantMissingHd {
-				t.Fatalf("%s present = %v, want %v", wire.TokenGrantMissingHeader, gotMissingHdr, tc.wantGrantMissingHd)
 			}
 			var decoded struct {
 				Error struct {

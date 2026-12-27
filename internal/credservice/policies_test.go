@@ -171,16 +171,16 @@ func TestApprovedPolicyForCommands(t *testing.T) {
 	}
 }
 
-// github:full is the whole account. A policy that allows one request to the API gives only that one.
+// github:api is the whole account. A policy that allows one request to the API gives only that one.
 func TestApprovedPolicyForGitHubAPI(t *testing.T) {
 	m, _, id, _ := policyFixture(t, func(cfg *config.Config) {
 		cfg.Decider = nil
-		cfg.CredentialGroups["work"] = append(cfg.CredentialGroups["work"], "github:full")
+		cfg.CredentialGroups["work"] = append(cfg.CredentialGroups["work"], "github:api")
 	})
 	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("gh.api", "GET", "api.github.com/user/keys").`})
 	try := func(request string, want bool) {
 		t.Helper()
-		if _, err := m.Authorize(WithGitHubRequest(t.Context(), request), id, grants.Pair{Permission: "github:full"}); (err == nil) != want {
+		if _, err := m.Authorize(WithGitHubRequest(t.Context(), request), id, grants.Pair{Permission: "github:api"}); (err == nil) != want {
 			t.Errorf("%s: %v", request, err)
 		}
 	}

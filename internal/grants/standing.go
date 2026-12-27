@@ -37,7 +37,7 @@ const (
 // time by the writes the identity holds then. Reading Baxter’s log
 // always needs a grant.
 var standingClasses = map[string]StandingClass{
-	githubpolicy.PermFull:              StandingAllowed,
+	githubpolicy.PermAPI:               StandingAllowed,
 	githubpolicy.PermContentsRead:      StandingAllowed,
 	githubpolicy.PermContentsWrite:     StandingAllowed,
 	githubpolicy.PermPullRequestsRead:  StandingAllowed,

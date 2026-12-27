@@ -64,7 +64,7 @@ func scopedForkSelectors(t *testing.T, run func(...string) commandResult, work s
 		t.Run("terminal "+cmd, func(t *testing.T) {
 			got := runCommandTerminal(t, true, checkout, env, gw, append([]string{"gh"}, strings.Fields(cmd)...)...)
 			if all := got.out + got.err; got.code == 0 || strings.Count(all, "Pass -R OWNER/REPO or set GH_REPO=OWNER/REPO.") != 1 ||
-				strings.Contains(all, "github:full") || strings.Contains(all, "bx add") || strings.Contains(all, "bx intent") {
+				strings.Contains(all, "github:api") || strings.Contains(all, "bx add") || strings.Contains(all, "bx intent") {
 				t.Errorf("got %+v", got)
 			}
 		})

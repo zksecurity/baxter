@@ -317,7 +317,7 @@ func printTopicHelp(w io.Writer, cmd string) bool {
 		fmt.Fprintln(w, "  BX_ALLOW_MISSING=1  Omit environment variables whose raw grants or stored secrets are unavailable")
 		fmt.Fprintln(w, "")
 		fmt.Fprintln(w, "Running \"bx run gh\" or \"bx run git\" starts Baxter's local HTTPS GitHub proxy.")
-		fmt.Fprintln(w, "Scoped grants cover supported gh reads and writes. Other operations need github:full.")
+		fmt.Fprintln(w, "Baxter checks GitHub API calls against the policy, including individual GraphQL fields.")
 		fmt.Fprintln(w, "AWS SDKs use the same local proxy as bx aws. Unsupported operations fail.")
 		fmt.Fprintln(w, "Local commands work offline with provider selectors and references unset.")
 		fmt.Fprintln(w, "")

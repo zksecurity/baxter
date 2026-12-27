@@ -173,7 +173,7 @@ func TestIntentAtTheSameTime(t *testing.T) {
 
 // Without a named operation, an argument can be something that keeps its case.
 func TestNamesOfUnnamedOperations(t *testing.T) {
-	merge := requestinfo.RequestInfo{Permission: "github:full", Operation: "PUT api.github.com/repos/acme/widgets/pulls/7/merge"}
+	merge := requestinfo.RequestInfo{Permission: "github:api", Operation: "PUT api.github.com/repos/acme/widgets/pulls/7/merge"}
 	key := requestinfo.RequestInfo{Permission: "token:raw", Target: "prodkey"}
 	push := request("git.push", "github.com/acme/widgets", "dev", "")
 	for _, tc := range []struct {
@@ -226,7 +226,7 @@ func TestPathInAnotherWay(t *testing.T) {
 		if run := Evaluate(t.Context(), "allow().", Facts{}, req); run.Allow {
 			t.Errorf("%s: %+v", path, run)
 		}
-		req = requestinfo.RequestInfo{Permission: "github:full", Operation: "DELETE api.github.com" + path}
+		req = requestinfo.RequestInfo{Permission: "github:api", Operation: "DELETE api.github.com" + path}
 		if run := Evaluate(t.Context(), "allow().", Facts{}, req); run.Allow {
 			t.Errorf("GitHub %s: %+v", path, run)
 		}
@@ -254,7 +254,7 @@ func TestDenyInAnotherWay(t *testing.T) {
 		return requestinfo.RequestInfo{Permission: "aws:lambda:InvokeFunction", AWSRegion: "eu-west-1", AWSResource: arn}
 	}
 	api := func(operation string) requestinfo.RequestInfo {
-		return requestinfo.RequestInfo{Permission: "github:full", Operation: operation}
+		return requestinfo.RequestInfo{Permission: "github:api", Operation: operation}
 	}
 	const denyFunction = `deny() :- request("aws", "lambda", _, _, "` + function + `").`
 	const denyMain = `deny() :- request("git.push", "github.com/acme/widgets", "main").`

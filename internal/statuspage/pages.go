@@ -419,7 +419,7 @@ func repoPermissionBadge(permission, fallback string) rightBadge {
 }
 
 var permissionActions = map[string]string{
-	githubpolicy.PermFull:              githubpolicy.TokenLabel,
+	githubpolicy.PermAPI:               githubpolicy.TokenLabel,
 	aws.PermAPI:                        aws.APILabel,
 	githubpolicy.PermContentsRead:      "GitHub Contents:Read",
 	githubpolicy.PermContentsWrite:     "GitHub Contents:Write",
@@ -475,11 +475,11 @@ func newPermissionRow(pair grants.Pair, repoName string, scope []grants.Pair) (p
 	row := permissionRow{
 		IconKind: permissionIconKind(pair.Permission),
 		Action:   permissionAction(pair.Permission), Target: pair.Target.String(),
-		Dangerous: pair.Permission == "hcloud:dangerous" || pair.Permission == "hetzner:storage:dangerous" || pair.Permission == githubpolicy.PermFull || pair.Permission == aws.PermAPI,
+		Dangerous: pair.Permission == "hcloud:dangerous" || pair.Permission == "hetzner:storage:dangerous" || pair.Permission == githubpolicy.PermAPI || pair.Permission == aws.PermAPI,
 		Scoped:    scope != nil,
 	}
 	switch pair.Permission {
-	case githubpolicy.PermFull:
+	case githubpolicy.PermAPI:
 		row.FullAccessWarning = githubpolicy.TokenWarning
 	case aws.PermAPI:
 		row.FullAccessWarning = aws.APIWarning

@@ -96,7 +96,7 @@ func TestClientPolicyAllows(t *testing.T) {
 		try.command(false, "")
 	}
 	for request, want := range map[string]bool{"GET api.github.com/user": true, "GET api.github.com/user/keys": false, "POST api.github.com/graphql": false} {
-		if _, err := m.Authorize(WithGitHubRequest(t.Context(), request), id, grants.Pair{Permission: "github:full"}); (err == nil) != want {
+		if _, err := m.Authorize(WithGitHubRequest(t.Context(), request), id, grants.Pair{Permission: "github:api"}); (err == nil) != want {
 			t.Errorf("%s: %v", request, err)
 		}
 	}
@@ -174,8 +174,8 @@ func TestClientPolicyAdmitsPush(t *testing.T) {
 		`allow() :- request("git.create_tag", "github.com/acme/widgets", "v1").`:                                      true,
 		`allow() :- request("git.delete_branch", "github.com/acme/widgets", B), matches(B, "agent/{agent}/.*").`:      true,
 		`allow() :- request("git.push", "github.com/acme/other", "dev").`:                                             false,
-		`allow() :- request("gh.read").`:                                                                          false,
-		`approval() :- request("git.push").`:                                                                          false,
+		`allow() :- request("gh.read").`:     false,
+		`approval() :- request("git.push").`: false,
 	} {
 		m, _, id, _ := clientPolicyFixture(t, policy+` allow() :- request("sign.commit").`, &atomic.Value{})
 		signed, err := authorizeTool(t, m, id, "sign:commit", "") // an SSH connection has a session

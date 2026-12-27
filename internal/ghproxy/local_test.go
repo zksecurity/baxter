@@ -235,57 +235,29 @@ func TestInvocationPreservesGatewayErrorHeaderOnBaxterRefusals(t *testing.T) {
 			if decoded.Code != tc.code.String() || decoded.Message != tc.wantMessage {
 				t.Fatalf("decoded = %+v, want code=%q message=%q", decoded, tc.code, tc.wantMessage)
 			}
-			if p.TokenGrantMissing() {
-				t.Fatal("unexpected TokenGrantMissing=true for non-grant refusal")
+			if p.GitRefusal() != "" {
+				t.Fatal("unexpected Git message for an API request")
 			}
 		})
 	}
 }
 
-func TestLocalProxyTokenGrantMissingUsesStructuredHeaderOnly(t *testing.T) {
+func TestLocalProxyReportsOnlyGitRefusals(t *testing.T) {
 	t.Parallel()
-
 	cases := []struct {
-		name           string
-		headerVal      string
-		code           errcode.Code
-		bodyMsg        string
-		wantFlag       bool
-		relayErr       error
-		wantOutMessage string
+		name     string
+		host     string
+		code     errcode.Code
+		bodyMsg  string
+		wantMsg  string
+		relayErr error
 	}{
-		{
-			name:           "header_and_errcode_with_unrelated_body",
-			headerVal:      "1",
-			code:           errcode.GrantMissing,
-			bodyMsg:        "unrelated server text",
-			wantFlag:       true,
-			wantOutMessage: wire.TokenGrantMissingMessage,
-		},
-		{
-			name:           "matching_prose_without_header_is_not_matched",
-			headerVal:      "",
-			code:           errcode.GrantMissing,
-			bodyMsg:        wire.TokenGrantMissingMessage + " " + wire.TokenGrantAdvice,
-			wantFlag:       false,
-			wantOutMessage: wire.TokenGrantMissingMessage + " " + wire.TokenGrantAdvice,
-		},
-		{
-			name:           "header_with_wrong_errcode_is_not_matched",
-			headerVal:      "1",
-			code:           errcode.PermissionDenied,
-			bodyMsg:        "policy denied",
-			wantFlag:       false,
-			wantOutMessage: "policy denied",
-		},
-		{
-			name:           "no connection",
-			code:           errcode.UpstreamError,
-			relayErr:       errors.New("could not reach Baxter"),
-			wantOutMessage: "could not reach Baxter",
-		},
+		{"Git policy refusal", wire.GitHost, errcode.PermissionDenied, "policy denied", "policy denied", nil},
+		{"Git missing grant", wire.GitHost, errcode.GrantMissing, "missing", "missing", nil},
+		{"API refusal", wire.APIHost, errcode.PermissionDenied, "policy denied", "", nil},
+		{"upstream error", wire.GitHost, errcode.UpstreamError, "upstream error", "", nil},
+		{"no connection", wire.GitHost, errcode.UpstreamError, "could not reach Baxter", "", errors.New("could not reach Baxter")},
 	}
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			relay := func(_ context.Context, _ string, _ *http.Request) (*http.Response, error) {
@@ -304,9 +276,6 @@ func TestLocalProxyTokenGrantMissingUsesStructuredHeaderOnly(t *testing.T) {
 				hdr := http.Header{
 					"Content-Type":   {"application/json"},
 					wire.ErrorHeader: {tc.code.String()},
-				}
-				if tc.headerVal != "" {
-					hdr.Set(wire.TokenGrantMissingHeader, tc.headerVal)
 				}
 				return &http.Response{
 					StatusCode: http.StatusForbidden,
@@ -339,7 +308,7 @@ func TestLocalProxyTokenGrantMissingUsesStructuredHeaderOnly(t *testing.T) {
 					TLSClientConfig: &tls.Config{RootCAs: pool},
 				},
 			}
-			resp, err := client.Get("https://" + wire.APIHost + "/user")
+			resp, err := client.Get("https://" + tc.host + "/user")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -352,11 +321,11 @@ func TestLocalProxyTokenGrantMissingUsesStructuredHeaderOnly(t *testing.T) {
 			if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
 				t.Fatalf("decode response: %v", err)
 			}
-			if p.TokenGrantMissing() != tc.wantFlag {
-				t.Fatalf("TokenGrantMissing() = %v, want %v", p.TokenGrantMissing(), tc.wantFlag)
+			if msg := p.GitRefusal(); msg != tc.wantMsg {
+				t.Fatalf("refusal %q, want %q", msg, tc.wantMsg)
 			}
-			if decoded.Code != tc.code.String() || decoded.Message != tc.wantOutMessage {
-				t.Fatalf("decoded = %+v, want code=%q message=%q", decoded, tc.code, tc.wantOutMessage)
+			if decoded.Code != tc.code.String() || decoded.Message != tc.bodyMsg {
+				t.Fatalf("decoded = %+v, want code=%q message=%q", decoded, tc.code, tc.bodyMsg)
 			}
 		})
 	}

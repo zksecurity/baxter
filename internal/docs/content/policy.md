@@ -95,6 +95,7 @@ enabled by the operator. Stored values have their own `secret.redeem` and
 ## Operations
 
 - `request("gh.read", Repository)`: Read code, issues, pull requests, runs and logs through the GitHub API.
+- `request("git.https", Method, Path)`: One HTTP request through the native Git proxy to github.com. This includes the whole query and body. A receive-pack request can update any ref. Prefer git.fetch or git.push with bx git.
 - `request("git.fetch", GitRepository)`: Clone or fetch a repository from its Git host.
 - `request("git.push", GitRepository, Branch)`: Push commits to the branch. A merge is a push to the target branch.
 - `request("git.delete_branch", GitRepository, Branch)`: Delete the branch.

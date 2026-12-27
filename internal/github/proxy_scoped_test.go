@@ -279,7 +279,6 @@ func TestScopedGrantRefusal(t *testing.T) {
 		err                error
 		wantStatus         int
 		wantCode           errcode.Code
-		wantGrantMissingHd bool
 		wantBodyContains   string
 		forbidBodyContains string
 	}{
@@ -403,10 +402,6 @@ func TestScopedGrantRefusal(t *testing.T) {
 			}
 			if got := w.Header().Get(wire.ErrorHeader); got != tc.wantCode.String() {
 				t.Fatalf("%s = %q, want %q", wire.ErrorHeader, got, tc.wantCode.String())
-			}
-			gotMissingHdr := w.Header().Get(wire.TokenGrantMissingHeader) == "1"
-			if gotMissingHdr != tc.wantGrantMissingHd {
-				t.Fatalf("%s present = %v, want %v", wire.TokenGrantMissingHeader, gotMissingHdr, tc.wantGrantMissingHd)
 			}
 			var decoded struct {
 				Error struct {

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/zksecurity/baxter/internal/ghproxy/wire"
 	"github.com/zksecurity/baxter/internal/gwclient"
 )
 
@@ -70,8 +69,8 @@ func runGitHubNative(ctx context.Context, command string, argv []string, opts cl
 		if err := proxy.SessionError(); err != nil {
 			fmt.Fprintf(opts.stderr, "%s: %s\n", command, gwclient.FormatClientError(err))
 		}
-		if proxy.TokenGrantMissing() {
-			fmt.Fprintln(opts.stderr, command+": "+wire.TokenGrantAdvice)
+		if msg := proxy.GitRefusal(); msg != "" {
+			fmt.Fprintln(opts.stderr, command+": "+msg)
 		}
 	}
 	defer cleanupProxy()

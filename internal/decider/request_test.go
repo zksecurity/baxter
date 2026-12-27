@@ -105,7 +105,7 @@ func TestTierOf(t *testing.T) {
 		{RequestInfo{Operation: "git.push", Permission: "github:contents:write"}, "", TierOther},
 		{RequestInfo{Operation: "hcloud:write", Permission: "hcloud:write"}, "", TierOther},
 		{RequestInfo{Operation: "ssh:staging:deploy:exec", Permission: "ssh:staging:deploy:exec"}, "", TierOther},
-		{RequestInfo{Operation: "GET api.github.com/user", Permission: "github:full"}, "", TierOther},
+		{RequestInfo{Operation: "GET api.github.com/user", Permission: "github:api"}, "", TierOther},
 		{RequestInfo{Operation: "git.fetch", Permission: "github:contents:read"}, factNoRepository, TierUnverified},
 	} {
 		if got := tierOf(tc.req, tc.facts); got != tc.want {

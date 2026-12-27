@@ -238,7 +238,7 @@ func pairUsage(permission string) string {
 		return permission + "=OWNER/REPO"
 	case githubpolicy.IsProjectPermission(permission):
 		return permission + "=OWNER/NUMBER"
-	case permission == aws.PermAPI, permission == githubpolicy.PermFull:
+	case permission == aws.PermAPI, permission == githubpolicy.PermAPI:
 		return permission + " (no target)"
 	case aws.IsPermission(permission):
 		return permission + "=" + aws.TargetFormat(permission)

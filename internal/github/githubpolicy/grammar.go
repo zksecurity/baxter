@@ -15,8 +15,9 @@ import (
 // categories.
 const (
 	// PermGraphQL identifies a document whose individual selections are checked by policy.
-	PermGraphQL           = "github:graphql"
-	PermFull              = "github:full"
+	PermGraphQL = "github:graphql"
+	// PermAPI is an internal identifier for one HTTP method and path.
+	PermAPI               = "github:api"
 	PermContentsRead      = "github:contents:read"
 	PermContentsWrite     = "github:contents:write"
 	PermPullRequestsRead  = "github:pull-requests:read"

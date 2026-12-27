@@ -228,7 +228,7 @@ func TestIntentApprovalHidesCeilingAndChecksAuthz(t *testing.T) {
 	cfg := testStatusConfig()
 	cfg.Access[config.BuiltinPermSessions] = &config.AccessEntry{Principals: []string{"user:approver-1", "user:viewer-2"}}
 	cfg.Decider = &config.DeciderConfig{FastCheck: &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"}, APIKey: secret.New("luna-key")}
-	cfg.CredentialGroups["auto-gh"] = []string{"github:contents:read acme/*", "github:pull-requests:write acme/*", "github:full"}
+	cfg.CredentialGroups["auto-gh"] = []string{"github:contents:read acme/*", "github:pull-requests:write acme/*", "github:api"}
 	cfg.Access["auto-gh"] = &config.AccessEntry{Principals: []string{"user:approver-1"}, Auto: true}
 
 	var logBuf bytes.Buffer
@@ -296,7 +296,7 @@ func TestIntentApprovalHidesCeilingAndChecksAuthz(t *testing.T) {
 		"ceiling-list",
 		"GitHub PR:Write",
 		"Can approve",
-		"GitHub:Full",
+		"GitHub API Request",
 		"github:contents:read acme/*",
 	} {
 		if strings.Contains(body, forbid) {

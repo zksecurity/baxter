@@ -18,15 +18,9 @@ const (
 	TargetHeader = "X-Gateway-Github-Target"
 	// GraphTargetHeader is an untrusted routing hint for requests that
 	// name an item only by its node ID.
-	GraphTargetHeader       = "X-Gateway-Github-Graph-Target"
-	ModeHeader              = "X-Gateway-Github-Mode"
-	ErrorHeader             = "X-Gateway-Error"
-	TokenGrantMissingHeader = "X-Gateway-Github-Token-Grant-Missing"
-)
-
-const (
-	TokenGrantMissingMessage = "Missing GitHub token grant."
-	TokenGrantAdvice         = "Run bx add github:full."
+	GraphTargetHeader = "X-Gateway-Github-Graph-Target"
+	ModeHeader        = "X-Gateway-Github-Mode"
+	ErrorHeader       = "X-Gateway-Error"
 )
 
 const ScopedReads = "scoped-reads"

@@ -23,7 +23,8 @@ func TestCalls(t *testing.T) {
 		`gh.workflow.dispatch acme/widgets 31 main deploy=no%26x&os=linux`:   {Permission: "github:actions:write", Operation: "gh.workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"main","inputs":{"os":"linux","deploy":"no&x"}}`)},
 		`gh.workflow.dispatch acme/widgets 31 main none`:                     {Permission: "github:actions:write", Operation: "gh.workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"main"}`)},
 		`gh.project.write acme/7`:                                            {Permission: "github:projects:write", Operation: "github:projects:write", Target: "acme/7"},
-		`gh.api PUT api.github.com/user/repos`:                               {Permission: "github:full", Operation: "PUT api.github.com/user/repos"},
+		`git.https GET github.com/acme/widgets.git/info/refs`:                {Permission: "github:api", Operation: "GET github.com/acme/widgets.git/info/refs"},
+		`gh.api PUT api.github.com/user/repos`:                               {Permission: "github:api", Operation: "PUT api.github.com/user/repos"},
 		`sign.tag`:                                                           {Permission: "sign:tag", Operation: "sign:tag"},
 		`ssh.exec staging deploy`:                                            {Permission: "ssh:staging:deploy:exec", Target: "staging"},
 		`ssh.sftp staging deploy`:                                            {Permission: "ssh:staging:deploy:sftp", Target: "staging"},
@@ -51,7 +52,7 @@ func TestCalls(t *testing.T) {
 		`error: no operation for "new:thing "`:                      {Permission: "new:thing", Target: "x"},
 		`error: no operation for "github:issues:write issue.close"`: {Permission: "github:issues:write", Operation: "issue.close", Target: "acme/widgets"},
 		`error: secret.redeem does not say on what`:                 {Permission: "token:redeem"},
-		`error: the path is not written in the usual way`:           {Permission: "github:full", Operation: "PUT api.github.com/repos/a/b/../c/merge"},
+		`error: the path is not written in the usual way`:           {Permission: "github:api", Operation: "PUT api.github.com/repos/a/b/../c/merge"},
 	} {
 		c, err := callOf(req)
 		got := strings.Join(append([]string{c.op}, c.args...), " ")
@@ -103,7 +104,7 @@ func TestOneThing(t *testing.T) {
 		{Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: "agent/*"},
 		{Permission: "github:contents:write", Target: "acme/widgets"},
 		{Permission: "github:pull-requests:write", Operation: "github:pull-requests:write", Target: "acme/widgets"},
-		{Permission: "github:full", Operation: "github:full"},
+		{Permission: "github:api", Operation: "github:api"},
 		{Permission: "cloudflare:waf", Target: "acme.dev"},
 		{Permission: "ssh:staging:root", Target: "staging"},
 		{Permission: "token:use", Target: "https://m.example.com"},

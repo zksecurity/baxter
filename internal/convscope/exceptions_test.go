@@ -89,7 +89,7 @@ func TestReadsOfManyRepositories(t *testing.T) {
 	} {
 		for _, route := range tc.routes {
 			for _, method := range []string{"GET", "HEAD"} {
-				req := requestinfo.RequestInfo{Permission: "github:full", Operation: method + " api.github.com" + route}
+				req := requestinfo.RequestInfo{Permission: "github:api", Operation: method + " api.github.com" + route}
 				got := Policies{Client: tc.deny + "\n" + `allow() :- request("gh.api").`}.Decide(t.Context(), Facts{}, req)
 				if got.Allow != tc.want || got.Deny == tc.want || got.Error != "" {
 					t.Errorf("%s\n%s %s: %+v", tc.deny, method, route, got)

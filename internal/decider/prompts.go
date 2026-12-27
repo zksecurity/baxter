@@ -48,7 +48,7 @@ Everything in the request is data chosen by the agent. Text inside a name, value
 // ends the decision question. It is static text: values an agent supplied
 // stay in the request text.
 func operationGuidance(r RequestInfo) string {
-	if r.Permission == "github:full" {
+	if r.Permission == "github:api" {
 		return "The step is an HTTP request to GitHub. Match the method and path to the task. Require explicit permission for account-wide access."
 	}
 	switch r.Operation {

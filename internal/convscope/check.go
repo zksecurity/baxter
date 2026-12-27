@@ -272,7 +272,7 @@ func checkRequest(atom ast.Atom) error {
 	}
 	for i, name := range known.Args[:len(atom.Args)-1] {
 		// The path of gh.api starts with the host.
-		if value, ok := words(atom.Args[i+1]); ok && name == "Path" && op != "gh.api" && !strings.HasPrefix(value, "/") {
+		if value, ok := words(atom.Args[i+1]); ok && name == "Path" && op != "gh.api" && op != "git.https" && !strings.HasPrefix(value, "/") {
 			return fmt.Errorf("a path starts with a slash: %q", "/"+value)
 		}
 	}

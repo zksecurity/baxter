@@ -330,7 +330,7 @@ func TestCapabilitiesRenderRealFixtureCatalogPlaceholdersAndSyntax(t *testing.T)
 	var summary bytes.Buffer
 	printCapabilitySummary(&summary, caps)
 	if !strings.Contains(summary.String(), "github-read") || !strings.Contains(summary.String(), "standing:") ||
-		strings.Contains(summary.String(), "permissions:") || strings.Contains(summary.String(), "GitHub:Full") {
+		strings.Contains(summary.String(), "permissions:") || strings.Contains(summary.String(), "GitHub API Request") {
 		t.Fatalf("unexpected named capability summary:\n%s", summary.String())
 	}
 
@@ -361,7 +361,7 @@ func TestCapabilitiesRenderRealFixtureCatalogPlaceholdersAndSyntax(t *testing.T)
 	}
 
 	wantSpec := map[string]string{
-		"github:full":                "github:full",
+		"github:api":                 "github:api",
 		"github:contents:read":       "github:contents:read=<owner>/<repo>",
 		"github:contents:write":      "github:contents:write=<owner>/<repo>@<branch-pattern>",
 		"github:pull-requests:read":  "github:pull-requests:read=<owner>/<repo>",
@@ -446,8 +446,8 @@ func TestCapabilitiesRenderRealFixtureCatalogPlaceholdersAndSyntax(t *testing.T)
 		}
 
 		delete(wantSpec, row.Permission)
-		if row.Permission == "github:full" && (!row.Dangerous || row.Label != "GitHub:Full" ||
-			!strings.Contains(line, "GitHub:Full (Dangerous)")) {
+		if row.Permission == "github:api" && (!row.Dangerous || row.Label != "GitHub API Request" ||
+			!strings.Contains(line, "GitHub API Request (Dangerous)")) {
 			t.Fatalf("token catalog row lacks its danger label: %q, %+v", line, row)
 		}
 
@@ -743,14 +743,14 @@ func TestFormatPermissionCapabilityUsesStructuredTargetFields(t *testing.T) {
 		{
 			name: "none_without_note_ignores_target_format",
 			perm: gwclient.PermissionCapability{
-				Permission:   "github:full",
-				Label:        "GitHub:Full",
+				Permission:   "github:api",
+				Label:        "GitHub API Request",
 				Dangerous:    true,
 				Description:  "Full token",
 				TargetFormat: "anything with spaces <ignored>",
 				TargetKind:   grantval.CapabilityTargetKindNone,
 			},
-			want: "github:full — GitHub:Full (Dangerous) - Full token",
+			want: "github:api — GitHub API Request (Dangerous) - Full token",
 		},
 		{
 			name: "required_uses_syntax_and_note_not_target_format_prose",

@@ -34,12 +34,12 @@ type Invocation struct {
 	URL string
 	localproxy.Trust
 
-	server            *http.Server
-	ctx               context.Context
-	cancel            context.CancelFunc
-	once              sync.Once
-	err               error
-	tokenGrantMissing atomic.Bool
+	server     *http.Server
+	ctx        context.Context
+	cancel     context.CancelFunc
+	once       sync.Once
+	err        error
+	gitRefusal atomic.Pointer[string]
 }
 
 func Start(ctx context.Context, until time.Time, relay Relay) (*Invocation, error) {
@@ -94,9 +94,12 @@ func Start(ctx context.Context, until time.Time, relay Relay) (*Invocation, erro
 	return p, nil
 }
 
-// TokenGrantMissing reports whether Baxter refused a request for lack of blanket GitHub access.
-func (p *Invocation) TokenGrantMissing() bool {
-	return p.tokenGrantMissing.Load()
+// GitRefusal returns the first policy refusal hidden by native Git.
+func (p *Invocation) GitRefusal() string {
+	if msg := p.gitRefusal.Load(); msg != nil {
+		return *msg
+	}
+	return ""
 }
 
 // Context ends when the listener is closed or its trust expires.
@@ -193,11 +196,11 @@ func (p *Invocation) serve(w http.ResponseWriter, req *http.Request, host string
 		if e.Error.Message == "" {
 			e.Error.Message = strings.TrimSpace(string(raw))
 		}
-		// Leave the advice to the launcher so the invocation prints it once.
+		// Git usually prints only the HTTP status. Show the explanation
+		// once in the launcher, including when gh spawned Git.
 		code, _ := errcode.Parse(rawCode)
-		if code == errcode.GrantMissing && resp.Header.Get(wire.TokenGrantMissingHeader) == "1" {
-			p.tokenGrantMissing.Store(true)
-			e.Error.Message = wire.TokenGrantMissingMessage
+		if host == wire.GitHost && (code == errcode.GrantMissing || code == errcode.PermissionDenied) {
+			p.gitRefusal.CompareAndSwap(nil, &e.Error.Message)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(wire.ErrorHeader, rawCode)

@@ -201,22 +201,16 @@ func TestScopedPRReadWithoutTeamScope(t *testing.T) {
 // then also tried as a mutation, which must not lose the refused field.
 func TestScopedRefusalNamesField(t *testing.T) {
 	const slug = "acme/widgets"
-	mgr := newLiveManager(t)
-	reader := grantLive(t, mgr, enrollGitHub(t, mgr), [2]string{githubpolicy.PermPullRequestsRead, slug})
-	svc := NewService(mgr, auditlog.New(io.Discard, 10), WithBaseURL(liveAPIBase), WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		t.Errorf("a refused read reached GitHub: %s %s", r.Method, r.URL.Path)
-		return jsonResponse(r, http.StatusNotFound, nil), nil
-	})}))
-	t.Cleanup(svc.CloseIdleConnections)
-	const plain = "This GitHub operation is not supported with scoped grants."
+	svc, _, identity, _ := newScopedIntentProxy(t, slug)
+	const plain = "Policy refused mutation mergePullRequest."
 	for _, tc := range []struct{ query, hint, want string }{
-		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, "", plain + " Unsupported field: PullRequest.timelineItems."},
-		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, slug + ":gh.pr.view:42", plain + " Unsupported field: PullRequest.timelineItems."},
+		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, "", "Policy refused query repository.pullRequest.timelineItems.totalCount."},
+		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`, slug + ":gh.pr.view:42", "Policy refused query repository.pullRequest.timelineItems.totalCount."},
 		{`{repository(owner:"acme",name:"widgets"){pullRequest(number:42){clientAlias:closingIssuesReferences(first:2){totalCount}}}}`, "", "invalid GitHub request: PullRequest.closingIssuesReferences accepts only the argument first: 100"},
 		{`mutation{mergePullRequest(input:{pullRequestId:"PR42"}){clientMutationId}}`, slug + ":gh.pr.view:42", plain},
 	} {
 		reply := httptest.NewRecorder()
-		svc.serveProxy(reply, scopedGraphRequest(t, tc.query, nil, tc.hint), reader.identity)
+		svc.serveProxy(reply, scopedGraphRequest(t, tc.query, nil, tc.hint), identity)
 		status := http.StatusForbidden
 		if strings.HasPrefix(tc.want, "invalid") {
 			status = http.StatusBadRequest

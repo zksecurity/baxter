@@ -55,7 +55,7 @@ type scopedRelatedAudit struct {
 	Grant  string `json:"grant"`
 }
 
-func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, identity credservice.Identity, host, method string, target *url.URL, audit *scopedAudit, full func(*credservice.AuthorizationResult) int) int {
+func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, identity credservice.Identity, host, method string, target *url.URL, audit *scopedAudit, forward func(*credservice.AuthorizationResult) int) int {
 	ctx, cancel := context.WithTimeout(r.Context(), defaultHTTPTimeout)
 	defer cancel()
 	ctx, end := credservice.WithOperation(ctx)
@@ -71,34 +71,27 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	token := strings.TrimSpace(cfg.Token.Reveal())
 	redactor := wire.NewRedactor(token)
 	audit.path = logtext.EscapeHashed(redactor.String(target.EscapedPath()), 512)
-	byPolicy := s.cfgProvider.Config().ClientPolicy(identity.Client()) != ""
-	tryFull := func(allowAuto bool) (*credservice.AuthorizationResult, error) {
-		if full == nil || byPolicy && (!allowAuto || target.Path == "/graphql") {
-			return nil, nil
-		}
-		authCtx := ctx
-		if !allowAuto {
-			authCtx = credservice.WithoutAutoDecide(ctx)
-		}
-		return s.proxyAuthorization(authCtx, identity, method, host, audit.path)
-	}
 	planRefusal := func(err error) int {
-		// An unmapped operation can need account-wide access. A malformed
-		// request or refusal of a scoped operation must never initiate it.
 		if errors.Is(err, policy.ErrUnmapped) && policy.IsDispatch(target.Path) {
 			err = policy.ErrDispatchDenied
 		}
-		unmapped := errors.Is(err, policy.ErrUnmapped)
-		auth, authErr := tryFull(unmapped)
-		if auth != nil {
-			return full(auth)
+		// Only an unrecognized route can become a method/path request.
+		// A refused or malformed known operation stays refused.
+		if forward == nil || !errors.Is(err, policy.ErrUnmapped) || strings.EqualFold(target.Path, "/graphql") {
+			return scopedPlanRefusal(w, err)
 		}
-		var missing *credservice.MissingGrantError
-		errors.As(authErr, &missing)
-		if authErr != nil && (!errors.Is(authErr, credservice.ErrAccessDenied) || unmapped && missing.AdviceFor(0).RequiresIntent) {
+		path := target.EscapedPath()
+		if path != audit.path || len(path) > 512 {
+			return scopedPlanRefusal(w, policy.ErrInvalid)
+		}
+		auth, authErr := s.proxyAuthorization(ctx, identity, method, host, path)
+		if authErr != nil {
+			if proxyCancellationOutcome(r.Context(), authErr) == "interrupted" {
+				return proxyRequestInterrupted(w)
+			}
 			return proxyGrantRefusal(w, authErr)
 		}
-		return scopedPlanRefusal(w, err)
+		return forward(auth)
 	}
 	if host != wire.APIHost {
 		return planRefusal(policy.ErrUnmapped)
@@ -118,6 +111,10 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			if policy.IsScopedPost(target.Path) {
 				return planRefusal(policy.ErrInvalid)
 			}
+			return planRefusal(policy.ErrUnmapped)
+		}
+		// Routes without a body-aware planner remain streaming requests.
+		if !policy.IsScopedPost(target.Path) && !policy.IsDispatch(target.Path) {
 			return planRefusal(policy.ErrUnmapped)
 		}
 		if r.ContentLength > maxScopedRequestBytes {
@@ -177,7 +174,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 			// A registered operation retains its repository checks. An otherwise
 			// unmapped document must pass a policy on every selection before it
 			// can reach the token-bearing transport.
-			if full != nil && byPolicy && policy.CanPlanDocument(err) {
+			if forward != nil && policy.CanPlanDocument(err) {
 				doc, planErr := policy.PlanDocument(request)
 				if planErr != nil {
 					return scopedPlanRefusal(w, planErr)
@@ -201,7 +198,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 				r.Header.Set("Content-Type", "application/json")
 				r.Header.Del("Content-Encoding")
 				r.Header.Del("Content-Length")
-				return full(auth)
+				return forward(auth)
 			}
 		}
 		if err != nil {
@@ -250,11 +247,6 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	}
 	root, err := s.auth.Authorize(authCtx, identity, read.Grant)
 	if err != nil {
-		if _, missing := err.(*credservice.MissingGrantError); missing {
-			if auth, _ := tryFull(false); auth != nil {
-				return full(auth)
-			}
-		}
 		return scopedGrantRefusal(w, err, read.Grant)
 	}
 	if root.RepoID <= 0 {
@@ -379,6 +371,9 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	}
 	if ctx.Err() != nil {
 		audit.result = "interrupted"
+		if r.Context().Err() != nil {
+			return proxyRequestInterrupted(w)
+		}
 		return proxyRefusal(w, http.StatusGatewayTimeout, errcode.UpstreamError, "The scoped GitHub read was interrupted.")
 	}
 	if err != nil {

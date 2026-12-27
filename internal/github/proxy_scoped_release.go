@@ -12,6 +12,8 @@ import (
 )
 
 type scopedReleaseAsset struct {
+	ID            int64      `json:"id,omitempty"`
+	APIURL        string     `json:"url,omitempty"`
 	NodeID        string     `json:"node_id"`
 	Name          string     `json:"name"`
 	Label         string     `json:"label"`
@@ -57,8 +59,15 @@ func projectScopedRelease(body []byte, plan policy.REST, repoID int64) ([]byte, 
 		return nil, policy.ErrRepositoryChanged
 	}
 	release.APIURL = ""
-	// Only the canonical page URL is synthesized. Signed URLs and upload
-	// and download endpoints have separate transfer policy.
+	// Never forward signed download URLs. The canonical API link lets gh
+	// request a transfer, which requires a separate gh.api decision.
+	for i := range release.Assets {
+		asset := &release.Assets[i]
+		asset.APIURL = ""
+		if asset.ID > 0 {
+			asset.APIURL = fmt.Sprintf("https://%s/repos/%s/releases/assets/%d", wire.APIHost, slug, asset.ID)
+		}
+	}
 	link := url.URL{Scheme: "https", Host: wire.GitHost, Path: "/" + slug + "/releases/tag/" + release.Tag}
 	release.HTMLURL = link.String()
 	return strictjson.Marshal(release)

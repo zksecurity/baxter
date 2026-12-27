@@ -326,8 +326,9 @@ func TestFullGitHubHelper(t *testing.T) {
 	}{
 		"read":             {request("gh.issue.view", "acme/widgets", "", "3"), true},
 		"write":            {request("gh.issue.comment", "acme/widgets", "", "3"), true},
-		"REST":             {requestinfo.RequestInfo{Permission: githubpolicy.PermFull, Operation: "DELETE api.github.com/repos/acme/widgets"}, true},
+		"REST":             {requestinfo.RequestInfo{Permission: githubpolicy.PermAPI, Operation: "DELETE api.github.com/repos/acme/widgets"}, true},
 		"GraphQL mutation": {requestinfo.RequestInfo{Permission: githubpolicy.PermGraphQL, Operation: "gh.graphql", GraphQL: []byte(`{"kind":"mutation","selections":[{"path":"newMutation"},{"path":"newMutation.result"}]}`)}, true},
+		"Git over HTTPS":   {requestinfo.RequestInfo{Permission: githubpolicy.PermAPI, Operation: "POST github.com/acme/widgets.git/git-receive-pack"}, false},
 		"fetch":            {request("git.fetch", "github.com/acme/widgets", "", ""), false},
 		"push":             {request("git.push", "github.com/acme/widgets", "main", ""), false},
 		"commit signing":   {requestinfo.RequestInfo{Permission: "sign:commit"}, false},

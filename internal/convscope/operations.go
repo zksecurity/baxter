@@ -35,6 +35,7 @@ type Operation struct {
 
 var operations = []Operation{
 	{"gh.read", []string{"Repository"}, "GitHub", "Read", "Read code, issues, pull requests, runs and logs through the GitHub API.", false},
+	{"git.https", []string{"Method", "Path"}, "Git", "Native HTTPS", "One HTTP request through the native Git proxy to github.com. This includes the whole query and body. A receive-pack request can update any ref. Prefer git.fetch or git.push with bx git.", true},
 	{"git.fetch", []string{"GitRepository"}, "Git", "Fetch", "Clone or fetch a repository from its Git host.", false},
 	{"git.push", []string{"GitRepository", "Branch"}, "Git", "Push", "Push commits to the branch. A merge is a push to the target branch.", true},
 	{"git.delete_branch", []string{"GitRepository", "Branch"}, "Git", "Delete Branch", "Delete the branch.", true},
@@ -203,7 +204,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return call{}, fmt.Errorf("%s is not an operation of %s", op, req.Permission)
 	}
 	c := func(op string, args ...string) (call, error) { return call{op: op, args: args}, nil }
-	if req.Permission == githubpolicy.PermFull || perm == githubpolicy.PermFull {
+	if req.Permission == githubpolicy.PermAPI || perm == githubpolicy.PermAPI {
 		method, route, ok := strings.Cut(op, " ")
 		if !ok {
 			return call{}, errOneThing
@@ -213,6 +214,9 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		}
 		if strings.EqualFold(route, "api.github.com/graphql") {
 			return call{}, errGraphQL
+		}
+		if strings.HasPrefix(route, "github.com/") {
+			return c("git.https", method, route)
 		}
 		return c("gh.api", method, lowerRepositoryIn(route))
 	}

@@ -17,7 +17,6 @@ import (
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
-	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/logtext"
 )
 
@@ -29,13 +28,8 @@ func WithProxyOrigins(origins map[string]string) Option {
 func (s *Service) proxyAuthorization(ctx context.Context, identity credservice.Identity, method, host, path string) (*credservice.AuthorizationResult, error) {
 	// Only the bounded path goes to the decider. Query strings, headers and
 	// bodies may contain private data unrelated to this access decision.
-	ctx = credservice.WithGitHubRequest(ctx, auditlog.HTTPMethod(method)+" "+host+path)
-	return s.auth.Authorize(ctx, identity, grants.Pair{Permission: githubpolicy.PermFull})
-}
-
-func wantsScopedProxy(r *http.Request) bool {
-	modes := r.Header.Values(wire.ModeHeader)
-	return len(modes) == 1 && modes[0] == wire.ScopedReads
+	ctx = credservice.WithGitHubRequest(ctx, method+" "+host+path)
+	return s.auth.Authorize(ctx, identity, grants.Pair{Permission: githubpolicy.PermAPI})
 }
 
 func proxyRefusal(w http.ResponseWriter, status int, code errcode.Code, message string) int {
@@ -57,14 +51,11 @@ func proxyGrantRefusal(w http.ResponseWriter, err error) int {
 		return proxyRefusal(w, http.StatusUnauthorized, errcode.CertificateExpired, "The client certificate is outside its validity period.")
 	case errors.As(err, &missing):
 		advice := missing.AdviceFor(0)
-		if advice.RequiresIntent {
-			return proxyRefusal(w, http.StatusForbidden, errcode.GrantMissing, credservice.MissingGrantMessage(missing.Pair, advice))
-		}
+		code := errcode.GrantMissing
 		if advice.Refused {
-			return proxyRefusal(w, http.StatusForbidden, errcode.PermissionDenied, credservice.MissingGrantMessage(missing.Pair, advice))
+			code = errcode.PermissionDenied
 		}
-		w.Header().Set(wire.TokenGrantMissingHeader, "1")
-		return proxyRefusal(w, http.StatusForbidden, errcode.GrantMissing, wire.TokenGrantMissingMessage+" "+wire.TokenGrantAdvice)
+		return proxyRefusal(w, http.StatusForbidden, code, credservice.MissingGrantMessage(missing.Pair, advice))
 	case errors.Is(err, credservice.ErrInvalidSession):
 		return proxyRefusal(w, http.StatusForbidden, errcode.IdentityInactive, "This identity no longer has access.")
 	case errors.As(err, &autoRL):
@@ -77,8 +68,7 @@ func proxyGrantRefusal(w http.ResponseWriter, err error) int {
 	case errors.Is(err, credservice.ErrConfigChanged):
 		return proxyRefusal(w, http.StatusConflict, errcode.AccessChanged, "Access changed during the request. Check capabilities and try again.")
 	case errors.Is(err, credservice.ErrAccessDenied):
-		w.Header().Set(wire.TokenGrantMissingHeader, "1")
-		return proxyRefusal(w, http.StatusForbidden, errcode.GrantMissing, wire.TokenGrantMissingMessage+" "+wire.TokenGrantAdvice)
+		return proxyRefusal(w, http.StatusForbidden, errcode.PermissionDenied, "Baxter policy refused this request.")
 	default:
 		return proxyRefusal(w, http.StatusInternalServerError, errcode.InternalError, "Baxter could not authorize the GitHub proxy request.")
 	}
@@ -156,11 +146,11 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity cr
 	method = r.Header.Get(wire.MethodHeader)
 	target, err := url.ParseRequestURI(r.Header.Get(wire.TargetHeader))
 	if err != nil || target.IsAbs() || target.Host != "" || !strings.HasPrefix(target.Path, "/") ||
-		method == "" || method == http.MethodConnect || method == "PRI" {
+		auditlog.HTTPMethod(method) == "other" || method == http.MethodConnect || method == http.MethodTrace {
 		return proxyRefusal(w, http.StatusBadRequest, errcode.InvalidRequest, "Invalid GitHub proxy request.")
 	}
-	// Only fall back before forwarding any upstream traffic.
-	full := func(auth *credservice.AuthorizationResult) int {
+	// Forward exactly the request that passed the policy.
+	forward := func(auth *credservice.AuthorizationResult) int {
 		if scoped != nil && scoped.operation == "gh.graphql" {
 			graph := scoped
 			defer func() { graph.session, graph.grant, graph.result = sessionID, grantID, outcome }()
@@ -282,37 +272,9 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity cr
 		}
 		return status
 	}
-	// Even an older client without a mode header must go through the
-	// same parser. The client cannot choose how a policy sees a request.
-	if host != wire.GitHost && (wantsScopedProxy(r) || s.cfgProvider.Config().ClientPolicy(identity.Client()) != "") {
-		scoped = &scopedAudit{result: "refused"}
-		return s.serveScopedProxy(w, r, identity, host, method, target, scoped, full)
-	}
-	if gwcompat.Check(r.Context()) != nil {
-		return gwcompat.Reject(w)
-	}
-	cfg, status := s.proxyConfig(w)
-	if status != 0 {
-		return status
-	}
-	redactor := wire.NewRedactor(strings.TrimSpace(cfg.Token.Reveal()))
-	path = logtext.EscapeHashed(redactor.String(target.EscapedPath()), 512)
-	authCtx := r.Context()
-	if host == wire.APIHost {
-		// The client chooses the mode. Without the scoped rules, which refuse
-		// denied dispatches and malformed requests, an API request may use an
-		// existing full grant but must not lead to a decision about a new one.
-		authCtx = credservice.WithoutAutoDecide(authCtx)
-	}
-	auth, err := s.proxyAuthorization(authCtx, identity, method, host, path)
-	if err != nil {
-		if proxyCancellationOutcome(r.Context(), err) == "interrupted" {
-			outcome = "interrupted"
-			return proxyRequestInterrupted(w)
-		}
-		return proxyGrantRefusal(w, err)
-	}
-	return full(auth)
+	// The client cannot choose how a policy sees a request.
+	scoped = &scopedAudit{result: "refused"}
+	return s.serveScopedProxy(w, r, identity, host, method, target, scoped, forward)
 }
 
 func proxyRequestInterrupted(w http.ResponseWriter) int {

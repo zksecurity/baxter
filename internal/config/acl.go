@@ -647,7 +647,7 @@ func ParseCredentialRule(raw string) (CredentialRule, error) {
 		}
 		return CredentialRule{Raw: raw, Permission: perm}, nil
 
-	case perm == logpolicy.PermLogs, perm == githubpolicy.PermFull, perm == aws.PermAPI, secretpolicy.IsStoredPermission(perm):
+	case perm == logpolicy.PermLogs, perm == githubpolicy.PermAPI, perm == aws.PermAPI, secretpolicy.IsStoredPermission(perm):
 		// A token:redeem or token:delete rule covers every stored secret:
 		// it says who may approve sharing one.
 		if target != "" || len(opts) != 0 {
@@ -718,7 +718,7 @@ func (r CredentialRule) MatchesPair(pair grants.Pair) bool {
 func (r CredentialRule) MatchesApprovalPair(terms ApprovalPair) bool {
 	pair := terms.Pair
 	switch {
-	case r.Permission == githubpolicy.PermFull, r.Permission == aws.PermAPI:
+	case r.Permission == githubpolicy.PermAPI, r.Permission == aws.PermAPI:
 		return pair.Permission == r.Permission && pair.Target.Kind == grants.TargetNone
 
 	case aws.IsPermission(r.Permission):
@@ -1190,7 +1190,7 @@ func (c *Config) standingPair(entry *AccessEntry, r CredentialRule, terms Approv
 	var standing grants.Pair
 	var ok bool
 	switch {
-	case r.Permission == githubpolicy.PermFull:
+	case r.Permission == githubpolicy.PermAPI:
 		standing, ok = pair, r.MatchesApprovalPair(terms)
 	case strings.HasPrefix(r.Permission, githubpolicy.PermissionPrefix):
 		standing, ok = r.RepoRule.StandingPair(r.Permission, terms.agentName(), pair)

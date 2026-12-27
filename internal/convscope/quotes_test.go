@@ -59,9 +59,9 @@ func TestReasons(t *testing.T) {
 		"# @quote user: push it to dev\n# @quote user: no, main\n" + push:            "did not write",
 		"# @quote user: then merge it to dev (the child asked)\n" + push:             "did not write",
 		// A helper cannot hide a rule without a reason.
-		"x() :- request(\"git.push\", _, _). allow() :- x().":                                            "has no reason",
+		"x() :- request(\"git.push\", _, _). allow() :- x().":                                        "has no reason",
 		"allow() :- request(\"gh.read\", \"acme/widgets\").\n# @quote user: push it to dev\n" + push: "",
-		"deny() :- request(\"git.push\", _, \"main\").\n# @quote user: push it to dev\nallow().":         "",
+		"deny() :- request(\"git.push\", _, \"main\").\n# @quote user: push it to dev\nallow().":     "",
 		// Both have to agree on where a rule ends.
 		"# @quote user: push it to dev\nx(')').\n" + push: "cannot tell where each rule ends",
 	} {

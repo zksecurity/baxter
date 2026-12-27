@@ -96,69 +96,37 @@ func newScopedIntentProxy(t *testing.T, slug string) (*Service, *credservice.Man
 	}
 
 	var deciderCalls atomic.Int32
+	const instruction = "Read issues, rerun jobs and dispatch workflow 45 on dev in acme/widgets. Open a PR from feat/hmac to dev, edit PRs and comment, and read the logged-in user."
+	const policy = `# @goal: work on acme/widgets
+# @quote user: Read issues, rerun jobs and dispatch workflow 45 on dev in acme/widgets. Open a PR from feat/hmac to dev, edit PRs and comment, and read the logged-in user.
+allow() :- request("gh.read", "acme/widgets").
+allow() :- request("gh.run.rerun", "acme/widgets").
+allow() :- request("gh.workflow.dispatch", "acme/widgets", "45", "dev").
+allow() :- request("gh.pr.create", "acme/widgets", "feat/hmac", "dev").
+allow() :- request("gh.pr.edit", "acme/widgets").
+allow() :- request("gh.pr.comment", "acme/widgets").
+allow() :- request("gh.api", "GET", "api.github.com/user").`
 	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		req, err := parseDecisionRequest(body)
-		if err != nil || !bytes.Contains(body, []byte("narrowest permission")) {
-			t.Errorf("missing decision instructions: %v", err)
-		}
-		if req.Operation == "" || req.Authority == "" {
-			t.Errorf("unexpected scope: %+v", req)
-		}
-		if req.Details.Permission == githubpolicy.PermFull {
-			if req.Operation != "GET api.github.com/user" || req.Authority != githubpolicy.TokenWarning ||
-				bytes.Contains(body, []byte("private-query")) {
-				t.Errorf("unexpected full-access decision: %+v", req)
-			}
-		}
-		workflow := req.Details.Workflow
-		if req.Operation == "gh.workflow.dispatch" {
-			if workflow == nil || workflow.ID != "45" || workflow.Ref != "dev" {
-				t.Errorf("unexpected workflow: %+v", workflow)
-			}
-		} else if workflow != nil {
-			t.Error("workflow leaked into unrelated decision")
+		if !bytes.Contains(body, []byte(instruction)) || bytes.Contains(body, []byte("private-query")) {
+			t.Error("wrong policy agent input")
 		}
 		deciderCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		if req.Operation == "gh.pr.create" && (req.Details.Head != "feat/hmac" || req.Details.Base != "dev") {
-			_, _ = io.WriteString(w, decisionsDeny)
-			return
-		}
-		_, _ = io.WriteString(w, decisionsApprove)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": policy}}}}})
 	}))
 	t.Cleanup(decSrv.Close)
-
-	minConf := 0.85
 	cfg := &config.Config{
-		Instance: "gw1",
-		Decider: &config.DeciderConfig{
-			FastCheck: &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"},
-			APIKey:    secret.New("luna-key"),
-		},
-		CredentialGroups: map[string][]string{
-			"auto-issues":   {"github:issues:read acme/widgets", "github:actions:write acme/widgets", "github:pull-requests:write acme/widgets"},
-			"manual-issues": {"github:issues:read acme/other"},
-			"auto-token":    {githubpolicy.PermFull},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermRevoke: {Principals: []string{"user:" + liveApprover}},
-			"auto-issues": {
-				Principals:        []string{"user:" + liveApprover},
-				Auto:              true,
-				AutoMinConfidence: &minConf,
-			},
-			"manual-issues": {
-				Principals: []string{"user:" + liveApprover},
-			},
-			// Include github:full in the auto ceiling too, so we verify passive
-			// WithoutGrantActivity checks never invoke the decider or mint a grant.
-			"auto-token": {
-				Principals:        []string{"user:" + liveApprover},
-				Auto:              true,
-				AutoMinConfidence: &minConf,
-			},
-		},
+		Instance: "gw1", Owner: liveApprover,
+		PolicyAgent: &config.PolicyAgentConfig{Intents: true, DeciderPolicy: config.DeciderPolicy{Endpoint: decSrv.URL + "/v1/responses"}, APIKey: secret.New("fixture")},
+		Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `
+auto() :- request("gh.read", "acme/widgets").
+auto() :- request("gh.run.rerun", "acme/widgets").
+auto() :- request("gh.workflow.dispatch", "acme/widgets").
+auto() :- request("gh.pr.create", "acme/widgets", "feat/hmac", "dev").
+auto() :- request("gh.pr.comment", "acme/widgets").
+auto() :- request("gh.pr.edit", "acme/widgets").
+auto() :- request("gh.api", "GET", "api.github.com/user").`}},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(12 * time.Hour))},
 		},
@@ -179,7 +147,7 @@ func newScopedIntentProxy(t *testing.T, slug string) (*Service, *credservice.Man
 
 	identity := enrollGitHub(t, mgr)
 	created, err := mgr.CreateIntent(t.Context(), identity, credservice.CreateIntentInput{
-		Text:     "Read issues in acme/widgets, rerun failed tests and open a PR from feat/hmac to dev.",
+		Text:     instruction,
 		Lifetime: "1h",
 	})
 	if err != nil {
@@ -268,10 +236,10 @@ func TestScopedProxyAutoWrites(t *testing.T) {
 	if got := action("runs/43/rerun", ""); got != http.StatusCreated || deciderCalls.Load() != 1 {
 		t.Fatalf("first run: %d / %d", got, deciderCalls.Load())
 	}
-	if got := action("runs/44/rerun", ""); got != http.StatusCreated || deciderCalls.Load() != 2 {
+	if got := action("runs/44/rerun", ""); got != http.StatusCreated || deciderCalls.Load() != 1 {
 		t.Fatalf("other run: %d / %d", got, deciderCalls.Load())
 	}
-	if got := action("runs/44/rerun-failed-jobs", ""); got != http.StatusCreated || deciderCalls.Load() != 3 {
+	if got := action("runs/44/rerun-failed-jobs", ""); got != http.StatusCreated || deciderCalls.Load() != 1 {
 		t.Fatalf("failed jobs only: %d / %d", got, deciderCalls.Load())
 	}
 
@@ -291,20 +259,18 @@ func TestScopedProxyAutoWrites(t *testing.T) {
 	for _, step := range []struct {
 		head, base string
 		status     int
-		calls      int32
 	}{
-		{"feat/hmac", "dev", 200, 1},
-		{"feat/hmac", "main", 403, 2},
-		{"other", "dev", 403, 3},
-		{"feat/hmac", "dev", 200, 3},
+		{"feat/hmac", "dev", 200},
+		{"feat/hmac", "main", 403},
+		{"other", "dev", 403},
+		{"feat/hmac", "dev", 200},
 	} {
 		got := createPR(step.head, step.base)
-		if got != step.status || deciderCalls.Load()-before != step.calls {
+		if got != step.status || deciderCalls.Load() != before {
 			t.Fatalf("PR %s to %s: HTTP %d, decisions %d", step.head, step.base, got, deciderCalls.Load()-before)
 		}
 	}
-	// Approving an edit of one pull request covers neither another one nor
-	// a comment on the same one.
+	// The same installed policy decides both edits and comments.
 	before = deciderCalls.Load()
 	for i, step := range []struct{ query, field, number string }{
 		{nativePREdit, "pullRequestId", "17"},
@@ -314,7 +280,7 @@ func TestScopedProxyAutoWrites(t *testing.T) {
 		input := map[string]any{step.field: "PR_" + step.number, "body": "Text"}
 		reply := httptest.NewRecorder()
 		svc.serveProxy(reply, scopedGraphRequest(t, step.query, input, slug+":gh.pr.view:"+step.number), identity)
-		if reply.Code != http.StatusOK || deciderCalls.Load()-before != int32(i+1) {
+		if reply.Code != http.StatusOK || deciderCalls.Load() != before {
 			t.Fatalf("PR write %d: HTTP %d, decisions %d: %s", i, reply.Code, deciderCalls.Load()-before, reply.Body)
 		}
 	}
@@ -332,10 +298,10 @@ func TestScopedProxyAutoIntentAuthorization(t *testing.T) {
 	const slug = "acme/widgets"
 	svc, mgr, identity, deciderCalls := newScopedIntentProxy(t, slug)
 	// 1. Passive WithoutGrantActivity probe must never invoke the decider or
-	// mint a blanket github:full grant even when github:full is in the auto ceiling.
+	// authorize an API call without a method and path.
 	var missing *credservice.MissingGrantError
-	if _, err := mgr.Authorize(credservice.WithoutGrantActivity(t.Context()), identity, grants.Pair{Permission: githubpolicy.PermFull}); !errors.As(err, &missing) {
-		t.Fatalf("WithoutGrantActivity Authorize(github:full) err = %v, want *MissingGrantError", err)
+	if _, err := mgr.Authorize(credservice.WithoutGrantActivity(t.Context()), identity, grants.Pair{Permission: githubpolicy.PermAPI}); !errors.As(err, &missing) {
+		t.Fatalf("WithoutGrantActivity Authorize(github:api) err = %v, want *MissingGrantError", err)
 	}
 	if got := deciderCalls.Load(); got != 0 {
 		t.Fatalf("WithoutGrantActivity Authorize invoked decider %d times, want 0", got)
@@ -379,30 +345,30 @@ func TestScopedProxyAutoIntentAuthorization(t *testing.T) {
 	if replyOther.Code != http.StatusForbidden {
 		t.Fatalf("out-of-scope scoped read = HTTP %d %s, want 403", replyOther.Code, replyOther.Body.String())
 	}
-	if got := replyOther.Header().Get(wire.ErrorHeader); got != errcode.GrantMissing.String() {
-		t.Fatalf("out-of-scope %s = %q, want %q", wire.ErrorHeader, got, errcode.GrantMissing.String())
+	if got := replyOther.Header().Get(wire.ErrorHeader); got != errcode.PermissionDenied.String() {
+		t.Fatalf("out-of-scope %s = %q, want %q", wire.ErrorHeader, got, errcode.PermissionDenied.String())
 	}
 	if got := deciderCalls.Load(); got != 1 {
 		t.Fatalf("deciderCalls after out-of-scope read = %d, want 1", got)
 	}
 	action := scopedAction(t, svc, identity, slug)
 	dispatch := func() int { return action("workflows/45/dispatches", `{"ref":"dev","inputs":{}}`) }
-	if dispatch() != http.StatusNoContent || deciderCalls.Load() != 2 {
+	if dispatch() != http.StatusNoContent || deciderCalls.Load() != 1 {
 		t.Fatal("dispatch did not receive a separate decision")
 	}
-	if got := action("runs/43/rerun", ""); got != http.StatusCreated || deciderCalls.Load() != 3 {
+	if got := action("runs/43/rerun", ""); got != http.StatusCreated || deciderCalls.Load() != 1 {
 		t.Fatalf("automatic rerun status %d, decisions %d", got, deciderCalls.Load())
 	}
-	if dispatch() != http.StatusNoContent || deciderCalls.Load() != 3 {
+	if dispatch() != http.StatusNoContent || deciderCalls.Load() != 1 {
 		t.Fatal("dispatch failed to reuse exact decision")
 	}
-	if got := action("workflows/45/dispatches", `{"ref":"dev","inputs":{"suite":"unit"}}`); got != http.StatusNoContent || deciderCalls.Load() != 4 {
+	if got := action("workflows/45/dispatches", `{"ref":"dev","inputs":{"suite":"unit"}}`); got != http.StatusNoContent || deciderCalls.Load() != 1 {
 		t.Fatalf("new input tuple: %d / %d", got, deciderCalls.Load())
 	}
-	if got := action("workflows/45/dispatches", `{"ref":"dev","inputs":{"suite":"other"}}`); got < 400 || deciderCalls.Load() != 4 {
+	if got := action("workflows/45/dispatches", `{"ref":"dev","inputs":{"suite":"other"}}`); got < 400 || deciderCalls.Load() != 1 {
 		t.Fatalf("outside operator ceiling: %d / %d", got, deciderCalls.Load())
 	}
-	if bad := runScoped("{"); bad.Code != http.StatusBadRequest || deciderCalls.Load() != 4 {
+	if bad := runScoped("{"); bad.Code != http.StatusBadRequest || deciderCalls.Load() != 1 {
 		t.Fatal("invalid GraphQL triggered a full access decision")
 	}
 	// gh sends this to choose a repository. Passing -R avoids it, so it must not
@@ -411,8 +377,8 @@ func TestScopedProxyAutoIntentAuthorization(t *testing.T) {
 	approved := identity
 	for _, identity = range []credservice.Identity{approved, enrollGitHub(t, mgr)} {
 		got := runScoped(network)
-		if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "Pass -R OWNER/REPO") || deciderCalls.Load() != 4 ||
-			got.Header().Get(wire.ErrorHeader) != errcode.GithubProxyOperation.String() || got.Header().Get(wire.TokenGrantMissingHeader) != "" {
+		if got.Code != http.StatusForbidden || deciderCalls.Load() != 1 ||
+			!strings.Contains(got.Body.String(), "Pass -R OWNER/REPO") || got.Header().Get(wire.ErrorHeader) != errcode.GithubProxyOperation.String() {
 			t.Fatalf("repository network query: HTTP %d %s, decisions %d", got.Code, got.Body, deciderCalls.Load())
 		}
 	}
@@ -429,8 +395,8 @@ func TestScopedProxyAutoIntentAuthorization(t *testing.T) {
 		}
 		reply := httptest.NewRecorder()
 		svc.serveProxy(reply, req, identity)
-		if reply.Code != http.StatusOK || !strings.Contains(reply.Body.String(), "octocat") || deciderCalls.Load() != 5 {
-			t.Fatalf("scoped=%t: full access response %d %s, decisions %d", scoped, reply.Code, reply.Body, deciderCalls.Load())
+		if reply.Code != http.StatusOK || !strings.Contains(reply.Body.String(), "octocat") || deciderCalls.Load() != 1 {
+			t.Fatalf("scoped=%t: API response %d %s, decisions %d", scoped, reply.Code, reply.Body, deciderCalls.Load())
 		}
 	}
 }
@@ -781,7 +747,7 @@ func TestScopedStandingBeforeFull(t *testing.T) {
 	const slug = "acme/widgets"
 	cfg := &config.Config{
 		Instance:         "gw1",
-		CredentialGroups: map[string][]string{"both": {githubpolicy.PermFull, "github:actions:write " + slug}},
+		CredentialGroups: map[string][]string{"both": {githubpolicy.PermAPI, "github:actions:write " + slug}},
 		Access:           map[string]*config.AccessEntry{"both": {None: true}},
 		GitHub:           githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
 		Lifetimes:        config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},

@@ -116,7 +116,7 @@ func TestMergesArePushes(t *testing.T) {
 	} {
 		route := "api.github.com/repos/acme/app/" + tc.route
 		allow := `allow() :- request("gh.api", "PUT", "` + route + `").`
-		req := requestinfo.RequestInfo{Permission: "github:full", Operation: "PUT " + route}
+		req := requestinfo.RequestInfo{Permission: "github:api", Operation: "PUT " + route}
 		if got := (Policies{Client: allow, Manual: "deny() :- " + tc.deny + "."}).Decide(t.Context(), Facts{}, req); got.Deny != tc.want || got.Error != "" {
 			t.Errorf("%s with a deny for %s: denied %v, want %v %s", tc.route, tc.deny, got.Deny, tc.want, got.Error)
 		}
@@ -141,7 +141,7 @@ func TestGrantsWithFlagsAreRefused(t *testing.T) {
 // Without the operation, a value can be an HTTP method, which has upper case. A deny() must not
 // fail for it because names are compared in lower case.
 func TestMethodsKeepTheirCase(t *testing.T) {
-	post := requestinfo.RequestInfo{Permission: "github:full", Operation: "POST api.github.com/repos/acme/widgets/labels"}
+	post := requestinfo.RequestInfo{Permission: "github:api", Operation: "POST api.github.com/repos/acme/widgets/labels"}
 	for _, tc := range []struct{ name, policy, problem string }{
 		{"pattern in lower case", `deny() :- request(Op, M), matches(Op, "gh\\.api"), !matches(M, "post"). allow().`, "HTTP method"},
 		{"pattern in upper case", `deny() :- request(Op, M), matches(Op, "gh\\.api"), !matches(M, "GET"). allow().`, ""},

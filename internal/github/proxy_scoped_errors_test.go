@@ -37,9 +37,9 @@ func scopedRequest(t *testing.T, method, target, body string) *http.Request {
 	return req
 }
 
-// Under an intent that could approve github:full, a malformed or denied form
+// Under an intent that could approve github:api, a malformed or denied form
 // of a supported operation must not lead to that decision.
-func TestScopedRefusalNeverAsksForFullAccess(t *testing.T) {
+func TestMalformedRequestNeverReachesPolicyAgent(t *testing.T) {
 	const slug = "acme/widgets"
 	const issue, pr = slug + ":gh.issue.view:7", slug + ":gh.pr.view:17"
 	const title, noBody = "the title is empty, too long or has control characters", "the body is empty"
@@ -53,7 +53,7 @@ func TestScopedRefusalNeverAsksForFullAccess(t *testing.T) {
 	const actions = "/repos/" + slug + "/actions/"
 	const dispatch = `{"ref":"dev","inputs":{}}`
 	type input = map[string]any
-	full := grants.Pair{Permission: githubpolicy.PermFull}
+	full := grants.Pair{Permission: githubpolicy.PermAPI}
 	for name, tc := range map[string]struct {
 		req    *http.Request
 		status int
@@ -75,7 +75,7 @@ func TestScopedRefusalNeverAsksForFullAccess(t *testing.T) {
 		"page without hint":      {graph(nativePRCommentPage, "", nil), 400, noTarget},
 		"reserved alias":         {graph(`{repository(owner:"acme",name:"widgets"){issue(number:7){gwProxyType:title}}}`, "", nil), 400, "names that start with gwProxy are reserved"},
 		"renames":                {graph(`{repository(owner:"acme",name:"widgets",followRenames:false){name}}`, "", nil), 400, "followRenames is not supported"},
-		"directive":              {graph(`{repository(owner:"acme",name:"widgets"){name @include(if:true)}}`, "", nil), 400, "directives are not supported"},
+		"directive":              {graph(`{repository(owner:"acme",name:"widgets"){name @include(if:true)}}`, "", nil), 403, "Policy refused query repository.name"},
 		"no JSON":                {post("/graphql", "{"), 400, "invalid GitHub request"},
 		"GraphQL with query":     {post("/graphql?a=b", "{}"), 400, "invalid GitHub request"},
 		"rerun with query":       {post(actions+"runs/43/rerun?a=b", ""), 400, "invalid GitHub request"},
@@ -83,7 +83,7 @@ func TestScopedRefusalNeverAsksForFullAccess(t *testing.T) {
 		"rerun of bad ID":        {post(actions+"runs/043/rerun", ""), 400, "invalid GitHub request"},
 		"rerun with slash":       {post(actions+"runs/43/rerun/", ""), 400, "invalid GitHub request"},
 		"rerun with bad options": {post(actions+"runs/43/rerun", "x"), 400, "the rerun options are not a JSON object"},
-		"rerun in lower case":    {scopedRequest(t, "post", actions+"runs/43/rerun", ""), 400, "invalid GitHub request"},
+		"rerun in lower case":    {scopedRequest(t, "post", actions+"runs/43/rerun", ""), 400, "Invalid GitHub proxy request"},
 		"too large":              {post("/graphql", strings.Repeat(" ", maxScopedRequestBytes+1)), 413, "The GitHub request is over Baxter's limit of 512 KiB."},
 		"too many values":        {post("/graphql", `{"query":"x","variables":{"a":[`+strings.Repeat("0,", maxScopedRequestTokens)+`0]}}`), 400, "invalid GitHub request"},
 		"dispatch outside rules": {post(actions+"workflows/45/dispatches", `{"ref":"main","inputs":{}}`), 403, denied},
@@ -385,9 +385,9 @@ func TestAPIGrantDoesNotAdmitOversizedGraphQL(t *testing.T) {
 
 // The client chooses the mode. Leaving it out must not reach the decision that
 // the scoped rules prevent. GitHub's Git host has no scoped rules.
-func TestUnscopedAPIRequestNeverAsksForFullAccess(t *testing.T) {
+func TestClientCannotSelectAuthorizationMode(t *testing.T) {
 	const slug = "acme/widgets"
-	full := grants.Pair{Permission: githubpolicy.PermFull}
+	full := grants.Pair{Permission: githubpolicy.PermAPI}
 	for _, mode := range []string{"", "other"} {
 		for _, tc := range []struct{ method, target, body string }{
 			{http.MethodPost, "/repos/" + slug + "/actions/workflows/45/dispatches", `{"ref":"main","inputs":{}}`},
@@ -402,8 +402,16 @@ func TestUnscopedAPIRequestNeverAsksForFullAccess(t *testing.T) {
 			}
 			reply := httptest.NewRecorder()
 			svc.serveProxy(reply, req, identity)
+			code, calls := http.StatusForbidden, int32(0)
+			switch tc.target {
+			case "/graphql":
+				code = http.StatusBadRequest
+			case "/user":
+				code = http.StatusOK
+				calls = 1
+			}
 			var missing *credservice.MissingGrantError
-			if _, err := mgr.Authorize(credservice.WithoutGrantActivity(t.Context()), identity, full); !errors.As(err, &missing) || deciderCalls.Load() != 0 || reply.Code != http.StatusForbidden {
+			if _, err := mgr.Authorize(credservice.WithoutGrantActivity(t.Context()), identity, full); !errors.As(err, &missing) || deciderCalls.Load() != calls || reply.Code != code {
 				t.Errorf("%s %s with mode %q: HTTP %d, %d decisions, full grant: %v", tc.method, tc.target, mode, reply.Code, deciderCalls.Load(), err)
 			}
 		}
@@ -418,18 +426,18 @@ func (deniedAuthorizer) Authorize(context.Context, credservice.Identity, grants.
 	return nil, credservice.ErrAccessDenied
 }
 
-func TestScopedDenialNeverSuggestsFullAccess(t *testing.T) {
+func TestRequestDenialCannotEscalate(t *testing.T) {
 	const slug = "acme/widgets"
 	svc, _, identity, _ := newScopedIntentProxy(t, slug)
 	svc.auth = deniedAuthorizer{svc.auth}
 	for target, want := range map[string]string{
 		"/repos/" + slug + "/actions/runs/43": "Run bx add github:actions:read=acme/widgets",
 		"/repos/" + slug + "/actions/runs/x":  "the path has an invalid ID",
-		"/repos/" + slug + "/branches":        "not supported with scoped grants",
+		"/repos/" + slug + "/branches":        "Baxter policy refused this request",
 	} {
 		reply := httptest.NewRecorder()
 		svc.serveProxy(reply, scopedRequest(t, http.MethodGet, target, ""), identity)
-		if !strings.Contains(reply.Body.String(), want) || strings.Contains(reply.Body.String(), githubpolicy.PermFull) || reply.Header().Get(wire.TokenGrantMissingHeader) != "" {
+		if !strings.Contains(reply.Body.String(), want) || strings.Contains(reply.Body.String(), githubpolicy.PermAPI) {
 			t.Errorf("%s: HTTP %d %s, want %q", target, reply.Code, reply.Body, want)
 		}
 	}

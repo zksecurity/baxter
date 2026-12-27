@@ -608,7 +608,7 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 	fixture.grant(t, githubpolicy.PermContentsRead, slug)
 	beforeGit := calls.Load()
 	if got := runCommand(t, work, env, gw, "run", "git", "ls-remote", "https://github.com/"+slug+".git"); got.code == 0 ||
-		!strings.Contains(got.err, "bx add github:full") || calls.Load() != beforeGit {
+		!strings.Contains(got.err, "bx add github:api") || calls.Load() != beforeGit {
 		t.Fatalf("repository grant admitted a blanket Git request: %+v", got)
 	}
 	// Run the live smoke test's reads through the installed gh symlink.

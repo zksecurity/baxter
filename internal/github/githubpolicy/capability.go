@@ -11,23 +11,14 @@ import (
 // capabilities listing.
 const Scope = "any repository the owner can reach (exact owner/name; trailing * allowed in github:contents:write branch/tag patterns); projects by owner/number"
 
-const (
-	TokenLabel   = "GitHub:Full"
-	TokenWarning = "Gives full access to everything Baxter’s GitHub token can reach, as that account."
-)
+const TokenLabel = "GitHub API Request"
+const TokenWarning = "Use the configured credential for this method and path, including any query or body."
 
 // PermissionCapabilities describes the GitHub permissions for
 // the capabilities permission list, in listing order. Each call returns a
 // new slice.
 func PermissionCapabilities() []grantval.PermissionCapability {
 	return []grantval.PermissionCapability{
-		{
-			Permission:  PermFull,
-			Label:       TokenLabel,
-			Dangerous:   true,
-			Description: TokenWarning,
-			TargetKind:  grantval.CapabilityTargetKindNone,
-		},
 		{
 			Permission:   PermContentsRead,
 			Description:  "Clone, fetch, and view repository metadata and README",
