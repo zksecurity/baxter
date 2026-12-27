@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"net/http"
 	"net/url"
 	"sort"
@@ -97,7 +98,7 @@ func pathFor(tmpl, primary string) string {
 
 func evalStub(t *testing.T, rt Route, primary, body string, pairs []grants.Pair, up *stubUpstream) ([]byte, *policyError) {
 	t.Helper()
-	m := newRouteMatcher(sweepRoutes()...)
+	m := hetznerroute.NewMatcher(sweepRoutes()...)
 	matched, ok := m.Match(rt.API, rt.Method, pathFor(rt.Template, primary))
 	if !ok {
 		t.Fatalf("route %s %s did not match", rt.Method, rt.Template)

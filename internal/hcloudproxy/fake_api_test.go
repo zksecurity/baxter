@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"io"
 	"math/big"
 	"net"
@@ -52,7 +53,7 @@ type fakeResource struct {
 type fakeHetznerAPI struct {
 	srv     *httptest.Server
 	caPEM   string
-	matcher *routeMatcher
+	matcher *hetznerroute.Matcher
 
 	mu            sync.Mutex
 	tokens        map[string]string                             // bearer token -> project name
@@ -134,7 +135,7 @@ func startFakeHetznerAPI(t testing.TB, projectTokens map[string]string, routes .
 		routes = [][]Route{CloudRoutes, HetznerRoutes}
 	}
 	f := &fakeHetznerAPI{
-		matcher:   newRouteMatcher(routes...),
+		matcher:   hetznerroute.NewMatcher(routes...),
 		tokens:    make(map[string]string, len(projectTokens)),
 		resources: make(map[string]map[string]map[int64]*fakeResource),
 		nextID:    1000,

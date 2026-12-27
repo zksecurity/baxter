@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"net/http"
 	"sort"
 	"strconv"
@@ -1513,7 +1514,7 @@ func (r *scopeResolver) verifyStorageBoxChild(ctx context.Context, child storage
 // cannot resolve it to anything else.
 func checkRollbackSnapshot(ctx context.Context, resolver *scopeResolver, matched *MatchedRoute, body map[string]any) *policyError {
 	sid, ok := body["snapshot"].(string)
-	if !ok || !isPositiveInt64(sid) {
+	if !ok || !hetznerroute.IsPositiveInt64(sid) {
 		return badCrossResourceBody(errors.New("snapshot must be the numeric ID of a snapshot of this storage box"))
 	}
 	box := matched.Params["id"]

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"net/http"
 	"net/url"
 	"sort"
@@ -91,7 +92,7 @@ func (r *scopeResolver) getSingle(ctx context.Context, collectionPath, id, wrapp
 	}
 	// Bind the evidence to the requested object: a numeric lookup must
 	// return that ID.
-	if isPositiveInt64(id) {
+	if hetznerroute.IsPositiveInt64(id) {
 		got, ok, err := extractOptionalPositiveInt(obj, "id")
 		if err != nil || !ok || strconv.FormatInt(got, 10) != id {
 			return nil, errUpstreamFailed
@@ -478,7 +479,7 @@ func (r *scopeResolver) pinSSHKeyRefs(ctx context.Context, col *collectedRefs) *
 				}
 				pinned = append(pinned, json.Number(strconv.FormatInt(id, 10)))
 			case string:
-				if isPositiveInt64(tv) {
+				if hetznerroute.IsPositiveInt64(tv) {
 					pinned = append(pinned, json.Number(tv))
 					continue
 				}
@@ -808,4 +809,27 @@ func makeAllowedLabelKeySet(keys []string) map[string]struct{} {
 		}
 	}
 	return set
+}
+
+// nameOf looks up the name and labels of what a request changes, for policies. It is false for a
+// request that only reads, that is for no resource with a name, or if the lookup fails: a policy
+// then does not know the name. The project is locked, so no other request through Baxter renames
+// it in between.
+func (r *scopeResolver) nameOf(ctx context.Context, matched *MatchedRoute) (string, map[string]string, bool) {
+	if matched.Route.Method == http.MethodGet || matched.PrimaryID == "" || matched.Route.ResourcePath == "" {
+		return "", nil, false
+	}
+	obj, err := r.getSingle(ctx, matched.Route.ResourcePath, matched.PrimaryID, matched.Route.WrapperKey)
+	if err != nil {
+		return "", nil, false
+	}
+	name, ok, err := extractOptionalString(obj, "name")
+	if err != nil || !ok || name == "" {
+		return "", nil, false
+	}
+	labels, err := extractLabelsMap(obj["labels"])
+	if err != nil {
+		return "", nil, false
+	}
+	return name, labels, true
 }

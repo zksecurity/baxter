@@ -2,6 +2,7 @@ package hcloudproxy
 
 import (
 	"encoding/json"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -94,7 +95,7 @@ func checkSpecClassified(t *testing.T, specFile string, api APIGroup, routes []R
 	// Verify the route matcher matches every single route cleanly.
 	for _, rt := range routes {
 		samplePath := materializeSamplePath(rt.Template)
-		matched, ok := defaultRouteMatcher.Match(api, rt.Method, samplePath)
+		matched, ok := hetznerroute.Default.Match(api, rt.Method, samplePath)
 		if !ok {
 			t.Errorf("matcher failed to match %s %s %s (sample %s)", api, rt.Method, rt.Template, samplePath)
 			continue
@@ -137,15 +138,15 @@ func TestRouteMatcherRejectsTraversalAndUnknown(t *testing.T) {
 		"/servers/42/actions/reset_password/extra",
 	}
 	for _, p := range badPaths {
-		if m, ok := defaultRouteMatcher.Match(APICloud, http.MethodGet, p); ok {
+		if m, ok := hetznerroute.Default.Match(APICloud, http.MethodGet, p); ok {
 			t.Errorf("GET %q unexpectedly matched %+v", p, m)
 		}
-		if m, ok := defaultRouteMatcher.Match(APICloud, http.MethodPost, p); ok {
+		if m, ok := hetznerroute.Default.Match(APICloud, http.MethodPost, p); ok {
 			t.Errorf("POST %q unexpectedly matched %+v", p, m)
 		}
 	}
 	for _, method := range []string{http.MethodPatch, http.MethodHead, http.MethodOptions, http.MethodTrace, http.MethodConnect} {
-		if m, ok := defaultRouteMatcher.Match(APICloud, method, "/servers"); ok {
+		if m, ok := hetznerroute.Default.Match(APICloud, method, "/servers"); ok {
 			t.Errorf("%s /servers unexpectedly matched %+v", method, m)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"io"
 	"net/http"
 	"strconv"
@@ -475,7 +476,7 @@ func evaluateDNSWrite(
 						message: "DNS record name must be lowercase",
 					}
 				}
-				if !isValidRRNameParam(rawRRName) {
+				if !hetznerroute.IsValidRRName(rawRRName) {
 					return nil, &policyError{
 						status:  http.StatusBadRequest,
 						reason:  auditlog.DenialInvalidDNSRecord,
@@ -588,7 +589,7 @@ func evaluateDNSWrite(
 			}
 			bodyObj["name"] = recName
 		} else {
-			if !isValidRRNameParam(rawRRName) {
+			if !hetznerroute.IsValidRRName(rawRRName) {
 				return nil, &policyError{
 					status:  http.StatusBadRequest,
 					reason:  auditlog.DenialInvalidDNSRecord,
@@ -694,7 +695,7 @@ func evaluateZoneLabelUpdate(
 		}
 	}
 	idOrName := matched.Params["id_or_name"]
-	if !isPositiveInt64(idOrName) && hasASCIIUpper(idOrName) {
+	if !hetznerroute.IsPositiveInt64(idOrName) && hasASCIIUpper(idOrName) {
 		return nil, &policyError{
 			status:  http.StatusBadRequest,
 			reason:  auditlog.DenialInvalidDNSZone,
@@ -791,7 +792,7 @@ func dnsZoneDenied(zone, message string) *policyError {
 // it names none or names the zone by ID.
 func pathZoneName(matched *MatchedRoute) string {
 	idOrName := matched.Params["id_or_name"]
-	if idOrName == "" || isPositiveInt64(idOrName) {
+	if idOrName == "" || hetznerroute.IsPositiveInt64(idOrName) {
 		return ""
 	}
 	zone, err := hetznerpolicy.CanonicalDNSZoneName(idOrName)
@@ -818,7 +819,7 @@ func resolveCanonicalZone(
 		}
 	}
 
-	if !isPositiveInt64(idOrName) {
+	if !hetznerroute.IsPositiveInt64(idOrName) {
 		if hasASCIIUpper(idOrName) {
 			return "", nil, &policyError{
 				status:  http.StatusBadRequest,
@@ -856,7 +857,7 @@ func resolveCanonicalZone(
 		}
 	}
 	// Bind the evidence to the request: a lookup by name must return that zone.
-	if !isPositiveInt64(idOrName) {
+	if !hetznerroute.IsPositiveInt64(idOrName) {
 		if want, err := hetznerpolicy.CanonicalDNSZoneName(idOrName); err != nil || want != canonZone {
 			return "", nil, invalidUpstreamResource("zone", "name")
 		}

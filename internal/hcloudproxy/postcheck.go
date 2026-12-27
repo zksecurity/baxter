@@ -3,6 +3,7 @@ package hcloudproxy
 import (
 	"context"
 	"errors"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"net/http"
 	"sort"
 	"strconv"
@@ -110,7 +111,7 @@ func safePostcheckReason(reason auditlog.DenialCode) auditlog.DenialCode {
 }
 
 func safePostcheckID(id string) string {
-	if isPositiveInt64(id) {
+	if hetznerroute.IsPositiveInt64(id) {
 		return id
 	}
 	return ""
@@ -172,7 +173,7 @@ func postDispatchScopeCheck(
 	if rt.DNSRoute {
 		// Zone requests are forwarded by zone ID; re-read that zone, not
 		// whatever zone carries the name now.
-		if segs := strings.Split(matched.CanonicalPath, "/"); len(segs) > 2 && segs[1] == "zones" && isPositiveInt64(segs[2]) {
+		if segs := strings.Split(matched.CanonicalPath, "/"); len(segs) > 2 && segs[1] == "zones" && hetznerroute.IsPositiveInt64(segs[2]) {
 			primaryID = segs[2]
 		}
 	}

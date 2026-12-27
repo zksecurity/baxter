@@ -197,8 +197,12 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 		}
 		return line, true
 	}
-	op, known := operationByName[name]
 	args := request.Args[1:]
+	if text, ok := pathOf(name, args); ok {
+		// The method and path of something that has a name.
+		name, args = text.op, text.args
+	}
+	op, known := operationByName[name]
 	if !known || len(args) > len(op.Args) {
 		return line, false // never true
 	}
@@ -228,6 +232,9 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 	}
 	for i := range parts {
 		parts[i] = cmp.Or(parts[i], "Any "+op.Args[i+1])
+	}
+	if isNamed(op.Op) && len(parts) == 0 && len(op.Args) > 1 {
+		parts = append(parts, "Any "+op.Args[1])
 	}
 	between := " / "
 	if op.Op == "pr.create" {

@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"io"
 	"strconv"
 	"strings"
@@ -123,7 +124,7 @@ func parsePositiveJSONInt64(v any) (int64, error) {
 		return 0, errors.New("expected integer")
 	}
 	s := num.String()
-	if !isPositiveInt64(s) {
+	if !hetznerroute.IsPositiveInt64(s) {
 		return 0, fmt.Errorf("invalid positive integer %q", s)
 	}
 	return strconv.ParseInt(s, 10, 64)

@@ -66,3 +66,37 @@ is not a barrier: the account is. Stored secrets of other agents need `bx add`.
 - `request("secret.redeem", Reference)`: Hand the agent the value of a secret that an agent stored. That agent wrote its description.
 - `request("secret.delete", Reference)`: Delete a secret that an agent stored. That agent wrote its description.
 - `request("baxter.logs")`: Read Baxter's log, of all agents.
+
+## Names
+
+Requests to Hetzner also have names. DELETE /v1/servers/7 in the project ci is both of these, and a rule can use either:
+
+    request("hcloud", "ci", "DELETE", "/v1/servers/7")
+    request("hcloud.server.delete", "ci", "7")
+
+A name takes the project, and then what is in brackets below. An ID is a number. Write each name out: a variable for the operation is "hcloud" here. For reading everything in a project, use request("hcloud", "ci", "GET").
+
+- `hcloud.action`, `hcloud.certificate_action`, `hcloud.firewall_action`, `hcloud.floating_ip_action`, `hcloud.image_action`, `hcloud.load_balancer_action`, `hcloud.network_action`, `hcloud.primary_ip_action`, `hcloud.server_action`, `hcloud.volume_action`, `hcloud.zone_action`, `storage.box_action`: list; [ActionID] get
+- `hcloud.certificate`: list, create; [Certificate] get, update, delete, list_actions, retry; [Certificate, ActionID] get_action
+- `hcloud.datacenter`: list; [Datacenter] get
+- `hcloud.firewall`: list, create; [Firewall] get, update, delete, list_actions, apply_to_resources, remove_from_resources, set_rules; [Firewall, ActionID] get_action
+- `hcloud.floating_ip`: list, create; [FloatingIP] get, update, delete, list_actions, assign, change_dns_ptr, change_protection, unassign; [FloatingIP, ActionID] get_action
+- `hcloud.image`: list; [Image] get, update, delete, list_actions, change_protection; [Image, ActionID] get_action
+- `hcloud.iso`: list; [ISO] get
+- `hcloud.load_balancer_type`: list; [LoadBalancerType] get
+- `hcloud.load_balancer`: list, create; [LoadBalancer] get, update, delete, list_actions, add_service, add_target, attach_to_network, change_algorithm, change_dns_ptr, change_protection, change_type, delete_service, detach_from_network, disable_public_interface, enable_public_interface, remove_target, update_service, get_metrics; [LoadBalancer, ActionID] get_action
+- `hcloud.location`: list; [Location] get
+- `hcloud.network`: list, create; [Network] get, update, delete, list_actions, add_route, add_subnet, change_ip_range, change_protection, delete_route, delete_subnet, get_members; [Network, ActionID] get_action
+- `hcloud.placement_group`: list, create; [PlacementGroup] get, update, delete
+- `hcloud.pricing`: list
+- `hcloud.primary_ip`: list, create; [PrimaryIP] get, update, delete, list_actions, assign, change_dns_ptr, change_protection, unassign; [PrimaryIP, ActionID] get_action
+- `hcloud.server_type`: list; [ServerType] get
+- `hcloud.server`: list, create; [Server] get, update, delete, list_actions, add_to_placement_group, attach_iso, attach_to_network, change_alias_ips, change_dns_ptr, change_protection, change_type, create_image, detach_from_network, detach_iso, disable_backup, disable_rescue, enable_backup, enable_rescue, poweroff, poweron, reboot, rebuild, remove_from_placement_group, request_console, reset, reset_password, shutdown, get_metrics; [Server, ActionID] get_action
+- `hcloud.ssh_key`: list, create; [SSHKey] get, update, delete
+- `hcloud.volume`: list, create; [Volume] get, update, delete, list_actions, attach, change_protection, detach, resize; [Volume, ActionID] get_action
+- `hcloud.zone`: list, create; [Zone] get, update, delete, list_actions, change_primary_nameservers, change_protection, change_ttl, import_zonefile, get_zonefile; [Zone, ActionID] get_action
+- `hcloud.zone_rrset`: [Zone] list, create; [Zone, Record, RecordType] get, update, delete, add_records, change_protection, change_ttl, remove_records, set_records, update_records
+- `storage.box_type`: list; [StorageBoxType] get
+- `storage.box`: list, create; [StorageBox] get, update, delete, list_actions, change_protection, change_type, disable_snapshot_plan, enable_snapshot_plan, reset_password, rollback_snapshot, update_access_settings, get_folders; [StorageBox, ActionID] get_action
+- `storage.box_snapshot`: [StorageBox] list, create; [StorageBox, Snapshot] get, update, delete
+- `storage.box_subaccount`: [StorageBox] list, create; [StorageBox, Subaccount] get, update, delete, change_home_directory, reset_subaccount_password, update_access_settings

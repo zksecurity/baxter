@@ -3,6 +3,8 @@ package convscope
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/zksecurity/baxter/internal/decider/requestinfo"
@@ -28,11 +30,13 @@ type Prompt struct {
 // Prompt puts together the question about one request.
 func (e Explorer) Prompt(goal, policy string, req requestinfo.RequestInfo) (Prompt, error) {
 	var p Prompt
-	op, _, _, err := NameRequest(req)
+	asks, err := callOf(req)
 	if err != nil {
 		return p, err
 	}
-	e.command, e.api = op == "ssh.exec", req.Method != ""
+	e.command, e.api = asks.op == "ssh.exec", req.Method != ""
+	_, _, e.named = asks.name()
+	e.known = asks.resource.name != ""
 	var failed error
 	text := func(v any) string { // maps are sorted by key, so it is the same each time
 		var b strings.Builder
@@ -44,6 +48,9 @@ func (e Explorer) Prompt(goal, policy string, req requestinfo.RequestInfo) (Prom
 		return b.String()
 	}
 	p.Shared = e.Instructions() + "\n# Operations\n\n" + strings.Join(e.Notes(), "\n") + "\n\n" + e.Operations()
+	if e.named { // only then, as with the notes
+		p.Shared += "\n# Names\n\n" + e.Names()
+	}
 	p.Agent = "# Configured\n\n" + text(e.Configured) + "Workspace: " + text(e.Facts.Repos) + "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
 	part := ""
 	for _, turn := range e.Turns {
@@ -113,6 +120,15 @@ func describeRequest(req requestinfo.RequestInfo) (string, error) {
 		return strings.Join(out, ", ")
 	}
 	out := "request(" + quoted(append([]string{c.op}, c.args...)...) + ")\n"
+	if op, args, ok := c.name(); ok {
+		out += "request(" + quoted(append([]string{op}, args...)...) + ")\n"
+	}
+	if c.resource.name != "" {
+		out += "resource(" + quoted(c.resource.name) + ")\n"
+	}
+	for _, key := range slices.Sorted(maps.Keys(c.resource.labels)) {
+		out += "label(" + quoted(key, c.resource.labels[key]) + ")\n"
+	}
 	if c.exact != c.op {
 		out += "operation(" + quoted(c.exact) + ")\n"
 	}

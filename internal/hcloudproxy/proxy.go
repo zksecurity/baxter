@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"io"
 	"net/http"
 	"net/url"
@@ -124,7 +125,7 @@ type Handler struct {
 	cloudBaseURL         string
 	hetznerBaseURL       string
 	upstreamCA           string
-	matcher              *routeMatcher
+	matcher              *hetznerroute.Matcher
 	maxBodyBytes         int64
 	maxBufferedRespBytes int64
 	preflightContext     func(context.Context) (context.Context, context.CancelFunc)
@@ -164,7 +165,7 @@ func NewHandler(auth HetznerAuthorizer, log *auditlog.Logger, opts ...Option) *H
 		log:                  log,
 		cloudBaseURL:         DefaultCloudBaseURL,
 		hetznerBaseURL:       DefaultHetznerBaseURL,
-		matcher:              defaultRouteMatcher,
+		matcher:              hetznerroute.Default,
 		maxBodyBytes:         maxRequestBodyBytes,
 		maxBufferedRespBytes: maxBufferedResponseBytes,
 		bodies:               membudget.Budget{Total: maxBodiesBytes, PerAgent: maxAgentBodiesBytes},
@@ -843,7 +844,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			evidence = nil
 		}
 		var end time.Time
-		selected, end, confirmed = authRes.ConfirmUse(credservice.WithRequest(upstreamCtx, r.Method, "/v1"+matched.CanonicalPath), used)
+		requestCtx := credservice.WithRequest(upstreamCtx, r.Method, "/v1"+matched.CanonicalPath)
+		if name, labels, ok := policyResolver.nameOf(preflightCtx, matched); ok {
+			requestCtx = credservice.WithResource(requestCtx, name, labels)
+		}
+		selected, end, confirmed = authRes.ConfirmUse(requestCtx, used)
 		if confirmed && applyOperationDeadline(end) {
 			confirmedPairs = used
 			for _, grantCtx := range selected {
@@ -1762,7 +1767,7 @@ func buildPreflightRequirements(project string, matched *MatchedRoute, rawBody [
 			req.rrName = strings.ToLower(rawRRName)
 		}
 	}
-	if idOrName := matched.Params["id_or_name"]; idOrName != "" && !isPositiveInt64(idOrName) {
+	if idOrName := matched.Params["id_or_name"]; idOrName != "" && !hetznerroute.IsPositiveInt64(idOrName) {
 		if canon, err := hetznerpolicy.CanonicalDNSZoneName(idOrName); err == nil {
 			req.zoneName = canon
 		}

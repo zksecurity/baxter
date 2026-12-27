@@ -61,7 +61,7 @@ func kindOf(atom ast.Atom, i int) string {
 		case 1:
 			return kindFirst
 		}
-	case "request":
+	case "request", namedRequest:
 		if i == 0 {
 			return kindOp
 		}

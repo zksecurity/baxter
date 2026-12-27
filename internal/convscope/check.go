@@ -276,6 +276,9 @@ func checkRequest(atom ast.Atom) error {
 			return fmt.Errorf("a path starts with a slash: %q", "/"+value)
 		}
 	}
+	if err := checkIDs(known, atom); err != nil {
+		return err
+	}
 	if op == "aws" && len(atom.Args) > 2 {
 		service, ok1 := words(atom.Args[1])
 		action, ok2 := words(atom.Args[2])

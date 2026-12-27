@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"net/http"
 	"strings"
 )
@@ -1345,7 +1346,7 @@ func parseImageRef(parent map[string]any, key string, v any) (imageRef, error) {
 		if s == "" {
 			return imageRef{}, errors.New("image must not be empty")
 		}
-		if isPositiveInt64(s) {
+		if hetznerroute.IsPositiveInt64(s) {
 			id, err := parsePositiveJSONInt64(json.Number(s))
 			if err != nil {
 				return imageRef{}, err
@@ -1371,7 +1372,7 @@ func collectSSHKeyRef(v any, col *collectedRefs) error {
 		if strings.TrimSpace(tv) == "" {
 			return errors.New("ssh_keys entry must not be empty")
 		}
-		if isPositiveInt64(tv) {
+		if hetznerroute.IsPositiveInt64(tv) {
 			id, err := parsePositiveJSONInt64(json.Number(tv))
 			if err != nil {
 				return err

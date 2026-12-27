@@ -29,6 +29,11 @@ type RequestInfo struct {
 	Method  string `json:"method,omitempty"`
 	Path    string `json:"path,omitempty"`
 	Command string `json:"command,omitempty"`
+	// ResourceName and ResourceLabels are what the API says about the resource in Path, such as
+	// a server. The name is empty if Baxter did not look it up. Whoever may change the resource
+	// can change them too.
+	ResourceName   string            `json:"resource_name,omitempty"`
+	ResourceLabels map[string]string `json:"resource_labels,omitempty"`
 }
 
 // GitHubTarget qualifies a write with the validated branches of a new PR,

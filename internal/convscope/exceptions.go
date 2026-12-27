@@ -74,9 +74,9 @@ func dependsOnPart(clauses []ast.Clause, c call, predicates map[ast.PredicateSym
 		return predicates[clause.Head.Predicate] && slices.ContainsFunc(clause.Premises, func(premise ast.Term) bool {
 			switch p := premise.(type) {
 			case ast.Atom:
-				return isPart(p, c) && !ruledOut(clause, p, c)
+				return isPart(p, c) && !ruledOut(clause, p, c) || resourceUnknown(clause, p, c)
 			case ast.NegAtom:
-				return isPart(p.Atom, c)
+				return isPart(p.Atom, c) || resourceUnknown(clause, p.Atom, c)
 			}
 			return false
 		})
@@ -265,7 +265,7 @@ func partExcluded(clauses []ast.Clause, c call) bool {
 	return dependsOnPart(clauses, c, excludes) || slices.ContainsFunc(clauses, func(clause ast.Clause) bool {
 		return slices.ContainsFunc(clause.Premises, func(premise ast.Term) bool {
 			not, ok := premise.(ast.NegAtom)
-			return ok && isPart(not.Atom, c)
+			return ok && (isPart(not.Atom, c) || resourceUnknown(clause, not.Atom, c))
 		})
 	})
 }
@@ -273,11 +273,12 @@ func partExcluded(clauses []ast.Clause, c call) bool {
 // ruledOut reports whether a condition of clause is false for all parts of c, when atom is
 // about them. Parts only add arguments, so what c has is the same in each.
 func ruledOut(clause ast.Clause, atom ast.Atom, c call) bool {
-	if atom.Predicate.Symbol != "request" {
+	asked, _, ok := c.askedFor(atom)
+	if !ok {
 		return false
 	}
 	known := map[ast.Variable]string{}
-	for i, value := range c.asked()[:min(len(c.args)+1, len(atom.Args))] {
+	for i, value := range asked[:min(len(asked), len(atom.Args))] {
 		if v, ok := atom.Args[i].(ast.Variable); ok && v.Symbol != "_" && value != "" {
 			known[v] = value
 		}
@@ -359,14 +360,14 @@ func (c call) asked() []string {
 
 // isPart reports whether atom can be about a part of what c asks for.
 func isPart(atom ast.Atom, c call) bool {
-	asked := c.asked()
 	if atom.Predicate.Symbol == "operation" {
 		return c.op == "read" && c.exact == "read" // a request to read everything
 	}
-	if atom.Predicate.Symbol != "request" {
+	asked, narrower, ok := c.askedFor(atom)
+	if !ok {
 		return false
 	}
-	missing := len(atom.Args) > len(asked)
+	missing := narrower || len(atom.Args) > len(asked)
 	// The first arguments can be those of the request.
 	for i, want := range asked[:min(len(asked), len(atom.Args))] {
 		if want == "" { // every zone

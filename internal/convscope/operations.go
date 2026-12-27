@@ -69,6 +69,9 @@ var operationByName = func() map[string]Operation {
 	for _, op := range operations {
 		m[op.Op] = op
 	}
+	for _, op := range namedOperations {
+		m[op.Op] = op
+	}
 	return m
 }()
 
@@ -89,6 +92,8 @@ type call struct {
 	op    string
 	args  []string
 	exact string // which of the reads it is, for operation(Name)
+	// resource is what Baxter looked up about what the request is for, see resourceUnknown.
+	resource resource
 }
 
 // callOf reads a request of any service. A permission that it does not know is an
@@ -117,6 +122,7 @@ func callOf(req requestinfo.RequestInfo) (call, error) {
 	if c.exact == "" {
 		c.exact = c.op
 	}
+	c.resource = resource{req.ResourceName, req.ResourceLabels}
 	return c, nil
 }
 

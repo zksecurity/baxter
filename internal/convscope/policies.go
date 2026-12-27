@@ -148,7 +148,16 @@ func Check(source string) error {
 		return err
 	}
 	// Try it on each operation, as some problems only show when it runs.
-	for _, op := range operations {
+	tried := operations
+	for _, clause := range policy.clauses {
+		for _, atom := range atomsOf(clause) {
+			if atom.Predicate.Symbol == namedRequest {
+				op, _ := words(atom.Args[0])
+				tried = append(slices.Clip(tried), operationByName[op])
+			}
+		}
+	}
+	for _, op := range tried {
 		c := newCall(op.Op)
 		for range op.Args {
 			c.args = append(c.args, "a/b")
@@ -213,7 +222,7 @@ func contradiction(ctx context.Context, source string, turns int, facts Facts) e
 		}
 		for _, premise := range clause.Premises {
 			atom, ok := premise.(ast.Atom)
-			if !ok || atom.Predicate.Symbol != "request" || len(atom.Args) == 0 {
+			if !ok || atom.Predicate.Symbol != "request" && atom.Predicate.Symbol != namedRequest || len(atom.Args) == 0 {
 				continue
 			}
 			var args []string
@@ -229,6 +238,7 @@ func contradiction(ctx context.Context, source string, turns int, facts Facts) e
 			}
 			c := newCall(args[0])
 			c.args = args[1:]
+			c = c.raw()
 			run, cancel := context.WithTimeout(ctx, policyTimeout)
 			_, deny, err := evalDatalog(run, "allow", policy.info, turns, facts, c)
 			cancel()

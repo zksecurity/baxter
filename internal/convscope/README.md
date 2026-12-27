@@ -215,6 +215,32 @@ Cloudflare and secrets, the command for SSH. It is for one thing, so `agent/*` o
 For AWS it is one IAM action, in one region and on one resource, as Baxter signs these requests
 itself.
 
+### Names on top of the method and path
+
+The method and path always work. For some services, Baxter also has names for the requests, and a
+policy then sees both (`named.go`):
+
+```prolog
+request("hcloud", "ci", "DELETE", "/v1/servers/7")
+request("hcloud.server.delete", "ci", "7")
+```
+
+The names of Hetzner come from the route table of its proxy (`hetznerroute`): each route has one, and
+no two have the same. It is an experiment, to see if such names help.
+
+- It is one request, so a `deny()` in one form also refuses what an `allow()` in the other one allows.
+  This also holds for a request for everything in a project, which includes what the name is about.
+- A rule keeps its meaning when a service gets names. Only a rule that writes a name sees that fact.
+  For `request(Op, ...)`, `Op` is still `"hcloud"`, and there is one request to count. So a name
+  cannot be compared with a variable, and `Check` refuses that.
+- A route without a name has its method and path only. A rule with a name says nothing about it.
+- The page for the approval shows "Delete Server" for both forms, if the rule has the exact path.
+
+`resource(Name)` and `label(Key, Value)` are what the API says about the server or other resource
+that a request changes. Baxter looks that up right before it decides. If it does not know the name, a
+`deny()` for a name refuses. In `allow()`, a name is only as good as the rights of the agent: one that
+may rename a server can give it the name of another one. An ID cannot be changed.
+
 ### Asking for less
 
 A policy that allows a request allows each part of it (`exceptions.go`). So

@@ -77,6 +77,8 @@ type toolOperation struct {
 // a policy decides about it: its grant is for this call. Every other grant is for all calls.
 type call struct {
 	command, method, path string
+	// resource and labels are what the API says about the resource in path. labels is JSON.
+	resource, labels string
 	// opens marks a grant that allows nothing itself. It only lets an agent have a bearer, and
 	// each request with that bearer is decided, see openedGrant.
 	opens bool
@@ -129,6 +131,17 @@ func WithGitHubOperation(ctx context.Context, name string, workflow *decider.Wor
 func WithRequest(ctx context.Context, method, path string) context.Context {
 	op := operationFrom(ctx)
 	op.call.method, op.call.path = method, path
+	return context.WithValue(ctx, toolOperationKey{}, op)
+}
+
+// WithResource adds the name and labels of the resource that the request of WithRequest is for.
+func WithResource(ctx context.Context, name string, labels map[string]string) context.Context {
+	op := operationFrom(ctx)
+	op.call.resource = name
+	if len(labels) > 0 {
+		data, _ := json.Marshal(labels) // sorted by key
+		op.call.labels = string(data)
+	}
 	return context.WithValue(ctx, toolOperationKey{}, op)
 }
 
@@ -1406,6 +1419,10 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 		workflow = json.RawMessage(ps.operation.dispatch)
 		authority = "Dispatch only this workflow with the specified ref and inputs"
 	}
+	var labels map[string]string
+	if ps.operation.call.labels != "" {
+		_ = json.Unmarshal([]byte(ps.operation.call.labels), &labels) // see WithResource
+	}
 	return decider.Input{
 		Intent: it.text,
 		Request: decider.RequestInfo{
@@ -1429,6 +1446,8 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			Command:            ps.operation.call.command,
 			Method:             ps.operation.call.method,
 			Path:               ps.operation.call.path,
+			ResourceName:       ps.operation.call.resource,
+			ResourceLabels:     labels,
 		},
 		Known: c.knownNamesLocked(ps),
 	}

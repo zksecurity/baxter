@@ -1,6 +1,7 @@
 package hcloudproxy
 
 import (
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"net/http"
 	"strings"
 	"testing"
@@ -51,7 +52,7 @@ func TestReservedLabelWriteRoutes(t *testing.T) {
 			prefix, tok = hz, storage
 		}
 		t.Run(method+" "+resourcePath+" "+body, func(t *testing.T) {
-			matched, ok := defaultRouteMatcher.Match(api, method, resourcePath)
+			matched, ok := hetznerroute.Default.Match(api, method, resourcePath)
 			if !ok {
 				t.Fatal("test path does not match a route")
 			}

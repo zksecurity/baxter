@@ -43,6 +43,14 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 		Decl request(Op, A, B, C) bound [/string, /string, /string, /string].
 		Decl request(Op, A, B, C, D) bound [/string, /string, /string, /string, /string].
 		Decl request(Op, A, B, C, D, E) bound [/string, /string, /string, /string, /string, /string].
+		Decl named_request(Op) bound [/string].
+		Decl named_request(Op, A) bound [/string, /string].
+		Decl named_request(Op, A, B) bound [/string, /string, /string].
+		Decl named_request(Op, A, B, C) bound [/string, /string, /string, /string].
+		Decl named_request(Op, A, B, C, D) bound [/string, /string, /string, /string, /string].
+		Decl named_request(Op, A, B, C, D, E) bound [/string, /string, /string, /string, /string, /string].
+		Decl resource(Name) bound [/string].
+		Decl label(Key, Value) bound [/string, /string].
 		Decl operation(Name) bound [/string].
 		Decl workspace(Repo) bound [/string].
 		Decl created(Repo, Number, Base) bound [/string, /string, /string].
@@ -192,11 +200,27 @@ func evalDatalog(ctx context.Context, yes string, info *analysis.ProgramInfo, tu
 		}
 		store.Add(ast.NewAtom(predicate, terms...))
 	}
-	terms := []any{asked.op}
-	add("request", terms...)
-	for _, arg := range asked.args {
-		terms = append(terms, arg)
-		add("request", terms...)
+	request := func(predicate, op string, args []string) {
+		terms := []any{op}
+		add(predicate, terms...)
+		for _, arg := range args {
+			terms = append(terms, arg)
+			add(predicate, terms...)
+		}
+	}
+	if isNamed(asked.op) { // a rule by itself, see contradiction
+		request(namedRequest, asked.op, asked.args)
+	} else {
+		request("request", asked.op, asked.args)
+	}
+	if op, args, ok := asked.name(); ok {
+		request(namedRequest, op, args)
+	}
+	if asked.resource.name != "" {
+		add("resource", asked.resource.name)
+	}
+	for key, value := range asked.resource.labels {
+		add("label", key, value)
 	}
 	add("operation", asked.exact)
 	for _, repo := range facts.Repos {
@@ -270,12 +294,17 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 			return fmt.Errorf("%s: rules with a time are not supported", clause)
 		case head.Symbol == "block": // it would do nothing
 			return errors.New("write deny() instead of block()")
+		case head.Symbol == namedRequest:
+			return errors.New("write request instead of " + namedRequest)
 		case head.Symbol == "matches":
 			return errors.New("matches is given by Baxter and cannot be defined")
 		case (head.Symbol == "allow" || head.Symbol == "auto" || head.Symbol == "decide" || head.Symbol == "deny") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
 		}
 		if err := noAgentName(clause, clause.Head.Args...); err != nil {
+			return err
+		}
+		if err := namesInPlace(clause); err != nil {
 			return err
 		}
 		for i, premise := range clause.Premises {
@@ -394,6 +423,15 @@ func prepareAtom(atom ast.Atom, decls map[ast.PredicateSym]ast.Decl, agent strin
 		}
 	}
 	switch atom.Predicate.Symbol {
+	case namedRequest:
+		return atom, errors.New("write request instead of " + namedRequest)
+	case "request":
+		if len(atom.Args) > 0 {
+			if op, _ := words(atom.Args[0]); isNamed(op) {
+				atom.Predicate.Symbol = namedRequest
+			}
+		}
+		return atom, nil
 	case rawMatches:
 		return atom, errors.New(`use matches(X, "regex") instead of ` + rawMatches)
 	case "matches":

@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerroute"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -911,7 +912,7 @@ func TestProjectedZoneResponseByteCap(t *testing.T) {
 		t.Fatalf("default Handler.maxBufferedRespBytes = %d, want %d", h.proxy.maxBufferedRespBytes, maxBufferedResponseBytes)
 	}
 
-	matched, ok := defaultRouteMatcher.Match(APICloud, http.MethodGet, "/zones/example.com")
+	matched, ok := hetznerroute.Default.Match(APICloud, http.MethodGet, "/zones/example.com")
 	if !ok {
 		t.Fatal("failed to match GET /zones/example.com")
 	}
