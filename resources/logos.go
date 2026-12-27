@@ -24,3 +24,9 @@ var DeclinedSVG []byte
 
 //go:embed baxter-declined-dark.svg
 var DeclinedDarkSVG []byte
+
+//go:embed baxter-history.svg
+var HistorySVG []byte
+
+//go:embed baxter-history-dark.svg
+var HistoryDarkSVG []byte

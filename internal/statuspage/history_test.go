@@ -83,6 +83,15 @@ allow() :- request("git.push", "github.com/acme/widgets", "agent/golden-thistle/
 		return body
 	}
 	body := expect(path, []string{"<h1>History</h1>", `action="/agents/name"`, `value="` + path + `"`, "timeline-writing", "Show More", "Show Changes", "View Policy", `href="` + path + `/1"`, `href="` + path + `/2"`, "&lt;script&gt;stolen()", "&lt;fix&gt;", `class="added"`, `class="removed"`, `class="allow"`, `class="string"`}, []string{"Current Policy", "Policy 2", "bx intent", "<script>stolen()", "<fix>", `aria-current="page">Agents`, `<details open`, `<details class="timeline-diff" open`, "View Datalog"})
+	for _, icon := range []string{"/static/history.svg", "/static/history-dark.svg"} {
+		if !strings.Contains(body, icon+"?v=") {
+			t.Errorf("missing history mascot %s", icon)
+		}
+		r := get(icon, "", false)
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "carrying a scroll") {
+			t.Errorf("missing history image %s: %d", icon, r.Code)
+		}
+	}
 	pos := -1
 	for _, s := range []string{"timeline-writing", "View Policy", "Show Changes", "Show More", "Approved Message", "User Message"} {
 		i := strings.Index(body, s)
@@ -95,7 +104,7 @@ allow() :- request("git.push", "github.com/acme/widgets", "agent/golden-thistle/
 		t.Error("expected a link per finished policy")
 	}
 	expect(path+"/2", []string{"<h1>Policy</h1>", `name="agent_id"`, "Description", "Symbols", "Datalog", `data-icon="git"`, "@goal: Update &lt;widgets&gt;", "Push", `class="string"`, "⇐"}, []string{"Everything Else", "Ask Policy Agent", "acme/old", "timeline-writing", "stolen()"})
-	expect(path+"/1", []string{"acme/old"}, []string{"acme/widgets"})
+	expect(path+"/1", []string{"acme/old", `src="/static/icon.svg`}, []string{"acme/widgets", "/static/history.svg", "/static/history-dark.svg"})
 	if r := get(path+"/3", "", true); r.Code != 404 {
 		t.Errorf("missing version: %d", r.Code)
 	}

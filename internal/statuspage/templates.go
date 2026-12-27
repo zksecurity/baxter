@@ -92,6 +92,8 @@ var staticAssets = map[string]staticAsset{
 	"/static/swipe-revoke.js":   {"text/javascript; charset=utf-8", swipeRevokeJS},
 	"/static/icon.svg":          {"image/svg+xml", themeIcon(resources.LogoSVG, "#3c3c3c", "#fcfcfc")},
 	"/static/icon-dark.svg":     {"image/svg+xml", themeIcon(resources.LogoDarkSVG, "#161616", "#e6e6e6")},
+	"/static/history.svg":       {"image/svg+xml", themeIcon(resources.HistorySVG, "#3c3c3c", "#fcfcfc")},
+	"/static/history-dark.svg":  {"image/svg+xml", themeIcon(resources.HistoryDarkSVG, "#161616", "#e6e6e6")},
 	"/static/approved.svg":      {"image/svg+xml", themeIcon(resources.ApprovedSVG, "#3c3c3c", "#fcfcfc")},
 	"/static/approved-dark.svg": {"image/svg+xml", themeIcon(resources.ApprovedDarkSVG, "#161616", "#e6e6e6")},
 	"/static/declined.svg":      {"image/svg+xml", themeIcon(resources.DeclinedSVG, "#3c3c3c", "#fcfcfc")},
@@ -234,9 +236,11 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 {{end}}
 {{- define "csrf" -}}<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">{{end}}
 {{- define "logo" -}}
+{{- $icon := "icon" -}}
+{{- if eq .Navigation "history" }}{{ $icon = "history" }}{{ end -}}
 <picture>
- {{if ne .Theme "light"}}<source {{if ne .Theme "dark"}}media="(prefers-color-scheme: dark)" {{end}}srcset="{{asset "/static/icon-dark.svg"}}">{{end}}
- <img src="{{asset "/static/icon.svg"}}" alt="Baxter" width="32" height="32">
+ {{if ne .Theme "light"}}<source {{if ne .Theme "dark"}}media="(prefers-color-scheme: dark)" {{end}}srcset="{{asset (printf "/static/%s-dark.svg" $icon)}}">{{end}}
+ <img src="{{asset (printf "/static/%s.svg" $icon)}}" alt="Baxter" width="32" height="32">
 </picture>
 {{- end -}}
 {{- define "resultLogo" -}}

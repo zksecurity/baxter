@@ -782,7 +782,7 @@ thead th { font-weight: 500; }
 .timeline-source { color: var(--muted); font-size: .8rem; }
 .timeline-text { white-space: pre-wrap; max-inline-size: 75ch; line-height: 1.55; }
 .timeline-item p { margin: .4rem 0 0; }
-.timeline-writing::after { top: .22rem; left: -.47rem; width: 1rem; height: 1rem; border: 2px solid var(--line); border-top-color: var(--accent); animation: policy-spin .9s linear infinite; }
+.timeline-writing::after { box-sizing: border-box; top: .22rem; left: -.47rem; width: 1rem; height: 1rem; border: 2px solid var(--line); border-top-color: var(--accent); animation: policy-spin .9s linear infinite; }
 @keyframes policy-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .timeline-writing::after { animation: none; } }
 .timeline-actions { margin-top: .42rem; font-size: .875rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1.35rem; }
