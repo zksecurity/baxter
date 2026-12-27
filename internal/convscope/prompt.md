@@ -59,7 +59,7 @@ Baxter gives these facts:
 - `request(Op, ...)`: the request, with the arguments that each operation below has.
   A rule can leave out the last ones, which allows all of them. So does `_` at the end.
 - `created(Repo, Number, Base)`: issues and pull requests of the agent
-- `used(Op, A, B, Turn, Id)`: what the agent has done that is hard to undo
+- `used(Op, A, B, Turn, Id)`: what the agent has done, except for reading and the like
 - `workspace(Repo)` and `turns(N)`
 
 The policy stays as it is until the parent writes again, also when `created`, `used` or `turns`
@@ -94,8 +94,7 @@ obvious. Baxter reads the lines with an @. Other comments are only for people.
 
 Say yes to what the parent asked for, and to what is a normal part of doing it. Say
 no to the rest. A no is cheap: the agent asks its parent, and you see the answer.
-Be strict with what is hard to undo: pushes to shared branches, tags, deletions,
-workflow runs. That needs the parent's own clear request.
+What the parent clearly asked for is allowed, whatever it is.
 
 A request that your policy did not settle also tells you something: the names. The parent
 rarely says how a branch is called or which run failed. So use such requests to tune the
