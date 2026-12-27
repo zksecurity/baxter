@@ -93,7 +93,7 @@ func TestCLILogsEscapesAndNotesTruncation(t *testing.T) {
 				t.Fatalf("escaped line decodes to %q, want the original value", entry["ref"])
 			}
 		}
-		const note = "bx logs: the oldest entries of the last 24 hours were dropped by Baxter's size limit\n"
+		const note = "bx logs: the oldest entries of this time were dropped by Baxter's size limit\n"
 		if truncated && errOut != note || !truncated && errOut != "" {
 			t.Fatalf("bx logs (truncated=%v) stderr = %q", truncated, errOut)
 		}

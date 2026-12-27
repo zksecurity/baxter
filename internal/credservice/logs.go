@@ -7,9 +7,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/errcode"
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 )
 
@@ -38,11 +40,11 @@ func (c *memoryCore) acquireLogsRead(identity Identity) (func(), error) {
 }
 
 // serveLogs answers GET /gw/v1/logs: Baxter's log lines of the last 24
-// hours, for all agents, to an identity holding gateway:logs. There is no
+// hours, or of the time that since names, for all agents, to an identity holding gateway:logs. There is no
 // standing access to it, not even to an agent's own entries. The lines are
 // exactly what Baxter wrote to its output stream; they are safe to show
 // because Baxter logs no secrets, so nothing is filtered here.
-func (c *memoryCore) serveLogs(w http.ResponseWriter, r *http.Request, identity Identity) int {
+func (c *memoryCore) serveLogs(w http.ResponseWriter, r *http.Request, identity Identity, since string) int {
 	ctx := r.Context()
 	if gwcompat.Check(ctx) != nil {
 		ctx = WithoutGrantActivity(ctx)
@@ -60,7 +62,20 @@ func (c *memoryCore) serveLogs(w http.ResponseWriter, r *http.Request, identity 
 	}
 	defer release()
 
-	window := c.log.Window()
+	span := auditlog.WindowSpan
+	if since != "" {
+		var ok bool
+		if span, ok = grantval.ParseLifetime(since); !ok {
+			return writeControlError(w, http.StatusBadRequest, errcode.InvalidQuery, "since must be a duration such as 6h or 30d, up to 365d.", nil)
+		}
+	}
+	window, err := c.log.Since(span)
+	if errors.Is(err, auditlog.ErrNotKept) {
+		return writeControlError(w, http.StatusBadRequest, errcode.InvalidQuery, "This Baxter keeps its log for 24 hours only. Its operator can keep all of it with -log-dir.", nil)
+	} else if err != nil {
+		c.log.Error("log_file_read_failed", "reason", err.Error())
+		return writeControlError(w, http.StatusInternalServerError, errcode.InternalError, "Baxter cannot read its log files.", nil)
+	}
 	size := 0
 	for _, line := range window.Lines {
 		size += len(line)

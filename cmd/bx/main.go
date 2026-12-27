@@ -369,7 +369,7 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 	fmt.Fprintln(w, "  status [--full | <request_id>]         List grants and requests, or check one request")
 	fmt.Fprintln(w, "  caps [--full] [--json]                 Show workspace identity, catalog, and live grants")
 	fmt.Fprintln(w, "  docs [<topic>]                         Show Baxter documentation (default: overview)")
-	fmt.Fprintln(w, "  logs                                   Print Baxter's log of the last 24 hours (needs gateway:logs)")
+	fmt.Fprintln(w, "  logs                                   Print Baxter's log (needs gateway:logs)")
 	fmt.Fprintln(w, "  tokenize [--description <text>]        Store a secret from stdin and print its bxref:stored/<id>")
 	fmt.Fprintln(w, "  tokenize --list                        List stored secrets you stored or hold a grant on")
 	fmt.Fprintln(w, "  tokenize --delete <ref>... | --all     Delete stored secrets (needs token:delete)")

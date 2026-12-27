@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -107,7 +110,7 @@ func TestAgentLogsNeedsGrant(t *testing.T) {
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
 		t.Fatalf("POST logs = %d Allow=%q", rec.Code, rec.Header().Get("Allow"))
 	}
-	if rec := control(m, t.Context(), peer, http.MethodGet, routeLogs+"?since=1h", ""); rec.Code != http.StatusBadRequest {
+	if rec := control(m, t.Context(), peer, http.MethodGet, routeLogs+"?until=1h", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("logs with a query = %d, want 400", rec.Code)
 	}
 }
@@ -508,4 +511,53 @@ func TestAgentLogsApprovalFreeNeedsGrant(t *testing.T) {
 		t.Fatalf("release gateway:logs = %+v", out)
 	}
 	refused("after the grant was released")
+}
+
+// A Baxter with a log directory shows more than a day, also from before a restart. Without one,
+// it says that it cannot.
+func TestAgentLogsSince(t *testing.T) {
+	path := t.TempDir()
+	past, err := auditlog.OpenDir(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := time.Now().Add(-10 * 24 * time.Hour).UTC()
+	old := fmt.Sprintf(`{"time":%q,"level":"INFO","msg":"test_old_event"}`+"\n", long.Format(time.RFC3339Nano))
+	if err := os.WriteFile(filepath.Join(path, "baxter-"+long.Format(time.DateOnly)+".jsonl"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, opts := range [][]auditlog.Option{nil, {auditlog.WithDir(past)}} {
+		m, err := newTestManager(t, logsConfig(t), auditlog.New(io.Discard, 0, opts...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.Close() })
+		peer, _ := enrolled.Request(t, m.AgentHandler(), enrolled.Origin, enrolled.Token)
+		if rec := control(m, t.Context(), peer, http.MethodGet, routeLogs+"?since=30d", ""); rec.Code != http.StatusForbidden {
+			t.Fatalf("without a grant: %d", rec.Code)
+		}
+		grantLogs(t, m, peer)
+		get := func(query string) *httptest.ResponseRecorder {
+			return control(m, t.Context(), peer, http.MethodGet, routeLogs+query, "")
+		}
+		if got := logLines(t, get("").Body.Bytes()); hasLogEntry(got, "test_old_event", "") || !hasLogEntry(got, "grant_approved", "") {
+			t.Error("the last day is not right")
+		}
+		if rec := get("?since=nonsense"); rec.Code != http.StatusBadRequest {
+			t.Errorf("a bad time: %d", rec.Code)
+		}
+		rec := get("?since=30d")
+		if opts == nil {
+			if p := controlProblem(t, rec, http.StatusBadRequest); !strings.Contains(p.Message, "-log-dir") {
+				t.Errorf("without a directory: %+v", p)
+			}
+			continue
+		}
+		if got := logLines(t, rec.Body.Bytes()); !hasLogEntry(got, "test_old_event", "") || !hasLogEntry(got, "grant_approved", "") {
+			t.Errorf("30 days: %d %s", rec.Code, rec.Body)
+		}
+		if got := logLines(t, get("?since=2d").Body.Bytes()); hasLogEntry(got, "test_old_event", "") {
+			t.Error("2 days reach 10 days back")
+		}
+	}
 }

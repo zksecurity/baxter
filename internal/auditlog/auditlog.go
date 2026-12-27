@@ -84,6 +84,7 @@ type Logger struct {
 	stderr *slog.Logger // writes to the output stream only, bypassing the in-memory ring and window
 	tail   *ringBuffer
 	window *lineWindow
+	dir    *Dir // or nil
 }
 
 // New creates an audit Logger writing JSON to w (defaults to os.Stderr if nil),
@@ -100,7 +101,7 @@ func New(w io.Writer, tailSize int, opts ...Option) *Logger {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	out := &outputWriter{w: w, window: newLineWindow(o.now, o.windowMaxBytes)}
+	out := &outputWriter{w: w, window: newLineWindow(o.now, o.windowMaxBytes), dir: o.dir}
 	handlerOpts := &slog.HandlerOptions{Level: o.level}
 	rb := newRingBuffer(tailSize)
 	h := &teeHandler{
@@ -113,6 +114,7 @@ func New(w io.Writer, tailSize int, opts ...Option) *Logger {
 		stderr: slog.New(slog.NewJSONHandler(recordWriter{out: out}, handlerOpts)),
 		tail:   rb,
 		window: out.window,
+		dir:    o.dir,
 	}
 }
 
@@ -261,6 +263,7 @@ func (l *Logger) NewQueued(enqueue func(level slog.Level, msg string, args ...an
 		stderr: l.stderr,
 		tail:   l.tail,
 		window: l.window,
+		dir:    l.dir,
 	}
 }
 

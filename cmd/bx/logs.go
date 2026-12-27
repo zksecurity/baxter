@@ -7,17 +7,22 @@ import (
 )
 
 func printLogsUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bx logs")
+	fmt.Fprintln(w, "Usage: bx logs [--since <duration>]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Print Baxter's log of the last 24 hours, one JSON object per line,")
 	fmt.Fprintln(w, "oldest first, for all agents and repositories. Filter it yourself, for")
 	fmt.Fprintln(w, "example: bx logs | grep <log id>")
 	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "  --since <duration>  Go back further or less far, such as 30d or 1h. More than")
+	fmt.Fprintln(w, "                      24 hours needs a Baxter that keeps its log (-log-dir).")
+	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Needs a gateway:logs grant (bx add gateway:logs). Run \"bx docs logs\" for details.")
 }
 
+var logsFlagSpecs = []flagSpec{{name: "since", kind: flagString}}
+
 func runLogs(ctx context.Context, args []string, opts cliOptions) exitCode {
-	pf, errMsg, ok := parseInterspersedFlags(args, nil)
+	pf, errMsg, ok := parseInterspersedFlags(args, logsFlagSpecs)
 	if !ok {
 		fmt.Fprintf(opts.stderr, "bx logs: %s; run \"bx logs --help\" for usage\n", errMsg)
 		return exitUsage
@@ -38,7 +43,7 @@ func runLogs(ctx context.Context, args []string, opts cliOptions) exitCode {
 	}
 	defer sess.Close()
 
-	log, err := sess.GetLogs(ctx)
+	log, err := sess.GetLogs(ctx, pf.strings["since"])
 	if err != nil {
 		printControlAPIError(opts.stderr, "bx logs", err, false)
 		return exitError
@@ -47,7 +52,7 @@ func runLogs(ctx context.Context, args []string, opts cliOptions) exitCode {
 		return exitError
 	}
 	if log.Truncated {
-		fmt.Fprintln(opts.stderr, "bx logs: the oldest entries of the last 24 hours were dropped by Baxter's size limit")
+		fmt.Fprintln(opts.stderr, "bx logs: the oldest entries of this time were dropped by Baxter's size limit")
 	}
 	return exitOK
 }

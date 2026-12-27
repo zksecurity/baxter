@@ -469,8 +469,7 @@ func (s *GatewaySession) GetDocs(ctx context.Context, topic string) (string, err
 	return s.doTextGet(ctx, s.HTTPClient, targetURL, maxAuthenticatedResponseBytes)
 }
 
-// GatewayLog is Baxter's log of the last 24 hours: JSON lines, oldest
-// first.
+// GatewayLog is a part of Baxter's log: JSON lines, oldest first.
 type GatewayLog struct {
 	Lines []byte
 	// Truncated reports that Baxter dropped the oldest lines of the
@@ -479,12 +478,20 @@ type GatewayLog struct {
 }
 
 // GetLogs sends GET /gw/v1/logs over pinned mTLS. It needs a gateway:logs
-// grant.
-func (s *GatewaySession) GetLogs(ctx context.Context) (GatewayLog, error) {
+// grant. since is how far back to read, such as 30d, or empty for 24 hours.
+func (s *GatewaySession) GetLogs(ctx context.Context, since string) (GatewayLog, error) {
 	if err := s.requireInitialized(); err != nil {
 		return GatewayLog{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Endpoint.Origin.Canonical+RouteLogs, nil)
+	query := url.Values{}
+	if since != "" {
+		query.Set("since", since)
+	}
+	target, err := s.buildPathURL(RouteLogs, query)
+	if err != nil {
+		return GatewayLog{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return GatewayLog{}, wrapTransportError("could not build Baxter request", err)
 	}

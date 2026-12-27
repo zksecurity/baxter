@@ -389,4 +389,4 @@ What the program that uses this has to make sure of:
    GraphQL the path is always `/graphql`, so a rule for it would allow everything. Such a
    request has to name the fields that it reads or changes, and is refused otherwise. HTTPS Git
    has to become the same operations as over SSH.
-8. **Real conversations** instead of invented ones, then in shadow next to intents.
+8. **Real conversations** instead of invented ones. With `-log-dir`, the log has what is needed to decide real requests again.

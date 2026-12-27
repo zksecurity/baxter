@@ -2,8 +2,10 @@ package auditlog
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 )
@@ -24,6 +26,7 @@ type options struct {
 	now            func() time.Time
 	windowMaxBytes int
 	level          slog.Level
+	dir            *Dir
 }
 
 // WithLevel sets the lowest level the Logger writes. The default is
@@ -61,6 +64,30 @@ func (l *Logger) Window() WindowSnapshot {
 		return WindowSnapshot{}
 	}
 	return l.window.snapshot()
+}
+
+// ErrNotKept is returned for a time that the Logger does not keep.
+var ErrNotKept = errors.New("this Baxter keeps its log for 24 hours only")
+
+// Since returns the log lines of the last span, like Window. A span beyond WindowSpan needs WithDir.
+func (l *Logger) Since(span time.Duration) (WindowSnapshot, error) {
+	switch {
+	case l == nil || l.window == nil:
+		return WindowSnapshot{}, nil
+	case l.dir != nil:
+		return l.dir.since(l.window.now().Add(-span), l.window.maxBytes)
+	case span > WindowSpan:
+		return WindowSnapshot{}, ErrNotKept
+	}
+	out := l.window.snapshot()
+	if span < WindowSpan {
+		start := l.window.now().Add(-span)
+		out.Lines = slices.DeleteFunc(out.Lines, func(line []byte) bool {
+			at, ok := lineTime(line)
+			return ok && at.Before(start)
+		})
+	}
+	return out, nil
 }
 
 // unauthenticatedMarker is the value of the attribute Unauthenticated returns.
@@ -184,6 +211,7 @@ type outputWriter struct {
 	mu     sync.Mutex
 	w      io.Writer
 	window *lineWindow
+	dir    *Dir // or nil
 }
 
 // recordWriter writes to the shared output; keep adds each line to the window.
@@ -197,6 +225,11 @@ func (r recordWriter) Write(p []byte) (int, error) {
 	defer r.out.mu.Unlock()
 	if r.keep {
 		r.out.window.add(p)
+	}
+	if r.out.dir != nil {
+		if err := r.out.dir.add(r.out.window.now(), p, r.keep); err != nil {
+			slog.New(slog.NewJSONHandler(r.out.w, nil)).Error("log_file_write_failed", "reason", err.Error())
+		}
 	}
 	return r.out.w.Write(p)
 }

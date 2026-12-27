@@ -9,6 +9,7 @@ bx add gateway:logs
 bx wait
 bx logs
 bx logs | grep <log id>
+bx logs --since 30d
 ```
 
 There is no standing access to the log, not even to your own entries:
@@ -17,16 +18,20 @@ even where no approval is needed, `bx logs` works only after
 The grant shows every entry: all agents and all repositories, including
 the ref names GitHub reports for other agents' pushes.
 
-`bx logs` takes no arguments. It prints one JSON object per line, oldest
+`--since` reaches further back, or less far: `1h`, `30d`, at most `365d`.
+More than 24 hours needs a Baxter whose operator keeps the log in files
+(`-log-dir`); otherwise `bx logs` says that there is no more.
+
+The output is one JSON object per line, oldest
 first, exactly as Baxter wrote it. Each line has `time`, `level` and
 `msg` fields and the event's own fields, such as `principal_id` and
 `client` for the agent involved, and `log_id` where a refusal message
 named a log id. Filter the output yourself, with `grep` or `jq`.
 
-Baxter keeps the log in memory only, so after a Baxter restart
-`bx logs` starts empty. It keeps at most 32 MiB of log lines. When the
-last 24 hours exceed that, it drops the oldest lines first, and `bx logs`
-says so on stderr after printing the rest.
+Without `-log-dir`, Baxter keeps the log in memory only, so after a Baxter
+restart `bx logs` starts empty. `bx logs` prints at most 32 MiB of log
+lines. When the time you ask for exceeds that, it leaves out the oldest
+lines, and says so on stderr after printing the rest.
 
 Some lines are not kept for `bx logs`, though Baxter still writes
 them to its own output: lines caused by connections that did not
@@ -46,7 +51,8 @@ Without the grant, `bx logs` fails with `grant_missing` and prints the
 ## HTTP
 
 `GET /gw/v1/logs` with the workspace's client certificate returns the lines
-as `application/x-ndjson`. The response carries `X-Gw-Logs-Truncated: true`
+as `application/x-ndjson`. `?since=30d` asks for another time than the last
+24 hours. The response carries `X-Gw-Logs-Truncated: true`
 when the oldest lines of the window were dropped. Without a live
 `gateway:logs` grant it returns HTTP 403 `grant_missing` with
 `need: [{"permission": "gateway:logs", "target": ""}]`. If the grant ends

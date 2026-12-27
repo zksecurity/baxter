@@ -66,7 +66,7 @@ var operations = []Operation{
 	{"secret.raw", []string{"Secret"}, "Secret", "Get Value", "Hand the value of the secret itself to the agent.", true},
 	{"secret.redeem", []string{"Reference"}, "Stored Secret", "Get Value", "Hand the agent the value of a secret that an agent stored. That agent wrote its description.", true},
 	{"secret.delete", []string{"Reference"}, "Stored Secret", "Delete", "Delete a secret that an agent stored. That agent wrote its description.", true},
-	{"baxter.logs", nil, "Baxter", "Read Logs", "Read Baxter's log of the last 24 hours, of all agents.", false},
+	{"baxter.logs", nil, "Baxter", "Read Logs", "Read Baxter's log, of all agents.", false},
 }
 
 var operationByName = func() map[string]Operation {

@@ -392,6 +392,8 @@ For deployments using `age-plugin-sym`, keep the plugin on the operator's SOPS `
 | `-ui-client-id` | | Override `status-page.ui-client-id` / `idp.client-id` at startup |
 | `-idp-issuer` | | Override `idp.issuer` at startup |
 | `-unlock` | | Comma-separated principals (`user:<name>,idp:<group>`) allowed to unlock while locked |
+| `-verbose` | `false` | Also log the details of every automatic decision |
+| `-log-dir` | | Keep the whole log in files in this directory, see [Keeping the log](#keeping-the-log) |
 | `-status-page-fd`, `-listen-fd` | | Inherit the status page TCP listener and the agent UDP socket, respectively. Each socket must match its configured address and have a distinct file descriptor above 2. |
 
 ## 5. Run under systemd
@@ -413,6 +415,17 @@ systemd-analyze security baxter.service
 systemctl enable --now baxter.service
 journalctl -u baxter.service -f
 ```
+
+### Keeping the log
+
+By default Baxter writes its log to its output only, and `bx logs` shows the last 24 hours. With `-log-dir /var/lib/baxter/log`, Baxter also keeps all of it, one JSON object per line:
+
+- `baxter-YYYY-MM-DD.jsonl` has the log of a day, in UTC. `bx logs --since 30d` reads these files, and `bx logs` then survives a restart.
+- `unauthenticated-YYYY-MM-DD.jsonl` has the lines caused by peers that Baxter has not authenticated. Anyone who can reach a listener can cause these, so this file stops at 256 MiB a day.
+
+`-log-dir` turns on `-verbose`. The log then has what it takes to test the automatic decisions on real requests: for each decision the exact request, the configured names, the policy, each call of the model with its answer, tokens and time, and what a person later approved, declined or revoked. `decision_id`, `grant`, `request` and `intent` connect the entries.
+
+Baxter never deletes a file, so watch the disk; you can delete or compress the files of earlier days. If a file cannot be written, Baxter goes on and logs `log_file_write_failed` to its output. The files are not encrypted, and only the user that runs Baxter can read them. They have no credentials, but the full text of all intents and what the agents worked on. A `gateway:logs` grant covers all of it.
 
 ## 6. Network reachability
 

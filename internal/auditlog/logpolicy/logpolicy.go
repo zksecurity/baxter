@@ -1,5 +1,5 @@
 // Package logpolicy defines the gateway:logs permission, which lets an agent
-// read Baxter's log of the last 24 hours.
+// read Baxter's log.
 package logpolicy
 
 import (
@@ -8,8 +8,8 @@ import (
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 )
 
-// PermLogs is the permission to read Baxter's log of the last 24 hours:
-// every entry, for all agents and repositories. It takes no target and is
+// PermLogs is the permission to read Baxter's log, as far back as
+// Baxter keeps it: every entry, for all agents and repositories. It takes no target and is
 // never standing access: reading needs a grant even where an approval-free
 // rule covers the permission (see grants.ClassifyStanding).
 const PermLogs = "gateway:logs"
@@ -25,7 +25,7 @@ func PermissionCapabilities() []grantval.PermissionCapability {
 	return []grantval.PermissionCapability{
 		{
 			Permission:   PermLogs,
-			Description:  "Read Baxter's log of the last 24 hours (all agents and repositories) with bx logs",
+			Description:  "Read Baxter's log, as far back as Baxter keeps it (all agents and repositories), with bx logs",
 			TargetFormat: `"" (empty)`,
 			TargetKind:   grantval.CapabilityTargetKindNone,
 			TargetNote:   "no target",

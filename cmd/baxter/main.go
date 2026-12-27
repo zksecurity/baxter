@@ -257,6 +257,7 @@ func main() {
 	var (
 		showVersion    = flag.Bool("version", false, "print Baxter version and exit")
 		verbose        = flag.Bool("verbose", false, "also log debug entries: request details and answers for every automatic decision")
+		logDir         = flag.String("log-dir", "", "keep the whole log, with the entries of -verbose, in files in this directory, one for each day")
 		configPath     = flag.String("config", "", "path to SOPS-encrypted Baxter YAML config (required)")
 		allowedTypes   = flag.String("allowed-key-types", "age", "comma-separated allowed SOPS key types")
 		allowedRecips  = flag.String("allowed-recipients", "", "comma-separated allowed SOPS recipients (required)")
@@ -303,10 +304,19 @@ func main() {
 	}
 
 	logLevel := slog.LevelInfo
-	if *verbose {
+	if *verbose || *logDir != "" {
 		logLevel = slog.LevelDebug
 	}
-	log := auditlog.New(os.Stderr, 200, auditlog.WithLevel(logLevel))
+	logOptions := []auditlog.Option{auditlog.WithLevel(logLevel)}
+	if *logDir != "" {
+		dir, err := auditlog.OpenDir(*logDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "baxter: %v\n", err)
+			os.Exit(1)
+		}
+		logOptions = append(logOptions, auditlog.WithDir(dir))
+	}
+	log := auditlog.New(os.Stderr, 200, logOptions...)
 
 	gw, err := startGateway(gatewayOptions{
 		rawYAML:                  rawYAML,

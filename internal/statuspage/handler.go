@@ -1472,6 +1472,7 @@ var uiExcludedLogEvents = map[string]string{
 	"hcloud_proxy_stream_aborted":         "low-level proxy stream lifecycle diagnostic",
 	"policy_grant_dropped":                "an unused grant made room for another, and the policy gives it again when needed",
 	"request_cancelled":                   "pending-request discovery channel (§5.2)",
+	"log_file_read_failed":                "log directory diagnostic",
 	"request_created":                     "pending-request discovery channel (§5.2)",
 	"request_declined":                    "pending-request discovery channel (§5.2)",
 	"request_expired":                     "pending-request discovery channel (§5.2)",

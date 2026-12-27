@@ -1405,7 +1405,7 @@ func TestGetLogsAllowsLongTransfer(t *testing.T) {
 	if sess.HTTPClient.Timeout >= enrollproto.LogsTransferTimeout {
 		t.Fatalf("control client timeout = %v; only the logs client may wait that long", sess.HTTPClient.Timeout)
 	}
-	got, err := sess.GetLogs(context.Background())
+	got, err := sess.GetLogs(context.Background(), "")
 	if err != nil || string(got.Lines) != "{\"msg\":\"a\"}\n" || !got.Truncated {
 		t.Fatalf("GetLogs = %+v, %v", got, err)
 	}
@@ -1473,7 +1473,7 @@ func TestGetLogsOutlastsControlTimeout(t *testing.T) {
 		}
 	}
 	started = time.Now()
-	got, err := sess.GetLogs(context.Background())
+	got, err := sess.GetLogs(context.Background(), "")
 	if err != nil || string(got.Lines) != want {
 		t.Fatalf("GetLogs after %v: read %d/%d bytes %q, error %v; want both records", time.Since(started), len(got.Lines), len(want), got.Lines, err)
 	}
