@@ -270,13 +270,13 @@ A policy is a Datalog program:
 ```prolog
 # @goal: Fix the relay test
 
-allow() :- request("github.read", "acme/widgets").
+allow() :- request("gh.read", "acme/widgets").
 
 # @quote user: fix the relay test
 allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/ivy/.*").
 
 # @quote user: and tell them on the related issues
-allow() :- request("github.issue.comment", "acme/widgets", "41").
+allow() :- request("gh.issue.comment", "acme/widgets", "41").
 ```
 
 - `matches(X, "regex")` compares all of X, in time linear in its length.
@@ -398,7 +398,7 @@ What the program that uses this has to make sure of:
 5. **"Yes" to a plan**: does it cover everything in the plan?
 6. **Check on every use**, before existing grants.
 7. **No `github:full`.** There is no permission for the whole account: a request without an
-   operation of its own is `github.api` with its method and path, and is decided alone. For
+   operation of its own is `gh.api` with its method and path, and is decided alone. For
    GraphQL the path is always `/graphql`, so no policy can allow it, and a person has to. It
    would have to name the fields that it reads or changes. HTTPS Git
    has to become the same operations as over SSH.

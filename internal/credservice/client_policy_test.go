@@ -17,9 +17,9 @@ import (
 )
 
 const clientPolicy = `
-	allow() :- request("github.read", R), matches(R, "acme/.*").
+	allow() :- request("gh.read", R), matches(R, "acme/.*").
 	allow() :- request("ssh.exec", "staging", "readonly", "uptime").
-	allow() :- request("github.api", "GET", "api.github.com/user").
+	allow() :- request("gh.api", "GET", "api.github.com/user").
 	auto() :- request("git.push", "github.com/acme/widgets").
 	approval() :- request("git.push", R, _), matches(R, "github[.]com/acme/.*").
 	approval() :- request("ssh.exec", "staging").
@@ -157,7 +157,7 @@ allow() :- request("git.push", R, _), matches(R, "github[.]com/acme/.*").`)
 
 // Nobody can approve something for a client if its policy names nobody.
 func TestClientPolicyWithoutPeople(t *testing.T) {
-	m, _, id, _ := clientPolicyFixture(t, `allow() :- request("github.read", "acme/widgets").`, &atomic.Value{})
+	m, _, id, _ := clientPolicyFixture(t, `allow() :- request("gh.read", "acme/widgets").`, &atomic.Value{})
 	for _, in := range []CreateIntentInput{{Text: "Fix the docs"}, {Policy: `allow() :- request("sign.commit").`}} {
 		var invalid *intentValidationError
 		if _, err := m.CreateIntent(t.Context(), id, in); !errors.As(err, &invalid) || invalid.code != errcode.PermissionDenied {
@@ -174,7 +174,7 @@ func TestClientPolicyAdmitsPush(t *testing.T) {
 		`allow() :- request("git.create_tag", "github.com/acme/widgets", "v1").`:                                      true,
 		`allow() :- request("git.delete_branch", "github.com/acme/widgets", B), matches(B, "agent/{agent}/.*").`:      true,
 		`allow() :- request("git.push", "github.com/acme/other", "dev").`:                                             false,
-		`allow() :- request("github.read").`:                                                                          false,
+		`allow() :- request("gh.read").`:                                                                          false,
 		`approval() :- request("git.push").`:                                                                          false,
 	} {
 		m, _, id, _ := clientPolicyFixture(t, policy+` allow() :- request("sign.commit").`, &atomic.Value{})

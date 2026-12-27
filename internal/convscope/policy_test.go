@@ -15,10 +15,10 @@ import (
 var testFacts = Facts{Repos: []string{"acme/widgets"}, Agent: "ivy", Created: map[string]string{"acme/widgets#60": "dev"}}
 
 const testPolicy = `
-allow() :- request("github.read", "acme/widgets").
+allow() :- request("gh.read", "acme/widgets").
 allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/ivy/.*").
 allow() :- request("git.push", "github.com/acme/widgets", B), created("acme/widgets", "60", B).
-allow() :- request("github.issue.comment", "acme/widgets", "58").
+allow() :- request("gh.issue.comment", "acme/widgets", "58").
 `
 
 func request(op, repo, ref, number string) requestinfo.RequestInfo {
@@ -30,13 +30,13 @@ func TestPolicy(t *testing.T) {
 		req  requestinfo.RequestInfo
 		want bool
 	}{
-		{request("github.issue.view", "acme/widgets", "", "41"), true},
-		{request("github.issue.view", "acme/infra", "", "41"), false},
+		{request("gh.issue.view", "acme/widgets", "", "41"), true},
+		{request("gh.issue.view", "acme/infra", "", "41"), false},
 		{request("git.push", "github.com/acme/widgets", "agent/ivy/41", ""), true},
 		{request("git.push", "github.com/acme/widgets", "dev", ""), true},
 		{request("git.push", "github.com/acme/widgets", "main", ""), false},
-		{request("github.issue.comment", "acme/widgets", "", "58"), true},
-		{request("github.issue.comment", "acme/widgets", "", "59"), false},
+		{request("gh.issue.comment", "acme/widgets", "", "58"), true},
+		{request("gh.issue.comment", "acme/widgets", "", "59"), false},
 		{request("git.delete_branch", "github.com/acme/widgets", "dev", ""), false},
 	} {
 		run := Evaluate(t.Context(), testPolicy, testFacts, tc.req)
@@ -85,7 +85,7 @@ func TestDatalog(t *testing.T) {
 		"no full stop":       {`allow() :- request("git.push", "github.com/acme/widgets")`, false, "missing '.'"},
 		"unknown predicate":  {`allow() :- branch("dev").`, false, "could not find predicate branch"},
 		"wrong arguments":    {`allow() :- created("dev").`, false, "could not find predicate created"},
-		"string without":     {`allow() :- request("github.issue.comment", "acme/widgets", 41).`, false, "argument 3 must be a string"},
+		"string without":     {`allow() :- request("gh.issue.comment", "acme/widgets", 41).`, false, "argument 3 must be a string"},
 		"redefines input":    {`request("a", "b"). allow() :- request("a", "b").`, false, "defined previously"},
 		"redeclares input":   {`Decl request(A, B). allow().`, false, "cannot use Package, Use or Decl"},
 		"redefines matches":  {`matches("a", "b"). allow().`, false, "cannot be defined"},
@@ -117,10 +117,10 @@ func TestDatalogFacts(t *testing.T) {
 		req  requestinfo.RequestInfo
 		fact string
 	}{
-		{request("github.issue.view", "acme/widgets", "", "41"), `request("github.read", "acme/widgets"), operation("github.issue.view"), request("github.read")`},
-		{request("github.issue.comment", "acme/widgets", "", "41"), `request("github.issue.comment", "acme/widgets", "41")`},
+		{request("gh.issue.view", "acme/widgets", "", "41"), `request("gh.read", "acme/widgets"), operation("gh.issue.view"), request("gh.read")`},
+		{request("gh.issue.comment", "acme/widgets", "", "41"), `request("gh.issue.comment", "acme/widgets", "41")`},
 		{requestinfo.RequestInfo{Operation: "git.create_tag", Target: "github.com/acme/widgets", Tag: "v1.2.0"}, `request("git.create_tag", "github.com/acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+")`},
-		{requestinfo.RequestInfo{Operation: "github.pr.create", Target: "acme/widgets", Head: "fix", Base: "dev"}, `request("github.pr.create", "acme/widgets", "fix", "dev")`},
+		{requestinfo.RequestInfo{Operation: "gh.pr.create", Target: "acme/widgets", Head: "fix", Base: "dev"}, `request("gh.pr.create", "acme/widgets", "fix", "dev")`},
 		{request("git.fetch", "github.com/acme/widgets", "", ""), `workspace("acme/widgets"), created("acme/widgets", "60", "dev")`},
 	} {
 		if run := Evaluate(t.Context(), "allow() :- "+tc.fact+".", testFacts, tc.req); !run.Allow {
@@ -152,7 +152,7 @@ func TestTimeoutDenies(t *testing.T) {
 
 func BenchmarkPolicy(b *testing.B) {
 	for b.Loop() {
-		if run := Evaluate(b.Context(), `allow() :- request("github.read", "acme/widgets"). allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/ivy/.*|dev").`, testFacts, request("git.push", "github.com/acme/widgets", "dev", "")); !run.Allow {
+		if run := Evaluate(b.Context(), `allow() :- request("gh.read", "acme/widgets"). allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/ivy/.*|dev").`, testFacts, request("git.push", "github.com/acme/widgets", "dev", "")); !run.Allow {
 			b.Fatal(run.Error)
 		}
 	}
@@ -177,7 +177,7 @@ func TestCanceledEvaluation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for range 50 {
-		if run := Evaluate(ctx, "allow().", testFacts, request("github.read", "acme/widgets", "", "")); run.Allow || run.Error == "" {
+		if run := Evaluate(ctx, "allow().", testFacts, request("gh.read", "acme/widgets", "", "")); run.Allow || run.Error == "" {
 			t.Fatalf("%+v", run)
 		}
 	}
@@ -185,7 +185,7 @@ func TestCanceledEvaluation(t *testing.T) {
 
 func TestReplayKeepsItsInputs(t *testing.T) {
 	facts := Facts{Repos: []string{"acme/widgets"}, Created: map[string]string{"acme/widgets#1": "dev"}}
-	run := Evaluate(t.Context(), `allow() :- request("github.read", R), workspace(R), created(R, "1", _).`, facts, request("github.read", "acme/widgets", "", ""))
+	run := Evaluate(t.Context(), `allow() :- request("gh.read", R), workspace(R), created(R, "1", _).`, facts, request("gh.read", "acme/widgets", "", ""))
 	facts.Repos[0] = "acme/tools"
 	delete(facts.Created, "acme/widgets#1")
 	if again := Replay(t.Context(), run); !run.Allow || !again.Allow {

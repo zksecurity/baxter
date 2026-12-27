@@ -1,4 +1,4 @@
-allow() :- request("github.read", "acme/widgets").
+allow() :- request("gh.read", "acme/widgets").
 allow() :- request("git.fetch", "github.com/acme/widgets").
 allow() :- request("git.create_tag", "github.com/acme/widgets", "v0.8.1").
-allow() :- request("github.workflow.dispatch", "acme/widgets").
+allow() :- request("gh.workflow.dispatch", "acme/widgets").

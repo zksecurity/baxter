@@ -24,7 +24,7 @@ func TestNoGrowingStrings(t *testing.T) {
 		`allow() :- request(X), !y(fn:string:concat(X, "b")). y("c").`,
 		`allow() :- :list:member(X, [1, 2]), X = 1.`,
 	} {
-		if run := Evaluate(t.Context(), policy, Facts{}, request("github.read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "cannot use") {
+		if run := Evaluate(t.Context(), policy, Facts{}, request("gh.read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "cannot use") {
 			t.Errorf("%.60s: %.200s", policy, run.Error)
 		}
 	}
@@ -38,12 +38,12 @@ func TestNoGrowingStrings(t *testing.T) {
 func TestProjectWriteReads(t *testing.T) {
 	write := requestinfo.RequestInfo{Permission: "github:projects:write", Target: "acme/7"}
 	read := requestinfo.RequestInfo{Permission: "github:projects:read", Target: "acme/7"}
-	const both = `allow() :- request("github.project.write", "acme/7"). `
+	const both = `allow() :- request("gh.project.write", "acme/7"). `
 	for _, req := range []requestinfo.RequestInfo{write, read} {
 		if run := Evaluate(t.Context(), both, Facts{}, req); !run.Allow {
 			t.Errorf("%s: %+v", req.Permission, run)
 		}
-		if run := Evaluate(t.Context(), both+`deny() :- request("github.project.read", "acme/7").`, Facts{}, req); run.Allow {
+		if run := Evaluate(t.Context(), both+`deny() :- request("gh.project.read", "acme/7").`, Facts{}, req); run.Allow {
 			t.Errorf("%s in spite of deny()", req.Permission)
 		}
 	}
@@ -56,7 +56,7 @@ func TestUseParentIsSuspended(t *testing.T) {
 	var broken error
 	s := Session{Parent: anything, UseParent: true, Idle: time.Hour, Now: func() time.Time { return now },
 		Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "Help me", At: start}}, err: &broken}}
-	try := func() bool { return s.Authorize(t.Context(), request("github.read", "a/b", "", "")) }
+	try := func() bool { return s.Authorize(t.Context(), request("gh.read", "a/b", "", "")) }
 	if !try() {
 		t.Error("refused at first")
 	}
@@ -120,9 +120,9 @@ func TestNamesInLowerCase(t *testing.T) {
 func TestOperationFitsPermission(t *testing.T) {
 	for _, req := range []requestinfo.RequestInfo{
 		{Permission: "hcloud:write", Operation: "hcloud.read", Target: "prod", Method: "DELETE", Path: "/v1/servers/7"},
-		{Permission: "ssh:a:b:exec", Operation: "github.read", Target: "a", Command: "rm"},
-		{Permission: "github:contents:write", Operation: "github.repo.readme", Target: "a/b"},
-		{Permission: "github:contents:write", Operation: "github.read", Target: "a/b"},
+		{Permission: "ssh:a:b:exec", Operation: "gh.read", Target: "a", Command: "rm"},
+		{Permission: "github:contents:write", Operation: "gh.repo.readme", Target: "a/b"},
+		{Permission: "github:contents:write", Operation: "gh.read", Target: "a/b"},
 		{Permission: "github:contents:read", Operation: "git.push", Target: "a/b", Branch: "main"},
 		{Permission: "github:issues:write", Operation: "sign.commit"},
 	} {
@@ -180,7 +180,7 @@ func TestNamesOfUnnamedOperations(t *testing.T) {
 		deny string
 		req  requestinfo.RequestInfo
 	}{
-		{`deny() :- request(Op, M), Op = "github.api", M = "PUT".`, merge},
+		{`deny() :- request(Op, M), Op = "gh.api", M = "PUT".`, merge},
 		{`deny() :- request(Op, S), Op = "secret.raw", S = "ProdKey".`, key},
 		{`deny() :- request(_, S), S = "ProdKey".`, key},
 		{`bad("ProdKey"). deny() :- request(_, S), bad(S).`, key},
@@ -208,10 +208,10 @@ func TestNamesOfUnnamedOperations(t *testing.T) {
 
 // Reading everything includes each way to read.
 func TestReadIncludesItsOperations(t *testing.T) {
-	const deny = `deny() :- request("github.read", "acme/widgets"), operation("github.issue.view").`
-	for operation, want := range map[string]bool{"": false, "github.issue.view": false, "github.pr.view": true} {
+	const deny = `deny() :- request("gh.read", "acme/widgets"), operation("gh.issue.view").`
+	for operation, want := range map[string]bool{"": false, "gh.issue.view": false, "gh.pr.view": true} {
 		req := requestinfo.RequestInfo{Permission: "github:issues:read", Operation: operation, Target: "acme/widgets"}
-		if run := Evaluate(t.Context(), `allow() :- request("github.read", "acme/widgets"). `+deny, Facts{}, req); run.Allow != want {
+		if run := Evaluate(t.Context(), `allow() :- request("gh.read", "acme/widgets"). `+deny, Facts{}, req); run.Allow != want {
 			t.Errorf("%q in one policy: %+v", operation, run)
 		}
 		if got := (Policies{Client: deny + "\n" + "allow()."}).Decide(t.Context(), Facts{}, req); got.Allow != want {
@@ -270,7 +270,7 @@ func TestDenyInAnotherWay(t *testing.T) {
 		{`deny() :- request("aws", "lambda", _, _, "` + function + `:7").`, invoke(function + ":7"), false},
 		{`deny() :- request("aws", "lambda", _, _, _, "` + function + `").`, requestinfo.RequestInfo{Permission: "aws:lambda:CreateEventSourceMapping", AWSRegion: "eu-west-1", AWSResource: "arn:q", AWSFunctionARN: function + ":7"}, false},
 
-		{`deny() :- request("github.api", "PUT", "api.github.com/repos/acme/widgets/pulls/7/merge").`, api("PUT api.github.com/repos/Acme/Widgets/pulls/7/merge"), false},
+		{`deny() :- request("gh.api", "PUT", "api.github.com/repos/acme/widgets/pulls/7/merge").`, api("PUT api.github.com/repos/Acme/Widgets/pulls/7/merge"), false},
 		{denyMain, api("PATCH api.github.com/repos/acme/widgets/git/refs/heads/main"), false},
 		{denyMain, api("PUT api.github.com/repos/acme/widgets/contents/a.txt"), false},
 		{denyMain, api("PUT api.github.com/repos/acme/widgets/pulls/7/merge"), false},
@@ -279,7 +279,7 @@ func TestDenyInAnotherWay(t *testing.T) {
 		{denyMain, api("POST api.github.com/repos/acme/widgets/issues/7/comments"), true},
 		{denyMain, api("GET api.github.com/repos/acme/widgets/git/refs/heads/main"), true},
 		{denyMain, api("PATCH api.github.com/repos/acme/other/git/refs/heads/main"), true},
-		{`deny() :- request("github.read", "acme/widgets").`, api("GET api.github.com/repos/acme/widgets/contents/a.txt"), false},
+		{`deny() :- request("gh.read", "acme/widgets").`, api("GET api.github.com/repos/acme/widgets/contents/a.txt"), false},
 		{`deny() :- request("git.push", "github.com/acme/widgets", "main").`, requestinfo.RequestInfo{Operation: "git.push", Target: "github.com/acme/widgets", Branch: "main", Tag: "x"}, false},
 
 		{`deny() :- request("secret.redeem", "bxref:stored/brisk-otter/1").`, requestinfo.RequestInfo{Permission: "token:redeem", Target: "bxref:stored/brisk-otter/1"}, false},
@@ -311,8 +311,8 @@ func TestSessionRemembersLittle(t *testing.T) {
 // Baxter should give names in lower case. If one is not, the rules still hold.
 func TestFactsInAnotherCase(t *testing.T) {
 	facts := Facts{Repos: []string{"Acme/Widgets"}, Created: map[string]string{"Acme/Widgets#7": "dev"}}
-	const policy = `allow() :- request("github.pr.comment", R, N), workspace(R), created(R, N, "dev").`
-	if run := Evaluate(t.Context(), policy, facts, request("github.pr.comment", "acme/widgets", "", "7")); !run.Allow {
+	const policy = `allow() :- request("gh.pr.comment", R, N), workspace(R), created(R, N, "dev").`
+	if run := Evaluate(t.Context(), policy, facts, request("gh.pr.comment", "acme/widgets", "", "7")); !run.Allow {
 		t.Errorf("%+v", run)
 	}
 	// Branches keep their case, also in patterns.

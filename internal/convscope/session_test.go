@@ -146,7 +146,7 @@ func TestPermissionAgentNamesNobody(t *testing.T) {
 	turns, problem := []Turn{{Author: Parent, Text: "Push to dev"}}, ""
 	s := Session{Parent: anything, Conversation: chat{turns: &turns}, Facts: someFacts, Agent: judgeFunc(func(e Explorer, _ requestinfo.RequestInfo) (Verdict, error) {
 		problem = e.Problem
-		return Verdict{Policy: "allow() :- request(\"github.read\"). approval() :- request(\"git.push\")."}, nil
+		return Verdict{Policy: "allow() :- request(\"gh.read\"). approval() :- request(\"git.push\")."}, nil
 	})}
 	if s.Authorize(t.Context(), request("git.push", "github.com/acme/widgets", "dev", "")) || s.Policy != "" || !strings.Contains(problem, "only the configuration") {
 		t.Errorf("policy %q, problem %q", s.Policy, problem)
@@ -296,7 +296,7 @@ func TestNewFactsAreANewQuestion(t *testing.T) {
 	facts, asked := testFacts, 0
 	s := Session{Parent: anything, Conversation: chat{turns: &[]Turn{{Author: Parent, Text: "Comment on your own PRs"}}}, Facts: func() Facts { return facts },
 		Agent: judgeFunc(func(Explorer, requestinfo.RequestInfo) (Verdict, error) { asked++; return Verdict{}, nil })}
-	req := request("github.pr.comment", "acme/widgets", "", "12")
+	req := request("gh.pr.comment", "acme/widgets", "", "12")
 	for want := 1; want <= 2; want++ {
 		for range 2 {
 			if s.Authorize(t.Context(), req) || asked != want {

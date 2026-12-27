@@ -26,7 +26,7 @@ func hardToUndo(req requestinfo.RequestInfo, facts Facts) bool {
 	switch req.Operation {
 	case "git.push":
 		return !strings.HasPrefix(req.Branch, "agent/ivy/")
-	case "git.create_tag", "git.move_tag", "git.delete_tag", "git.delete_branch", "github.workflow.dispatch":
+	case "git.create_tag", "git.move_tag", "git.delete_tag", "git.delete_branch", "gh.workflow.dispatch":
 		return true
 	}
 	return false

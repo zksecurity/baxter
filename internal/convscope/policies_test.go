@@ -44,7 +44,7 @@ func TestPolicies(t *testing.T) {
 		{"intent", Policies{Client: autoAcme}, push("dev"), Decision{Auto: true, By: "client"}},
 		{"nothing is given by default", Policies{Client: autoAcme}, dns, Decision{}},
 		{"approval", Policies{Client: manual}, push("dev"), Decision{Approval: true, By: "client"}},
-		{"approval of something else", Policies{Client: `approval() :- request("github.issue.comment").`}, push("dev"), Decision{}},
+		{"approval of something else", Policies{Client: `approval() :- request("gh.issue.comment").`}, push("dev"), Decision{}},
 		{"approval by two rules", Policies{Client: manual + ` approval() :- request("git.push", _, B), matches(B, "d.*").`}, push("dev"), Decision{Approval: true, By: "client"}},
 		{"one approval matches", Policies{Client: `approval() :- request("hcloud"). ` + manual}, push("dev"), Decision{Approval: true, By: "client"}},
 		{"intent and approval", Policies{Client: autoAcme + manual}, push("dev"), Decision{Auto: true, Approval: true, By: "client"}},
@@ -86,13 +86,13 @@ func TestPolicies(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	if err := (Policies{Client: `auto() :- request("github.read").`}).Check(); err != nil {
+	if err := (Policies{Client: `auto() :- request("gh.read").`}).Check(); err != nil {
 		t.Error(err)
 	}
-	if err := (Policies{Manual: `auto() :- request("github.read").`}).Check(); err == nil {
+	if err := (Policies{Manual: `auto() :- request("gh.read").`}).Check(); err == nil {
 		t.Error("a manual policy can have auto()")
 	}
-	if err := (Policies{Manual: `approval() :- request("github.read").`}).Check(); err == nil {
+	if err := (Policies{Manual: `approval() :- request("gh.read").`}).Check(); err == nil {
 		t.Error("a manual policy can say who approves")
 	}
 	const noPushes = `deny() :- request("git.push").`
@@ -104,7 +104,7 @@ deny() :- request("git.push", "github.com/Acme/Widgets", "main").`,
 		`allow() :- request("git.push", R, B), mine(B), matches(R, "github.com/acme/[^/]+\\D*"). mine(B) :- request("git.push", _, B), matches(B, "Release/.*").`,
 		`deny() :- request("cloudflare", _, M), M != "GET".`,
 		`allow().`,
-		`allow() :- request("github.read", R), matches(R, "acme/[^A-Z]+").`,
+		`allow() :- request("gh.read", R), matches(R, "acme/[^A-Z]+").`,
 		`deny() :- request("git.push", R), R = "github.com/Acme/widgets".`, // Baxter writes it in lower case
 		`deny() :- request("ssh.exec", "Staging").`,
 		`deny() :- request("git.push", R), matches(R, "github[.]com/acme/.*").`,
@@ -118,10 +118,10 @@ deny() :- request("git.push", "github.com/Acme/Widgets", "main").`,
 		`deny() :- request("aws", "S3").`,
 		`risky("git.push"). risky("git.create_tag"). deny() :- request(Op), risky(Op).`,
 		`deny() :- request(_, S), matches(S, "Prod.*").`,
-		`deny() :- request("github.read"), operation("github.issue.view").`,
+		`deny() :- request("gh.read"), operation("gh.issue.view").`,
 		`deny() :- request("git.push"), operation("git.push").`,
 		`deny() :- request("hcloud", "prod", M), matches(M, "[A-Z]+").`,
-		`allow() :- request("github.read", R), matches(R, "(?i)Acme/[A-Za-z]+").`,
+		`allow() :- request("gh.read", R), matches(R, "(?i)Acme/[A-Za-z]+").`,
 		`allow() :- request("git.push", R), request(_, "github.com/Acme/Widgets", "dev"), request(_, "github.com/acme/widgets").`,
 		`allow() :- request("aws", "s3", "GetObject", "eu-west-1").`,
 		`deny() :- request("aws", S, A), S = "S3", A = "DeleteObject".`,
@@ -145,30 +145,30 @@ deny() :- request("git.push", "github.com/Acme/Widgets", "main").`,
 		}
 	}
 	for bad, want := range map[string]string{
-		`allow( :- request("github.read").`:                                                                 "",
+		`allow( :- request("gh.read").`:                                                                 "",
 		"allow().\n\ndeny() :- request(\"git.pusj\", \"github.com/acme/widgets\").":                         `line 3: there is no operation "git.pusj"`,
 		`deny() :- request(Op, "acme/widgets"), Op = "git.pusj".`:                                           `there is no operation "git.pusj"`,
-		`deny() :- request("github.read", "acme/widgets", "main").`:                                         "takes 1 argument",
+		`deny() :- request("gh.read", "acme/widgets", "main").`:                                         "takes 1 argument",
 		`deny() :- request("sign.commit", "acme/widgets").`:                                                 "takes 0 arguments",
 		`blok() :- request("git.push", "github.com/acme/widgets", "main"). allow().`:                        "blok is never used",
-		`helper() :- request("github.read").`:                                                               "no allow(), auto(), approval() or deny()",
+		`helper() :- request("gh.read").`:                                                               "no allow(), auto(), approval() or deny()",
 		`deny() :- request("cloudflare", _, "delete").`:                                                     `no method "delete"`,
 		`deny() :- request("cloudflare", _, M), M = "delete".`:                                              `no method "delete"`,
-		`allow() :- requst("github.read", "acme/widgets").`:                                                 "requst",
-		`allow() :- request("github.read", R), matches(R, "(").`:                                            "",
-		`n(X) :- request("github.read", X). n(Y) :- n(X), Y = fn:string:concat(X, "a"). allow() :- n("b").`: "",
+		`allow() :- requst("gh.read", "acme/widgets").`:                                                 "requst",
+		`allow() :- request("gh.read", R), matches(R, "(").`:                                            "",
+		`n(X) :- request("gh.read", X). n(Y) :- n(X), Y = fn:string:concat(X, "a"). allow() :- n("b").`: "",
 		"": "empty",
 		`allow(). block() :- request("git.push").`:                     "deny() instead of block()",
-		`allow() :- request("github.read"), request("git.push").`:      `both "github.read" and "git.push"`,
-		`allow() :- request("github.read", "a/b"), request(_, "a/c").`: `both "a/b" and "a/c"`,
+		`allow() :- request("gh.read"), request("git.push").`:      `both "gh.read" and "git.push"`,
+		`allow() :- request("gh.read", "a/b"), request(_, "a/c").`: `both "a/b" and "a/c"`,
 		`allow() :- request("aws", "s3", "GetObejct").`:                "no AWS action s3:GetObejct",
 		`Package foo! deny() :- request("git.push").`:                  "cannot use Package",
 		`Use foo! allow().`:                                                          "cannot use Package",
 		`Decl deny() descr [private()]. deny().`:                                     "cannot use Package",
 		`deny() :- request("cloudflare", _, M), matches(M, "delete").`:               "upper case",
 		`deny() :- request("hcloud", "prod", M), matches(M, "post|DELETE").`:         "upper case",
-		`deny() :- request("github.read", "acme/widgets"), operation("issue.veiw").`: `no operation "issue.veiw"`,
-		`deny() :- request(Op, "acme/widgets", "main"), Op = "github.read".`:         "takes 1 argument",
+		`deny() :- request("gh.read", "acme/widgets"), operation("issue.veiw").`: `no operation "issue.veiw"`,
+		`deny() :- request(Op, "acme/widgets", "main"), Op = "gh.read".`:         "takes 1 argument",
 		`allow() :- request("git.push", _, B), B = "agent/{agent}/fix".`:             "only for matches",
 		`own("agent/{agent}/fix"). allow() :- request("git.push", _, B), own(B).`:    "only for matches",
 		// Through predicates and variables of the policy.
@@ -187,7 +187,7 @@ deny() :- request("git.push", "github.com/Acme/Widgets", "main").`,
 		`deny() :- request("hcloud", _, _, "v1/servers").`:      "starts with a slash",
 		`allow() :- request("aws.api", "dynamo").`:              `no AWS service "dynamo"`,
 		`allow() :- request("aws.api", "s3").`:                  "has actions of its own",
-		`deny() :- request("github.pr.comment", _, N), N = 12.`: `write "12"`,
+		`deny() :- request("gh.pr.comment", _, N), N = 12.`: `write "12"`,
 		// What an "=" says counts as if it stood in the place of the variable.
 		`deny() :- 1 = 2.`: "never true",
 		`deny() :- request("aws", S, A), S = "s3", A = "DeleteFunction".`:                  "no AWS action s3:DeleteFunction",
@@ -205,18 +205,18 @@ deny() :- request("git.push", "github.com/Acme/Widgets", "main").`,
 		`deny() :- request("git.push", _, B), C = B, B = "Main", C = "main".`:              "cannot be both",
 		`deny() :- request("git.push", R, "Main"), request("git.push", R, "main").`:        `both "Main" and "main"`,
 		`deny() :- request("git.push", _, B), request("git.push", _, "main"), B = "dev".`:  "cannot be",
-		`deny() :- request("github.read"), N = 3, N < 2.`:                                  "never true",
+		`deny() :- request("gh.read"), N = 3, N < 2.`:                                  "never true",
 		`risky(A) :- A = "git.psh". deny() :- request(Op), risky(Op).`:                     `no operation "git.psh"`,
 		`allow() :- request(_, Name), Name = "prod".`:                                      "name the operation",
 		`allow() :- request(_, Name), X = "prod", Name = X.`:                               "name the operation",
 		`auto() :- request(Op, Name), Name = "prod", Op != "ssh.exec".`:                    "name the operation",
-		`auto("user:alice") :- request("github.read").`:                                    "takes no arguments",
-		`intent() :- request("github.read").`:                                              "write auto",
-		`approval("alice") :- request("github.read").`:                                     "takes no arguments",
-		`approval(X) :- request("github.read", X).`:                                        "takes no arguments",
-		`approval("user:a", "user:b") :- request("github.read").`:                          "takes no arguments",
-		`allow("user:alice") :- request("github.read").`:                                   "takes no arguments",
-		`decide() :- request("github.read").`:                                              "no allow()",
+		`auto("user:alice") :- request("gh.read").`:                                    "takes no arguments",
+		`intent() :- request("gh.read").`:                                              "write auto",
+		`approval("alice") :- request("gh.read").`:                                     "takes no arguments",
+		`approval(X) :- request("gh.read", X).`:                                        "takes no arguments",
+		`approval("user:a", "user:b") :- request("gh.read").`:                          "takes no arguments",
+		`allow("user:alice") :- request("gh.read").`:                                   "takes no arguments",
+		`decide() :- request("gh.read").`:                                              "no allow()",
 		`approval() :- request("git.pusj").`:                                               `no operation "git.pusj"`,
 		`approval() :- request(_, Name), Name = "prod".`:                                   "name the operation",
 		"# only comments": "no allow(), auto(), approval() or deny()",
@@ -276,7 +276,7 @@ func TestOwnStoredSecrets(t *testing.T) {
 				t.Errorf("%s, %s %s: %+v", tc.agent, permission, tc.ref, run)
 			}
 			// Without the rules, storing a secret gives no access to it.
-			if run := Evaluate(t.Context(), `allow() :- request("github.read").`, Facts{Agent: tc.agent}, req); run.Allow {
+			if run := Evaluate(t.Context(), `allow() :- request("gh.read").`, Facts{Agent: tc.agent}, req); run.Allow {
 				t.Errorf("%s %s without a rule", permission, tc.ref)
 			}
 		}
@@ -330,7 +330,7 @@ func TestContradiction(t *testing.T) {
 		`allow() :- request("git.push", "github.com/a/b", B), matches(B, "x/.*"). deny() :- request("git.push", "github.com/a/b", B), !matches(B, "x/.*").`: false,
 		`allow() :- request("hcloud", "p"). deny() :- request("hcloud", "p", M), M != "GET".`:                                                               false,
 		// Another condition of the rule.
-		`allow() :- request("github.pr.comment", "a/b", N), created("a/b", N, _). deny() :- request("github.pr.comment", "a/b", N), !created("a/b", N, _).`: false,
+		`allow() :- request("gh.pr.comment", "a/b", N), created("a/b", N, _). deny() :- request("gh.pr.comment", "a/b", N), !created("a/b", N, _).`: false,
 		// All of it, for texts that a pattern matches.
 		`allow() :- request("git.push", "github.com/a/b", B), matches(B, "x/.*"). deny() :- request("git.push", "github.com/a/b").`:                                    true,
 		`allow() :- request("hcloud", "p", M, _), M = "GET". deny() :- request("hcloud", "p").`:                                                                        true,

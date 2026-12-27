@@ -23,7 +23,7 @@ func TestHistoryAndPolicyPages(t *testing.T) {
 		Agent: "golden-thistle", Sequence: 9, Current: 2,
 		Events: []credservice.PolicyEvent{
 			{At: now, Origin: "T3", Source: "User Message", Text: "<script>stolen()</script>"},
-			{At: now, Revision: 1, Policy: `allow() :- request("github.read", "acme/old").`},
+			{At: now, Revision: 1, Policy: `allow() :- request("gh.read", "acme/old").`},
 			{At: now, Source: "Approved Message", Text: "Push the fix"},
 			{At: now, Key: 4, Operation: "git.push", Request: `request("git.push", "github.com/acme/widgets", "agent/golden-thistle/<fix>")`},
 			{At: now, Revision: 2, Policy: `# @goal: Update <widgets>

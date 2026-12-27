@@ -271,8 +271,8 @@ func checkRequest(atom ast.Atom) error {
 		return fmt.Errorf("%s takes %d argument%s, not %d", op, len(known.Args), plural, n)
 	}
 	for i, name := range known.Args[:len(atom.Args)-1] {
-		// The path of github.api starts with the host.
-		if value, ok := words(atom.Args[i+1]); ok && name == "Path" && op != "github.api" && !strings.HasPrefix(value, "/") {
+		// The path of gh.api starts with the host.
+		if value, ok := words(atom.Args[i+1]); ok && name == "Path" && op != "gh.api" && !strings.HasPrefix(value, "/") {
 			return fmt.Errorf("a path starts with a slash: %q", "/"+value)
 		}
 	}

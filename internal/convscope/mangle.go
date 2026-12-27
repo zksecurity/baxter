@@ -292,7 +292,7 @@ func noAgentName(where fmt.Stringer, terms ...ast.BaseTerm) error {
 	return nil
 }
 
-// nameOperation writes request(Op, R), Op = "github.read" as request("github.read", R), Op = "github.read". So
+// nameOperation writes request(Op, R), Op = "gh.read" as request("gh.read", R), Op = "gh.read". So
 // the rest knows what the arguments are.
 func nameOperation(clause ast.Clause) {
 	names := map[ast.Variable]ast.BaseTerm{}

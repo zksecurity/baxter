@@ -20,7 +20,7 @@ func TestUnknownOperationsAreRefused(t *testing.T) {
 	}
 	for _, op := range append([]string{"", "github:contents:read"}, readOperations...) {
 		req := requestinfo.RequestInfo{Permission: "github:contents:read", Operation: op, Target: "acme/widgets"}
-		if run := Evaluate(t.Context(), `allow() :- request("github.read", "acme/widgets").`, Facts{}, req); !run.Allow {
+		if run := Evaluate(t.Context(), `allow() :- request("gh.read", "acme/widgets").`, Facts{}, req); !run.Allow {
 			t.Errorf("%s was refused: %s", op, run.Error)
 		}
 	}
@@ -106,16 +106,16 @@ func TestMergesArePushes(t *testing.T) {
 		// The branch of the pull request can be in a fork.
 		{"pulls/7/update-branch", `request("git.push", "github.com/acme/private-fork")`, true},
 		{"pulls/7/update-branch", `request("git.push", "github.com/acme/app")`, true},
-		{"pulls/7/update-branch", `request("github.pr.create", "acme/app")`, false},
+		{"pulls/7/update-branch", `request("gh.pr.create", "acme/app")`, false},
 		{"pulls", `request("git.push", "github.com/acme/app")`, false},
 		{"pulls/7", `request("git.push", "github.com/acme/app")`, false},
 		{"pulls/7/comments", `request("git.push", "github.com/acme/app")`, false},
 		{"pulls/comments/9", `request("git.push", "github.com/acme/app")`, false},
 		{"pulls/7/reviews/1/events", `request("git.push", "github.com/acme/app")`, false},
-		{"pulls/7/reviews", `request("github.pr.comment", "acme/app")`, true},
+		{"pulls/7/reviews", `request("gh.pr.comment", "acme/app")`, true},
 	} {
 		route := "api.github.com/repos/acme/app/" + tc.route
-		allow := `allow() :- request("github.api", "PUT", "` + route + `").`
+		allow := `allow() :- request("gh.api", "PUT", "` + route + `").`
 		req := requestinfo.RequestInfo{Permission: "github:full", Operation: "PUT " + route}
 		if got := (Policies{Client: allow, Manual: "deny() :- " + tc.deny + "."}).Decide(t.Context(), Facts{}, req); got.Deny != tc.want || got.Error != "" {
 			t.Errorf("%s with a deny for %s: denied %v, want %v %s", tc.route, tc.deny, got.Deny, tc.want, got.Error)
@@ -143,10 +143,10 @@ func TestGrantsWithFlagsAreRefused(t *testing.T) {
 func TestMethodsKeepTheirCase(t *testing.T) {
 	post := requestinfo.RequestInfo{Permission: "github:full", Operation: "POST api.github.com/repos/acme/widgets/labels"}
 	for _, tc := range []struct{ name, policy, problem string }{
-		{"pattern in lower case", `deny() :- request(Op, M), matches(Op, "github\\.api"), !matches(M, "post"). allow().`, "HTTP method"},
-		{"pattern in upper case", `deny() :- request(Op, M), matches(Op, "github\\.api"), !matches(M, "GET"). allow().`, ""},
+		{"pattern in lower case", `deny() :- request(Op, M), matches(Op, "gh\\.api"), !matches(M, "post"). allow().`, "HTTP method"},
+		{"pattern in upper case", `deny() :- request(Op, M), matches(Op, "gh\\.api"), !matches(M, "GET"). allow().`, ""},
 		{"pattern for a name", `deny() :- request(_, M), matches(M, "Acme/.*|POST"). allow().`, ""},
-		{"through another predicate", `guard("POST"). guard(X) :- workspace(X). deny() :- request(Op, X), guard(X), matches(Op, "github\\.api"). allow().`, ""},
+		{"through another predicate", `guard("POST"). guard(X) :- workspace(X). deny() :- request(Op, X), guard(X), matches(Op, "gh\\.api"). allow().`, ""},
 	} {
 		err := Check(tc.policy)
 		if tc.problem != "" {
@@ -225,10 +225,10 @@ func TestTimeIsUpSoon(t *testing.T) {
 	if err := Check(rule(maxPremises + 1)); err == nil || !strings.Contains(err.Error(), "conditions") {
 		t.Errorf("a long rule: %v", err)
 	}
-	if run := Evaluate(t.Context(), rule(1500), Facts{}, request("github.read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "conditions") {
+	if run := Evaluate(t.Context(), rule(1500), Facts{}, request("gh.read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "conditions") {
 		t.Errorf("a long rule ran: %+v", run.Error)
 	}
-	big := requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "github.workflow.dispatch", Target: "a/b",
+	big := requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "gh.workflow.dispatch", Target: "a/b",
 		Workflow: []byte(`{"id":"1","ref":"main","padding":"` + strings.Repeat("x", maxWorkflow) + `"}`)}
 	if run := Evaluate(t.Context(), "allow().", Facts{}, big); run.Allow || run.Error == "" || len(run.Request.Workflow) > 0 {
 		t.Errorf("a workflow of %d bytes: allowed %v, %d bytes kept", len(big.Workflow), run.Allow, len(run.Request.Workflow))

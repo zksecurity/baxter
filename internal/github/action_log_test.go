@@ -23,17 +23,17 @@ func TestActionLog(t *testing.T) {
 		want map[string]any
 	}{
 		"comment": {func() *http.Request {
-			return scopedGraphRequest(t, nativeComment, map[string]any{"subjectId": "PR42", "body": secret}, slug+":github.pr.view:42")
+			return scopedGraphRequest(t, nativeComment, map[string]any{"subjectId": "PR42", "body": secret}, slug+":gh.pr.view:42")
 		},
-			map[string]any{"operation": "github.pr.comment", "number": "42"}},
+			map[string]any{"operation": "gh.pr.comment", "number": "42"}},
 		"create": {func() *http.Request {
-			return scopedGraphRequest(t, nativePRCreate, map[string]any{"repositoryId": "R_widgets", "title": secret, "body": secret, "headRefName": "topic\u202e", "baseRefName": "main"}, slug+":github.pr.list:")
+			return scopedGraphRequest(t, nativePRCreate, map[string]any{"repositoryId": "R_widgets", "title": secret, "body": secret, "headRefName": "topic\u202e", "baseRefName": "main"}, slug+":gh.pr.list:")
 		},
-			map[string]any{"operation": "github.pr.create", "head": `topic\xe2\x80\xae`, "base": "main"}},
+			map[string]any{"operation": "gh.pr.create", "head": `topic\xe2\x80\xae`, "base": "main"}},
 		"rerun": {func() *http.Request {
 			return scopedRequest(t, http.MethodPost, "/repos/"+slug+"/actions/runs/43/rerun", "")
 		},
-			map[string]any{"operation": "github.run.rerun", "number": "43", "jobs": "all"}},
+			map[string]any{"operation": "gh.run.rerun", "number": "43", "jobs": "all"}},
 	} {
 		var out bytes.Buffer
 		svc := NewService(mgr, auditlog.New(&out, 10), WithBaseURL(liveAPIBase))

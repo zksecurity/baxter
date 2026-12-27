@@ -22,7 +22,7 @@ func TestCLIRequestPolicy(t *testing.T) {
 		}
 		return path
 	}
-	good := file("good.dl", "# Read the docs\nallow() :- request(\"github.read\", \"example/repo\").\n")
+	good := file("good.dl", "# Read the docs\nallow() :- request(\"gh.read\", \"example/repo\").\n")
 	for name, tc := range map[string]struct {
 		args  []string
 		stdin string
@@ -34,7 +34,7 @@ func TestCLIRequestPolicy(t *testing.T) {
 		"no such file":       {[]string{"--policy", filepath.Join(dir, "none")}, "", "cannot read"},
 		"an empty file":      {[]string{"--policy", file("empty.dl", " \n")}, "", "empty"},
 		"a wrong operation":  {[]string{"--policy", "-"}, `allow() :- request("git.pusch", "github.com/example/repo").`, "git.pusch"},
-		"for the config":     {[]string{"--policy", "-"}, `auto() :- request("github.read", "example/repo").`, "auto()"},
+		"for the config":     {[]string{"--policy", "-"}, `auto() :- request("gh.read", "example/repo").`, "auto()"},
 		"hidden characters":  {[]string{"--policy", "-"}, "# read \u202eonly\nallow().", "hidden characters"},
 		"a file that is big": {[]string{"--policy", file("big.dl", strings.Repeat("# x\n", 10000))}, "", "longer than"},
 	} {

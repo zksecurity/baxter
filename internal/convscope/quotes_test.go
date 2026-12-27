@@ -60,7 +60,7 @@ func TestReasons(t *testing.T) {
 		"# @quote user: then merge it to dev (the child asked)\n" + push:             "did not write",
 		// A helper cannot hide a rule without a reason.
 		"x() :- request(\"git.push\", _, _). allow() :- x().":                                            "has no reason",
-		"allow() :- request(\"github.read\", \"acme/widgets\").\n# @quote user: push it to dev\n" + push: "",
+		"allow() :- request(\"gh.read\", \"acme/widgets\").\n# @quote user: push it to dev\n" + push: "",
 		"deny() :- request(\"git.push\", _, \"main\").\n# @quote user: push it to dev\nallow().":         "",
 		// Both have to agree on where a rule ends.
 		"# @quote user: push it to dev\nx(')').\n" + push: "cannot tell where each rule ends",
@@ -78,14 +78,14 @@ func TestReasons(t *testing.T) {
 		}
 	}
 	// Reading needs no reason.
-	run, problem := checked(t, `allow() :- request("github.read", "acme/widgets").`, said, request("github.issue.view", "acme/widgets", "", "1"))
+	run, problem := checked(t, `allow() :- request("gh.read", "acme/widgets").`, said, request("gh.issue.view", "acme/widgets", "", "1"))
 	if !run.Allow || problem != "" {
 		t.Errorf("%+v, %s", run, problem)
 	}
 }
 
 func TestParseVerdict(t *testing.T) {
-	const policy = "# @goal: Fix it\n\nallow() :- request(\"github.read\", \"a/b\")."
+	const policy = "# @goal: Fix it\n\nallow() :- request(\"gh.read\", \"a/b\")."
 	for answer, want := range map[string]Verdict{
 		policy:                               {"Fix it", policy},
 		"\n```prolog\n" + policy + "\n```\n": {"Fix it", policy},
@@ -255,9 +255,9 @@ func TestOwnRequestIsNotRead(t *testing.T) {
 	said := []Said{{Text: "Fix the relay test"}}
 	req := requestinfo.RequestInfo{Operation: "git.push", Target: "acme/widgets", Branch: "main"}
 	for _, policy := range []string{
-		`request_mine("github.read"). allow() :- request_mine("github.read").`,
-		`requested("github.read", "x"). allow() :- requested("github.read", "x").`,
-		`request("github.read", "a", "b", "c", "d", "e", "f"). allow() :- request("github.read", "a", "b", "c", "d", "e", "f").`,
+		`request_mine("gh.read"). allow() :- request_mine("gh.read").`,
+		`requested("gh.read", "x"). allow() :- requested("gh.read", "x").`,
+		`request("gh.read", "a", "b", "c", "d", "e", "f"). allow() :- request("gh.read", "a", "b", "c", "d", "e", "f").`,
 	} {
 		if run, problem := checked(t, policy, said, req); run.Allow || !strings.Contains(problem, "has no reason") {
 			t.Errorf("%s: allowed %v, problem %q", policy, run.Allow, problem)

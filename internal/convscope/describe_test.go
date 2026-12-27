@@ -10,8 +10,8 @@ import (
 func TestDescribe(t *testing.T) {
 	const push = `allow() :- request("git.push", "github.com/acme/widgets", B)`
 	for rule, want := range map[string]string{
-		`allow() :- request("github.read", "acme/widgets").`:                        "acme/widgets|Read|",
-		`allow() :- request("github.read", R).`:                                     "|Read|",
+		`allow() :- request("gh.read", "acme/widgets").`:                        "acme/widgets|Read|",
+		`allow() :- request("gh.read", R).`:                                     "|Read|",
 		`allow() :- request("git.push", "github.com/acme/widgets", "dev").`:         "github.com/acme/widgets|Push|dev!",
 		`allow() :- request("git.push", "github.com/acme/widgets").`:                "github.com/acme/widgets|Push|!",
 		push + `, matches(B, "agent/ivy/.*").`:                                      "github.com/acme/widgets|Push|agent/ivy/*",
@@ -25,24 +25,24 @@ func TestDescribe(t *testing.T) {
 		push + `, B = "dev".`:                                                       "github.com/acme/widgets|Push|dev!",
 		push + `, "dev" = B.`:                                                       "github.com/acme/widgets|Push|dev!",
 		push + `, helper(B).`:                                                       "?",
-		`allow() :- request("github.pr.create", "acme/widgets", _, "dev").`:         "acme/widgets|Open PR|Any Head → dev",
-		`allow() :- request("github.issue.comment", "acme/widgets", "41").`:         "acme/widgets|Comment on Issue|#41",
-		`allow() :- request("github.pr.edit", R, N), created(R, N, "dev").`:         "|Edit PR|Its Own → dev",
-		`allow() :- request("github.pr.edit", "a/b", N), created("a/b", N, _).`:     "a/b|Edit PR|Its Own",
-		`allow() :- request("github.pr.edit", "a/b", N), created("a/b", N, "dev").`: "a/b|Edit PR|Its Own → dev",
-		`allow() :- request("github.pr.edit", "a/b", N), created("a/c", N, _).`:     "?",
-		`allow() :- request("github.pr.edit", "a/b", "7"), created("a/b", "7", _).`: "?",
-		`allow() :- request("github.pr.edit", "a/b", N), N > 5.`:                    "?",
+		`allow() :- request("gh.pr.create", "acme/widgets", _, "dev").`:         "acme/widgets|Open PR|Any Head → dev",
+		`allow() :- request("gh.issue.comment", "acme/widgets", "41").`:         "acme/widgets|Comment on Issue|#41",
+		`allow() :- request("gh.pr.edit", R, N), created(R, N, "dev").`:         "|Edit PR|Its Own → dev",
+		`allow() :- request("gh.pr.edit", "a/b", N), created("a/b", N, _).`:     "a/b|Edit PR|Its Own",
+		`allow() :- request("gh.pr.edit", "a/b", N), created("a/b", N, "dev").`: "a/b|Edit PR|Its Own → dev",
+		`allow() :- request("gh.pr.edit", "a/b", N), created("a/c", N, _).`:     "?",
+		`allow() :- request("gh.pr.edit", "a/b", "7"), created("a/b", "7", _).`: "?",
+		`allow() :- request("gh.pr.edit", "a/b", N), N > 5.`:                    "?",
 		`allow().`:                     "|Everything|!",
 		`allow() :- workspace("a/b").`: "?",
-		`allow() :- request("github.pr.create", "a/b", B, B).`:                     "?", // equal branches
-		`allow() :- request("github.pr.create", "a/b", "fix").`:                    "a/b|Open PR|fix → Any Base",
+		`allow() :- request("gh.pr.create", "a/b", B, B).`:                     "?", // equal branches
+		`allow() :- request("gh.pr.create", "a/b", "fix").`:                    "a/b|Open PR|fix → Any Base",
 		`allow() :- request("git.push", "github.com/a/b", "x", "y").`:              "?", // never true
 		`allow() :- request("sign.commit").`:                                       "|Sign Commits|",
 		`allow() :- request("git.push").`:                                          "|Push|!",
 		`allow() :- request("ssh.exec", "staging", "deploy").`:                     "staging|Run|deploy!",
 		`allow() :- request("hcloud", "prod", "DELETE", "/v1/servers/7").`:         "prod|API|DELETE / /v1/servers/7!",
-		`allow() :- request("github.run.rerun", "a/b", "7", "failed").`:            "a/b|Rerun Workflow|#7 / failed",
+		`allow() :- request("gh.run.rerun", "a/b", "7", "failed").`:            "a/b|Rerun Workflow|#7 / failed",
 		`allow() :- request("cloudflare", "acme.dev", "GET").`:                     "acme.dev|API|GET!",
 		`allow() :- request(_, "a/b").`:                                            "a/b|Everything|!",
 		`allow() :- request(_, _).`:                                                "|Everything|!",
@@ -51,9 +51,9 @@ func TestDescribe(t *testing.T) {
 		`deny() :- request(_, "a/b", B), matches(B, "release/.*").`:                "a/b|Everything|release/*!",
 		`allow() :- request(Op, "a/b").`:                                           "?",
 		`allow() :- request("hcloud.delete", "a/b").`:                              "?",
-		`allow() :- request("github.read", "a/b"), !helper().`:                     "?",
-		`allow() :- request("github.read", "a/b"), matches(X, "dev").`:             "?",
-		`allow() :- request("github.read", "a/b"), request("github.read", "a/c").`: "?",
+		`allow() :- request("gh.read", "a/b"), !helper().`:                     "?",
+		`allow() :- request("gh.read", "a/b"), matches(X, "dev").`:             "?",
+		`allow() :- request("gh.read", "a/b"), request("gh.read", "a/c").`: "?",
 	} {
 		lines, err := Describe(rule, "agent/ivy/")
 		if err != nil || len(lines) != 1 {
@@ -71,7 +71,7 @@ func TestDescribe(t *testing.T) {
 			t.Errorf("%s:\n got %s\nwant %s", rule, got, want)
 		}
 	}
-	lines, err := Describe(`x() :- request("github.read", "a/b"). deny() :- x(). allow().`, "")
+	lines, err := Describe(`x() :- request("gh.read", "a/b"). deny() :- x(). allow().`, "")
 	if err != nil || len(lines) != 2 || !lines[0].Deny || lines[0].Known() || lines[1].Deny {
 		t.Errorf("%+v, %v", lines, err)
 	}

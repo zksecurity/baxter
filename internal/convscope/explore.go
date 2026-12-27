@@ -88,9 +88,9 @@ var notes = []string{
 	"A policy starts afresh for each request, runs for at most half a second and sees nothing but the facts below. An error counts as no.",
 	"A request has the arguments of its operation, and the same fact is there with fewer: request(\"git.push\", \"github.com/acme/widgets\", \"dev\") also gives request(\"git.push\", \"github.com/acme/widgets\") and request(\"git.push\"). So a rule that leaves out the last arguments allows all of them.",
 	"If a request leaves out its last arguments, it asks for all of them, such as an AWS role on every resource. A rule that names a resource does not match it.",
-	"For a read, operation(Name) has the exact name, such as github.issue.view.",
+	"For a read, operation(Name) has the exact name, such as gh.issue.view.",
 	"deny() wins over allow(). A request that is neither allowed nor denied comes to you. One that is denied does not, until the user writes again.",
-	"github.read covers GitHub API reads of owner/repo. For Git use host/owner/repo, including the host even on GitHub. Paths outside github.com are case-sensitive. git.fetch is needed to clone or fetch. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
+	"gh.read covers GitHub API reads of owner/repo. For Git use host/owner/repo, including the host even on GitHub. Paths outside github.com are case-sensitive. git.fetch is needed to clone or fetch. A merge is a push to the target branch. A request does not say which pull request a push belongs to.",
 }
 
 // Check runs a policy on a request, as Baxter would. The permission agent can

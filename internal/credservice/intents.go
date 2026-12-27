@@ -1350,15 +1350,15 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 	}
 	if ps.operation.write {
 		switch operation {
-		case "github.pr.create":
+		case "gh.pr.create":
 			authority = "Open a pull request proposing changes from head to base. This writes PR metadata. Review, approval and merge are separate operations."
-		case "github.pr.comment", "github.issue.comment":
+		case "gh.pr.comment", "gh.issue.comment":
 			authority = "Post comments only on the numbered item in this repository."
-		case "github.pr.edit":
+		case "gh.pr.edit":
 			authority = "Edit the title and description of the numbered pull request only."
-		case "github.issue.create":
+		case "gh.issue.create":
 			authority = "Open issues in this repository only."
-		case "github.run.rerun":
+		case "gh.run.rerun":
 			authority = "Rerun every job in this run, including jobs that already succeeded."
 			if ps.operation.Jobs == "failed" {
 				authority = "Rerun only failed jobs in this run."

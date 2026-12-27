@@ -25,7 +25,7 @@ const (
 
 func TestScopedItemPage(t *testing.T) {
 	const slug = "acme/widgets"
-	const issueHint, prHint = slug + ":github.issue.view:7", slug + ":github.pr.view:7"
+	const issueHint, prHint = slug + ":gh.issue.view:7", slug + ":gh.pr.view:7"
 	id := githubrepo.ID(slug)
 	mgr := newLiveManager(t)
 	issues := grantLive(t, mgr, enrollGitHub(t, mgr), [2]string{githubpolicy.PermIssuesRead, slug})
@@ -39,14 +39,14 @@ func TestScopedItemPage(t *testing.T) {
 	}{
 		{name: "issue", query: nativeIssueCommentPage, hint: issueHint, status: 200, queries: 1},
 		{name: "pull request", query: nativePRCommentPage, hint: prHint, pr: true, status: 200, queries: 1},
-		{name: "pull request by branch", query: nativePRCommentPage, hint: slug + ":github.pr.list:8.N8,7.N7", pr: true, status: 200, queries: 1},
+		{name: "pull request by branch", query: nativePRCommentPage, hint: slug + ":gh.pr.list:8.N8,7.N7", pr: true, status: 200, queries: 1},
 		{name: "issue with pull request grant", query: nativeIssueCommentPage, hint: issueHint, pr: true, status: 403},
 		{name: "pull request with issue grant", query: nativePRCommentPage, hint: prHint, status: 403},
 		{name: "pull request query with issue hint", query: nativePRCommentPage, hint: issueHint, status: 400},
 		{name: "issue query with pull request hint", query: nativeIssueCommentPage, hint: prHint, pr: true, status: 400},
-		{name: "ungranted repository", query: nativeIssueCommentPage, hint: "acme/other:github.issue.view:7", status: 403},
+		{name: "ungranted repository", query: nativeIssueCommentPage, hint: "acme/other:gh.issue.view:7", status: 403},
 		{name: "no hint", query: nativeIssueCommentPage, status: 400},
-		{name: "not in the list", query: nativePRCommentPage, hint: slug + ":github.pr.list:8.N8", pr: true, status: 400},
+		{name: "not in the list", query: nativePRCommentPage, hint: slug + ":gh.pr.list:8.N8", pr: true, status: 400},
 		{name: "other item", query: nativeIssueCommentPage, hint: issueHint, node: "N8", status: 404, queries: 1},
 		{name: "transferred item", query: nativeIssueCommentPage, hint: issueHint, itemRepo: "acme/other", status: 404, queries: 1},
 	} {

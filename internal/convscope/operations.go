@@ -34,23 +34,23 @@ type Operation struct {
 }
 
 var operations = []Operation{
-	{"github.read", []string{"Repository"}, "GitHub", "Read", "Read code, issues, pull requests, runs and logs through the GitHub API.", false},
+	{"gh.read", []string{"Repository"}, "GitHub", "Read", "Read code, issues, pull requests, runs and logs through the GitHub API.", false},
 	{"git.fetch", []string{"GitRepository"}, "Git", "Fetch", "Clone or fetch a repository from its Git host.", false},
 	{"git.push", []string{"GitRepository", "Branch"}, "Git", "Push", "Push commits to the branch. A merge is a push to the target branch.", true},
 	{"git.delete_branch", []string{"GitRepository", "Branch"}, "Git", "Delete Branch", "Delete the branch.", true},
 	{"git.create_tag", []string{"GitRepository", "Tag"}, "Git", "Create Tag", "Create the tag. A version tag can start a release.", true},
 	{"git.move_tag", []string{"GitRepository", "Tag"}, "Git", "Move Tag", "Point an existing tag at another commit.", true},
 	{"git.delete_tag", []string{"GitRepository", "Tag"}, "Git", "Delete Tag", "Delete the tag.", true},
-	{"github.pr.create", []string{"Repository", "Head", "Base"}, "GitHub", "Open PR", "Open a pull request from the branch Head into Base.", false},
-	{"github.pr.comment", []string{"Repository", "Number"}, "GitHub", "Comment on PR", "Comment on the pull request.", false},
-	{"github.pr.edit", []string{"Repository", "Number"}, "GitHub", "Edit PR", "Change the title or description of the pull request.", false},
-	{"github.issue.create", []string{"Repository"}, "GitHub", "Open Issue", "Open an issue.", false},
-	{"github.issue.comment", []string{"Repository", "Number"}, "GitHub", "Comment on Issue", "Comment on the issue.", false},
-	{"github.run.rerun", []string{"Repository", "Number", "Jobs"}, "GitHub", "Rerun Workflow", `Rerun a workflow run. Jobs is "failed" for only the failed ones.`, false},
-	{"github.workflow.dispatch", []string{"Repository", "Workflow", "Ref", "Inputs"}, "GitHub", "Start Workflow", `Start the workflow on a branch or tag. It can deploy or publish. Inputs is "none" or all of them, sorted and encoded as in a URL, such as "deploy=false&suite=unit". They can change what it does, so name them in a rule.`, true},
-	{"github.project.read", []string{"Project"}, "GitHub Project", "Read", "Read the GitHub project owner/number.", false},
-	{"github.project.write", []string{"Project"}, "GitHub Project", "Change", "Change the GitHub project owner/number and its items.", true},
-	{"github.api", []string{"Method", "Path"}, "GitHub API", "Request", "One HTTP request with the access of the whole account, such as github.api, PUT, api.github.com/repos/acme/widgets/pulls/7/merge. This merges, approves and changes settings.", true},
+	{"gh.pr.create", []string{"Repository", "Head", "Base"}, "GitHub", "Open PR", "Open a pull request from the branch Head into Base.", false},
+	{"gh.pr.comment", []string{"Repository", "Number"}, "GitHub", "Comment on PR", "Comment on the pull request.", false},
+	{"gh.pr.edit", []string{"Repository", "Number"}, "GitHub", "Edit PR", "Change the title or description of the pull request.", false},
+	{"gh.issue.create", []string{"Repository"}, "GitHub", "Open Issue", "Open an issue.", false},
+	{"gh.issue.comment", []string{"Repository", "Number"}, "GitHub", "Comment on Issue", "Comment on the issue.", false},
+	{"gh.run.rerun", []string{"Repository", "Number", "Jobs"}, "GitHub", "Rerun Workflow", `Rerun a workflow run. Jobs is "failed" for only the failed ones.`, false},
+	{"gh.workflow.dispatch", []string{"Repository", "Workflow", "Ref", "Inputs"}, "GitHub", "Start Workflow", `Start the workflow on a branch or tag. It can deploy or publish. Inputs is "none" or all of them, sorted and encoded as in a URL, such as "deploy=false&suite=unit". They can change what it does, so name them in a rule.`, true},
+	{"gh.project.read", []string{"Project"}, "GitHub Project", "Read", "Read the GitHub project owner/number.", false},
+	{"gh.project.write", []string{"Project"}, "GitHub Project", "Change", "Change the GitHub project owner/number and its items.", true},
+	{"gh.api", []string{"Method", "Path"}, "GitHub API", "Request", "One HTTP request with the access of the whole account, such as gh.api, PUT, api.github.com/repos/acme/widgets/pulls/7/merge. This merges, approves and changes settings.", true},
 	{"sign.commit", nil, "Signing", "Sign Commits", "Sign a git commit as the owner. It does not say for which repository.", false},
 	{"sign.tag", nil, "Signing", "Sign Tags", "Sign a git tag as the owner. It does not say for which repository.", true},
 	{"ssh.exec", []string{"Host", "Account", "Command"}, "SSH", "Run", "Run the command on the host as this account. A shell has no command, and can run any. Compare a command only as a whole: a pattern such as \"ls .*\" also matches \"ls; rm x\".", true},
@@ -169,7 +169,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		if strings.EqualFold(route, "api.github.com/graphql") {
 			return call{}, errGraphQL
 		}
-		return c("github.api", method, lowerRepositoryIn(route))
+		return c("gh.api", method, lowerRepositoryIn(route))
 	}
 	if strings.HasPrefix(op, "git.") || op == "" && perm == githubpolicy.PermContentsWrite {
 		if strings.HasPrefix(perm, "github:") {
@@ -184,7 +184,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 	case op == "git.fetch":
 		return c(op, target)
 	case isRead(op):
-		return call{op: "github.read", args: []string{target}, exact: op}, nil
+		return call{op: "gh.read", args: []string{target}, exact: op}, nil
 	case op == "git.push" || op == "" && perm == githubpolicy.PermContentsWrite,
 		strings.HasPrefix(op, "git."):
 		// Git has no such names, so it can only be a pattern of a grant. Rules
@@ -206,7 +206,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 			op = "git.push"
 		}
 		return c(op, target, req.Branch+req.Tag)
-	case op == "github.workflow.dispatch":
+	case op == "gh.workflow.dispatch":
 		var w requestinfo.Workflow
 		if len(req.Workflow) > maxWorkflow {
 			return call{}, errors.New("the inputs of the workflow are too long")
@@ -226,22 +226,22 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 			ref = branch
 		}
 		return c(op, target, w.ID, ref, cmp.Or(inputs.Encode(), "none"))
-	case op == "github.pr.create":
+	case op == "gh.pr.create":
 		return c(op, target, req.Head, req.Base)
-	case op == "github.run.rerun":
+	case op == "gh.run.rerun":
 		return c(op, target, req.Number, req.Jobs)
 	case op != "":
 		return c(op, target, req.Number)
 	}
 	switch perm {
 	case githubpolicy.PermContentsRead, githubpolicy.PermPullRequestsRead, githubpolicy.PermIssuesRead, githubpolicy.PermActionsRead:
-		return c("github.read", target)
+		return c("gh.read", target)
 	case githubpolicy.PermPullRequestsWrite, githubpolicy.PermIssuesWrite, githubpolicy.PermActionsWrite:
 		return call{}, errOneThing
 	case githubpolicy.PermProjectsRead:
-		return c("github.project.read", target)
+		return c("gh.project.read", target)
 	case githubpolicy.PermProjectsWrite:
-		return c("github.project.write", target)
+		return c("gh.project.write", target)
 	case sshpolicy.PermSignCommit:
 		return c("sign.commit")
 	case sshpolicy.PermSignTag:
@@ -347,8 +347,8 @@ func plainPath(route string) bool {
 
 // readOperations are the ways to read a repository, for operation(Name).
 var readOperations = []string{
-	"github.repo.view", "github.repo.readme", "github.release.view", "github.issue.view", "github.issue.list", "github.pr.view", "github.pr.list",
-	"github.run.view", "github.run.list", "github.run.jobs", "github.run.job", "github.run.annotations", "github.run.artifacts", "github.workflow.view", "github.workflow.list",
+	"gh.repo.view", "gh.repo.readme", "gh.release.view", "gh.issue.view", "gh.issue.list", "gh.pr.view", "gh.pr.list",
+	"gh.run.view", "gh.run.list", "gh.run.jobs", "gh.run.job", "gh.run.annotations", "gh.run.artifacts", "gh.workflow.view", "gh.workflow.list",
 }
 
 var errGitRepository = errors.New("a Git repository includes the host, such as github.com/acme/widgets")
@@ -380,7 +380,7 @@ func fits(op, permission string) bool {
 }
 
 func isRead(op string) bool {
-	return op == "github.read" || slices.Contains(readOperations, op)
+	return op == "gh.read" || slices.Contains(readOperations, op)
 }
 
 // NameRequest returns a request as a policy sees it. risky is for what is hard to undo, or

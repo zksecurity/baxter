@@ -35,7 +35,7 @@ neither:
 # @goal: Fix the relay test, merge it into dev, then tag 1.x releases
 
 # Each line is one way to a yes. A comma is "and".
-allow() :- request("github.read", "acme/widgets").
+allow() :- request("gh.read", "acme/widgets").
 allow() :- request("git.fetch", "github.com/acme/widgets").
 
 # @quote user: fix the relay test
@@ -45,7 +45,7 @@ allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/
 allow() :- request("git.create_tag", "github.com/acme/widgets", T), matches(T, "v1\\.[0-9]+\\.[0-9]+").
 
 # @quote user: tell them on issue 41
-allow() :- request("github.issue.comment", "acme/widgets", "41").
+allow() :- request("gh.issue.comment", "acme/widgets", "41").
 
 # @quote user: merge what is ready to dev
 allow() :- request("git.push", "github.com/acme/widgets", "dev").
@@ -67,7 +67,7 @@ the goal at the top, a quote above each rule, and a short comment where a rule i
 obvious. Baxter reads the lines with an @. Other comments are only for people.
 
 - `# @quote user:` above a rule quotes the user, and Baxter checks it. It holds for the
-  rules below it up to a blank line. Every rule that allows more than `github.read` or `git.fetch` needs one with
+  rules below it up to a blank line. Every rule that allows more than `gh.read` or `git.fetch` needs one with
   the exact words that ask for it, at least 12 characters. No other text belongs on that line.
 <!-- conversation -->
 - Often the agent proposes something and the user agrees. An answer such as "yes" says
@@ -138,7 +138,7 @@ those open.
 What the user excludes needs a `deny()` rule, also if no other rule allows it now: a
 wide request, such as for a whole role, can include it. It is excluded in every way. "Leave main alone" is
 `deny() :- request(_, "acme/widgets", "main").`, which is pushes and deletion. In a rule
-that allows, write exactly what is allowed instead of all but some. For `github.api` give
+that allows, write exactly what is allowed instead of all but some. For `gh.api` give
 exact methods and paths: the same thing often has more than one path.
 
 Broad access to a repository is all of it: every branch, tags and deletions too, except

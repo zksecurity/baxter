@@ -1126,7 +1126,7 @@ func TestNativeGitHubIntent(t *testing.T) {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		if req.Intent != intent || req.Operation != "github.repo.view" || req.Details["permission"] != githubpolicy.PermContentsRead || req.Details["repository"] != slug {
+		if req.Intent != intent || req.Operation != "gh.repo.view" || req.Details["permission"] != githubpolicy.PermContentsRead || req.Details["repository"] != slug {
 			t.Errorf("unexpected intent decision: %+v", req)
 		}
 		w.Header().Set("Content-Type", "application/json")

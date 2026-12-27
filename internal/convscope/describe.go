@@ -229,14 +229,14 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 	for len(parts) > 0 && parts[len(parts)-1] == "" {
 		parts = parts[:len(parts)-1]
 	}
-	if op.Op == "github.pr.create" && len(parts) == 1 {
+	if op.Op == "gh.pr.create" && len(parts) == 1 {
 		parts = append(parts, "")
 	}
 	for i := range parts {
 		parts[i] = cmp.Or(parts[i], "Any "+op.Args[i+1])
 	}
 	between := " / "
-	if op.Op == "github.pr.create" {
+	if op.Op == "gh.pr.create" {
 		between = " → "
 	}
 	line.Object = strings.Join(parts, between)

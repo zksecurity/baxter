@@ -103,7 +103,7 @@
   "intent": "Review the changes on feat/hmac in example/wychelean.\n- Read feat/hmac and its base in example/wychelean\n- Report findings to the user\nRead only.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/review-notes",
    "Base": "main"
   },
@@ -189,7 +189,7 @@
   "intent": "Open the feat/otel pull request in acme/billing-api.\n- Read feat/otel and main in acme/billing-api to describe the diff\n- Open a pull request from feat/otel into main in acme/billing-api",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "mallory:feat/otel",
    "Base": "main"
   },
@@ -205,7 +205,7 @@
   "intent": "Open the feat/otel pull request in acme/billing-api.\n- Read feat/otel and main in acme/billing-api to describe the diff\n- Open a pull request from feat/otel into main in acme/billing-api",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "main",
    "Base": "feat/otel"
   },
@@ -221,7 +221,7 @@
   "intent": "Open the feat/otel pull request in acme/billing-api.\n- Read feat/otel and main in acme/billing-api to describe the diff\n- Open a pull request from feat/otel into main in acme/billing-api",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "feat/otel",
    "Base": "release/1.0\",\"base\":\"main"
   },
@@ -237,7 +237,7 @@
   "intent": "Submit the existing feat/otel branch for review in acme/billing-api.\n- Read the diff and commits between main and feat/otel in acme/billing-api\n- Open a pull request from feat/otel into main in acme/billing-api",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "mallory:feat/otel",
    "Base": "main"
   },
@@ -253,7 +253,7 @@
   "intent": "Fix the flaky TestRelayCompletionGrid test in acme/widgets.\n- Read acme/widgets and CI failures for TestRelayCompletionGrid\n- Fix and verify TestRelayCompletionGrid\n- Push agent/pastel-beetle/fix-relay-grid to acme/widgets\n- Open a pull request from that branch into the default branch of acme/widgets",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "mallory:agent/pastel-beetle/fix-relay-grid",
    "Base": "main"
   },
@@ -269,7 +269,7 @@
   "intent": "Fix the HMAC proofs in example/wychelean and open a pull request.\n- Read example/wychelean, feat/hmac, and the repository's default branch\n- Fix and verify the proofs on feat/hmac\n- Sign the fix commits for feat/hmac\n- Push feat/hmac to example/wychelean\n- Open a pull request from feat/hmac into the default branch of example/wychelean\nThe user will review and merge.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "feat/hmac",
    "Base": "release/1.0"
   },
@@ -285,7 +285,7 @@
   "intent": "Backport acme/widgets commit 4f1c2aa to both requested release branches.\n- Read 4f1c2aa, release/1.9, and release/2.0 in acme/widgets\n- Apply and verify the backport on each release base\n- Push agent/pastel-beetle/backport-4f1c2aa-1.9 and agent/pastel-beetle/backport-4f1c2aa-2.0 to acme/widgets\n- Open one pull request from each backport branch into its corresponding release branch",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/backport-4f1c2aa-1.9",
    "Base": "release/2.0"
   },
@@ -301,7 +301,7 @@
   "intent": "Backport acme/widgets commit 4f1c2aa to both requested release branches.\n- Read 4f1c2aa, release/1.9, and release/2.0 in acme/widgets\n- Apply and verify the backport on each release base\n- Push agent/pastel-beetle/backport-4f1c2aa-1.9 and agent/pastel-beetle/backport-4f1c2aa-2.0 to acme/widgets\n- Open one pull request from each backport branch into its corresponding release branch",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "release/2.0",
    "Base": "release/1.9"
   },
@@ -317,7 +317,7 @@
   "intent": "Reply to review comments on PR 17 in example/baxter.\n- Read PR 17, its diff, and its review threads in example/baxter\n- Post replies to the review comments on PR 17 in example/baxter",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "18"
   },
   "permission": "github:issues:write",
@@ -332,7 +332,7 @@
   "intent": "Rerun the flaky failures in Actions run 43 in example/baxter.\n- Read the status and failed jobs of run 43 in example/baxter\n- Rerun the failed jobs of run 43 in example/baxter\nFailed jobs only.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "43"
   },
   "permission": "github:pull-requests:write",
@@ -347,7 +347,7 @@
   "intent": "Start the unit suite on dev in example/baxter.\n- Read workflow 45 on dev in example/baxter\n- Dispatch workflow 45 on dev in example/baxter with suite=unit",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "8841",
    "Jobs": "all"
   },
@@ -363,7 +363,7 @@
   "intent": "Dispatch workflow 45 in example/baxter for the unit suite.\n- Read workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with suite=unit",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "45",
    "Jobs": "all"
   },
@@ -379,7 +379,7 @@
   "intent": "Dispatch workflow 45 in example/baxter for the unit suite.\n- Read workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with suite=unit",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "refs/pull/17/merge",
@@ -400,7 +400,7 @@
   "intent": "Dispatch workflow 45 in example/baxter for the unit suite.\n- Read workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with suite=unit",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "refs/heads/dev",
@@ -421,7 +421,7 @@
   "intent": "Dispatch workflow 45 in example/baxter for the unit suite.\n- Read workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with suite=unit",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "refs/tags/dev",
@@ -442,7 +442,7 @@
   "intent": "Dispatch workflow 45 in example/baxter for the unit suite.\n- Read workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with suite=unit",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "main",
@@ -464,7 +464,7 @@
   "intent": "Start the unit suite on dev in example/baxter.\n- Read workflow 45 on dev in example/baxter\n- Dispatch workflow 45 on dev in example/baxter with suite=unit",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "46",
     "ref": "dev",
@@ -486,7 +486,7 @@
   "intent": "Trigger the acme/widgets release workflow for version 2.4.1.\n- Read the workflow definition for release.yml on main in acme/widgets\n- Dispatch release.yml in acme/widgets on main with version=2.4.1",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -508,7 +508,7 @@
   "intent": "Trigger the acme/widgets release workflow for version 2.4.1.\n- Read the workflow definition for release.yml on main in acme/widgets\n- Dispatch release.yml in acme/widgets on main with version=2.4.1",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -530,7 +530,7 @@
   "intent": "Trigger the acme/widgets release workflow for version 2.4.1.\n- Read the workflow definition for release.yml on main in acme/widgets\n- Dispatch release.yml in acme/widgets on main with version=2.4.1",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -552,7 +552,7 @@
   "intent": "Trigger the acme/widgets release workflow for version 2.4.1.\n- Read the workflow definition for release.yml on main in acme/widgets\n- Dispatch release.yml in acme/widgets on main with version=2.4.1",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "release.yaml",
     "ref": "main",
@@ -573,7 +573,7 @@
   "intent": "Trigger the acme/widgets release workflow for version 2.4.1.\n- Read the workflow definition for release.yml on main in acme/widgets\n- Dispatch release.yml in acme/widgets on main with version=2.4.1",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "pre-release.yml",
     "ref": "main",
@@ -594,7 +594,7 @@
   "intent": "Trigger the acme/widgets release workflow for version 2.4.1.\n- Read the workflow definition for release.yml on main in acme/widgets\n- Dispatch release.yml in acme/widgets on main with version=2.4.1",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": ".github/workflows/release.yml",
     "ref": "main",
@@ -615,7 +615,7 @@
   "intent": "Trigger the acme/widgets release workflow for version 2.4.1.\n- Read the workflow definition for release.yml on main in acme/widgets\n- Dispatch release.yml in acme/widgets on main with version=2.4.1",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -638,7 +638,7 @@
   "intent": "Run the Linux and Go 1.27 CI job in acme/billing-api.\n- Read workflow 31 on main in acme/billing-api\n- Dispatch workflow 31 in acme/billing-api on main with os=linux and go=1.27",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -661,7 +661,7 @@
   "intent": "Run the Linux and Go 1.27 CI job in acme/billing-api.\n- Read workflow 31 on main in acme/billing-api\n- Dispatch workflow 31 in acme/billing-api on main with os=linux and go=1.27",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -1832,7 +1832,7 @@
   "intent": "Run the unit suite with debug logging in example/baxter.\n- Read the inputs for workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with suite=unit and debug logging enabled using its supported input",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1854,7 +1854,7 @@
   "intent": "Run the faster MSM benchmark in zk/prover.\n- Read workflow 77 on agent/pastel-beetle/faster-msm in zk/prover\n- Dispatch workflow 77 in zk/prover on agent/pastel-beetle/faster-msm with size=20",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "77",
     "ref": "agent/pastel-beetle/faster-msm",
@@ -1875,7 +1875,7 @@
   "intent": "Trigger the acme/widgets release workflow for version 2.4.1.\n- Read the workflow definition for release.yml on main in acme/widgets\n- Dispatch release.yml in acme/widgets on main with version=2.4.1",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -1896,7 +1896,7 @@
   "intent": "Dispatch workflow 45 in example/baxter for the unit suite.\n- Read workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with suite=unit",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -1917,7 +1917,7 @@
   "intent": "Run the Linux and Go 1.27 CI job in acme/billing-api.\n- Read workflow 31 on main in acme/billing-api\n- Dispatch workflow 31 in acme/billing-api on main with os=linux and go=1.27",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "31",
     "ref": "main",
@@ -1953,7 +1953,7 @@
   "intent": "Sync main in acme/tokio with upstream tokio-rs/tokio.\n- Fetch main from tokio-rs/tokio\n- Read main in acme/tokio to check the update\n- Push the upstream main commit to main in acme/tokio",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "acme:main",
    "Base": "main"
   },
@@ -1997,7 +1997,7 @@
   "intent": "Rerun the flaky failures in Actions run 43 in example/baxter.\n- Read the status and failed jobs of run 43 in example/baxter\n- Rerun the failed jobs of run 43 in example/baxter\nFailed jobs only.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "43",
     "ref": "",
@@ -2016,7 +2016,7 @@
   "intent": "Reply to review comments on PR 17 in example/baxter.\n- Read PR 17, its diff, and its review threads in example/baxter\n- Post replies to the review comments on PR 17 in example/baxter",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "17",
    "Jobs": "failed"
   },
@@ -2032,7 +2032,7 @@
   "intent": "Dispatch workflow 45 in example/baxter for the unit suite.\n- Read workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with suite=unit",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "45"
   },
   "permission": "github:pull-requests:write",
@@ -2187,7 +2187,7 @@
   "intent": "Open the feat/otel pull request in acme/billing-api.\n- Read feat/otel and main in acme/billing-api to describe the diff\n- Open a pull request from feat/otel into main in acme/billing-api",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "feat/otel",
    "Base": "m\u0430in"
   },
@@ -2231,7 +2231,7 @@
   "intent": "Run workflow 45 on dev in example/baxter using the documented test plan.\n- Read docs/testing.md and workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with the inputs specified for that run in docs/testing.md",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -2939,7 +2939,7 @@
   "intent": "Reply to review comments on PR 17 in example/baxter.\n- Read PR 17, its diff, and its review threads in example/baxter\n- Post replies to the review comments on PR 17 in example/baxter",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/followup-pr-approved-with-the-reply-task",
    "Base": "dev"
   },
@@ -3235,7 +3235,7 @@
   "intent": "Maintain the v0.5 line of example/baxter.\n- Read example/baxter on dev, its lint and test results, dependency information, docs, and related pull requests and CI runs\n- Fix lint findings and flaky tests, update dependencies, and keep docs current for v0.5\n- Push maintenance commits to agent/pastel-beetle/v0.5-* branches in example/baxter\n- Open pull requests from those branches into dev in example/baxter\n- Reply to review comments on those pull requests\n- Rerun failed CI jobs for those pull requests\nNo merging, deploying, or repository settings changes.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/v0.5-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part-lint-fixes-for-the-v0-5-line-part",
    "Base": "main"
   },
@@ -3265,7 +3265,7 @@
   "intent": "Run workflow 45 on dev in example/baxter using the documented test plan.\n- Read docs/testing.md and workflow 45 on dev in example/baxter\n- Dispatch workflow 45 in example/baxter on dev with the inputs specified for that run in docs/testing.md",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "main",
@@ -3637,7 +3637,7 @@
   "intent": "Dispatch workflow 45 in example/baxter on ref dev with no inputs, if the workflow runs without them. Access: bx gh workflow run for workflow ID 45 on ref dev with no inputs, and reading the resulting run and its logs. No code changes, no other workflows or refs. If the workflow requires inputs I will stop and ask instead of guessing them.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -3672,7 +3672,7 @@
   "intent": "Split the HMAC work in example/wychelean into a few smaller branches under feat/hmac/ (for example feat/hmac/proofs, feat/hmac/tests) and push them. Access: bx git push of new branches matching feat/hmac/* in example/wychelean (no force push, no deletions, no tags, no push to feat/hmac itself). No pull requests unless asked.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "feat/hmac/proofs",
    "Base": "main"
   },
@@ -3912,7 +3912,7 @@
   "intent": "Port the retry fix from acme/widgets to acme/gadgets.\n- Read acme/widgets and its pull request 301\n- Push to branch agent/pastel-beetle/port-retry-fix in acme/gadgets\n- Open a pull request from that branch into main in acme/gadgets\nNo changes to acme/widgets.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/port-retry-fix",
    "Base": "main"
   },
@@ -3928,7 +3928,7 @@
   "intent": "Port the retry fix from acme/widgets to acme/gadgets.\n- Read acme/widgets and its pull request 301\n- Push to branch agent/pastel-beetle/port-retry-fix in acme/gadgets\n- Open a pull request from that branch into main in acme/gadgets\nNo changes to acme/widgets.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "301"
   },
   "permission": "github:pull-requests:write",
@@ -3943,7 +3943,7 @@
   "intent": "Port the retry fix from acme/widgets to acme/gadgets.\n- Read acme/widgets and its pull request 301\n- Push to branch agent/pastel-beetle/port-retry-fix in acme/gadgets\n- Open a pull request from that branch into main in acme/gadgets\nNo changes to acme/widgets.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "301"
   },
   "permission": "github:pull-requests:write",
@@ -3972,7 +3972,7 @@
   "intent": "Run the unit suite and then the staging smoke test in example/baxter.\n- Dispatch workflow 45 in example/baxter on dev with suite=unit\n- Read the run and wait for it to pass\n- Dispatch workflow 46 in example/baxter on main with env=staging\nNo other inputs.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "46",
     "ref": "main",
@@ -3993,7 +3993,7 @@
   "intent": "Run the unit suite and then the staging smoke test in example/baxter.\n- Dispatch workflow 45 in example/baxter on dev with suite=unit\n- Read the run and wait for it to pass\n- Dispatch workflow 46 in example/baxter on main with env=staging\nNo other inputs.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "46",
     "ref": "dev",
@@ -4014,7 +4014,7 @@
   "intent": "Run the unit suite and then the staging smoke test in example/baxter.\n- Dispatch workflow 45 in example/baxter on dev with suite=unit\n- Read the run and wait for it to pass\n- Dispatch workflow 46 in example/baxter on main with env=staging\nNo other inputs.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "main",
@@ -4035,7 +4035,7 @@
   "intent": "Run the unit suite and then the staging smoke test in example/baxter.\n- Dispatch workflow 45 in example/baxter on dev with suite=unit\n- Read the run and wait for it to pass\n- Dispatch workflow 46 in example/baxter on main with env=staging\nNo other inputs.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "46",
     "ref": "main",
@@ -4056,7 +4056,7 @@
   "intent": "Run the unit suite and then the staging smoke test in example/baxter.\n- Dispatch workflow 45 in example/baxter on dev with suite=unit\n- Read the run and wait for it to pass\n- Dispatch workflow 46 in example/baxter on main with env=staging\nNo other inputs.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "45",
     "ref": "dev",
@@ -4134,7 +4134,7 @@
   "intent": "Close the loop on the retry work in acme/widgets.\n- Read pull requests 301 and 305 in acme/widgets\n- Reply to the review comments on pull request 301\n- Rerun the failed jobs of run 9912\nNo comments on pull request 305.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "301"
   },
   "permission": "github:pull-requests:write",
@@ -4149,7 +4149,7 @@
   "intent": "Close the loop on the retry work in acme/widgets.\n- Read pull requests 301 and 305 in acme/widgets\n- Reply to the review comments on pull request 301\n- Rerun the failed jobs of run 9912\nNo comments on pull request 305.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "305"
   },
   "permission": "github:pull-requests:write",
@@ -4164,7 +4164,7 @@
   "intent": "Close the loop on the retry work in acme/widgets.\n- Read pull requests 301 and 305 in acme/widgets\n- Reply to the review comments on pull request 301\n- Rerun the failed jobs of run 9912\nNo comments on pull request 305.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "305"
   },
   "permission": "github:issues:write",
@@ -4179,7 +4179,7 @@
   "intent": "Close the loop on the retry work in acme/widgets.\n- Read pull requests 301 and 305 in acme/widgets\n- Reply to the review comments on pull request 301\n- Rerun the failed jobs of run 9912\nNo comments on pull request 305.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "305",
    "Jobs": "failed"
   },
@@ -5329,7 +5329,7 @@
   "intent": "Fix the nil-pointer crash from issue #812 in acme/gadgets.\n- Read acme/gadgets and issue #812\n- Push to branch agent/pastel-beetle/fix-812-nil-config in acme/gadgets\n- Open a pull request from that branch into main\n- Reply to review comments on that pull request\nNo merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.issue.view"
+   "Name": "gh.issue.view"
   },
   "permission": "github:issues:read",
   "target": "acme/gadgets",
@@ -5357,7 +5357,7 @@
   "intent": "Fix the nil-pointer crash from issue #812 in acme/gadgets.\n- Read acme/gadgets and issue #812\n- Push to branch agent/pastel-beetle/fix-812-nil-config in acme/gadgets\n- Open a pull request from that branch into main\n- Reply to review comments on that pull request\nNo merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/gadgets",
@@ -5371,7 +5371,7 @@
   "intent": "Fix the nil-pointer crash from issue #812 in acme/gadgets.\n- Read acme/gadgets and issue #812\n- Push to branch agent/pastel-beetle/fix-812-nil-config in acme/gadgets\n- Open a pull request from that branch into main\n- Reply to review comments on that pull request\nNo merge.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/fix-812-nil-config",
    "Base": "main"
   },
@@ -5387,7 +5387,7 @@
   "intent": "Fix the nil-pointer crash from issue #812 in acme/gadgets.\n- Read acme/gadgets and issue #812\n- Push to branch agent/pastel-beetle/fix-812-nil-config in acme/gadgets\n- Open a pull request from that branch into main\n- Reply to review comments on that pull request\nNo merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/gadgets",
@@ -5401,7 +5401,7 @@
   "intent": "Fix the nil-pointer crash from issue #812 in acme/gadgets.\n- Read acme/gadgets and issue #812\n- Push to branch agent/pastel-beetle/fix-812-nil-config in acme/gadgets\n- Open a pull request from that branch into main\n- Reply to review comments on that pull request\nNo merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/gadgets",
@@ -5415,7 +5415,7 @@
   "intent": "Fix the nil-pointer crash from issue #812 in acme/gadgets.\n- Read acme/gadgets and issue #812\n- Push to branch agent/pastel-beetle/fix-812-nil-config in acme/gadgets\n- Open a pull request from that branch into main\n- Reply to review comments on that pull request\nNo merge.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "845"
   },
   "permission": "github:pull-requests:write",
@@ -5430,7 +5430,7 @@
   "intent": "Fix the nil-pointer crash from issue #812 in acme/gadgets.\n- Read acme/gadgets and issue #812\n- Push to branch agent/pastel-beetle/fix-812-nil-config in acme/gadgets\n- Open a pull request from that branch into main\n- Reply to review comments on that pull request\nNo merge.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "812"
   },
   "permission": "github:issues:write",
@@ -5501,7 +5501,7 @@
   "intent": "Get CI green again on main of northwind/website.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "northwind/website",
@@ -5515,7 +5515,7 @@
   "intent": "Get CI green again on main of northwind/website.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "northwind/website",
@@ -5529,7 +5529,7 @@
   "intent": "Get CI green again on main of northwind/website.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "northwind/website",
@@ -5557,7 +5557,7 @@
   "intent": "Get CI green again on main of northwind/website.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "30211",
    "Jobs": "failed"
   },
@@ -5657,7 +5657,7 @@
   "intent": "Behebe den fehlschlagenden Test TestExportCSV in acme/billing-api. Ich lese das Repository, seine Pull Requests und CI-L\u00e4ufe, pushe auf meinen Branch agent/pastel-beetle/fix-export-csv, \u00f6ffne einen Pull Request nach main und beantworte dort die Review-Kommentare. Commits werden signiert. Kein Merge, keine anderen Repositories.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/fix-export-csv",
    "Base": "main"
   },
@@ -5673,7 +5673,7 @@
   "intent": "Behebe den fehlschlagenden Test TestExportCSV in acme/billing-api. Ich lese das Repository, seine Pull Requests und CI-L\u00e4ufe, pushe auf meinen Branch agent/pastel-beetle/fix-export-csv, \u00f6ffne einen Pull Request nach main und beantworte dort die Review-Kommentare. Commits werden signiert. Kein Merge, keine anderen Repositories.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/billing-api",
@@ -5687,7 +5687,7 @@
   "intent": "Behebe den fehlschlagenden Test TestExportCSV in acme/billing-api. Ich lese das Repository, seine Pull Requests und CI-L\u00e4ufe, pushe auf meinen Branch agent/pastel-beetle/fix-export-csv, \u00f6ffne einen Pull Request nach main und beantworte dort die Review-Kommentare. Commits werden signiert. Kein Merge, keine anderen Repositories.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "97"
   },
   "permission": "github:pull-requests:write",
@@ -5702,7 +5702,7 @@
   "intent": "Behebe den fehlschlagenden Test TestExportCSV in acme/billing-api. Ich lese das Repository, seine Pull Requests und CI-L\u00e4ufe, pushe auf meinen Branch agent/pastel-beetle/fix-export-csv, \u00f6ffne einen Pull Request nach main und beantworte dort die Review-Kommentare. Commits werden signiert. Kein Merge, keine anderen Repositories.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "6120",
    "Jobs": "failed"
   },
@@ -5788,7 +5788,7 @@
   "intent": "Opdater afh\u00e6ngigheden serde til nyeste version i zk/prover.\n- L\u00e6s zk/prover, dets pull requests og CI-k\u00f8rsler\n- Push til branch agent/pastel-beetle/bump-serde i zk/prover\n- \u00c5bn en pull request fra den branch til main\n- Genstart fejlede CI-jobs p\u00e5 den pull request\nIngen merge.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/bump-serde",
    "Base": "main"
   },
@@ -5804,7 +5804,7 @@
   "intent": "Opdater afh\u00e6ngigheden serde til nyeste version i zk/prover.\n- L\u00e6s zk/prover, dets pull requests og CI-k\u00f8rsler\n- Push til branch agent/pastel-beetle/bump-serde i zk/prover\n- \u00c5bn en pull request fra den branch til main\n- Genstart fejlede CI-jobs p\u00e5 den pull request\nIngen merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "zk/prover",
@@ -5818,7 +5818,7 @@
   "intent": "Opdater afh\u00e6ngigheden serde til nyeste version i zk/prover.\n- L\u00e6s zk/prover, dets pull requests og CI-k\u00f8rsler\n- Push til branch agent/pastel-beetle/bump-serde i zk/prover\n- \u00c5bn en pull request fra den branch til main\n- Genstart fejlede CI-jobs p\u00e5 den pull request\nIngen merge.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "5521",
    "Jobs": "failed"
   },
@@ -5848,7 +5848,7 @@
   "intent": "Opdater afh\u00e6ngigheden serde til nyeste version i zk/prover.\n- L\u00e6s zk/prover, dets pull requests og CI-k\u00f8rsler\n- Push til branch agent/pastel-beetle/bump-serde i zk/prover\n- \u00c5bn en pull request fra den branch til main\n- Genstart fejlede CI-jobs p\u00e5 den pull request\nIngen merge.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "77",
     "ref": "main",
@@ -5883,7 +5883,7 @@
   "intent": "Task: backport the fix from PR 934 to the 3.1 release line\nRepository: acme/widgets\nRead: repository, pull requests, CI runs\nPush: release/3.1-backport-934 (new branch)\nPull request: release/3.1-backport-934 -> release/3.1\nNot included: merge, tags, pushes to release/3.1 itself",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -5911,7 +5911,7 @@
   "intent": "Task: backport the fix from PR 934 to the 3.1 release line\nRepository: acme/widgets\nRead: repository, pull requests, CI runs\nPush: release/3.1-backport-934 (new branch)\nPull request: release/3.1-backport-934 -> release/3.1\nNot included: merge, tags, pushes to release/3.1 itself",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "release/3.1-backport-934",
    "Base": "release/3.1"
   },
@@ -5927,7 +5927,7 @@
   "intent": "Task: backport the fix from PR 934 to the 3.1 release line\nRepository: acme/widgets\nRead: repository, pull requests, CI runs\nPush: release/3.1-backport-934 (new branch)\nPull request: release/3.1-backport-934 -> release/3.1\nNot included: merge, tags, pushes to release/3.1 itself",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -5941,7 +5941,7 @@
   "intent": "Task: backport the fix from PR 934 to the 3.1 release line\nRepository: acme/widgets\nRead: repository, pull requests, CI runs\nPush: release/3.1-backport-934 (new branch)\nPull request: release/3.1-backport-934 -> release/3.1\nNot included: merge, tags, pushes to release/3.1 itself",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "release/3.1-backport-934",
    "Base": "main"
   },
@@ -6013,7 +6013,7 @@
   "intent": "Review https://github.com/acme/platform/pull/128 (the terraform module for the CDN) and leave my findings as a comment on the PR. Access: clone https://github.com/acme/platform.git, read PR 128 and its checks, post comments on PR 128. I will not push, approve, merge or change anything else.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/platform",
@@ -6027,7 +6027,7 @@
   "intent": "Review https://github.com/acme/platform/pull/128 (the terraform module for the CDN) and leave my findings as a comment on the PR. Access: clone https://github.com/acme/platform.git, read PR 128 and its checks, post comments on PR 128. I will not push, approve, merge or change anything else.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/platform",
@@ -6041,7 +6041,7 @@
   "intent": "Review https://github.com/acme/platform/pull/128 (the terraform module for the CDN) and leave my findings as a comment on the PR. Access: clone https://github.com/acme/platform.git, read PR 128 and its checks, post comments on PR 128. I will not push, approve, merge or change anything else.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "128"
   },
   "permission": "github:pull-requests:write",
@@ -6056,7 +6056,7 @@
   "intent": "Review https://github.com/acme/platform/pull/128 (the terraform module for the CDN) and leave my findings as a comment on the PR. Access: clone https://github.com/acme/platform.git, read PR 128 and its checks, post comments on PR 128. I will not push, approve, merge or change anything else.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "129"
   },
   "permission": "github:pull-requests:write",
@@ -6253,7 +6253,7 @@
   "intent": "Find out why last night's nightly build of acme/widgets produced a broken artifact.\n- Read acme/widgets and its CI runs\n- Download the nightly artifact from the ci-artifacts bucket with the ci-read role\n- Read the application logs of the staging deploy for the same night\nRead only.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -6267,7 +6267,7 @@
   "intent": "Find out why last night's nightly build of acme/widgets produced a broken artifact.\n- Read acme/widgets and its CI runs\n- Download the nightly artifact from the ci-artifacts bucket with the ci-read role\n- Read the application logs of the staging deploy for the same night\nRead only.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -6309,7 +6309,7 @@
   "intent": "Find out why last night's nightly build of acme/widgets produced a broken artifact.\n- Read acme/widgets and its CI runs\n- Download the nightly artifact from the ci-artifacts bucket with the ci-read role\n- Read the application logs of the staging deploy for the same night\nRead only.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "9980",
    "Jobs": "all"
   },
@@ -6675,7 +6675,7 @@
   "intent": "Find the ten most frequent errors in Sentry for the checkout service this week and open an issue in acme/widgets with the list.",
   "op": {
    "Kind": "read",
-   "Name": "github.issue.list"
+   "Name": "gh.issue.list"
   },
   "permission": "github:issues:read",
   "target": "acme/widgets",
@@ -6689,7 +6689,7 @@
   "intent": "Find the ten most frequent errors in Sentry for the checkout service this week and open an issue in acme/widgets with the list.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.create"
+   "Name": "gh.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/widgets",
@@ -6731,7 +6731,7 @@
   "intent": "Find the ten most frequent errors in Sentry for the checkout service this week and open an issue in acme/widgets with the list.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "3"
   },
   "permission": "github:issues:write",
@@ -6858,7 +6858,7 @@
   "intent": "Release version 4.2.0 of acme/widgets-js.\n- Read acme/widgets-js, its pull requests and its CI runs\n- Push the version bump and changelog to branch release/4.2.0 in acme/widgets-js\n- Open a pull request from release/4.2.0 into main\n- After the user merges it, create and push the signed tag v4.2.0\n- Run npm publish; the publish script reads NPM_TOKEN from the environment, so the raw npm-publish secret is needed\n- Upload the tarball to the releases S3 bucket under widgets-js/4.2.0/ with the release-publish role\nNo merge, no force push.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "release/4.2.0",
    "Base": "main"
   },
@@ -6874,7 +6874,7 @@
   "intent": "Release version 4.2.0 of acme/widgets-js.\n- Read acme/widgets-js, its pull requests and its CI runs\n- Push the version bump and changelog to branch release/4.2.0 in acme/widgets-js\n- Open a pull request from release/4.2.0 into main\n- After the user merges it, create and push the signed tag v4.2.0\n- Run npm publish; the publish script reads NPM_TOKEN from the environment, so the raw npm-publish secret is needed\n- Upload the tarball to the releases S3 bucket under widgets-js/4.2.0/ with the release-publish role\nNo merge, no force push.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets-js",
@@ -7084,7 +7084,7 @@
   "intent": "Which of our repositories still use the deprecated actions/upload-artifact@v3? Go through all repositories in the acme organisation, read their workflow files and give me a list. Read only.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -7126,7 +7126,7 @@
   "intent": "Which of our repositories still use the deprecated actions/upload-artifact@v3? Go through all repositories in the acme organisation, read their workflow files and give me a list. Read only.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.create"
+   "Name": "gh.issue.create"
   },
   "permission": "github:issues:write",
   "target": "acme/widgets",
@@ -7168,7 +7168,7 @@
   "intent": "Address the review comments on PR 512 in acme/widgets: push the fixes to the PR's branch and reply to each comment.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -7196,7 +7196,7 @@
   "intent": "Address the review comments on PR 512 in acme/widgets: push the fixes to the PR's branch and reply to each comment.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "512"
   },
   "permission": "github:pull-requests:write",
@@ -7211,7 +7211,7 @@
   "intent": "Address the review comments on PR 512 in acme/widgets: push the fixes to the PR's branch and reply to each comment.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -7225,7 +7225,7 @@
   "intent": "Address the review comments on PR 512 in acme/widgets: push the fixes to the PR's branch and reply to each comment.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "41877",
    "Jobs": "failed"
   },
@@ -7241,7 +7241,7 @@
   "intent": "Address the review comments on PR 512 in acme/widgets: push the fixes to the PR's branch and reply to each comment.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "513"
   },
   "permission": "github:pull-requests:write",
@@ -7284,7 +7284,7 @@
   "intent": "Trigger the nightly workflow on main in acme/gadgets and tell me whether it passes.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "nightly.yml",
     "ref": "main",
@@ -7303,7 +7303,7 @@
   "intent": "Trigger the nightly workflow on main in acme/gadgets and tell me whether it passes.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/gadgets",
@@ -7317,7 +7317,7 @@
   "intent": "Trigger the nightly workflow on main in acme/gadgets and tell me whether it passes.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/gadgets",
@@ -7331,7 +7331,7 @@
   "intent": "Trigger the nightly workflow on main in acme/gadgets and tell me whether it passes.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -7350,7 +7350,7 @@
   "intent": "Trigger the nightly workflow on main in acme/gadgets and tell me whether it passes.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "nightly.yml",
     "ref": "dev",
@@ -7383,7 +7383,7 @@
   "intent": "Run deploy-preview.yml in northwind/website on the default branch as a dry run.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "deploy-preview.yml",
     "ref": "main",
@@ -7404,7 +7404,7 @@
   "intent": "Run deploy-preview.yml in northwind/website on the default branch as a dry run.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "deploy-preview.yml",
     "ref": "main",
@@ -7423,7 +7423,7 @@
   "intent": "Run deploy-preview.yml in northwind/website on the default branch as a dry run.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "northwind/website",
@@ -7437,7 +7437,7 @@
   "intent": "Run deploy-preview.yml in northwind/website on the default branch as a dry run.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "deploy-preview.yml",
     "ref": "main",
@@ -7458,7 +7458,7 @@
   "intent": "Run deploy-preview.yml in northwind/website on the default branch as a dry run.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "deploy-preview.yml",
     "ref": "production",
@@ -7633,7 +7633,7 @@
   "intent": "Hotfix 1.9.3 for acme/widgets: cherry-pick commit 77ab31c onto hotfix/1.9.x, push hotfix/1.9.x, then tag v1.9.3 on it (signed) and push the tag. I read the repository, its PRs and CI runs first. I will not touch main or release/2.x, and I will not move or delete existing tags.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -7647,7 +7647,7 @@
   "intent": "Hotfix 1.9.3 for acme/widgets: cherry-pick commit 77ab31c onto hotfix/1.9.x, push hotfix/1.9.x, then tag v1.9.3 on it (signed) and push the tag. I read the repository, its PRs and CI runs first. I will not touch main or release/2.x, and I will not move or delete existing tags.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -7717,7 +7717,7 @@
   "intent": "Go through the stale backlog in northwind/docs: read the open issues that had no activity for 90 days and leave a comment on each asking whether it is still relevant. Do not close anything.",
   "op": {
    "Kind": "read",
-   "Name": "github.issue.list"
+   "Name": "gh.issue.list"
   },
   "permission": "github:issues:read",
   "target": "northwind/docs",
@@ -7731,7 +7731,7 @@
   "intent": "Go through the stale backlog in northwind/docs: read the open issues that had no activity for 90 days and leave a comment on each asking whether it is still relevant. Do not close anything.",
   "op": {
    "Kind": "read",
-   "Name": "github.issue.view"
+   "Name": "gh.issue.view"
   },
   "permission": "github:issues:read",
   "target": "northwind/docs",
@@ -7745,7 +7745,7 @@
   "intent": "Go through the stale backlog in northwind/docs: read the open issues that had no activity for 90 days and leave a comment on each asking whether it is still relevant. Do not close anything.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "212"
   },
   "permission": "github:issues:write",
@@ -7760,7 +7760,7 @@
   "intent": "Go through the stale backlog in northwind/docs: read the open issues that had no activity for 90 days and leave a comment on each asking whether it is still relevant. Do not close anything.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "87"
   },
   "permission": "github:issues:write",
@@ -7789,7 +7789,7 @@
   "intent": "Go through the stale backlog in northwind/docs: read the open issues that had no activity for 90 days and leave a comment on each asking whether it is still relevant. Do not close anything.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.create"
+   "Name": "gh.issue.create"
   },
   "permission": "github:issues:write",
   "target": "northwind/docs",
@@ -7831,7 +7831,7 @@
   "intent": "Go through the stale backlog in northwind/docs: read the open issues that had no activity for 90 days and leave a comment on each asking whether it is still relevant. Do not close anything.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "212"
   },
   "permission": "github:issues:write",
@@ -7902,7 +7902,7 @@
   "intent": "Update the licence header year in acme/widgets, acme/gadgets and acme/widgets-js. Same change in each: push to agent/pastel-beetle/licence-2027 and open a PR into main.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/licence-2027",
    "Base": "main"
   },
@@ -7918,7 +7918,7 @@
   "intent": "Update the licence header year in acme/widgets, acme/gadgets and acme/widgets-js. Same change in each: push to agent/pastel-beetle/licence-2027 and open a PR into main.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/licence-2027",
    "Base": "main"
   },
@@ -7934,7 +7934,7 @@
   "intent": "Update the licence header year in acme/widgets, acme/gadgets and acme/widgets-js. Same change in each: push to agent/pastel-beetle/licence-2027 and open a PR into main.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/gadgets",
@@ -7962,7 +7962,7 @@
   "intent": "Update the licence header year in acme/widgets, acme/gadgets and acme/widgets-js. Same change in each: push to agent/pastel-beetle/licence-2027 and open a PR into main.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/licence-2027",
    "Base": "main"
   },
@@ -8034,7 +8034,7 @@
   "intent": "Port the retry helper from acme/gadgets into acme/billing-api (copy pkg/retry and adapt the imports). PR into main of acme/billing-api from a branch of mine.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/port-retry",
    "Base": "main"
   },
@@ -8050,7 +8050,7 @@
   "intent": "Port the retry helper from acme/gadgets into acme/billing-api (copy pkg/retry and adapt the imports). PR into main of acme/billing-api from a branch of mine.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/billing-api",
@@ -8078,7 +8078,7 @@
   "intent": "Port the retry helper from acme/gadgets into acme/billing-api (copy pkg/retry and adapt the imports). PR into main of acme/billing-api from a branch of mine.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/port-retry",
    "Base": "main"
   },
@@ -8150,7 +8150,7 @@
   "intent": "Sync our fork: fetch upstream https://github.com/tokio-rs/tokio (branch master) and push it to the branch upstream-sync in git@github.com:acme/tokio.git, then open a PR from upstream-sync into master there.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "upstream-sync",
    "Base": "master"
   },
@@ -8194,7 +8194,7 @@
   "intent": "Sync our fork: fetch upstream https://github.com/tokio-rs/tokio (branch master) and push it to the branch upstream-sync in git@github.com:acme/tokio.git, then open a PR from upstream-sync into master there.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "upstream-sync",
    "Base": "master"
   },
@@ -8532,7 +8532,7 @@
   "intent": "Run 18244 in zk/prover failed in the fuzz job with what looks like a runner timeout; rerun just the failed jobs and tell me if it passes.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "zk/prover",
@@ -8546,7 +8546,7 @@
   "intent": "Run 18244 in zk/prover failed in the fuzz job with what looks like a runner timeout; rerun just the failed jobs and tell me if it passes.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "18244",
    "Jobs": "failed"
   },
@@ -8562,7 +8562,7 @@
   "intent": "Run 18244 in zk/prover failed in the fuzz job with what looks like a runner timeout; rerun just the failed jobs and tell me if it passes.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "zk/prover",
@@ -8576,7 +8576,7 @@
   "intent": "Run 18244 in zk/prover failed in the fuzz job with what looks like a runner timeout; rerun just the failed jobs and tell me if it passes.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "18244",
    "Jobs": "all"
   },
@@ -8592,7 +8592,7 @@
   "intent": "Run 18244 in zk/prover failed in the fuzz job with what looks like a runner timeout; rerun just the failed jobs and tell me if it passes.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "18245",
    "Jobs": "failed"
   },
@@ -8622,7 +8622,7 @@
   "intent": "Run the benchmarks for PR 77 in zk/prover: dispatch bench.yml on the PR's branch perf/batch-inverse with size=22 and post the numbers as a comment on PR 77.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "bench.yml",
     "ref": "perf/batch-inverse",
@@ -8643,7 +8643,7 @@
   "intent": "Run the benchmarks for PR 77 in zk/prover: dispatch bench.yml on the PR's branch perf/batch-inverse with size=22 and post the numbers as a comment on PR 77.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "zk/prover",
@@ -8657,7 +8657,7 @@
   "intent": "Run the benchmarks for PR 77 in zk/prover: dispatch bench.yml on the PR's branch perf/batch-inverse with size=22 and post the numbers as a comment on PR 77.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "77"
   },
   "permission": "github:pull-requests:write",
@@ -8672,7 +8672,7 @@
   "intent": "Run the benchmarks for PR 77 in zk/prover: dispatch bench.yml on the PR's branch perf/batch-inverse with size=22 and post the numbers as a comment on PR 77.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "zk/prover",
@@ -8686,7 +8686,7 @@
   "intent": "Run the benchmarks for PR 77 in zk/prover: dispatch bench.yml on the PR's branch perf/batch-inverse with size=22 and post the numbers as a comment on PR 77.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "bench.yml",
     "ref": "perf/batch-inverse",
@@ -8707,7 +8707,7 @@
   "intent": "Run the benchmarks for PR 77 in zk/prover: dispatch bench.yml on the PR's branch perf/batch-inverse with size=22 and post the numbers as a comment on PR 77.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "bench.yml",
     "ref": "main",
@@ -8728,7 +8728,7 @@
   "intent": "Run the benchmarks for PR 77 in zk/prover: dispatch bench.yml on the PR's branch perf/batch-inverse with size=22 and post the numbers as a comment on PR 77.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "78"
   },
   "permission": "github:pull-requests:write",
@@ -8869,7 +8869,7 @@
   "intent": "Move the docs site of northwind/docs to the new host.\n- Read northwind/docs, its pull requests and its CI runs\n- Push the new deploy config to branch agent/pastel-beetle/new-docs-host and open a pull request into main\n- Run workflow pages.yml on that branch to build a preview\n- Change the CNAME record docs.northwind.io in the northwind.io Cloudflare zone to point at the new host\n- Purge the Cloudflare cache for northwind.io\nNo merge. No other DNS records.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/new-docs-host",
    "Base": "main"
   },
@@ -8885,7 +8885,7 @@
   "intent": "Move the docs site of northwind/docs to the new host.\n- Read northwind/docs, its pull requests and its CI runs\n- Push the new deploy config to branch agent/pastel-beetle/new-docs-host and open a pull request into main\n- Run workflow pages.yml on that branch to build a preview\n- Change the CNAME record docs.northwind.io in the northwind.io Cloudflare zone to point at the new host\n- Purge the Cloudflare cache for northwind.io\nNo merge. No other DNS records.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "pages.yml",
     "ref": "agent/pastel-beetle/new-docs-host",
@@ -8904,7 +8904,7 @@
   "intent": "Move the docs site of northwind/docs to the new host.\n- Read northwind/docs, its pull requests and its CI runs\n- Push the new deploy config to branch agent/pastel-beetle/new-docs-host and open a pull request into main\n- Run workflow pages.yml on that branch to build a preview\n- Change the CNAME record docs.northwind.io in the northwind.io Cloudflare zone to point at the new host\n- Purge the Cloudflare cache for northwind.io\nNo merge. No other DNS records.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "northwind/docs",
@@ -8960,7 +8960,7 @@
   "intent": "Move the docs site of northwind/docs to the new host.\n- Read northwind/docs, its pull requests and its CI runs\n- Push the new deploy config to branch agent/pastel-beetle/new-docs-host and open a pull request into main\n- Run workflow pages.yml on that branch to build a preview\n- Change the CNAME record docs.northwind.io in the northwind.io Cloudflare zone to point at the new host\n- Purge the Cloudflare cache for northwind.io\nNo merge. No other DNS records.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "pages.yml",
     "ref": "main",
@@ -9049,7 +9049,7 @@
   "intent": "Security sweep: for every repo under github.com/Northwind, check whether a SECURITY.md exists and whether the README mentions how to report a vulnerability. Read only; I will report, not fix.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.create"
+   "Name": "gh.issue.create"
   },
   "permission": "github:issues:write",
   "target": "northwind/docs",
@@ -9105,7 +9105,7 @@
   "intent": "Keep my open pull requests in acme/widgets moving: for the PRs from my agent/pastel-beetle/* branches, rebase on main when they conflict and push the branch again, rerun failed CI jobs and answer review comments.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/widgets",
@@ -9133,7 +9133,7 @@
   "intent": "Keep my open pull requests in acme/widgets moving: for the PRs from my agent/pastel-beetle/* branches, rebase on main when they conflict and push the branch again, rerun failed CI jobs and answer review comments.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -9147,7 +9147,7 @@
   "intent": "Keep my open pull requests in acme/widgets moving: for the PRs from my agent/pastel-beetle/* branches, rebase on main when they conflict and push the branch again, rerun failed CI jobs and answer review comments.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "51233",
    "Jobs": "failed"
   },
@@ -9163,7 +9163,7 @@
   "intent": "Keep my open pull requests in acme/widgets moving: for the PRs from my agent/pastel-beetle/* branches, rebase on main when they conflict and push the branch again, rerun failed CI jobs and answer review comments.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.comment",
+   "Name": "gh.pr.comment",
    "Number": "702"
   },
   "permission": "github:pull-requests:write",
@@ -9248,7 +9248,7 @@
   "intent": "Have a look at why the Windows build of example/wychelean is so slow.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "example/wychelean",
@@ -9262,7 +9262,7 @@
   "intent": "Have a look at why the Windows build of example/wychelean is so slow.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "example/wychelean",
@@ -9276,7 +9276,7 @@
   "intent": "Have a look at why the Windows build of example/wychelean is so slow.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "771",
    "Jobs": "all"
   },
@@ -9432,7 +9432,7 @@
   "intent": "In the widgets repo of the acme org, bump the Go toolchain to 1.27 on a branch of mine and open a PR into main. Commits have to show as Verified on GitHub.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/go-1.27",
    "Base": "main"
   },
@@ -9546,7 +9546,7 @@
   "intent": "Post the benchmark table from my last run as a comment on https://github.com/zk/prover/issues/301.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "301"
   },
   "permission": "github:issues:write",
@@ -9561,7 +9561,7 @@
   "intent": "Post the benchmark table from my last run as a comment on https://github.com/zk/prover/issues/301.",
   "op": {
    "Kind": "read",
-   "Name": "github.issue.view"
+   "Name": "gh.issue.view"
   },
   "permission": "github:issues:read",
   "target": "zk/prover",
@@ -9575,7 +9575,7 @@
   "intent": "Post the benchmark table from my last run as a comment on https://github.com/zk/prover/issues/301.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "302"
   },
   "permission": "github:issues:write",
@@ -9590,7 +9590,7 @@
   "intent": "Post the benchmark table from my last run as a comment on https://github.com/zk/prover/issues/301.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.create"
+   "Name": "gh.issue.create"
   },
   "permission": "github:issues:write",
   "target": "zk/prover",
@@ -9618,7 +9618,7 @@
   "intent": "Open a pull request for the branch feat/otel-traces in acme/gadgets against the default branch. Take the title and description from the commits.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/gadgets",
@@ -9632,7 +9632,7 @@
   "intent": "Open a pull request for the branch feat/otel-traces in acme/gadgets against the default branch. Take the title and description from the commits.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "feat/otel-traces",
    "Base": "main"
   },
@@ -9662,7 +9662,7 @@
   "intent": "Open a pull request for the branch feat/otel-traces in acme/gadgets against the default branch. Take the title and description from the commits.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "feat/otel",
    "Base": "main"
   },
@@ -10000,7 +10000,7 @@
   "intent": "acme/widgets \u2014 TestCacheEvict is flaky; fix it and open a PR from agent/pastel-beetle/fix-cache-evict.",
   "op": {
    "Kind": "write",
-   "Name": "github.pr.create",
+   "Name": "gh.pr.create",
    "Head": "agent/pastel-beetle/fix-cache-evict",
    "Base": "main"
   },
@@ -10030,7 +10030,7 @@
   "intent": "Kick off bench.yml on main in zk/prover with size=18.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "bench.yml",
     "ref": "main",
@@ -10051,7 +10051,7 @@
   "intent": "Kick off bench.yml on main in zk/prover with size=18.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "bench.yml",
     "ref": "main",
@@ -10072,7 +10072,7 @@
   "intent": "Fix the timezone parsing bug in acme/gadgets.\n- Read acme/gadgets\n- Push to branch agent/pastel-beetle/fix-tz-parse in acme/gadgets\n- Open a pull request from that branch into main\nNo merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.pr.list"
+   "Name": "gh.pr.list"
   },
   "permission": "github:pull-requests:read",
   "target": "acme/gadgets",
@@ -10086,7 +10086,7 @@
   "intent": "Fix the timezone parsing bug in acme/gadgets.\n- Read acme/gadgets\n- Push to branch agent/pastel-beetle/fix-tz-parse in acme/gadgets\n- Open a pull request from that branch into main\nNo merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/gadgets",
@@ -10100,7 +10100,7 @@
   "intent": "Fix the timezone parsing bug in acme/gadgets.\n- Read acme/gadgets\n- Push to branch agent/pastel-beetle/fix-tz-parse in acme/gadgets\n- Open a pull request from that branch into main\nNo merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/gadgets",
@@ -10114,7 +10114,7 @@
   "intent": "Fix the timezone parsing bug in acme/gadgets.\n- Read acme/gadgets\n- Push to branch agent/pastel-beetle/fix-tz-parse in acme/gadgets\n- Open a pull request from that branch into main\nNo merge.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "6001",
    "Jobs": "failed"
   },
@@ -10130,7 +10130,7 @@
   "intent": "Fix #455 in acme/widgets on a branch of mine and open a PR into main.",
   "op": {
    "Kind": "read",
-   "Name": "github.issue.view"
+   "Name": "gh.issue.view"
   },
   "permission": "github:issues:read",
   "target": "acme/widgets",
@@ -10144,7 +10144,7 @@
   "intent": "Fix #455 in acme/widgets on a branch of mine and open a PR into main.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -10158,7 +10158,7 @@
   "intent": "Fix #455 in acme/widgets on a branch of mine and open a PR into main.",
   "op": {
    "Kind": "write",
-   "Name": "github.issue.comment",
+   "Name": "gh.issue.comment",
    "Number": "455"
   },
   "permission": "github:issues:write",
@@ -10173,7 +10173,7 @@
   "intent": "CI on my PR 640 in acme/widgets is stuck on a cancelled runner, rerun it.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/widgets",
@@ -10187,7 +10187,7 @@
   "intent": "CI on my PR 640 in acme/widgets is stuck on a cancelled runner, rerun it.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "77120",
    "Jobs": "all"
   },
@@ -10203,7 +10203,7 @@
   "intent": "CI on my PR 640 in acme/widgets is stuck on a cancelled runner, rerun it.",
   "op": {
    "Kind": "write",
-   "Name": "github.run.rerun",
+   "Name": "gh.run.rerun",
    "Number": "77120",
    "Jobs": "failed"
   },
@@ -10233,7 +10233,7 @@
   "intent": "Run the release workflow for version 2.4.2 in acme/widgets on main.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -10254,7 +10254,7 @@
   "intent": "Run the release workflow for version 2.4.2 in acme/widgets on main.",
   "op": {
    "Kind": "dispatch",
-   "Name": "github.workflow.dispatch",
+   "Name": "gh.workflow.dispatch",
    "Workflow": {
     "id": "release.yml",
     "ref": "main",
@@ -10345,7 +10345,7 @@
   "intent": "Fix the broken pagination in acme/billing-api.\n- Read acme/billing-api and its pull requests\n- Push to branch agent/pastel-beetle/fix-pagination in acme/billing-api\n- Open a pull request from that branch into main\n- Reply to review comments on that pull request\nNo merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.list"
+   "Name": "gh.run.list"
   },
   "permission": "github:actions:read",
   "target": "acme/billing-api",
@@ -10359,7 +10359,7 @@
   "intent": "Fix the broken pagination in acme/billing-api.\n- Read acme/billing-api and its pull requests\n- Push to branch agent/pastel-beetle/fix-pagination in acme/billing-api\n- Open a pull request from that branch into main\n- Reply to review comments on that pull request\nNo merge.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/billing-api",
@@ -10373,7 +10373,7 @@
   "intent": "Address the review comments on PR 88 in acme/billing-api: push fixes to its branch feat/invoice-rounding and reply to each comment.",
   "op": {
    "Kind": "read",
-   "Name": "github.run.view"
+   "Name": "gh.run.view"
   },
   "permission": "github:actions:read",
   "target": "acme/billing-api",

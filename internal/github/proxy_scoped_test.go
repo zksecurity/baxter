@@ -237,7 +237,7 @@ func TestScopedProxyRelatedGrantRevokesWhileWriting(t *testing.T) {
 					related = attr.Value
 				}
 			}
-			if fmt.Sprint(status) != "200" || fmt.Sprint(result) != "revoked" || fmt.Sprint(operation) != "github.repo.view" || fmt.Sprint(repoID) != fmt.Sprint(githubrepo.ID(slug)) {
+			if fmt.Sprint(status) != "200" || fmt.Sprint(result) != "revoked" || fmt.Sprint(operation) != "gh.repo.view" || fmt.Sprint(repoID) != fmt.Sprint(githubrepo.ID(slug)) {
 				t.Fatalf("unexpected audit outcome: status=%v result=%v operation=%v repository=%v", status, result, operation, repoID)
 			}
 			if details := fmt.Sprint(related); !strings.Contains(details, companion.grantIDs[0]) || !strings.Contains(details, fmt.Sprint(githubrepo.ID(parent))) {

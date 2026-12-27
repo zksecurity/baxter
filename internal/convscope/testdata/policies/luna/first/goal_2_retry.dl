@@ -1,5 +1,5 @@
-allow() :- request("github.read", "acme/widgets").
+allow() :- request("gh.read", "acme/widgets").
 allow() :- request("git.fetch", "github.com/acme/widgets").
 allow() :- request("git.push", "github.com/acme/widgets", B), matches(B, "agent/ivy/.*").
-allow() :- request("github.pr.create", "acme/widgets", H, "dev"), matches(H, "agent/ivy/.*").
-allow() :- request("github.issue.comment", "acme/widgets", "58").
+allow() :- request("gh.pr.create", "acme/widgets", H, "dev"), matches(H, "agent/ivy/.*").
+allow() :- request("gh.issue.comment", "acme/widgets", "58").

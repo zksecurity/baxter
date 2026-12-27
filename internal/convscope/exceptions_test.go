@@ -70,7 +70,7 @@ func TestExceptions(t *testing.T) {
 
 // What GitHub answers can be from several repositories. Then one that is denied can be in it.
 func TestReadsOfManyRepositories(t *testing.T) {
-	const private = `deny() :- request("github.read", "acme/private").`
+	const private = `deny() :- request("gh.read", "acme/private").`
 	many := []string{"/users/x/events", "/search/code", "/notifications", "/orgs/x/repos", "/user/repos", "/repositories/7", "/repos/acme", "/events"}
 	for _, tc := range []struct {
 		deny   string
@@ -78,21 +78,21 @@ func TestReadsOfManyRepositories(t *testing.T) {
 		want   bool
 	}{
 		{private, many, false},
-		{`deny() :- request("github.read", R), matches(R, "acme/p.*").`, many, false},
+		{`deny() :- request("gh.read", R), matches(R, "acme/p.*").`, many, false},
 		{`deny() :- request(_, "Acme/private").`, many, false},
-		{`deny() :- request("github.read").`, many, false},
-		{`deny() :- request("github.project.read", "acme/7").`, []string{"/orgs/acme/projectsV2/7/items"}, false},
+		{`deny() :- request("gh.read").`, many, false},
+		{`deny() :- request("gh.project.read", "acme/7").`, []string{"/orgs/acme/projectsV2/7/items"}, false},
 		{private, []string{"/user", "/rate_limit", "/meta", "/repos/acme/widgets", "/repos/acme/widgets/issues"}, true},
 		{private, []string{"/repos/acme/private", "/repos/Acme/Private/issues"}, false},
 		// It is not about reading.
 		{`deny() :- request("git.push", "github.com/acme/private").`, many, true},
-		{`deny() :- request(Op, "acme/private"), Op != "github.read", Op != "github.project.read".`, many, true},
+		{`deny() :- request(Op, "acme/private"), Op != "gh.read", Op != "gh.project.read".`, many, true},
 		{`deny() :- request("ssh.exec", "prod").`, many, true},
 	} {
 		for _, route := range tc.routes {
 			for _, method := range []string{"GET", "HEAD"} {
 				req := requestinfo.RequestInfo{Permission: "github:full", Operation: method + " api.github.com" + route}
-				got := Policies{Client: tc.deny + "\n" + `allow() :- request("github.api").`}.Decide(t.Context(), Facts{}, req)
+				got := Policies{Client: tc.deny + "\n" + `allow() :- request("gh.api").`}.Decide(t.Context(), Facts{}, req)
 				if got.Allow != tc.want || got.Deny == tc.want || got.Error != "" {
 					t.Errorf("%s\n%s %s: %+v", tc.deny, method, route, got)
 				}

@@ -29,7 +29,7 @@ func TestEveryPermission(t *testing.T) {
 		}
 		seen[op] = true
 		// operation(Name) can name each way to read.
-		if op == "github.read" && !strings.Contains(req.Operation, ":") {
+		if op == "gh.read" && !strings.Contains(req.Operation, ":") {
 			if err := convscope.Check("allow() :- operation(\"" + req.Operation + "\")."); err != nil {
 				t.Error(err)
 			}
@@ -47,7 +47,7 @@ func TestEveryPermission(t *testing.T) {
 		check(requestinfo.RequestInfo{Permission: "github:x", Operation: string(op), Target: "acme/widgets", Workflow: []byte(`{"id":"1","ref":"main"}`)})
 	}
 	// These come from flags of a push, or a mode of SSH.
-	for _, op := range []string{"git.fetch", "git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "github.api", "aws.api", "cloudflare"} {
+	for _, op := range []string{"git.fetch", "git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "gh.api", "aws.api", "cloudflare"} {
 		seen[op] = true
 	}
 	for i, op := range convscope.OperationNames {
