@@ -198,12 +198,15 @@ func anyCase(atom ast.Atom, vars map[ast.Variable]kinds) ast.Atom {
 		return atom
 	}
 	v, _ := atom.Args[0].(ast.Variable)
-	if k := vars[v]; !k.has(lowerCase) && !k[kindFirst] {
+	if !ignoresCase(vars[v]) {
 		return atom
 	}
 	pattern, _ := words(atom.Args[1])
 	return ast.NewAtom(rawMatches, atom.Args[0], ast.String(`\A(?is:`+strings.TrimPrefix(pattern, anchored)))
 }
+
+// ignoresCase reports whether a pattern for one of k can have any case.
+func ignoresCase(k kinds) bool { return k.has(lowerCase) || k[kindFirst] }
 
 var methods = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 

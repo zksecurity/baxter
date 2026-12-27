@@ -103,10 +103,15 @@ func Check(source string) error {
 	if err != nil {
 		return err
 	}
+	var clauses []ast.Clause
 	for _, r := range rules {
 		nameOperation(r.clause)
+		clauses = append(clauses, r.clause)
 	}
-	found := findKinds(unit.Clauses)
+	if err := lowerNames(clauses); err != nil { // as compile does
+		return err
+	}
+	found := findKinds(clauses)
 	for _, r := range rules {
 		if err := checkRule(r.clause, found); err != nil {
 			return fmt.Errorf("line %d: %w", strings.Count(source[:r.start], "\n")+1, err)

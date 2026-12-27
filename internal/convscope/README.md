@@ -170,7 +170,9 @@ another one allows: with a deny for `main`, nobody can push to all branches.
 
 `Check` runs when Baxter starts, loads a configuration or gets a manual policy, which
 fails with the first problem. It also refuses what can never match, such as an operation
-that does not exist: a deny with a typing error would deny nothing.
+that does not exist: a deny with a typing error would deny nothing. For this, an
+`X = "main"` counts as if `"main"` stood in the place of `X`. It does not find every rule that
+can never match, such as one with two patterns that exclude each other.
 
 ## Every operation
 

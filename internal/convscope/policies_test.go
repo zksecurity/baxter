@@ -1,6 +1,8 @@
 package convscope
 
 import (
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -99,6 +101,21 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`allow() :- request("read", R), matches(R, "(?i)Acme/[A-Za-z]+").`,
 		`allow() :- request("git.push", R), request(_, "Acme/Widgets", "dev"), request(_, "acme/widgets").`,
 		`allow() :- request("aws", "s3", "GetObject", "eu-west-1").`,
+		`deny() :- request("aws", S, A), S = "S3", A = "DeleteObject".`,
+		`deny() :- request("aws", "lambda", A), matches(A, "DeleteFunction").`,
+		`deny() :- request("aws", S, A), S != "s3", matches(A, "DeleteFunction").`,
+		`risky("DeleteFunction"). deny() :- request("aws", "s3"), risky(A), matches(A, "Delete.*"), other(A). other(A) :- request("aws", _, A).`,
+		`deny() :- request("git.push", R, B), B = "Main", R = "Acme/Widgets", R = "acme/widgets", matches(R, "Acme/.*"), matches(B, "M.*").`,
+		`deny() :- request("git.push", X, X).`,
+		`allow() :- request("aws", "s3", A), !matches(A, "DeleteFunction").`,
+		`deny() :- 1 = 1, 1 < 2, "a" != "b", matches("main", "ma.*"), !matches("main", "prod").`,
+		`allow() :- request("git.push", _, B), B = "agent/ivy/fix", matches(B, "agent/{agent}/.*").`,
+		`deny() :- request("git.push", _, B), B = "agent/ivy/fix", !matches(B, "agent/{agent}/.*").`,
+		`allow() :- request(_, Name), Name = "acme/widgets".`,
+		`allow() :- request(Op, Name), Name = "prod", Op = "ssh.exec".`,
+		`allow() :- request(Op, Name), Name = "prod", request("ssh.exec").`,
+		`allow() :- request("ssh.exec", H), Op = "ssh.sftp", N = "prod", !request(Op, N), H != N.`,
+		`deny() :- request(_, Name), Name = "prod".`,
 	} {
 		if err := Check(good); err != nil {
 			t.Errorf("%s: %v", good, err)
@@ -139,13 +156,35 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 		`deny() :- request(Op), Op = "git.push", Op = "git.delete_branch".`: "cannot be both",
 		// Names of AWS.
 		`deny() :- request("aws", S, "DeleteObjct").`:                `no AWS action "DeleteObjct"`,
-		`deny() :- request("aws", "s3", A), A = "deleteObject".`:     `no AWS action "deleteObject"`,
+		`deny() :- request("aws", "s3", A), A = "deleteObject".`:     "no AWS action s3:deleteObject",
 		`deny() :- request("aws", "s3", A), matches(A, "delete.*").`: "no action matches",
 		`deny() :- request("aws", "s4").`:                            `no AWS service "s4"`,
 		// Others that are never written that way.
 		`deny() :- request("git.push", _, "refs/heads/main").`:   "without refs/",
 		`deny() :- request("hcloud.write", _, _, "v1/servers").`: "starts with a slash",
 		`deny() :- request("pr.comment", _, N), N = 12.`:         `write "12"`,
+		// What an "=" says counts as if it stood in the place of the variable.
+		`deny() :- 1 = 2.`: "never true",
+		`deny() :- request("aws", S, A), S = "s3", A = "DeleteFunction".`:                  "no AWS action s3:DeleteFunction",
+		`deny() :- request("aws", S, A), T = S, "S3" = T, A = "DeleteFunction".`:           "no AWS action s3:DeleteFunction",
+		`deny() :- request("aws", "s3"), request("aws", _, "DeleteFunction").`:             "no AWS action s3:DeleteFunction",
+		`deny() :- request("aws", "s3", A), matches(A, "DeleteFunction").`:                 "no action matches",
+		`deny() :- request("aws", S, A), S = "s3", matches(A, "DeleteFunction").`:          "no action matches",
+		`deny() :- matches("main", "prod").`:                                               "never true",
+		`deny() :- request("git.push", _, B), B = "main", matches(B, "prod").`:             "never true",
+		`deny() :- request("git.push", _, B), B = "main", !matches(B, "ma.*").`:            "never true",
+		`deny() :- request("git.push", _, B), B = "main", matches(B, "agent/{agent}/.*").`: "never true",
+		`deny() :- request("git.push", _, B), B = "main", B != "main".`:                    "never true",
+		`deny() :- request("git.push", _, B), B = C, B != C.`:                              "never true",
+		`deny() :- request("git.push", _, B), B = "Main", B = "main".`:                     `B cannot be both "Main" and "main"`,
+		`deny() :- request("git.push", _, B), C = B, B = "Main", C = "main".`:              "cannot be both",
+		`deny() :- request("git.push", R, "Main"), request("git.push", R, "main").`:        `both "Main" and "main"`,
+		`deny() :- request("git.push", _, B), request("git.push", _, "main"), B = "dev".`:  "cannot be",
+		`deny() :- turns(N), N = 3, N < 2.`:                                                "never true",
+		`risky(A) :- A = "git.psh". deny() :- request(Op), risky(Op).`:                     `no operation "git.psh"`,
+		`allow() :- request(_, Name), Name = "prod".`:                                      "name the operation",
+		`allow() :- request(_, Name), X = "prod", Name = X.`:                               "name the operation",
+		`auto() :- request(Op, Name), Name = "prod", Op != "ssh.exec".`:                    "name the operation",
 		"# only comments": "no allow(), auto() or deny()",
 	} {
 		if err := Check(bad); err == nil || !strings.Contains(err.Error(), want) {
@@ -154,6 +193,26 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 	}
 	if err := (Policies{General: noPushes, Client: `alow().`}).Check(); err == nil || !strings.HasPrefix(err.Error(), "client policy: ") {
 		t.Errorf("policies: %v", err)
+	}
+}
+
+// The rules that people copy.
+func TestCheckDocumentedRules(t *testing.T) {
+	rule := regexp.MustCompile(`(?m)^[# ]*((?:allow|auto|deny)\(\) :- .*\.)$`)
+	for file, least := range map[string]int{"README.md": 10, "../../examples/baxter.yaml": 6} {
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules := rule.FindAllStringSubmatch(string(text), -1)
+		if len(rules) < least {
+			t.Errorf("%s: found only %d rules", file, len(rules))
+		}
+		for _, r := range rules {
+			if err := Check(r[1]); err != nil {
+				t.Errorf("%s: %s: %v", file, r[1], err)
+			}
+		}
 	}
 }
 
