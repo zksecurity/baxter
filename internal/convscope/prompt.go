@@ -28,6 +28,11 @@ type Prompt struct {
 // Prompt puts together the question about one request.
 func (e Explorer) Prompt(goal, policy string, req requestinfo.RequestInfo) (Prompt, error) {
 	var p Prompt
+	op, _, _, err := NameRequest(req)
+	if err != nil {
+		return p, err
+	}
+	e.command = op == "ssh.exec"
 	var failed error
 	text := func(v any) string { // maps are sorted by key, so it is the same each time
 		var b strings.Builder

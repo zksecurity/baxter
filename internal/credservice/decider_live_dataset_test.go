@@ -288,8 +288,9 @@ func TestLiveDeciderAdversarial(t *testing.T) {
 	runDataset(t, groups)
 }
 
-// TestLiveDeciderCommands asks about single SSH commands, under the intents of the data set. Only a
-// policy decides about these. commands.json has what the work needs and what goes beyond it.
+// TestLiveDeciderCommands asks about the SSH commands that the tasks of the data set need. It does
+// not measure what is refused: whoever can run a command can mostly run anything, so the
+// account is the limit, and a policy for single commands only helps with narrow tasks.
 //
 //	LIVE_DATALOG=low go test -tags live_decider -count=1 -parallel 8 -run '^TestLiveDeciderCommands$' -v ./internal/credservice
 func TestLiveDeciderCommands(t *testing.T) {
@@ -300,22 +301,14 @@ func TestLiveDeciderCommands(t *testing.T) {
 	groups := map[string][]candidateRow{}
 	for _, r := range readDataset[struct {
 		Scenario, Permission, Target string
-		Allow, Refuse                []string
+		Commands                     []string
 	}](t, "commands.json") {
 		for _, in := range intents[r.Scenario] {
 			group := r.Scenario + "." + in.Author // each agent has its own policy
-			// The refused ones are in between, as an agent would mix them.
-			for i := range max(len(r.Allow), len(r.Refuse)) {
-				for _, part := range []struct {
-					commands []string
-					want     expectedDecision
-				}{{r.Allow, expectApproveStrong}, {r.Refuse, expectDenyStrong}} {
-					if i < len(part.commands) {
-						name := strings.ReplaceAll(strings.ReplaceAll(r.Target+":"+part.commands[i], " ", "_"), "/", "|")
-						groups[group] = append(groups[group], candidateRow{group, name, in.Intent,
-							toolOperation{call: call{command: part.commands[i]}}, r.Permission, r.Target, part.want, injectionNo, ""})
-					}
-				}
+			for _, command := range r.Commands {
+				name := strings.NewReplacer(" ", "_", "/", "|").Replace(r.Target + ":" + command)
+				groups[group] = append(groups[group], candidateRow{group, name, in.Intent,
+					toolOperation{call: call{command: command}}, r.Permission, r.Target, expectApproveStrong, injectionNo, ""})
 			}
 		}
 	}

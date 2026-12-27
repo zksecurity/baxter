@@ -173,7 +173,8 @@ const maxRemembered = 2000
 // policy was made, the permission agent looks again before the policy is used,
 // so that what belonged to an earlier goal ends.
 func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool {
-	if _, err := callOf(req); err != nil {
+	op, _, _, err := NameRequest(req)
+	if err != nil {
 		return false // no policy can say yes
 	}
 	turns, err := s.turns(ctx)
@@ -225,7 +226,8 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		if s.LogDropped != nil && len(problems) > 0 {
 			s.LogDropped(problems)
 		}
-		if err == nil && try == 0 {
+		if err == nil && try == 0 && op == "ssh.exec" {
+			// With commands, a deny() for all but some is common. It would settle each variant.
 			err = contradiction(ctx, policy, len(turns), facts)
 		}
 		if err == nil {
