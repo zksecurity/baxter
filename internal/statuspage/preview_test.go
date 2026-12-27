@@ -310,7 +310,8 @@ allow() :- request("read", "acme/widgets").
 allow() :- request("git.push", "acme/widgets", B),
            matches(B, "agent/golden-thistle/.*").
 # @quote user: open a pull request
-allow() :- request("pr.create", "acme/widgets").`},
+allow() :- request("pr.create", "acme/widgets").
+deny() :- request("git.push", "acme/widgets", "main").`},
 	}}
 	get("Policy", "/policy/"+svc.view.SessionID)
 	n := len(svc.history.Events) - 1

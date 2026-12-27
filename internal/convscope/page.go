@@ -200,7 +200,7 @@ var symbol = map[string]string{":-": "⇐", "!": "¬", "!=": "≠", "<=": "≤",
 
 // withSymbols writes a program with logic symbols.
 func withSymbols(in []token) []token {
-	in = withPatterns(in)
+	in = abbreviate(in)
 	var out []token
 	depth, transform := 0, false // after |> a comma is not "and"
 	for i, t := range in {
@@ -298,10 +298,22 @@ func splitRule(rule []token) []token {
 	return out
 }
 
-// withPatterns writes matches(B, "agent/.*") as B ∼ agent/*, and with ! as ≁.
-func withPatterns(in []token) []token {
+// abbreviate gives nullary decisions their own symbols and turns
+// matches(B, "agent/.*") into B ∼ agent/* (or ≁ with negation).
+func abbreviate(in []token) []token {
 	var out []token
 	for i := 0; i < len(in); i++ {
+		if t := in[i]; t.Kind == "allow" || t.Kind == "deny" {
+			if end, ok := emptyCall(in, i+1); ok {
+				t.Text = "⊤"
+				if t.Kind == "deny" {
+					t.Text = "⊥"
+				}
+				out = append(out, t)
+				i = end
+				continue
+			}
+		}
 		if in[i].Text == "matches" && in[i].Kind == "name" {
 			var args []token
 			end := i + 1
@@ -325,4 +337,18 @@ func withPatterns(in []token) []token {
 		out = append(out, in[i])
 	}
 	return out
+}
+
+// emptyCall accepts whitespace, but never arguments or comments.
+func emptyCall(in []token, i int) (int, bool) {
+	for _, punct := range []string{"(", ")"} {
+		for i < len(in) && strings.TrimSpace(in[i].Text) == "" {
+			i++
+		}
+		if i == len(in) || in[i].Text != punct {
+			return 0, false
+		}
+		i++
+	}
+	return i - 1, true
 }

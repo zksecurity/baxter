@@ -33,7 +33,7 @@ func TestSymbols(t *testing.T) {
 	for _, tok := range withSymbols(tokens(`allow() :- request("a, :- !", R, B), !x(R), B != "v1\\.0". n(C) :- u(I) |> do fn:group_by(), let C = fn:count(). x() :- a(), b(). # a, b`)) {
 		b.WriteString(tok.Text)
 	}
-	if want := `allow() ⇐ request("a, :- !", R, B) ∧ ¬x(R) ∧ B ≠ "v1\.0". n(C) ⇐ u(I) ▷ do fn:group_by(), let C = fn:count(). x() ⇐ a() ∧ b(). # a, b`; b.String() != want {
+	if want := `⊤ ⇐ request("a, :- !", R, B) ∧ ¬x(R) ∧ B ≠ "v1\.0". n(C) ⇐ u(I) ▷ do fn:group_by(), let C = fn:count(). x() ⇐ a() ∧ b(). # a, b`; b.String() != want {
 		t.Errorf("got  %s\nwant %s", b.String(), want)
 	}
 }
@@ -57,17 +57,20 @@ func TestSymbolsForPatterns(t *testing.T) {
 }
 
 func TestLongRules(t *testing.T) {
-	long := `request("git.create_tag", "acme/widgets", T)`
+	long := `request("git.create_tag", "acme/widgets-platform", T)`
 	for source, want := range map[string]string{
+		`deny ( ) :- a("allow()"). # deny()`: `⊥ ⇐ a("allow()"). # deny()`,
+		`allow(X) :- deny(X).`:               `allow(X) ⇐ deny(X).`,
+		`allow(). deny().`:                   `⊤. ⊥.`,
 		// Short rules keep their line.
-		`allow() :- a(), b().`: `allow() ⇐ a() ∧ b().`,
-		"# c\nallow() :- " + long + `, matches(T, "v0.*"), !enough(). x(1).`: "# c\nallow() ⇐ " + long + "\n        ∧ T ∼ v0*\n        ∧ ¬enough(). x(1).",
+		`allow() :- a(), b().`: `⊤ ⇐ a() ∧ b().`,
+		"# c\nallow() :- " + long + `, matches(T, "v0.*"), !enough(). x(1).`: "# c\n⊤ ⇐ " + long + "\n  ∧ T ∼ v0*\n  ∧ ¬enough(). x(1).",
 		// Lines of the author are aligned.
-		"allow() :- a(),\n   b().": "allow() ⇐ a()\n        ∧ b().",
+		"allow() :- a(),\n   b().": "⊤ ⇐ a()\n  ∧ b().",
 		// A comment inside would swallow what follows.
-		"allow() :- a(), # why\n  b().":             "allow() ⇐ a() ∧ # why\n  b().",
+		"allow() :- a(), # why\n  b().":             "⊤ ⇐ a() ∧ # why\n  b().",
 		`p("` + strings.Repeat("x", 100) + `", 1).`: `p("` + strings.Repeat("x", 100) + `", 1).`,
-		`allow() :- a("x","y").`:                    `allow() ⇐ a("x", "y").`,
+		`allow() :- a("x","y").`:                    `⊤ ⇐ a("x", "y").`,
 	} {
 		var b strings.Builder
 		for _, tok := range withSymbols(tokens(source)) {
@@ -92,7 +95,7 @@ func TestPolicyPage(t *testing.T) {
 deny() :- request("git.push", "acme/widgets", "main").
 allow() :- helper().
 helper().`)
-	for _, want := range []string{`>Push</dt>`, `>Denied</dt><dd class="denied"><div>Push <bdi>main</bdi>`, "<h2>Other Rules</h2>", "&lt;script&gt;x", `<span class="name">helper</span>().</pre>`, "&lt;b&gt;ivy"} {
+	for _, want := range []string{`title="allow()" aria-label="allow()">⊤`, `title="deny()" aria-label="deny()">⊥`, `class="allow">allow</span>()`, `class="deny">deny</span>()`, `>Push</dt>`, `>Denied</dt><dd class="denied"><div>Push <bdi>main</bdi>`, "<h2>Other Rules</h2>", "&lt;script&gt;x", `<span class="name">helper</span>().</pre>`, "&lt;b&gt;ivy"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page is missing %q", want)
 		}
