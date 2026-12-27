@@ -33,6 +33,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/shadow"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -123,6 +124,7 @@ type memoryCore struct {
 	recordSeq         uint64
 	newRequestID      func() (string, error)
 	operations        map[string]*requestFence
+	shadow            *shadow.Recorder // nil when shadow mode is off
 	submissions       map[string]int
 	polls             map[string]int
 	logReads          map[string]struct{}
@@ -456,6 +458,7 @@ func newMemoryCore(cfg *config.Config, log *auditlog.Logger, audit *auditEmitter
 		logReads:            make(map[string]struct{}),
 		admissionsChanged:   make(chan struct{}),
 	}
+	c.shadow = newShadow(cfg, providerLog.Warn)
 
 	c.usage.configure(cfg.CredentialSummaries())
 	c.wg.Add(1)
@@ -981,6 +984,8 @@ func (c *memoryCore) stop() {
 	}
 	c.closed = true
 	c.cancelBase()
+	c.shadow.Close()
+	c.shadow = nil
 	c.retireAllLocked(reasonGatewayShutdown, c.now().UTC())
 }
 

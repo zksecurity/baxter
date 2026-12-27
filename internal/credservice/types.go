@@ -318,6 +318,8 @@ type TokenAuthResult struct {
 	ConfirmUse func(context.Context) (time.Time, error)
 	// RecordUse rechecks the backing and records activity after upstream acceptance.
 	RecordUse func(context.Context) error
+	// Observe hands the request to shadow mode, if that is on.
+	Observe func(method, path string)
 	// OnUpstreamStatus, when set, is called with the upstream response status
 	// (used to notice a minted credential the provider no longer accepts).
 	OnUpstreamStatus func(status int)

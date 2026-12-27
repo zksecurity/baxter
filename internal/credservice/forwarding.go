@@ -184,6 +184,11 @@ func (m *Manager) AuthorizeToken(ctx context.Context, rawToken, origin string, s
 		c.recordBearerUseLocked(b, b.grant, now)
 		return nil
 	}
+	res.Observe = func(method, path string) {
+		c.mu.Lock()
+		defer c.unlock()
+		c.observeLocked(ctx, b.slot.principal, pair, nil, true, grantedBy(b.grant), method, plainRequestPath(path))
+	}
 	switch pair.Target.Kind {
 	case grants.TargetDestination:
 		res.SecretName = pair.Target.Secret

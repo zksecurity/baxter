@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -302,6 +303,9 @@ func doTextGetWithObserver(ctx context.Context, client *http.Client, urlStr stri
 
 func doGatewayRequest(client *http.Client, req *http.Request) (*http.Response, error) {
 	req.Header.Set("User-Agent", BinaryName+"/"+buildinfo.Version)
+	if conversation := conversationID(os.Getenv); conversation != "" {
+		req.Header.Set(conversationHeader, conversation)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, wrapTransportError("could not reach Baxter", err)

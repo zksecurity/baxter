@@ -246,6 +246,9 @@ func (m *Manager) applyConfigQueued(c *memoryCore, cfg *config.Config, checkBoot
 		c.approvalsDirty.Store(true)
 		c.signingSigner, c.signingPubKey = signer, signingPubKey
 		c.awsSigner = awsSigner
+		// The log has one writer at a time, so the old one ends first.
+		c.shadow.Close()
+		c.shadow = newShadow(cfg, providerLog.Warn)
 		if cfChanged {
 			c.cfHandoff.Replace(oldCF, nextCF)
 			c.cf = nextCF

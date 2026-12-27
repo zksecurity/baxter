@@ -397,6 +397,9 @@ func (c *memoryCore) serveIssueBearer(w http.ResponseWriter, r *http.Request, id
 	switch {
 	case errors.Is(err, ErrAccessDenied):
 		c.queueWarnLocked("bearer_issue_denied", "reason", auditlog.DenialGrantMissing, "principal_id", identity.ID(), "client", identity.principal().Client())
+		if aud.pair.Permission != "" { // the request itself is not known yet
+			c.observeLocked(ctx, identity.principal(), aud.pair, nil, false, "", "", "")
+		}
 	case errors.As(err, &lookup):
 		c.queueWarnLocked("bearer_issue_denied", "reason", lookup.reason(), "principal_id", identity.ID(), "client", identity.principal().Client())
 	case err == nil && retry == 0:

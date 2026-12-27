@@ -1,6 +1,6 @@
 # Spike: permissions from the conversation
 
-**Not wired into Baxter.** This tests one idea:
+**This does not decide anything in Baxter.** It can try it out in [shadow mode](../../docs/deploy.md#shadow-mode). This tests one idea:
 
 > Every agent has a parent. It may do what its conversation with that parent
 > allows, and never more than the parent may.
@@ -389,4 +389,4 @@ What the program that uses this has to make sure of:
    GraphQL the path is always `/graphql`, so a rule for it would allow everything. Such a
    request has to name the fields that it reads or changes, and is refused otherwise. HTTPS Git
    has to become the same operations as over SSH.
-8. **Real conversations** instead of invented ones, then in shadow next to intents.
+8. **Real conversations** instead of invented ones, with shadow mode.

@@ -95,6 +95,9 @@ func (c *memoryCore) serveRawRedeem(w http.ResponseWriter, r *http.Request, iden
 	}
 
 	body, problem, status, err := c.redeemRaw(r.Context(), identity, in, pairs)
+	if err == nil {
+		c.observeRaw(r.Context(), identity, pairs, problem, status)
+	}
 	defer clear(body[:cap(body)])
 	if err != nil {
 		return writeOperationError(w, err)

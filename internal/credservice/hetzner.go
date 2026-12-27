@@ -223,6 +223,17 @@ func (c *memoryCore) projectHetznerLocked(ctx context.Context, s *sessionState, 
 		}
 		return contexts, deadline(), true
 	}
+	meta.Observe = func(used []grants.Pair, method, path string) {
+		c.mu.Lock()
+		defer c.unlock()
+		for _, pair := range used {
+			by := ""
+			if len(backing[pair]) > 0 {
+				by = grantedBy(backing[pair][0])
+			}
+			c.observeLocked(ctx, s.principal, pair, nil, true, by, method, plainRequestPath(path))
+		}
+	}
 	meta.Deadline = func(ctx context.Context) (time.Time, bool) {
 		c.mu.Lock()
 		defer c.unlock()

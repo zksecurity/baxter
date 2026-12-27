@@ -382,6 +382,12 @@ func WithKnownRepo(ctx context.Context, slug string, id int64) context.Context {
 // A pair no grant covers is authorized by standing access when an
 // approval-free rule covers it (§5.1a).
 func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair, src authoritySource, admitPush bool) (*AuthorizationResult, error) {
+	res, err := c.decideWithRepo(ctx, pairs, src, admitPush)
+	c.observeAuthorization(ctx, pairs, src, admitPush, res, err)
+	return res, err
+}
+
+func (c *memoryCore) decideWithRepo(ctx context.Context, pairs []grants.Pair, src authoritySource, admitPush bool) (*AuthorizationResult, error) {
 	slug := repoSlug(pairs[0])
 	checkRepo := githubpolicy.IsPermission(pairs[0].Permission)
 	if checkRepo {

@@ -100,7 +100,7 @@ func (s *Server) ServeQUIC(conn *quic.Conn) {
 		return
 	}
 	defer s.release(session.SessionID)
-	ctx, cancel := context.WithCancel(session.Context)
+	ctx, cancel := context.WithCancel(credservice.WithCommand(session.Context, open.Command))
 	bc := &boxConn{
 		srv: s, transport: transport,
 		sessionID: session.SessionID, client: session.Client,

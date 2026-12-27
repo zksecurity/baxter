@@ -88,6 +88,8 @@ type HetznerAuthResult struct {
 	// FinishUse rechecks the selected grants before disclosure, records
 	// accepted use, and returns the resulting effective deadline.
 	FinishUse func(ctx context.Context, accepted bool) (time.Time, bool)
+	// Observe hands the request to shadow mode, if that is on.
+	Observe func(used []grantval.Pair, method, path string)
 	// Deadline rechecks the authorization and returns its live effective
 	// deadline, which explicit bearer reuse can extend during an operation.
 	Deadline func(ctx context.Context) (time.Time, bool)

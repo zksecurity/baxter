@@ -195,6 +195,7 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 		if err != nil {
 			status = writeOperationError(w, err)
 		} else {
+			identity.core.converses(identity.ID(), r.Header.Get(ConversationHeader))
 			if !identity.enrollmentExpiresAt.IsZero() {
 				w.Header().Set(enrollproto.EnrollmentExpiresHeader, identity.enrollmentExpiresAt.UTC().Format(time.RFC3339Nano))
 			}

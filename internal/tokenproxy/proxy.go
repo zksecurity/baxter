@@ -383,6 +383,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(reason, http.StatusForbidden, "token placement rejected")
 		return
 	}
+	if authRes.Observe != nil {
+		authRes.Observe(r.Method, upstreamPath)
+	}
 
 	// The watcher owns the authority deadline. An absolute socket deadline
 	// can fire just as the watcher discovers a reuse and cannot reliably be

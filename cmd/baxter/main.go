@@ -36,6 +36,7 @@ import (
 	"github.com/zksecurity/baxter/internal/idp"
 	"github.com/zksecurity/baxter/internal/procutil"
 	"github.com/zksecurity/baxter/internal/secret"
+	"github.com/zksecurity/baxter/internal/shadow"
 	"github.com/zksecurity/baxter/internal/sshgw"
 	"github.com/zksecurity/baxter/internal/statuspage"
 	"github.com/zksecurity/baxter/internal/tlsutil"
@@ -256,6 +257,7 @@ func main() {
 
 	var (
 		showVersion    = flag.Bool("version", false, "print Baxter version and exit")
+		shadowReport   = flag.String("shadow-report", "", "print a summary of the shadow log in this folder and exit")
 		verbose        = flag.Bool("verbose", false, "also log debug entries: request details and answers for every automatic decision")
 		configPath     = flag.String("config", "", "path to SOPS-encrypted Baxter YAML config (required)")
 		allowedTypes   = flag.String("allowed-key-types", "age", "comma-separated allowed SOPS key types")
@@ -277,6 +279,14 @@ func main() {
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(buildinfo.Version)
+		return
+	}
+
+	if *shadowReport != "" {
+		if err := shadow.Report(*shadowReport, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "baxter: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 

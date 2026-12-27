@@ -55,6 +55,26 @@ type EndpointConfig struct {
 // GetenvFunc looks up an environment variable value.
 type GetenvFunc func(string) string
 
+// EnvConversation names the conversation that the agent works in, as <program>:<id>. The
+// programs that bx knows need not set it.
+const EnvConversation = "BX_CONVERSATION"
+
+// conversationHeader is credservice.ConversationHeader.
+const conversationHeader = "X-Bx-Conversation"
+
+// conversationID returns which conversation this is, or "". Baxter only uses it to try out
+// policies in shadow mode.
+func conversationID(getenv GetenvFunc) string {
+	id := getenv(EnvConversation)
+	if thread := getenv("T3CODE_THREAD_ID"); id == "" && thread != "" {
+		id = "t3code:" + thread
+	}
+	if len(id) > 200 || strings.ContainsFunc(id, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return ""
+	}
+	return id
+}
+
 func defaultGetenv(fn GetenvFunc) GetenvFunc {
 	if fn == nil {
 		fn = os.Getenv

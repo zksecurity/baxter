@@ -829,6 +829,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		selected, end, confirmed = authRes.ConfirmUse(upstreamCtx, used)
 		if confirmed && applyOperationDeadline(end) {
 			confirmedPairs = used
+			if authRes.Observe != nil {
+				authRes.Observe(used, r.Method, "/v1"+escapedSubpath)
+			}
 			for _, grantCtx := range selected {
 				if grantCtx.Err() != nil {
 					confirmed = false

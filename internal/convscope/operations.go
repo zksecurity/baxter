@@ -344,3 +344,13 @@ func fits(op, permission string) bool {
 func isRead(op string) bool {
 	return op == "read" || slices.Contains(readOperations, op)
 }
+
+// NameRequest returns a request as a policy sees it. risky is for what is hard to undo, or
+// reaches far.
+func NameRequest(req requestinfo.RequestInfo) (op string, args []string, risky bool, err error) {
+	c, err := callOf(req)
+	if err != nil {
+		return "", nil, false, err
+	}
+	return c.op, slices.Clone(c.args), operationByName[c.op].Risky, nil
+}

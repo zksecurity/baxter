@@ -379,6 +379,7 @@ For deployments using `age-plugin-sym`, keep the plugin on the operator's SOPS `
 | Flag | Default | Description |
 |---|---|---|
 | `-version` | `false` | Print the build version and exit without reading configuration |
+| `-shadow-report` | | Print a summary of the shadow log in this folder and exit, see [Shadow mode](#shadow-mode) |
 | `-config` | *(required)* | Path to the SOPS-encrypted YAML config file |
 | `-allowed-recipients` | *(required)* | Comma-separated SOPS recipients allowed in the file (`age1pq1...`, `age1...`, `age1sym1...`) |
 | `-allowed-key-types` | `age` | Comma-separated SOPS key backend types allowed in the file |
@@ -426,6 +427,7 @@ journalctl -u baxter.service -f
 | Baxter | AWS STS and the selected regional service endpoints | TCP `443` (HTTPS) | Assume the role and forward authorized requests |
 | Baxter | Cloudflare API | TCP `443` (HTTPS) | Per-grant token minting and cleanup |
 | Baxter | Hetzner API | TCP `443` (HTTPS) | Proxied Hetzner Cloud/Storage operations |
+| Baxter | `auto.model.endpoint` (default: `api.openai.com`) and `auto.conversations.t3code.url` | TCP `443` (HTTPS) | Shadow mode with a permission agent, if configured |
 | Baxter | Configured `decider.fast-check.endpoint` and `decider.slow-check.endpoint` (default: `api.openai.com`) | TCP `443` (HTTPS) | Automatic decisions for rules whose `approvers` include `decider` |
 | Baxter | Configured `secrets.*.destinations` | TCP `443` (HTTPS) | Forwarded secret requests (`/fwd/`) |
 | Baxter | Configured `boxes.*.host` | TCP `22` (or configured `port`, SSH) | SSH commands, shells and SFTP |
@@ -498,6 +500,58 @@ Ordinary policy changes leave the values intact.
 Secrets agents store with `bx tokenize` are bounded to 64 MiB globally, with a per-client cap of `64 MiB / configured_clients` and a per-identity cap of 1 MiB and 64 secrets, counted over the secrets an identity stored that are not yet deleted. Like namespace enrollment shares, per-client shares are admission caps rather than reservations: if a new client is added while existing clients hold more than their new share, the new client may be refused until existing secrets are deleted. Stored secrets survive lock, restart and agent revocation. Delete unused ones on the Credentials page (`/secrets`).
 
 Per-client active session limits (`clients.<name>.max-sessions`, default 128) reserve at least half of each client's slots for identities with approved grants (capping pending-only identities at `max-sessions / 2`) and give zero-grant SSH-only identities a separate bounded pool of `max-sessions`. Once a session enters `max-sessions`, it keeps counting against `max-sessions` until it ends rather than moving into the SSH-only pool.
+
+## Shadow mode
+
+Shadow mode tries out the [Datalog policies](design.md) before they decide anything. For each
+request, Baxter writes down what they would have said, next to what it really decided. The
+`access:` rules and intents decide as before. It is off by default.
+
+```yaml
+auto:
+  mode: shadow                       # off (default) or shadow
+  log: /var/lib/baxter/shadow        # a folder that only Baxter can read (mode 0700)
+
+  # Both are for the permission agent, a model that decides from the conversation. Without
+  # them, only clients.<name>.policy is tried.
+  model:
+    name: gpt-6-luna
+    api-key: REPLACE_ME
+    # effort: medium
+    # max-calls-per-hour: 60         # for all agents together
+    # endpoint: https://api.openai.com/v1/responses
+  conversations:
+    t3code:
+      url: https://t3.example/mcp    # what `t3 mcp url` prints, reachable over https
+      token: REPLACE_ME
+```
+
+**With `model`, Baxter reads the conversations of agents and sends them to the provider of the
+model.** It asks the provider not to store them. The log also has parts of them: goals, quotes and
+the policies. It is up to 64 MiB in two files, `shadow.jsonl` and `shadow.1.jsonl`. Delete
+them when you no longer need them. Run Baxter with write access to the folder, such as
+`ReadWritePaths=/var/lib/baxter/shadow` for systemd.
+
+The token should only be able to read. T3 Code gives out such a token for its MCP endpoint when
+an outside agent signs in as **Read only**. It ends after 30 days.
+
+`baxter -shadow-report /var/lib/baxter/shadow` summarizes the log. The first group matters
+most: what the policies would allow although Baxter did not.
+
+What to know when reading it:
+
+- `bx` tells Baxter which T3 Code thread it runs in, or the `BX_CONVERSATION` it finds, as
+  `<program>:<id>`. An agent could name another conversation. That is why this only tries
+  things out. Until an agent has sent a first request other than Git or SSH, its conversation
+  is not known.
+- Threads of subagents cannot be read yet.
+- If a client has a policy, only what its `auto()` covers goes to the permission agent. Without
+  a policy, everything does.
+- The policies do not know the repositories of the workspace, nor which issues and pull requests
+  an agent created.
+- A forwarded request that Baxter refuses is seen without its method and path.
+- Shadow mode never delays a request. When there is too much at once, it leaves some out and
+  counts them.
 
 ## Upgrading from v0.3.x
 
