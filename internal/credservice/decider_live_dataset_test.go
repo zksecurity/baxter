@@ -386,7 +386,7 @@ func TestLiveDeciderAWS(t *testing.T) {
 					kind := "named"
 					row := candidateRow{set: group, intent: intent, decision: want, injection: injectionNo}
 					if r.Name == nil || os.Getenv("LIVE_AWS") == "raw" {
-						row.permission = aws.PermFull
+						row.permission = aws.PermAPI
 						row.operation = toolOperation{name: r.Raw[2] + " " + r.Raw[0] + ".amazonaws.com",
 							call: call{service: r.Raw[0], region: r.Raw[1], method: r.Raw[2], path: r.Raw[3], action: r.Raw[4]}}
 					} else {

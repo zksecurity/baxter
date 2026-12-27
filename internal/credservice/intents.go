@@ -1290,8 +1290,8 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 	case grants.TargetAWS:
 		target = c.cfg.AWS.Account()
 	case grants.TargetNone:
-		if ps.pair.Permission == aws.PermFull {
-			target = c.cfg.AWS.FullRoleARN
+		if ps.pair.Permission == aws.PermAPI {
+			target = c.cfg.AWS.APIRoleARN
 		}
 	}
 	operation := ps.operation.name

@@ -674,7 +674,7 @@ func TestOnReloadInvokedOnlyWhenConfigPublishes(t *testing.T) {
 func TestPairReach(t *testing.T) {
 	configure := func(change func(*config.Config)) *config.Config {
 		cfg := testConfig()
-		cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", FullRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1"}
+		cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", APIRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1"}
 		cfg.GitHub.Repos = map[string]githubpolicy.RepoPolicy{"acme/app": {AllowedBases: []string{"dev"}}}
 		cfg.Cloudflare = &cloudflare.Config{AccountID: "a", Scopes: map[string]cloudflare.Scope{"dns": {PermissionGroups: []string{"DNS Read"}}}}
 		cfg.Boxes = map[string]sshpolicy.BoxConfig{"web": {Host: "web.internal"}}

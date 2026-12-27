@@ -53,7 +53,7 @@ func TestStandingCatalogDecided(t *testing.T) {
 		"aws:s3:PutObject":                  grants.StandingAllowed,
 		"aws:sts:GetCallerIdentity":         grants.StandingAllowed,
 
-		"aws:full":                               grants.StandingAllowed,
+		"aws:api":                                grants.StandingAllowed,
 		"aws:iam:PassRole":                       grants.StandingAllowed,
 		"aws:lambda:CreateAlias":                 grants.StandingAllowed,
 		"aws:lambda:CreateEventSourceMapping":    grants.StandingAllowed,

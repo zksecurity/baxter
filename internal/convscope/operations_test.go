@@ -27,12 +27,11 @@ func TestCalls(t *testing.T) {
 		`sign.tag`:                                                           {Permission: "sign:tag", Operation: "sign:tag"},
 		`ssh.exec staging deploy`:                                            {Permission: "ssh:staging:deploy:exec", Target: "staging"},
 		`ssh.sftp staging deploy`:                                            {Permission: "ssh:staging:deploy:sftp", Target: "staging"},
-		`aws`:                                                                {Permission: "aws:full", Operation: "POST ec2.us-east-1.amazonaws.com", Target: "arn:aws:iam::123456789012:role/all"},
 		`aws s3 ListAllMyBuckets us-east-1`:                                  {Permission: "aws:s3:ListAllMyBuckets", Operation: "aws:s3:ListAllMyBuckets", AWSRegion: "us-east-1"},
 		`aws lambda CreateEventSourceMapping eu-west-1 arn:q arn:f`:          {Permission: "aws:lambda:CreateEventSourceMapping", AWSRegion: "eu-west-1", AWSResource: "arn:q", AWSFunctionARN: "arn:f"},
 		`aws s3 GetObject eu-west-1 arn:aws:s3:::a/b`:                        {Permission: "aws:s3:GetObject", AWSRegion: "eu-west-1", AWSResource: "arn:aws:s3:::a/b"},
-		`aws.api dynamodb eu-west-1 POST / GetItem`:                          {Permission: "aws:full", Operation: "POST dynamodb.eu-west-1.amazonaws.com", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/", AWSAction: "GetItem"},
-		`aws.api cloudfront us-east-1 GET /2020-05-31/distribution?Marker=x`: {Permission: "aws:full", AWSService: "cloudfront", AWSRegion: "us-east-1", Method: "GET", Path: "/2020-05-31/distribution?Marker=x"},
+		`aws.api dynamodb eu-west-1 POST / GetItem`:                          {Permission: "aws:api", Operation: "POST dynamodb.eu-west-1.amazonaws.com", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/", AWSAction: "GetItem"},
+		`aws.api cloudfront us-east-1 GET /2020-05-31/distribution?Marker=x`: {Permission: "aws:api", AWSService: "cloudfront", AWSRegion: "us-east-1", Method: "GET", Path: "/2020-05-31/distribution?Marker=x"},
 		`cloudflare account GET /client/v4/accounts/a/workers/scripts`:       {Permission: "cloudflare:workers", Target: "account", Method: "GET", Path: "/client/v4/accounts/a/workers/scripts"},
 		`hcloud staging`:                                                     {Permission: "hcloud:write", Target: "staging"},
 		`hcloud staging DELETE /v1/servers/7`:                                {Permission: "hcloud:write", Target: "staging", Method: "DELETE", Path: "/v1/servers/7"},
@@ -47,12 +46,12 @@ func TestCalls(t *testing.T) {
 		`secret.use metrics https://m.example.com`:                           {Permission: "token:use", Target: "metrics@https://m.example.com"},
 		`secret.raw metrics`:                                                 {Permission: "token:raw", Target: "metrics"},
 		`secret.redeem bxref:stored/brisk-otter/1`:                           {Permission: "token:redeem", Target: "bxref:stored/brisk-otter/1"},
-		`baxter.logs`:                                                        {Permission: "gateway:logs"},
-		`error: no operation for "hcloud:new "`:                              {Permission: "hcloud:new", Target: "staging"},
-		`error: no operation for "new:thing "`:                               {Permission: "new:thing", Target: "x"},
-		`error: no operation for "github:issues:write issue.close"`:          {Permission: "github:issues:write", Operation: "issue.close", Target: "acme/widgets"},
-		`error: secret.redeem does not say on what`:                          {Permission: "token:redeem"},
-		`error: the path is not written in the usual way`:                    {Permission: "github:full", Operation: "PUT api.github.com/repos/a/b/../c/merge"},
+		`baxter.logs`:                                               {Permission: "gateway:logs"},
+		`error: no operation for "hcloud:new "`:                     {Permission: "hcloud:new", Target: "staging"},
+		`error: no operation for "new:thing "`:                      {Permission: "new:thing", Target: "x"},
+		`error: no operation for "github:issues:write issue.close"`: {Permission: "github:issues:write", Operation: "issue.close", Target: "acme/widgets"},
+		`error: secret.redeem does not say on what`:                 {Permission: "token:redeem"},
+		`error: the path is not written in the usual way`:           {Permission: "github:full", Operation: "PUT api.github.com/repos/a/b/../c/merge"},
 	} {
 		c, err := callOf(req)
 		got := strings.Join(append([]string{c.op}, c.args...), " ")
@@ -183,6 +182,18 @@ func TestRepositoryDenialsUseCanonicalNames(t *testing.T) {
 			if run.Allow || !run.Deny || run.Error != "" {
 				t.Errorf("%s: %+v", source, run)
 			}
+		}
+	}
+}
+
+func TestAPIRequestsNeedAnExactCall(t *testing.T) {
+	for _, req := range []requestinfo.RequestInfo{
+		{Permission: "aws:api"},
+		{Permission: "aws:api", AWSService: "dynamodb", Method: "POST", Path: "/"},
+		{Permission: "aws:api", AWSService: "s3", AWSRegion: "us-east-1", Method: "GET", Path: "/bucket/key"},
+	} {
+		if _, err := callOf(req); err == nil {
+			t.Errorf("accepted incomplete or misclassified call: %+v", req)
 		}
 	}
 }

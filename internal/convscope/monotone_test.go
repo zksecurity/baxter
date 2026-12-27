@@ -23,7 +23,6 @@ func TestAskingForLess(t *testing.T) {
 	}
 	// Each request, and parts of it.
 	parts := [][]requestinfo.RequestInfo{
-		{with("aws:full", "", "", "", "", ""), with("aws:s3:GetObject", "", "", "", "", ""), with("aws:s3:GetObject", "", "b", "", "", ""), with("aws:s3:PutObject", "", "c", "", "", "")},
 		{with("aws:s3:GetObject", "", "", "", "", ""), with("aws:s3:GetObject", "", "b", "", "", ""), with("aws:s3:GetObject", "", "c", "", "", "")},
 		{with("cloudflare:a", "account", "", "GET", "/a", ""), with("cloudflare:a", "b", "", "GET", "/a", "")},
 		{with("hcloud:write", "a", "", "", "", ""), with("hcloud:write", "a", "", "GET", "/a", ""), with("hcloud:write", "a[b=c]", "", "POST", "/b", ""),

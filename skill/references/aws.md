@@ -84,5 +84,6 @@ SDK must honor `AWS_ENDPOINT_URL` and `AWS_CA_BUNDLE`. Keep the endpoint,
 CA and identity settings supplied by `bx`. The values in the child process
 work only with its private relay. AWS credentials stay on Baxter.
 
-For calls outside the scoped catalog, the operator can configure `aws:full`.
-It covers the entire dedicated IAM role and takes no target. See `bx docs aws` for limits.
+For other services, the operator can configure a separate API role.
+An `aws.api` rule applies to one request at a time. See `bx docs aws`
+for the arguments and limits.

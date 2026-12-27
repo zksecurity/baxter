@@ -152,9 +152,9 @@ func TestLambdaRefusesOtherResources(t *testing.T) {
 		if c, err := (Config{RoleARN: executionRole}).ParseCall(serviceRequest(tc.method, tc.path, tc.body)); err == nil {
 			t.Errorf("%s %s %s: accepted for %s", tc.method, tc.path, tc.body, c.Permission)
 		}
-		full := Config{RoleARN: executionRole, FullRoleARN: "arn:aws:iam::123456789012:role/all"}
-		if c, err := full.ParseCall(serviceRequest(tc.method, tc.path, tc.body)); err != nil || c.Permission != PermFull {
-			t.Errorf("%s %s %s with aws:full: %+v, %v", tc.method, tc.path, tc.body, c, err)
+		both := Config{RoleARN: executionRole, APIRoleARN: "arn:aws:iam::123456789012:role/all"}
+		if c, err := both.ParseCall(serviceRequest(tc.method, tc.path, tc.body)); err == nil {
+			t.Errorf("%s %s %s with aws:api: %+v, %v", tc.method, tc.path, tc.body, c, err)
 		}
 	}
 }

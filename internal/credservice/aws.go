@@ -65,26 +65,13 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 		}()
 		for _, s := range append([]aws.Scope{call.Scope}, call.Additional...) {
 			pair := grants.Pair{Permission: s.Permission, Target: grants.Target{Kind: grants.TargetAWS, AWS: s.Target}}
-			if s.Permission == aws.PermFull {
-				pair = grants.Pair{Permission: aws.PermFull}
+			if s.Permission == aws.PermAPI {
+				pair = grants.Pair{Permission: aws.PermAPI}
 				ctx = WithAWSRequest(context.WithValue(ctx, toolOperationKey{}, toolOperation{name: call.Operation()}), call.API())
 			}
-			authCtx := ctx
-			if call.Unscoped {
-				// The decider would only see the method and the host. An option that Baxter
-				// does not know must not turn a refused request into this question.
-				authCtx = WithoutAutoDecide(ctx)
-			}
-			auth, err := c.Authorize(authCtx, identity, pair)
-			if err != nil && cfg.FullRoleARN != "" && s.Permission != aws.PermFull {
-				// A scoped refusal must never initiate a broader automatic decision.
-				full := grants.Pair{Permission: aws.PermFull}
-				if existing, e := c.Authorize(WithoutAutoDecide(ctx), identity, full); e == nil {
-					call.UseFull()
-					uses = []awsUse{{full, existing}}
-					break
-				}
-			}
+			// A refused action is final. Only calls classified as generic
+			// API requests above are eligible for the dedicated API role.
+			auth, err := c.Authorize(ctx, identity, pair)
 			uses = append(uses, awsUse{pair, auth})
 			if limited, ok := errors.AsType[*AutoDecideRateLimitError](err); ok {
 				return aws.WriteThrottled(w, service, limited.RetryAfterSeconds(), limited.Error())

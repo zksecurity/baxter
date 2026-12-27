@@ -184,39 +184,22 @@ func TestAWSTransferOutlivesControlDeadline(t *testing.T) {
 	}
 }
 
-// A refused request does not become a question about the full role when it has an option that
-// Baxter does not know. The decider would not see what the request is about.
+// Permitting every aws.api request cannot widen a refused modeled action.
 func TestRefusedAWSRequestIsNotWidened(t *testing.T) {
-	var asked atomic.Int32
-	decider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/json")
-		probability := 0.01
-		if strings.Contains(string(body), aws.PermFull) {
-			asked.Add(1)
-			probability = 0.99
-		}
-		_, _ = io.WriteString(w, openAIApproveAtJSON("gpt-6-luna", probability))
-	}))
-	defer decider.Close()
 	issuer := stsfake.NewServer(t, time.Now, func(*http.Request, stsfake.Call) bool { return true })
 	var sent atomic.Int32
 	provider := awsRoundTrip(func(*http.Request) (*http.Response, error) {
 		sent.Add(1)
 		return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Body: http.NoBody}, nil
 	})
-	cfg := intentTestConfig(t, decider.URL+"/v1/decisions")
-	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", FullRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1",
+	cfg := intentTestConfig(t, "https://model.invalid/v1/decisions")
+	cfg.Decider = nil
+	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", APIRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1",
 		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
-	cfg.CredentialGroups["aws"] = []string{aws.PermFull, "aws:s3:DeleteObject us-east-1@arn:aws:s3:::secret-bucket/*"}
-	cfg.Access["aws"] = &config.AccessEntry{Principals: []string{"user:alice"}, Auto: true}
-	m, _, _ := newIntentTestManager(t, cfg, decider.Client(), nil)
-	peer, id := enrollTestPeer(t, m)
-	intent, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Look after the AWS account"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	approveIntentForTest(t, m, intent.RequestID, "alice")
+	awsTestPolicy(cfg, `allow() :- request("aws.api").
+deny() :- request("aws","s3","DeleteObject").`)
+	m, _, _ := newIntentTestManager(t, cfg, http.DefaultClient, nil)
+	peer, _ := enrollTestPeer(t, m)
 	h := m.AgentHandler(map[string]AgentOperation{aws.ProxyRoute: m.AWSOperation(provider)})
 	request := func(method, path string, header ...string) int {
 		r := httptest.NewRequestWithContext(t.Context(), method, enrolled.Origin+aws.ProxyRoute+path, nil)
@@ -229,21 +212,33 @@ func TestRefusedAWSRequestIsNotWidened(t *testing.T) {
 		return w.Code
 	}
 	const object = "s3/us-east-1/secret-bucket/crown-jewel"
+	// First obtain a decision using the dedicated API role.
+	if code := request("GET", "iam/us-east-1/"); code != http.StatusNoContent {
+		t.Fatalf("IAM request: HTTP %d", code)
+	}
 	for name, code := range map[string]int{
 		"as it is":       request("DELETE", object),
 		"unknown header": request("DELETE", object, "X-Amz-Request-Payer", "requester"),
 		"unknown query":  request("DELETE", object+"?x=1"),
 	} {
-		if code != http.StatusForbidden {
-			t.Errorf("%s: HTTP %d", name, code)
+		want := http.StatusBadRequest
+		if name == "as it is" {
+			want = http.StatusForbidden
+		}
+		if code != want {
+			t.Errorf("%s: HTTP %d, want %d", name, code, want)
 		}
 	}
-	if asked.Load() != 0 || sent.Load() != 0 {
-		t.Errorf("asked %d times about the full role, sent %d requests", asked.Load(), sent.Load())
+	if sent.Load() != 1 {
+		t.Errorf("sent %d requests, only IAM was allowed", sent.Load())
 	}
-	// A service without scoped actions can only use the full role, so that is the question.
-	if code := request("GET", "iam/us-east-1/"); code != http.StatusNoContent || asked.Load() != 1 {
-		t.Errorf("another service: HTTP %d, asked %d times", code, asked.Load())
+}
+
+func awsTestPolicy(cfg *config.Config, policy string) {
+	cfg.Owner = "alice"
+	cfg.Access, cfg.CredentialGroups, cfg.Capabilities = nil, nil, nil
+	cfg.Clients = map[string]config.ClientConfig{
+		enrolled.Client: {TokenHash: config.HashClientToken(enrolled.Token), Policy: policy},
 	}
 }
 
@@ -378,7 +373,7 @@ func TestAWSDecisionLimit(t *testing.T) {
 	}
 }
 
-// A policy decides about each request to a service without scoped actions. It reaches the full role
+// A policy decides about each request to a service without scoped actions. It reaches the API role
 // only for that request.
 func TestAWSPolicyForAnyService(t *testing.T) {
 	issuer := stsfake.NewServer(t, time.Now, func(*http.Request, stsfake.Call) bool { return true })
@@ -389,15 +384,13 @@ func TestAWSPolicyForAnyService(t *testing.T) {
 	})
 	cfg := intentTestConfig(t, "https://model.invalid/v1/decisions")
 	cfg.Decider = nil
-	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", FullRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1",
+	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", APIRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1",
 		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
-	cfg.CredentialGroups["aws"] = []string{aws.PermFull}
-	cfg.Access = map[string]*config.AccessEntry{"aws": {Principals: []string{"user:alice"}}, config.BuiltinPermRevoke: {Principals: []string{"user:alice"}}}
-	m, _, _ := newIntentTestManager(t, cfg, http.DefaultClient, nil)
-	peer, id := enrollTestPeer(t, m)
-	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("aws.api", "dynamodb", "us-east-1", "POST", "/", "GetItem").
+	awsTestPolicy(cfg, `allow() :- request("aws.api", "dynamodb", "us-east-1", "POST", "/", "GetItem").
 allow() :- request("aws.api", "cloudfront", _, "GET").
-allow() :- request("aws.api", S, _, "DELETE"), S != "cloudfront".`})
+allow() :- request("aws.api", S, _, "DELETE"), S != "cloudfront".`)
+	m, _, _ := newIntentTestManager(t, cfg, http.DefaultClient, nil)
+	peer, _ := enrollTestPeer(t, m)
 	h := m.AgentHandler(map[string]AgentOperation{aws.ProxyRoute: m.AWSOperation(provider)})
 	for _, tc := range []struct {
 		method, path, target string
@@ -410,7 +403,7 @@ allow() :- request("aws.api", S, _, "DELETE"), S != "cloudfront".`})
 		{"GET", "cloudfront/us-east-1/2020-05-31/distribution?Marker=x", "", http.StatusOK},
 		{"DELETE", "cloudfront/us-east-1/2020-05-31/distribution/E1", "", http.StatusForbidden},
 		// For S3, Baxter has actions. A request with an option that it does not know is no way around them.
-		{"DELETE", "s3/us-east-1/bucket/key?x=1", "", http.StatusForbidden},
+		{"DELETE", "s3/us-east-1/bucket/key?x=1", "", http.StatusBadRequest},
 	} {
 		r := httptest.NewRequestWithContext(t.Context(), tc.method, enrolled.Origin+aws.ProxyRoute+tc.path, nil)
 		if tc.target != "" {

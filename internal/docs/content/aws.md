@@ -95,26 +95,23 @@ update that specifies a function also names that destination after a second
 
 Baxter refuses Lambda settings that name further resources which AWS does not
 check against your access: `DestinationConfig`, `DeadLetterConfig`, and for
-event sources also secrets, keys and schema registries. They need `aws:full`.
+event sources also secrets, keys and schema registries.
 
-### Full role access
+### Other services
 
-An operator can enable `aws:full` for operations beyond the scoped catalog.
-This permission takes no target. It covers the whole dedicated role, including
-any credential issuance allowed by IAM. Baxter keeps the signing session on
-the server and reuses it for this agent's grant. A scoped call uses its own
-role when authorized. A scoped refusal can use existing full access or
-standing access. It never triggers a broader intent decision or retries
-an AWS denial with a different role. For S3, EC2, STS, SQS and Lambda, an
-intent never leads to `aws:full`, also not for an action or option without
-a scoped permission. Ask for it with `bx add aws:full`.
+The operator can configure `aws.api-role-arn` for services outside S3,
+EC2, Lambda, SQS and STS. Each request needs its own policy decision.
+Unsupported options or refusals on those five services never switch roles.
 
-A policy can allow single requests to the other services, without the rest of
-the full role: `request("aws.api", Service, Region, Method, Path, Action)`, such
-as `dynamodb`, `eu-west-1`, `POST`, `/`, `GetItem`. See `bx docs policy`. It does
-not show on what a request acts when that is in the body, such as the table.
+```prolog
+allow() :- request("aws.api", "dynamodb", "eu-west-1", "POST", "/", "GetItem").
+```
 
-The full role supports standard SigV4 requests to commercial AWS endpoints
+The path includes the query. A rule cannot see resource names in the
+body, such as a DynamoDB table, so bound those with IAM. A request
+without a recognized action cannot match an action-specific rule.
+
+The API role supports standard SigV4 requests to commercial AWS endpoints
 in the pinned SDK catalog. Custom hosts, endpoint discovery, SigV4a,
 and event streams are outside this support. Requests other than streamed
 S3 uploads are limited to 70 MiB. Service-specific responses and headers

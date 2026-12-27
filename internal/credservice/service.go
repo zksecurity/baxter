@@ -1541,8 +1541,8 @@ func PermissionCapabilities(awsConfigured bool, cf *cloudflare.Capability) []gra
 	)
 	if awsConfigured {
 		perms = append(perms, grantval.PermissionCapability{
-			Permission: aws.PermFull, Label: aws.FullLabel, Dangerous: true,
-			Description: aws.FullWarning, TargetKind: grantval.CapabilityTargetKindNone,
+			Permission: aws.PermAPI, Label: aws.APILabel, Dangerous: true,
+			Description: aws.APIWarning, TargetKind: grantval.CapabilityTargetKindNone,
 		})
 		for _, permission := range aws.Permissions() {
 			format, syntax := aws.TargetShape(permission)

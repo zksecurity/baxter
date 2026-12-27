@@ -420,7 +420,7 @@ func repoPermissionBadge(permission, fallback string) rightBadge {
 
 var permissionActions = map[string]string{
 	githubpolicy.PermFull:              githubpolicy.TokenLabel,
-	aws.PermFull:                       aws.FullLabel,
+	aws.PermAPI:                        aws.APILabel,
 	githubpolicy.PermContentsRead:      "GitHub Contents:Read",
 	githubpolicy.PermContentsWrite:     "GitHub Contents:Write",
 	githubpolicy.PermPullRequestsRead:  "GitHub PR:Read",
@@ -475,14 +475,14 @@ func newPermissionRow(pair grants.Pair, repoName string, scope []grants.Pair) (p
 	row := permissionRow{
 		IconKind: permissionIconKind(pair.Permission),
 		Action:   permissionAction(pair.Permission), Target: pair.Target.String(),
-		Dangerous: pair.Permission == "hcloud:dangerous" || pair.Permission == "hetzner:storage:dangerous" || pair.Permission == githubpolicy.PermFull || pair.Permission == aws.PermFull,
+		Dangerous: pair.Permission == "hcloud:dangerous" || pair.Permission == "hetzner:storage:dangerous" || pair.Permission == githubpolicy.PermFull || pair.Permission == aws.PermAPI,
 		Scoped:    scope != nil,
 	}
 	switch pair.Permission {
 	case githubpolicy.PermFull:
 		row.FullAccessWarning = githubpolicy.TokenWarning
-	case aws.PermFull:
-		row.FullAccessWarning = aws.FullWarning
+	case aws.PermAPI:
+		row.FullAccessWarning = aws.APIWarning
 	}
 	if row.Action == "" || pair.Target.Kind < grants.TargetNone || pair.Target.Kind >= grantval.TargetKindCount ||
 		(pair.Target.Kind == grants.TargetNone && !sshpolicy.IsSignPermission(pair.Permission) && pair.Permission != logpolicy.PermLogs && row.FullAccessWarning == "") ||

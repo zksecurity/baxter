@@ -56,7 +56,7 @@ var operations = []Operation{
 	{"sign.tag", nil, "Signing", "Sign Tags", "Sign a git tag as the owner. It does not say for which repository.", true},
 	{"ssh.exec", []string{"Host", "Account", "Command"}, "SSH", "Run", "Run the command on the host as this account. A shell has no command, and can run any. Compare a command only as a whole: a pattern such as \"ls .*\" also matches \"ls; rm x\".", true},
 	{"ssh.sftp", []string{"Host", "Account"}, "SSH", "Transfer Files", "Read and write files on the host as this account.", true},
-	{"aws", []string{"Service", "Action", "Region", "Resource", "Function"}, "AWS", "Use", "One IAM action, such as s3, GetObject, eu-west-1, arn:aws:s3:::logs/app.txt. Resource is an ARN, and is missing if the action is for the whole account, such as s3, ListAllMyBuckets. Function is the ARN of the Lambda function that an event source is connected to. Without any argument it is everything that the AWS role can do.", true},
+	{"aws", []string{"Service", "Action", "Region", "Resource", "Function"}, "AWS", "Use", "One IAM action, such as s3, GetObject, eu-west-1, arn:aws:s3:::logs/app.txt. Resource is an ARN, and is missing if the action is for the whole account, such as s3, ListAllMyBuckets. Function is the ARN of the Lambda function that an event source is connected to.", true},
 	{"aws.api", []string{"AWSService", "Region", "Method", "Path", "AWSAction"}, "AWS", "API", "A request to another service of AWS than S3, EC2, Lambda, SQS and STS, as it is sent, such as cloudfront, us-east-1, GET, /2020-05-31/distribution. AWSService is its name in the AWS CLI. The path has the query. Many services take each request as POST / and have an AWSAction, such as dynamodb, eu-west-1, POST, /, GetItem. A request does not show on what, such as which table. Without an action it can do anything that the service does at this path.", true},
 	{"cloudflare", []string{"Zone", "Method", "Path"}, "Cloudflare", "API", `Send this request to the API of Cloudflare, such as POST /client/v4/zones/0a1b/dns_records. Zone is its name, or "account" for what belongs to the whole account. Without a method: every request.`, true},
 	{"hcloud", []string{"Project", "Method", "Path"}, "Hetzner Cloud", "API", "Send this request to the API of Hetzner Cloud, such as DELETE /v1/servers/7. Without a method: every request.", true},
@@ -121,7 +121,7 @@ func callOf(req requestinfo.RequestInfo) (call, error) {
 	if slices.Contains(c.args, "") {
 		return c, errOneThing // only the last ones can be left out
 	}
-	if len(op.Args) > 0 && len(c.args) == 0 && req.Permission != aws.PermFull {
+	if len(op.Args) > 0 && len(c.args) == 0 {
 		return c, fmt.Errorf("%s does not say on what", c.op)
 	}
 	if c.exact == "" {
@@ -167,11 +167,11 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		op = "" // the permission again, of a request without an operation
 	}
 	// AWS signs the path and query as they are written, so there they show all.
-	if req.Path != "" && perm != aws.PermFull && !plainPath(req.Path) {
+	if req.Path != "" && perm != aws.PermAPI && !plainPath(req.Path) {
 		return call{}, errPath
 	}
 	// Both come from Baxter. If they do not fit, one is wrong.
-	if perm == aws.PermFull {
+	if perm == aws.PermAPI {
 		op = "" // the method and host, for people
 	}
 	if op == "gh.graphql" || perm == githubpolicy.PermGraphQL {
@@ -293,11 +293,12 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return c("sign.tag")
 	case logpolicy.PermLogs:
 		return c("baxter.logs")
-	case aws.PermFull:
-		if req.Method != "" {
-			return c("aws.api", req.AWSService, req.AWSRegion, req.Method, req.Path, req.AWSAction)
+	case aws.PermAPI:
+		known, modeled := aws.IsService(req.AWSService)
+		if !known || modeled || req.Method == "" || req.AWSRegion == "" || !strings.HasPrefix(req.Path, "/") {
+			return call{}, errOneThing
 		}
-		return c("aws") // all of it
+		return c("aws.api", req.AWSService, req.AWSRegion, req.Method, req.Path, req.AWSAction)
 	case secretpolicy.PermTokenUse:
 		if name, destination, ok := strings.Cut(target, "@"); ok {
 			return c("secret.use", name, destination, req.Method, req.Path)

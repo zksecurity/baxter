@@ -385,7 +385,7 @@ func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
 // intent was approved. A new key for the same thing is no such change: it ends the grants,
 // and the intent can lead to new ones.
 func pairReachChanged(pair grants.Pair, old, next *config.Config) bool {
-	if aws.IsPermission(pair.Permission) || pair.Permission == aws.PermFull {
+	if aws.IsPermission(pair.Permission) || pair.Permission == aws.PermAPI {
 		return old.AWS.RoleFor(pair.Permission) != next.AWS.RoleFor(pair.Permission) || old.AWS.Region != next.AWS.Region
 	}
 	if strings.HasPrefix(pair.Permission, "github:") && old.GitHub.EffectiveAPIBaseURL() != next.GitHub.EffectiveAPIBaseURL() {

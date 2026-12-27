@@ -36,7 +36,7 @@ func TestAPIRequest(t *testing.T) {
 		if tc.body == "" {
 			r.Body, r.ContentLength = http.NoBody, 0
 		}
-		call, err := Config{FullRoleARN: "arn:aws:iam::123456789012:role/all"}.ParseCall(r)
+		call, err := Config{APIRoleARN: "arn:aws:iam::123456789012:role/all"}.ParseCall(r)
 		if err != nil {
 			t.Errorf("%s %s: %v", tc.method, tc.path, err)
 			continue

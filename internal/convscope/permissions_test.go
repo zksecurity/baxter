@@ -46,8 +46,10 @@ func TestEveryPermission(t *testing.T) {
 		ghproxy.RunAnnotations, ghproxy.RunArtifacts, ghproxy.WorkflowView, ghproxy.WorkflowList} {
 		check(requestinfo.RequestInfo{Permission: "github:x", Operation: string(op), Target: "acme/widgets", Workflow: []byte(`{"id":"1","ref":"main"}`)})
 	}
+	check(requestinfo.RequestInfo{Permission: "aws:s3:ListAllMyBuckets", AWSRegion: "us-east-1"})
+	check(requestinfo.RequestInfo{Permission: "aws:api", AWSService: "iam", AWSRegion: "us-east-1", Method: "POST", Path: "/"})
 	// These come from flags of a push, or a mode of SSH.
-	for _, op := range []string{"gh.graphql", "git.fetch", "git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "gh.api", "aws.api", "cloudflare"} {
+	for _, op := range []string{"gh.graphql", "git.fetch", "git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "gh.api", "cloudflare"} {
 		seen[op] = true
 	}
 	for i, op := range convscope.OperationNames {

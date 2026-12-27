@@ -547,6 +547,7 @@ var skillExcludedCommands = map[string]string{
 // skillExcludedPermissions are catalog permissions the agent skill leaves out
 // on purpose, with the reason. `bx docs` documents them instead.
 var skillExcludedPermissions = map[string]string{
+	"aws:api":          "internal request identifier, the policy uses aws.api",
 	logpolicy.PermLogs: "reading Baxter log is irrelevant for almost all agents; bx docs logs covers it",
 }
 

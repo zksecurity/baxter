@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	PermFull    = "aws:full"
-	FullLabel   = "AWS:Full"
-	FullWarning = "Use every AWS operation and resource allowed by the dedicated IAM role for the lifetime of this grant. This can include issuing credentials and changing permissions."
+	PermAPI    = "aws:api"
+	APILabel   = "AWS:API"
+	APIWarning = "Use an AWS API operation with the dedicated IAM role. The request may include data the policy cannot see."
 )
 
 // Each scoped grant covers one IAM action, region and, where applicable, ARN.
@@ -100,7 +100,7 @@ func Permissions() []string { return slices.Sorted(maps.Keys(actions)) }
 
 func IsPermission(permission string) bool {
 	_, ok := actions[permission]
-	return ok || permission == PermFull
+	return ok || permission == PermAPI
 }
 
 func Description(permission string) string { return actions[permission].Description }

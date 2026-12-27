@@ -10,11 +10,11 @@ import (
 	"github.com/zksecurity/baxter/internal/secret"
 )
 
-// Scoped grants and full access use separate IAM roles. Only Baxter
+// Modeled actions and other API operations use separate IAM roles. Only Baxter
 // can assume either role using the operator's configured identity.
 type Config struct {
 	RoleARN         string        `yaml:"role-arn,omitempty"`
-	FullRoleARN     string        `yaml:"full-role-arn,omitempty"`
+	APIRoleARN      string        `yaml:"api-role-arn,omitempty"`
 	Region          string        `yaml:"region,omitempty"`
 	STSEndpointURL  string        `yaml:"sts-endpoint-url,omitempty"`
 	AccessKeyID     string        `yaml:"access-key-id,omitempty"`
@@ -32,11 +32,11 @@ func (c Config) Validate() error {
 	if c.RoleARN != "" && !roleARN.MatchString(c.RoleARN) {
 		return cfgval.Check("aws.role-arn must be a commercial AWS IAM role ARN", fmt.Errorf("aws: invalid role ARN"))
 	}
-	if c.FullRoleARN != "" {
-		if !roleARN.MatchString(c.FullRoleARN) || strings.EqualFold(c.FullRoleARN, c.RoleARN) {
-			return cfgval.Check("aws.full-role-arn must name a dedicated IAM role", fmt.Errorf("aws: invalid or shared full role"))
+	if c.APIRoleARN != "" {
+		if !roleARN.MatchString(c.APIRoleARN) || strings.EqualFold(c.APIRoleARN, c.RoleARN) {
+			return cfgval.Check("aws.api-role-arn must name a dedicated IAM role", fmt.Errorf("aws: invalid or shared API role"))
 		}
-		if c.RoleARN != "" && strings.Split(c.FullRoleARN, ":")[4] != c.Account() {
+		if c.RoleARN != "" && strings.Split(c.APIRoleARN, ":")[4] != c.Account() {
 			return cfgval.Check("aws roles must use the same account", fmt.Errorf("aws: changing roles must preserve the target account"))
 		}
 	}
@@ -56,13 +56,13 @@ func (c Config) Validate() error {
 
 // RoleFor never substitutes a broader role for a missing one.
 func (c Config) RoleFor(permission string) string {
-	if permission == PermFull {
-		return c.FullRoleARN
+	if permission == PermAPI {
+		return c.APIRoleARN
 	}
 	return c.RoleARN
 }
 
-func (c Config) Enabled() bool { return c.RoleARN != "" || c.FullRoleARN != "" }
+func (c Config) Enabled() bool { return c.RoleARN != "" || c.APIRoleARN != "" }
 
 // Account returns the owner of the configured role.
 func (c Config) Account() string {

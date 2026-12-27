@@ -48,7 +48,7 @@ func (l *SigningLease) policy(until time.Time) string {
 			operator: {key: value},
 		}})
 	}
-	if l.scope.Permission == PermFull {
+	if l.scope.Permission == PermAPI {
 		p.Statement = append(p.Statement, statement{Effect: "Allow", Action: "*", Resource: "*"})
 		denyUnless("*", "DateGreaterThanEquals", "aws:CurrentTime", until.UTC().Format(time.RFC3339))
 		encoded, _ := json.Marshal(p)

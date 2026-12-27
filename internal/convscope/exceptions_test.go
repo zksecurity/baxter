@@ -41,11 +41,9 @@ func TestExceptions(t *testing.T) {
 		{`allow() :- request("ssh.exec", "staging", "deploy", "uptime").`, requestinfo.RequestInfo{Permission: "ssh:staging:deploy:exec", Command: "uptime; id"}, false},
 		{`allow() :- request("ssh.exec", "staging", "deploy", C), !matches(C, "rm .*").`, requestinfo.RequestInfo{Permission: "ssh:staging:deploy:exec", Command: "rm a\nb"}, false},
 
-		// Everything in AWS is also each request to its services.
-		{`allow() :- request("aws").`, requestinfo.RequestInfo{Permission: "aws:full", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/", AWSAction: "GetItem"}, true},
-		{`allow() :- request("aws.api", "dynamodb").`, perm("aws:full", ""), false},
-		{`allow() :- request("aws"). deny() :- request("aws.api", "iam").`, perm("aws:full", ""), false},
-		{`allow() :- request("aws.api", "dynamodb", _, "POST", "/", "GetItem").`, requestinfo.RequestInfo{Permission: "aws:full", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/"}, false},
+		// A rule for modeled actions does not grant requests on the separate API role.
+		{`allow() :- request("aws").`, requestinfo.RequestInfo{Permission: "aws:api", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/", AWSAction: "GetItem"}, false},
+		{`allow() :- request("aws.api", "dynamodb", _, "POST", "/", "GetItem").`, requestinfo.RequestInfo{Permission: "aws:api", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/"}, false},
 		// An operation that can do what another one can.
 		{`allow() :- request("ssh.exec", "staging", "deploy"). deny() :- request("ssh.sftp", "staging").`, perm("ssh:staging:deploy:exec", "staging"), false},
 		{`allow() :- request("ssh.exec", "staging", "deploy").`, perm("ssh:staging:deploy:sftp", "staging"), true},

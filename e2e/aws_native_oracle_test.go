@@ -51,7 +51,7 @@ func TestAWSNativeOracle(t *testing.T) {
 	if err := os.Symlink(cli, filepath.Join(bin, "aws")); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("full", func(t *testing.T) { testAWSFull(t, t.TempDir(), bin, t.TempDir(), gw) })
+	t.Run("api", func(t *testing.T) { testAWSAPI(t, t.TempDir(), bin, t.TempDir(), gw) })
 	const (
 		role    = "arn:aws:iam::123456789012:role/baxter"
 		region  = "us-west-2"
@@ -462,14 +462,14 @@ else:
 	}
 }
 
-func testAWSFull(t *testing.T, root, bin, work, gw string) {
-	const full = "arn:aws:iam::123456789012:role/full"
+func testAWSAPI(t *testing.T, root, bin, work, gw string) {
+	const apiRole = "arn:aws:iam::123456789012:role/api"
 	const scoped = "arn:aws:iam::123456789012:role/narrow"
-	var fullSessions, narrowSessions, decisions, calls atomic.Int32
+	var apiSessions, narrowSessions, calls atomic.Int32
 	sts := stsfake.NewServer(t, time.Now, func(_ *http.Request, c stsfake.Call) bool {
 		switch c.Form.Get("RoleArn") {
-		case full:
-			fullSessions.Add(1)
+		case apiRole:
+			apiSessions.Add(1)
 			if !strings.Contains(c.Form.Get("Policy"), "aws:CurrentTime") {
 				t.Error("missing session expiry")
 			}
@@ -515,27 +515,31 @@ func testAWSFull(t *testing.T, root, bin, work, gw string) {
 		_, _ = io.WriteString(w, body)
 		return w.Result(), nil
 	})
-	decisionAPI := newToolDecider(t, func(req decisionRequest) bool {
-		decisions.Add(1)
-		return req.Details["permission"] == aws.PermFull && req.Details["target"] == full && req.Operation == "POST dynamodb.us-west-2.amazonaws.com"
-	})
 	f := newBearerFixtureWithOptions(t, time.Hour, func(cfg *config.Config) {
-		cfg.AWS = aws.Config{RoleARN: scoped, FullRoleARN: full, Region: "us-west-2", STSEndpointURL: sts.URL, AccessKeyID: "fixture-issuer", SecretAccessKey: secret.New("fixture-issuer-secret")}
-		cfg.CredentialGroups["reports"] = []string{aws.PermFull}
-		cfg.Decider = &config.DeciderConfig{APIKey: secret.New("fixture"), FastCheck: &config.DeciderFastCheck{Endpoint: decisionAPI.URL + "/v1/decisions"}}
-		cfg.Access["reports"] = &config.AccessEntry{Auto: true}
-		cfg.CredentialGroups["native"] = []string{"aws:sqs:ListQueues us-west-2"}
-		cfg.Access["native"] = &config.AccessEntry{None: true}
-	}, []credservice.ManagerOption{credservice.WithAWSProxyTransport(provider), credservice.WithDeciderHTTPClient(decisionAPI.Client())}, func(next http.Handler) http.Handler { return next })
+		cfg.AWS = aws.Config{RoleARN: scoped, APIRoleARN: apiRole, Region: "us-west-2", STSEndpointURL: sts.URL, AccessKeyID: "fixture-issuer", SecretAccessKey: secret.New("fixture-issuer-secret")}
+		cfg.Owner = "approver"
+		cfg.CredentialGroups, cfg.Access, cfg.Capabilities = nil, nil, nil
+		for name, client := range cfg.Clients {
+			client.Policy = `approval() :- request("aws.api").
+allow() :- request("aws", "sqs", "ListQueues", "us-west-2").`
+			cfg.Clients[name] = client
+		}
+	}, []credservice.ManagerOption{credservice.WithAWSProxyTransport(provider)}, func(next http.Handler) http.Handler { return next })
 	env := append(runTestEnv(root, f.gateway), "PATH="+bin+":/usr/bin:/bin", "AWS_DEFAULT_REGION=us-west-2", "AWS_REGION=us-west-2", "AWS_MAX_ATTEMPTS=1", "AWS_PAGER=")
 	if got := runCommand(t, work, append(slices.Clone(env), "BX_CLIENT_TOKEN="+enrolled.Token), gw, "init"); got.code != 0 {
 		t.Fatal(got.err)
 	}
 	run := func(args ...string) commandResult { return runCommand(t, work, env, gw, args...) }
-	if got := run("aws", "dynamodb", "list-tables"); got.code == 0 || fullSessions.Load() != 0 || calls.Load() != 0 {
+	if got := run("aws", "dynamodb", "list-tables"); got.code == 0 || apiSessions.Load() != 0 || calls.Load() != 0 {
 		t.Fatal("unapproved access")
 	}
-	f.approveAdd(t, run("intent", "Use the full AWS role for account-wide maintenance."))
+	policy := filepath.Join(work, "list.dl")
+	if err := os.WriteFile(policy, []byte(`allow() :- request("aws.api", "dynamodb", "us-west-2", "POST", "/", "ListTables").
+allow() :- request("aws.api", "iam", "us-east-1", "POST", "/", "ListRoles").
+allow() :- request("aws.api", "dynamodbstreams", "us-west-2", "POST", "/").`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.approveAdd(t, run("request", "--policy", policy))
 	if got := run("wait"); got.code != 0 {
 		t.Fatal(got.err)
 	}
@@ -544,8 +548,11 @@ func testAWSFull(t *testing.T, root, bin, work, gw string) {
 			t.Fatalf("%s: %s", args, got.err)
 		}
 	}
-	if calls.Load() != 4 || decisions.Load() != 1 || fullSessions.Load() != 1 || narrowSessions.Load() != 1 {
-		t.Fatalf("calls=%d decisions=%d full=%d scoped=%d", calls.Load(), decisions.Load(), fullSessions.Load(), narrowSessions.Load())
+	if got := run("aws", "iam", "list-users"); got.code == 0 {
+		t.Error("ListRoles authorization covered ListUsers")
+	}
+	if calls.Load() != 4 || apiSessions.Load() != 3 || narrowSessions.Load() != 1 {
+		t.Fatalf("calls=%d api=%d scoped=%d", calls.Load(), apiSessions.Load(), narrowSessions.Load())
 	}
 }
 
