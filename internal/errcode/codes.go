@@ -57,6 +57,7 @@ var (
 	LifetimeExceedsMaximum    = define("lifetime_exceeds_maximum")
 	LimitReached              = define("limit_reached")
 	Locked                    = define("locked")
+	LogNotKept                = define("log_not_kept")
 	MergeQueue                = define("merge_queue")
 	MergeRefused              = define("merge_refused")
 	MethodNotAllowed          = define("method_not_allowed")

@@ -250,6 +250,7 @@ GitHub operation errors below describe the direct API. Native `gh` prints its ow
 | `bearer_limit` | 64 live bearers. Wait for some to expire. |
 | `bearer_not_found` | A bearer `bx` reused has expired or its grant ended. Run the command again. |
 | `invalid_input`, `invalid_json`, `invalid_query`, `invalid_request`, `body_too_large` | Bad input. Check the command and its arguments. |
+| `log_not_kept` | Baxter does not keep its log for as long as you asked. Ask for at most 24 hours. |
 | `label_not_found`, `labels_refused` | Issue or PR label does not exist or GitHub refused it. Use existing labels. |
 | `project_owner_unknown`, `project_resource_not_found`, `project_item_not_found`, `project_draft_not_found`, `project_id_not_found` | The project owner, issue or pull request URL, item ID, draft issue ID or project ID does not resolve on GitHub. `bx gh` prints gh's own message for each. Check the value. A draft issue ID or project ID of a project you may not see is answered the same way: ask the human for the project's owner and number and add `github:projects:write=OWNER/NUMBER`. |
 | `org_project_not_found`, `user_project_not_found` | GitHub has no project with this number for the organization (user), or none Baxter's GitHub credential can see. `bx gh` prints gh's own message for it. Check the owner and number with the human. |

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 )
 
 func printLogsUsage(w io.Writer) {
@@ -36,6 +38,12 @@ func runLogs(ctx context.Context, args []string, opts cliOptions) exitCode {
 		return exitUsage
 	}
 
+	since := pf.strings["since"]
+	if _, valid := grantval.ParseLifetime(since); pf.stringSet["since"] && !valid {
+		fmt.Fprintln(opts.stderr, "bx logs: --since needs a time such as 6h or 30d, at most 365d")
+		return exitUsage
+	}
+
 	sess, err := openControlSession(ctx, opts)
 	if err != nil {
 		printControlAPIError(opts.stderr, "bx logs", err, false)
@@ -43,7 +51,7 @@ func runLogs(ctx context.Context, args []string, opts cliOptions) exitCode {
 	}
 	defer sess.Close()
 
-	log, err := sess.GetLogs(ctx, pf.strings["since"])
+	log, err := sess.GetLogs(ctx, since)
 	if err != nil {
 		printControlAPIError(opts.stderr, "bx logs", err, false)
 		return exitError

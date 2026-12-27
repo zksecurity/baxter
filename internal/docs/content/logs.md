@@ -52,7 +52,8 @@ Without the grant, `bx logs` fails with `grant_missing` and prints the
 
 `GET /gw/v1/logs` with the workspace's client certificate returns the lines
 as `application/x-ndjson`. `?since=30d` asks for another time than the last
-24 hours. The response carries `X-Gw-Logs-Truncated: true`
+24 hours, and returns HTTP 400 `log_not_kept` if Baxter does not keep that
+much. The response carries `X-Gw-Logs-Truncated: true`
 when the oldest lines of the window were dropped. Without a live
 `gateway:logs` grant it returns HTTP 403 `grant_missing` with
 `need: [{"permission": "gateway:logs", "target": ""}]`. If the grant ends

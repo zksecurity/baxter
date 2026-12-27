@@ -31,6 +31,9 @@ func TestCLILogs(t *testing.T) {
 	if code, _, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--until", "1h"); code != exitUsage || errOut == "" {
 		t.Fatalf("bx logs with an unknown flag: code=%d err=%q", code, errOut)
 	}
+	if code, _, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--since", "soon"); code != exitUsage || errOut == "" {
+		t.Fatalf("bx logs with a bad time: code=%d err=%q", code, errOut)
+	}
 	if code, _, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "extra"); code != exitUsage || errOut == "" {
 		t.Fatalf("bx logs with an argument: code=%d err=%q", code, errOut)
 	}

@@ -71,7 +71,7 @@ func (c *memoryCore) serveLogs(w http.ResponseWriter, r *http.Request, identity 
 	}
 	window, err := c.log.Since(span)
 	if errors.Is(err, auditlog.ErrNotKept) {
-		return writeControlError(w, http.StatusBadRequest, errcode.InvalidQuery, "This Baxter keeps its log for 24 hours only. Its operator can keep all of it with -log-dir.", nil)
+		return writeControlError(w, http.StatusBadRequest, errcode.LogNotKept, "This Baxter keeps its log for 24 hours only. Its operator can keep all of it with -log-dir.", nil)
 	} else if err != nil {
 		c.log.Error("log_file_read_failed", "reason", err.Error())
 		return writeControlError(w, http.StatusInternalServerError, errcode.InternalError, "Baxter cannot read its log files.", nil)
