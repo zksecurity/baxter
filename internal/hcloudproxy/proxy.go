@@ -702,6 +702,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if authRes.BeforeLookup != nil && matched.Route.Class != ClassRefused {
+		kind := grantWrite
+		switch matched.Route.Class {
+		case ClassRead:
+			kind = grantRead
+		case ClassDangerous:
+			kind = grantDangerous
+		}
+		request := credservice.WithRequest(preflightCtx, r.Method, "/v1"+matched.CanonicalPath)
+		checked, err := authRes.BeforeLookup(request, kind.permission(matched.Route.API))
+		if err != nil {
+			h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantMissing, http.StatusForbidden)
+			writeRefusal(w, err)
+			return
+		}
+		if checked != nil {
+			var cancel context.CancelFunc
+			preflightCtx, cancel = credservice.BindContext(preflightCtx, checked)
+			defer cancel()
+		}
+	}
+
 	tr, err := h.getTransport()
 	if err != nil {
 		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialInvalidUpstreamCA, http.StatusInternalServerError)

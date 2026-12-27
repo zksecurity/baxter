@@ -83,6 +83,9 @@ type HetznerAuthResult struct {
 	// PairContexts maps each authorized pair in Pairs to the contexts of the
 	// live grants backing that pair at authorization time.
 	PairContexts map[grantval.Pair][]context.Context
+	// BeforeLookup checks a per-request policy before even a label lookup
+	// can use the project token. The result ends with the decided grant.
+	BeforeLookup func(context.Context, string) (context.Context, error)
 	// ConfirmUse returns the selected grants' contexts and their effective deadline. Its context
 	// names the request (credservice.WithRequest), as a policy may decide about each. Refusal is
 	// then why it refused.

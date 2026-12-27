@@ -194,6 +194,34 @@ func (c *memoryCore) projectHetznerLocked(ctx context.Context, s *sessionState, 
 		}
 		return end
 	}
+	// The route identifies the API even when the resolver still needs
+	// upstream metadata to identify the exact set of backing grants.
+	var checked *grantState
+	var checkedPair grants.Pair
+	var checkedCall call
+	meta.BeforeLookup = func(ctx context.Context, permission string) (context.Context, error) {
+		c.mu.Lock()
+		defer c.unlock()
+		now := c.now().UTC()
+		if ctx.Err() != nil || !current(ctx, now) {
+			return nil, ErrAccessDenied
+		}
+		for pair, gs := range backing {
+			if pair.Permission != permission || !slices.ContainsFunc(gs, func(g *grantState) bool { return g.opens() && live(g, now) }) {
+				continue
+			}
+			g, err := c.decideCallLocked(ctx, s, pair, "")
+			if err != nil {
+				return nil, err
+			}
+			if !current(ctx, c.now().UTC()) {
+				return nil, ErrAccessDenied
+			}
+			checked, checkedPair, checkedCall = g, pair, operationFrom(ctx).call
+			return g.ctx, nil
+		}
+		return nil, nil
+	}
 	meta.ConfirmUse = func(ctx context.Context, used []grants.Pair) ([]context.Context, time.Time, bool) {
 		c.mu.Lock()
 		defer c.unlock()
@@ -219,6 +247,10 @@ func (c *memoryCore) projectHetznerLocked(ctx context.Context, s *sessionState, 
 		}
 		for _, g := range slices.Clone(choices) {
 			if !g.opens() {
+				continue
+			}
+			if checked != nil && checkedPair == g.pairs[0] && checkedCall == operationFrom(ctx).call {
+				choices = append(choices, checked)
 				continue
 			}
 			decided, err := c.decideCallLocked(ctx, s, g.pairs[0], "")

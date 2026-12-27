@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zksecurity/baxter/internal/config"
 )
 
 // A bearer that is issued after a policy allowed one request must not allow others.
@@ -37,5 +39,20 @@ func TestIntegrationSecondBearerUnderPolicy(t *testing.T) {
 			send(c[2], http.StatusOK)
 			send(c[3], http.StatusForbidden)
 		})
+	}
+}
+
+// A DELETE can trigger a read of the resource's labels. Both calls must
+// stay on this side of the provider boundary until the policy allows it.
+func TestHetznerRefusalBeforeLookup(t *testing.T) {
+	f := newConfiguredBearerFixture(t, time.Hour, func(cfg *config.Config) {
+		setFixturePolicy(cfg, `allow() :- request("hcloud", "fixture", "GET", "/v1/servers").`)
+	})
+	b := f.issue(t, "hetzner/fixture", "")
+	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/servers", b.Token, http.StatusOK)
+	before := f.calls.Load()
+	f.request(t, f.owner, "DELETE", "/hcloud/fixture/v1/servers/10", b.Token, http.StatusForbidden)
+	if f.calls.Load() != before {
+		t.Fatal("a denied request triggered a provider lookup")
 	}
 }
