@@ -89,13 +89,14 @@ func testRevokeBeforeSend(t *testing.T, connected bool) {
 	ch, err := quictest.SSH(t, env.svc.AgentTLSOptions(), relay.ServeQUIC)(ctx, cert, sshwire.Open{
 		Operation: "exec", Box: concBox, Account: concAccount, Command: "cat",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ch.Close()
-	_ = ch.Data.Close()
+	// The revoke ends the connection, maybe even before the client has opened it.
 	var stderr bytes.Buffer
-	result, err := ch.Receive(nil, &stderr, nil)
+	var result any
+	if err == nil {
+		defer ch.Close()
+		_ = ch.Data.Close()
+		result, err = ch.Receive(nil, &stderr, nil)
+	}
 	if len(dials) != 1 || env.target.commands.Load() != 0 {
 		t.Fatalf("%d connections, %d commands on the box; want no command after the revoke", len(dials), env.target.commands.Load())
 	}
