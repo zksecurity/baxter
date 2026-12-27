@@ -311,6 +311,11 @@ func checkConstant(term ast.BaseTerm, k kinds) error {
 	switch kind {
 	case kindOp:
 		if _, ok := operationByName[value]; !ok {
+			for _, op := range namedOperations {
+				if strings.HasPrefix(op.Op, value+".") {
+					return fmt.Errorf("there is no operation %q: write the whole name, such as %s", value, op)
+				}
+			}
 			return fmt.Errorf("there is no operation %q", value)
 		}
 	case kindReadOp:

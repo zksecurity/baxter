@@ -279,14 +279,14 @@ func pathOf(op string, args []ast.BaseTerm) (pathWords, bool) {
 	return out, true
 }
 
-// namesForPolicies lists the names. Types with the same actions share a line.
+// namesForPolicies lists the names. Those with the same type and arguments share a line.
 var namesForPolicies = func() string {
 	const intro = `Requests to Hetzner also have names. DELETE /v1/servers/7 in the project ci is both of these, and a rule can use either:
 
     request("hcloud", "ci", "DELETE", "/v1/servers/7")
     request("hcloud.server.delete", "ci", "7")
 
-A name takes the project, and then what is in brackets below. An ID is a number. Write each name out: a variable for the operation is "hcloud" here. For reading everything in a project, use request("hcloud", "ci", "GET").
+For ACTION below, write one of the actions behind it. An ID is a number. Write each name out: a variable for the operation is "hcloud" here. For reading everything in a project, use request("hcloud", "ci", "GET").
 
 `
 	type group struct{ args, actions []string }
@@ -308,26 +308,16 @@ A name takes the project, and then what is in brackets below. An ID is a number.
 		}
 		groups[kind][i].actions = append(groups[kind][i].actions, action)
 	}
-	var lines []string
-	same := map[string][]string{}
-	for _, kind := range kinds {
-		var parts []string
-		for _, g := range groups[kind] {
-			part := strings.Join(g.actions, ", ")
-			if len(g.args) > 0 {
-				part = "[" + strings.Join(g.args, ", ") + "] " + part
-			}
-			parts = append(parts, part)
-		}
-		line := strings.Join(parts, "; ")
-		if same[line] == nil {
-			lines = append(lines, line)
-		}
-		same[line] = append(same[line], "`"+kind+"`")
-	}
 	out := intro
-	for _, line := range lines {
-		out += "- " + strings.Join(same[line], ", ") + ": " + line + "\n"
+	for _, kind := range kinds {
+		for _, g := range groups[kind] {
+			args := strings.Join(append([]string{"Project"}, g.args...), ", ")
+			if len(g.actions) == 1 {
+				out += fmt.Sprintf("- `request(\"%s.%s\", %s)`\n", kind, g.actions[0], args)
+			} else {
+				out += fmt.Sprintf("- `request(\"%s.ACTION\", %s)`: %s\n", kind, args, strings.Join(g.actions, ", "))
+			}
+		}
 	}
 	return out
 }()

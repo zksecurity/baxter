@@ -136,6 +136,7 @@ func TestNamesAndPaths(t *testing.T) {
 func TestNamesThatCannotMatch(t *testing.T) {
 	for policy, want := range map[string]string{
 		`allow() :- request("hcloud.server.destroy", "ci").`:                    "there is no operation",
+		`allow() :- request("hcloud.server", "ci", "delete").`:                  "write the whole name, such as request(\"hcloud.server.list\", Project)",
 		`allow() :- request("hcloud.server.delete", "ci", "web-1").`:            "takes the ID of the server",
 		`allow() :- request("hcloud.server.create", "ci", "7").`:                "takes 1 argument, not 2",
 		`allow() :- request("hcloud"), request("hcloud.server.delete").`:        "write two rules",
