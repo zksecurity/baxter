@@ -106,12 +106,18 @@ func TestLiveDeciderLog(t *testing.T) {
 			skipped++
 			continue
 		}
-		res, err := d.Decide(t.Context(), was.Input, decider.Options{})
+		var trace decider.Trace
+		res, err := d.Decide(decider.WithTrace(t.Context(), &trace), was.Input, decider.Options{})
 		if err != nil {
 			t.Errorf("%s: %v", was.ID, err)
 			continue
 		}
 		again++
+		for _, call := range trace.Calls {
+			if call.Answer != "" {
+				t.Logf("ANSWER id=%s\n%s", was.ID, call.Answer)
+			}
+		}
 		if res.Approved == was.Approved {
 			same++
 		}

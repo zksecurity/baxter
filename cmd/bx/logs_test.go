@@ -28,8 +28,8 @@ func TestCLILogs(t *testing.T) {
 		!strings.Contains(errOut, "run: bx add 'gateway:logs'") {
 		t.Fatalf("bx logs without a grant: code=%d out=%q err=%q", code, out, errOut)
 	}
-	if code, _, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--since", "1h"); code != exitUsage || errOut == "" {
-		t.Fatalf("bx logs with a flag: code=%d err=%q", code, errOut)
+	if code, _, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--until", "1h"); code != exitUsage || errOut == "" {
+		t.Fatalf("bx logs with an unknown flag: code=%d err=%q", code, errOut)
 	}
 	if code, _, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "extra"); code != exitUsage || errOut == "" {
 		t.Fatalf("bx logs with an argument: code=%d err=%q", code, errOut)
@@ -59,6 +59,12 @@ func TestCLILogs(t *testing.T) {
 	}
 	if !sawOtherAgent {
 		t.Fatalf("bx logs does not show the other agent's grant: %s", out)
+	}
+	if code, out, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--since", "1h"); code != exitOK || !strings.Contains(out, "grant_auto_approved") {
+		t.Fatalf("bx logs --since 1h: code=%d err=%q", code, errOut)
+	}
+	if code, out, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--since", "30d"); code != exitError || out != "" || !strings.Contains(errOut, "-log-dir") {
+		t.Fatalf("bx logs beyond what Baxter keeps: code=%d err=%q", code, errOut)
 	}
 }
 
