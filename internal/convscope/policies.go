@@ -16,9 +16,8 @@ import (
 // Policies are all that people wrote about an agent. The policy of the permission agent
 // comes after them, in Session.
 type Policies struct {
-	// General and Client are from the configuration: for all agents, and for those of
-	// one client.
-	General, Client string
+	// Client is from the configuration, for all agents of one client.
+	Client string
 	// Manual is what the agent asked for and a person approved.
 	Manual string
 }
@@ -30,7 +29,7 @@ type Decision struct {
 	// Auto lets the permission agent decide from the conversation.
 	Auto  bool
 	Deny  bool   // also what a person approved
-	By    string // the policy that decided: "general", "client" or "manual"
+	By    string // the policy that decided: "client" or "manual"
 	Error string
 }
 
@@ -41,7 +40,7 @@ type Decision struct {
 // that cannot be read.
 func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.RequestInfo) Decision {
 	var decided Decision
-	for _, policy := range []struct{ by, source string }{{"general", p.General}, {"client", p.Client}, {"manual", p.Manual}} {
+	for _, policy := range []struct{ by, source string }{{"client", p.Client}, {"manual", p.Manual}} {
 		if policy.source == "" {
 			continue
 		}
@@ -66,7 +65,7 @@ func (p Policies) Decide(ctx context.Context, facts Facts, req requestinfo.Reque
 // Check returns the first problem of the policies, for when Baxter starts, loads a new
 // configuration, or gets a manual policy. It must not go on with a policy that fails.
 func (p Policies) Check() error {
-	for _, policy := range []struct{ by, source string }{{"general", p.General}, {"client", p.Client}, {"manual", p.Manual}} {
+	for _, policy := range []struct{ by, source string }{{"client", p.Client}, {"manual", p.Manual}} {
 		if policy.source == "" {
 			continue
 		}

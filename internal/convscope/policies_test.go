@@ -38,24 +38,24 @@ func TestPolicies(t *testing.T) {
 		want     Decision
 	}{
 		{"nothing", Policies{}, dns, Decision{}},
-		{"client", Policies{General: noMain, Client: readDNS}, dns, Decision{Allow: true, By: "client"}},
+		{"client", Policies{Client: noMain + "\n" + readDNS}, dns, Decision{Allow: true, By: "client"}},
 		{"auto", Policies{Client: autoAcme}, push("dev"), Decision{Auto: true, By: "client"}},
 		{"nothing is auto by default", Policies{Client: autoAcme}, dns, Decision{}},
-		{"allow over auto", Policies{General: autoAcme, Client: pushAll}, push("dev"), Decision{Allow: true, By: "client"}},
+		{"allow over auto", Policies{Client: autoAcme + "\n" + pushAll}, push("dev"), Decision{Allow: true, By: "client"}},
 		{"manual over auto", Policies{Client: autoAcme, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
-		{"deny over auto", Policies{General: noMain, Client: autoAcme}, push("main"), Decision{Deny: true, By: "general"}},
+		{"deny over auto", Policies{Client: noMain + "\n" + autoAcme}, push("main"), Decision{Deny: true, By: "client"}},
 		{"auto of a manual policy", Policies{Manual: autoAcme}, push("dev"), Decision{}},
 		{"an exception of auto", Policies{Client: `auto() :- request("hcloud.write", "ci"), !gone(). gone() :- request("hcloud.write", "ci", "DELETE").`}, server(""), Decision{}},
 		{"an exception of auto that does not apply", Policies{Client: `auto() :- request("hcloud.write", "ci"), !gone(). gone() :- request("hcloud.write", "ci", "DELETE").`}, server("POST"), Decision{Auto: true, By: "client"}},
-		{"another client", Policies{General: noMain}, dns, Decision{}},
-		{"general", Policies{General: "allow(). " + noMain}, push("dev"), Decision{Allow: true, By: "general"}},
-		{"all but main", Policies{General: "allow(). " + noMain}, push("main"), Decision{Deny: true, By: "general"}},
-		{"manual", Policies{General: noMain, Client: readDNS, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
-		{"general deny", Policies{General: noMain, Client: pushAll, Manual: pushAll}, push("main"), Decision{Deny: true, By: "general"}},
+		{"no rule for it", Policies{Client: noMain}, dns, Decision{}},
+		{"everything", Policies{Client: "allow(). " + noMain}, push("dev"), Decision{Allow: true, By: "client"}},
+		{"all but main", Policies{Client: "allow(). " + noMain}, push("main"), Decision{Deny: true, By: "client"}},
+		{"manual", Policies{Client: noMain + "\n" + readDNS, Manual: pushAll}, push("dev"), Decision{Allow: true, By: "manual"}},
+		{"a deny next to an allow", Policies{Client: noMain + "\n" + pushAll, Manual: pushAll}, push("main"), Decision{Deny: true, By: "client"}},
 		{"client deny", Policies{Client: noMain, Manual: pushAll}, push("main"), Decision{Deny: true, By: "client"}},
 		{"manual deny", Policies{Client: pushAll, Manual: noMain}, push("main"), Decision{Deny: true, By: "manual"}},
-		{"a deny of a part", Policies{General: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Deny: true, By: "general"}},
-		{"a deny of another part", Policies{General: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server("POST"), Decision{Allow: true, By: "manual"}},
+		{"a deny of a part", Policies{Client: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server(""), Decision{Deny: true, By: "client"}},
+		{"a deny of another part", Policies{Client: `deny() :- request("hcloud.write", "ci", "DELETE").`, Manual: `allow() :- request("hcloud.write", "ci").`}, server("POST"), Decision{Allow: true, By: "manual"}},
 		// Reading is also a change with the method GET.
 		{"a deny of the same", Policies{Client: `deny() :- request("hcloud.write", "ci", "GET", "/v1/servers").`, Manual: readCI}, read("hcloud:read", "/v1/servers"), Decision{Deny: true, By: "client"}},
 		{"a deny of the same, later", Policies{Client: readCI, Manual: `deny() :- request("hcloud.write", _, M), M = "GET".`}, read("hcloud:read", "/v1/servers"), Decision{Deny: true, By: "manual"}},
@@ -74,7 +74,7 @@ func TestPolicies(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", test.name, got, test.want)
 		}
 	}
-	got := Policies{General: "deny( :-", Client: readDNS}.Decide(t.Context(), Facts{}, dns)
+	got := Policies{Client: "deny( :-\n" + readDNS}.Decide(t.Context(), Facts{}, dns)
 	if got.Allow || !got.Deny || got.Error == "" {
 		t.Errorf("a broken policy: %+v", got)
 	}
@@ -206,7 +206,7 @@ deny() :- request("git.push", "Acme/Widgets", "main").`,
 			t.Errorf("%s: %v, want %q", bad, err, want)
 		}
 	}
-	if err := (Policies{General: noPushes, Client: `alow().`}).Check(); err == nil || !strings.HasPrefix(err.Error(), "client policy: ") {
+	if err := (Policies{Client: `alow().`, Manual: noPushes}).Check(); err == nil || !strings.HasPrefix(err.Error(), "client policy: ") {
 		t.Errorf("policies: %v", err)
 	}
 }

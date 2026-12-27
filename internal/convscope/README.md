@@ -143,8 +143,8 @@ which this replaces.
 
 `Policies` combines what people wrote, before the permission agent is asked:
 
-- the **general** policy of the configuration, for all agents, such as never pushing to `main`;
-- the policy of the **client**, also in the configuration, such as reading DNS;
+- the policy of the **client** in the configuration, for all of its agents, such as reading
+  DNS, but never pushing to `main`;
 - the **manual** one, which the agent asked for and a person approved.
 
 A policy of the configuration has three kinds of rules: `allow()` gives access without
@@ -153,13 +153,12 @@ conversation, and `deny()` refuses, also what a person approved. Access is only 
 no rule covers needs a person.
 
 ```yaml
-policy: |
-  # Merges into main go through a release.
-  deny() :- request("git.push", "acme/widgets", "main").
-
 clients:
   t3:
     policy: |
+      # Merges into main go through a release.
+      deny() :- request("git.push", "acme/widgets", "main").
+
       # DNS is not secret.
       allow() :- request("cloudflare", "dns-read").
 
@@ -168,7 +167,8 @@ clients:
 ```
 
 One that allows is enough. One that denies a part of the request refuses it, whatever
-another one allows: with a deny for `main`, nobody can push to all branches.
+another one allows: with a deny for `main`, nobody can push to all branches. There is no
+policy for all clients: a rule for each of them has to be in each policy.
 
 `Check` runs when Baxter starts, loads a configuration or gets a manual policy, which
 fails with the first problem. It also refuses what can never match, such as an operation

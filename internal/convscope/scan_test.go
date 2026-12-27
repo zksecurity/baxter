@@ -220,7 +220,7 @@ func TestNamesOfUnnamedOperations(t *testing.T) {
 		if err := Check(tc.deny); err != nil {
 			t.Errorf("%s: %v", tc.deny, err)
 		}
-		if got := (Policies{General: tc.deny, Client: "allow()."}).Decide(t.Context(), Facts{}, tc.req); !got.Deny || got.Error != "" {
+		if got := (Policies{Client: tc.deny + "\n" + "allow()."}).Decide(t.Context(), Facts{}, tc.req); !got.Deny || got.Error != "" {
 			t.Errorf("%s: %+v", tc.deny, got)
 		}
 	}
@@ -234,7 +234,7 @@ func TestReadIncludesItsOperations(t *testing.T) {
 		if run := Evaluate(t.Context(), `allow() :- request("read", "acme/widgets"). `+deny, 1, Facts{}, req); run.Allow != want {
 			t.Errorf("%q in one policy: %+v", operation, run)
 		}
-		if got := (Policies{General: deny, Client: "allow()."}).Decide(t.Context(), Facts{}, req); got.Allow != want {
+		if got := (Policies{Client: deny + "\n" + "allow()."}).Decide(t.Context(), Facts{}, req); got.Allow != want {
 			t.Errorf("%q in two policies: %+v", operation, got)
 		}
 	}
@@ -321,7 +321,7 @@ func TestDenyInAnotherWay(t *testing.T) {
 		if err := Check(tc.deny); err != nil {
 			t.Errorf("%s: %v", tc.deny, err)
 		}
-		got := Policies{General: tc.deny, Client: "allow()."}.Decide(t.Context(), Facts{}, tc.req)
+		got := Policies{Client: tc.deny + "\n" + "allow()."}.Decide(t.Context(), Facts{}, tc.req)
 		if one := Evaluate(t.Context(), "allow(). "+tc.deny, 1, Facts{}, tc.req); got.Allow != tc.want || one.Allow != tc.want {
 			t.Errorf("%s\n%s %s%s: %+v, in one policy %t %s", tc.deny, tc.req.Permission, tc.req.Operation, tc.req.AWSResource, got, one.Allow, one.Error)
 		}
