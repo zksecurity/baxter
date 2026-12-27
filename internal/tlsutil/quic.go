@@ -2,7 +2,6 @@ package tlsutil
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -40,7 +39,7 @@ type AgentQUIC struct {
 	mu        sync.Mutex
 	active    map[*quic.Conn]struct{}
 	anonymous map[netip.Prefix]int
-	agents    map[[32]byte]int // connections for each key
+	agents    map[string]int   // connections for each agent
 	now       func() time.Time // the clock that certificates are checked with
 	// anonymousLifetime is anonymousConnLifetime, except in tests.
 	anonymousLifetime time.Duration
@@ -66,9 +65,11 @@ func newConnLimits(limit int) connLimits {
 // the limit for its kind is reached. leaf is the verified certificate, or nil.
 func (s *AgentQUIC) admit(c *quic.Conn, leaf *x509.Certificate) (func(), bool) {
 	from, enrolled := AddressGroup(c.RemoteAddr()), leaf != nil
-	var agent [32]byte
+	agent := ""
 	if enrolled {
-		agent = sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+		// The name stays when an agent renews its key. By key, the connections from before a
+		// renewal would leave it room for as many again.
+		agent = leaf.Subject.CommonName
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -179,7 +180,7 @@ func ListenQUIC(socket net.PacketConn, cfg *tls.Config, h http.Handler, ssh func
 		now = time.Now
 	}
 	return &AgentQUIC{now: now, transport: tr, ln: ln, api: api, ssh: ssh, limits: newConnLimits(limit), pending: pending,
-		active: make(map[*quic.Conn]struct{}), anonymous: make(map[netip.Prefix]int), agents: make(map[[32]byte]int), anonymousLifetime: anonymousConnLifetime}, nil
+		active: make(map[*quic.Conn]struct{}), anonymous: make(map[netip.Prefix]int), agents: make(map[string]int), anonymousLifetime: anonymousConnLifetime}, nil
 }
 
 func (s *AgentQUIC) Addr() net.Addr { return s.ln.Addr() }

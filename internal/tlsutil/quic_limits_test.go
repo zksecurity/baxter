@@ -100,7 +100,17 @@ func testAnonymousConnections(t *testing.T, limits connLimits, fit int) {
 			t.Fatalf("connection %d is within the limit and was closed", i)
 		}
 	}
+	// The agent renews its key each time. That gives it no more connections.
+	renew := func() {
+		priv, _ = mldsa.GenerateKey(mldsa.MLDSA65())
+		if _, cert, err = agentpki.IssueLeaf(ca, agentpki.LeafParams{
+			Name: "agent", PublicKey: priv.PublicKey(), NotBefore: now.Add(-time.Minute), NotAfter: cert.NotAfter,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for i := range limits.perAgent {
+		renew()
 		client, err := NewPinnedHTTP3Client(origin, pins, PinnedHTTPClientOptions{
 			ClientCert: &tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: priv, Leaf: cert},
 		})
@@ -115,6 +125,7 @@ func testAnonymousConnections(t *testing.T, limits connLimits, fit int) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 	}
+	renew()
 	if client, err := NewPinnedHTTP3Client(origin, pins, PinnedHTTPClientOptions{
 		ClientCert: &tls.Certificate{Certificate: [][]byte{cert.Raw}, PrivateKey: priv, Leaf: cert}, RequestTimeout: time.Second,
 	}); err != nil {
