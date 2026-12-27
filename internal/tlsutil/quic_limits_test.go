@@ -133,6 +133,8 @@ func testAnonymousConnections(t *testing.T, limits connLimits, fit int) {
 	} else if resp, err := client.Get(origin.Canonical); err == nil {
 		resp.Body.Close()
 		t.Error("one agent got more connections than its limit")
+	} else if !TooManyConnections(err) {
+		t.Errorf("the client does not know why: %v", err)
 	}
 	for _, c := range anonymous {
 		select {

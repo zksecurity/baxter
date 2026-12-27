@@ -23,6 +23,7 @@ import (
 	"github.com/zksecurity/baxter/internal/localproxy"
 )
 
+// Relay sends a request to Baxter. The user sees its errors.
 type Relay func(context.Context, string, *http.Request) (*http.Response, error)
 
 // PlaceholderToken satisfies gh without identifying or authorizing an agent.
@@ -174,7 +175,11 @@ func (p *Invocation) serve(w http.ResponseWriter, req *http.Request, host string
 	}
 	resp, err := relay(req.Context(), host, req)
 	if err != nil {
-		wire.Reject(w, http.StatusBadGateway, errcode.UpstreamError, "Could not reach Baxter’s GitHub proxy.")
+		// Like below, gh prints only a message at the top level. A relay gives no raw errors.
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(wire.ErrorHeader, errcode.UpstreamError.String())
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": err.Error(), "code": errcode.UpstreamError.String()})
 		return
 	}
 	defer resp.Body.Close()

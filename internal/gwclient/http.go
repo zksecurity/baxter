@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"reflect"
 	"slices"
@@ -93,6 +94,12 @@ func wrapTransportError(fallback string, err error) error {
 			}
 		}
 		return &TransportError{message: "Baxter refused the TLS connection (" + alert.Error() + ")", cause: err}
+	}
+	if tlsutil.TooManyConnections(err) {
+		return &TransportError{message: fallback + ": too many connections are open, try again", cause: err}
+	}
+	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() {
+		return &TransportError{message: fallback + ": the connection timed out", cause: err}
 	}
 	return &TransportError{message: fallback, cause: err}
 }

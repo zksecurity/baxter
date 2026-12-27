@@ -24,6 +24,9 @@ const DefaultMaxAgentConnections = 512
 // Only enrollment uses one, for a single request.
 const anonymousConnLifetime = time.Minute
 
+// connectionLimit is why Baxter closes a connection that has no place, see TooManyConnections.
+const connectionLimit = "connection limit"
+
 // SSHProtocol identifies one Baxter SSH session over QUIC.
 const SSHProtocol = "baxter-ssh/1"
 
@@ -208,7 +211,7 @@ func (s *AgentQUIC) Serve() error {
 		}
 		leave, ok := s.admit(c, leaf)
 		if !ok {
-			_ = c.CloseWithError(1, "connection limit")
+			_ = c.CloseWithError(1, connectionLimit)
 			continue
 		}
 		workers.Go(func() {

@@ -251,6 +251,7 @@ func TestLocalProxyTokenGrantMissingUsesStructuredHeaderOnly(t *testing.T) {
 		code           errcode.Code
 		bodyMsg        string
 		wantFlag       bool
+		relayErr       error
 		wantOutMessage string
 	}{
 		{
@@ -277,11 +278,20 @@ func TestLocalProxyTokenGrantMissingUsesStructuredHeaderOnly(t *testing.T) {
 			wantFlag:       false,
 			wantOutMessage: "policy denied",
 		},
+		{
+			name:           "no connection",
+			code:           errcode.UpstreamError,
+			relayErr:       errors.New("could not reach Baxter"),
+			wantOutMessage: "could not reach Baxter",
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			relay := func(_ context.Context, _ string, _ *http.Request) (*http.Response, error) {
+				if tc.relayErr != nil {
+					return nil, tc.relayErr
+				}
 				raw, err := json.Marshal(map[string]any{
 					"error": map[string]any{
 						"code":    tc.code.String(),

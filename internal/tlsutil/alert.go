@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
 )
 
 // tlsAlertType is crypto/tls's unexported type for an alert the peer sent.
@@ -50,4 +51,13 @@ func IsClientCertificateAlert(a tls.AlertError) bool {
 		return true
 	}
 	return false
+}
+
+// TooManyConnections reports whether Baxter closed the connection because of its limits.
+func TooManyConnections(err error) bool {
+	if e, ok := errors.AsType[*quic.ApplicationError](err); ok {
+		return e.Remote && e.ErrorMessage == connectionLimit
+	}
+	e, ok := errors.AsType[*http3.Error](err)
+	return ok && e.Remote && e.ErrorMessage == connectionLimit
 }
