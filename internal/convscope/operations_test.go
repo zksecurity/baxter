@@ -82,6 +82,22 @@ func TestCalls(t *testing.T) {
 	}
 }
 
+func TestWorkflowRefs(t *testing.T) {
+	for ref, want := range map[string]string{
+		"main":                      "main",
+		"refs/heads/main":           "main",
+		"refs/tags/main":            "refs/tags/main",
+		"refs/heads/refs/tags/main": "refs/heads/refs/tags/main",
+		"refs/heads/refs/heads/x":   "refs/heads/refs/heads/x",
+		"refs/heads/refs":           "refs",
+	} {
+		c, err := callOf(requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "workflow.dispatch", Target: "acme/widgets", Workflow: []byte(`{"id":"31","ref":"` + ref + `"}`)})
+		if err != nil || c.arg(2) != want {
+			t.Errorf("%s: %q, want %q (%v)", ref, c.arg(2), want, err)
+		}
+	}
+}
+
 func TestOneThing(t *testing.T) {
 	for _, req := range []requestinfo.RequestInfo{
 		{Permission: "github:contents:write", Operation: "git.push", Target: "acme/widgets", Branch: "agent/*"},

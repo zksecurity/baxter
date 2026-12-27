@@ -200,7 +200,12 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		for name, value := range w.Inputs {
 			inputs.Set(name, value)
 		}
-		return c(op, target, w.ID, strings.TrimPrefix(w.Ref, "refs/heads/"), cmp.Or(inputs.Encode(), "none"))
+		// A branch can be called refs/tags/main. Only its full name tells it from the tag.
+		ref := w.Ref
+		if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok && !strings.HasPrefix(branch, "refs/") {
+			ref = branch
+		}
+		return c(op, target, w.ID, ref, cmp.Or(inputs.Encode(), "none"))
 	case op == "pr.create":
 		return c(op, target, req.Head, req.Base)
 	case op == "run.rerun":
