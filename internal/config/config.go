@@ -47,7 +47,7 @@ type Config struct {
 	Capabilities     map[string]CapabilityConfig          `yaml:"capabilities,omitempty"`
 	Intents          *bool                                `yaml:"intents,omitempty"`
 	Decider          *DeciderConfig                       `yaml:"decider,omitempty"`
-	Auto             AutoConfig                           `yaml:"auto,omitempty"`
+	Permissions      PermissionsConfig                    `yaml:"permissions,omitempty"`
 	Access           map[string]*AccessEntry              `yaml:"access,omitempty"`
 	Lifetimes        LifetimesConfig                      `yaml:"lifetimes"`
 	Requests         RequestsConfig                       `yaml:"requests,omitempty"`
@@ -480,10 +480,10 @@ func (c *Config) CredentialSummaries() []cfgval.CredentialSummary {
 			LoadedAt: c.LoadedAt,
 		})
 	}
-	if c.Auto.Model != nil {
+	if c.Permissions.Auto.Model != nil {
 		out = append(out, cfgval.CredentialSummary{Name: "permission_agent", Type: "model-api-key", LoadedAt: c.LoadedAt})
 	}
-	if c.Auto.Conversations.T3Code != nil {
+	if c.Permissions.Auto.Conversations.T3Code != nil {
 		out = append(out, cfgval.CredentialSummary{Name: "t3code_conversations", Type: "t3code-token", LoadedAt: c.LoadedAt})
 	}
 	slices.SortFunc(out, func(a, b cfgval.CredentialSummary) int {

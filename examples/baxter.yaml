@@ -107,16 +107,17 @@ clients:
 # Shadow mode: try out the Datalog policies and write down what they would decide. The rules
 # under access: still decide. With model and conversations, Baxter sends conversations of agents
 # to the provider of the model (see docs/deploy.md).
-# auto:
-#   mode: shadow
-#   log: /var/lib/baxter/shadow
-#   model:
-#     name: gpt-6-luna
-#     api-key: REPLACE_ME_OPENAI_API_KEY
-#   conversations:
-#     t3code:
-#       url: https://t3.example/mcp
-#       token: REPLACE_ME_T3CODE_READ_ONLY_TOKEN
+# permissions:
+#   auto:
+#     mode: shadow
+#     log: /var/lib/baxter/shadow
+#     model:
+#       name: gpt-6-luna
+#       api-key: REPLACE_ME_OPENAI_API_KEY
+#     conversations:
+#       t3code:
+#         url: https://t3.example/mcp
+#         token: REPLACE_ME_T3CODE_READ_ONLY_TOKEN
 
 # Unencrypted principals ("user:<name>" or "idp:<group>") allowed to open /unlock while locked.
 # baxter-bootstrap

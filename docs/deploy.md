@@ -427,7 +427,7 @@ journalctl -u baxter.service -f
 | Baxter | AWS STS and the selected regional service endpoints | TCP `443` (HTTPS) | Assume the role and forward authorized requests |
 | Baxter | Cloudflare API | TCP `443` (HTTPS) | Per-grant token minting and cleanup |
 | Baxter | Hetzner API | TCP `443` (HTTPS) | Proxied Hetzner Cloud/Storage operations |
-| Baxter | `auto.model.endpoint` (default: `api.openai.com`) and `auto.conversations.t3code.url` | TCP `443` (HTTPS) | Shadow mode with a permission agent, if configured |
+| Baxter | `permissions.auto.model.endpoint` (default: `api.openai.com`) and `permissions.auto.conversations.t3code.url` | TCP `443` (HTTPS) | Shadow mode with a permission agent, if configured |
 | Baxter | Configured `decider.fast-check.endpoint` and `decider.slow-check.endpoint` (default: `api.openai.com`) | TCP `443` (HTTPS) | Automatic decisions for rules whose `approvers` include `decider` |
 | Baxter | Configured `secrets.*.destinations` | TCP `443` (HTTPS) | Forwarded secret requests (`/fwd/`) |
 | Baxter | Configured `boxes.*.host` | TCP `22` (or configured `port`, SSH) | SSH commands, shells and SFTP |
@@ -508,22 +508,23 @@ request, Baxter writes down what they would have said, next to what it really de
 `access:` rules and intents decide as before. It is off by default.
 
 ```yaml
-auto:
-  mode: shadow                       # off (default) or shadow
-  log: /var/lib/baxter/shadow        # a folder that only Baxter can read (mode 0700)
+permissions:
+  auto:
+    mode: shadow                       # off (default) or shadow
+    log: /var/lib/baxter/shadow        # a folder that only Baxter can read (mode 0700)
 
-  # Both are for the permission agent, a model that decides from the conversation. Without
-  # them, only clients.<name>.policy is tried.
-  model:
-    name: gpt-6-luna
-    api-key: REPLACE_ME
-    # effort: medium
-    # max-calls-per-hour: 60         # for all agents together
-    # endpoint: https://api.openai.com/v1/responses
-  conversations:
-    t3code:
-      url: https://t3.example/mcp    # what `t3 mcp url` prints, reachable over https
-      token: REPLACE_ME
+    # Both are for the permission agent, a model that decides from the conversation. Without
+    # them, only clients.<name>.policy is tried.
+    model:
+      name: gpt-6-luna
+      api-key: REPLACE_ME
+      # effort: medium
+      # max-calls-per-hour: 60         # for all agents together
+      # endpoint: https://api.openai.com/v1/responses
+    conversations:
+      t3code:
+        url: https://t3.example/mcp    # what `t3 mcp url` prints, reachable over https
+        token: REPLACE_ME
 ```
 
 **With `model`, Baxter reads the conversations of agents and sends them to the provider of the

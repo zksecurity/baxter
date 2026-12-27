@@ -55,7 +55,7 @@ func TestShadowModeChangesNoDecision(t *testing.T) {
 		client := cfg.Clients[enrolled.Client]
 		client.Policy = policy
 		cfg.Clients[enrolled.Client] = client
-		cfg.Auto = config.AutoConfig{Mode: mode, Log: dir}
+		cfg.Permissions.Auto = config.AutoConfig{Mode: mode, Log: dir}
 		m, err := NewUnlocked(cfg, nil, WithGitHubRepoResolver(githubrepo.Resolve))
 		if err != nil {
 			t.Fatal(err)
@@ -114,7 +114,7 @@ func TestShadowModeChangesNoDecision(t *testing.T) {
 func TestShadowModeSeesForwardedRequests(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "shadow")
 	cfg := enrolled.Config(t, concConfig(t), time.Now())
-	cfg.Auto = config.AutoConfig{Mode: config.AutoShadow, Log: dir}
+	cfg.Permissions.Auto = config.AutoConfig{Mode: config.AutoShadow, Log: dir}
 	m, err := NewUnlocked(cfg, nil, WithGitHubRepoResolver(githubrepo.Resolve))
 	if err != nil {
 		t.Fatal(err)

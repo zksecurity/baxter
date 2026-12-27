@@ -29,9 +29,17 @@ func TestAuto(t *testing.T) {
 		{shadow + agent + strings.Replace(chats, "https", "http", 1), "auto.conversations.t3code.url"},
 		{shadow + agent + strings.Replace(chats, "tok\n", "\"\"\n", 1), "auto.conversations.t3code.token"},
 	} {
-		_, err := ParseStrict([]byte(example + "\n" + tc.add))
+		_, err := ParseStrict([]byte(example + "\n" + under("permissions", tc.add)))
 		if tc.problem == "" && err != nil || tc.problem != "" && (err == nil || !strings.Contains(err.Error(), tc.problem)) {
 			t.Errorf("%q: %v, want %q", tc.add, err, tc.problem)
 		}
 	}
+}
+
+// under puts YAML below a key.
+func under(key, yaml string) string {
+	if yaml == "" {
+		return ""
+	}
+	return key + ":\n  " + strings.ReplaceAll(strings.TrimSuffix(yaml, "\n"), "\n", "\n  ") + "\n"
 }

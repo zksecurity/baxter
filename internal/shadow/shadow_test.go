@@ -151,7 +151,9 @@ func TestLimits(t *testing.T) {
 				<-block
 				return []convscope.Turn{{Author: convscope.Parent, Text: "Do something", At: start}}, nil
 			}},
-			Agent: judge(func(convscope.Explorer, requestinfo.RequestInfo) (convscope.Verdict, error) { return convscope.Verdict{}, nil }),
+			Agent: judge(func(convscope.Explorer, requestinfo.RequestInfo) (convscope.Verdict, error) {
+				return convscope.Verdict{}, nil
+			}),
 		})
 		defer r.Close()
 		r.Converses("id", "x:1")

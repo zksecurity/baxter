@@ -18,6 +18,11 @@ const (
 	AutoOn     AutoMode = "on"     // decide; not built yet
 )
 
+// PermissionsConfig has the ways in which an agent gets access.
+type PermissionsConfig struct {
+	Auto AutoConfig `yaml:"auto,omitempty"`
+}
+
 // AutoConfig is for decisions without a person: by the Datalog policies of the clients, and by
 // a permission agent that reads the conversation.
 type AutoConfig struct {
@@ -75,39 +80,39 @@ func (p AutoModelConfig) WithDefaults() AutoModelConfig {
 
 func (c *Config) validateAuto() error {
 	refuse := func(text string) error { return cfgval.Check("config: "+text, errors.New("config: "+text)) }
-	agent, chats := c.Auto.Model != nil, c.Auto.Conversations.T3Code != nil
-	switch c.Auto.Mode {
+	agent, chats := c.Permissions.Auto.Model != nil, c.Permissions.Auto.Conversations.T3Code != nil
+	switch c.Permissions.Auto.Mode {
 	case "", AutoOff:
 		return nil // the rest can stay in place for later
 	case AutoOn:
-		return refuse("auto.mode: on is not available yet, only off and shadow")
+		return refuse("permissions.auto.mode: on is not available yet, only off and shadow")
 	case AutoShadow:
 	default:
-		return refuse("auto.mode must be off or shadow")
+		return refuse("permissions.auto.mode must be off or shadow")
 	}
-	if !filepath.IsAbs(c.Auto.Log) || filepath.Clean(c.Auto.Log) != c.Auto.Log || c.Auto.Log == "/" {
-		return refuse("auto.mode: shadow needs auto.log, the full path of a folder for its log")
+	if !filepath.IsAbs(c.Permissions.Auto.Log) || filepath.Clean(c.Permissions.Auto.Log) != c.Permissions.Auto.Log || c.Permissions.Auto.Log == "/" {
+		return refuse("permissions.auto.mode: shadow needs permissions.auto.log, the full path of a folder for its log")
 	}
 	if agent != chats {
-		return refuse("auto.model and auto.conversations belong together: set both or none")
+		return refuse("permissions.auto.model and permissions.auto.conversations belong together: set both or none")
 	}
 	if !agent {
 		return nil
 	}
-	p := c.Auto.Model.WithDefaults()
+	p := c.Permissions.Auto.Model.WithDefaults()
 	switch {
 	case p.Name == "" || strings.TrimSpace(p.Name) != p.Name || len(p.Name) > maxDeciderModelLength:
-		return refuse("auto.model.name is required")
+		return refuse("permissions.auto.model.name is required")
 	case strings.TrimSpace(p.APIKey.Reveal()) == "":
-		return refuse("auto.model.api-key is required")
+		return refuse("permissions.auto.model.api-key is required")
 	case !validateDeciderEndpoint(p.Endpoint):
-		return refuse("auto.model.endpoint must be an https:// URL without userinfo, query, or fragment")
+		return refuse("permissions.auto.model.endpoint must be an https:// URL without userinfo, query, or fragment")
 	case p.MaxCallsPerHour < 1 || p.MaxCallsPerHour > maxAutoModelCalls:
-		return refuse("auto.model.max-calls-per-hour must be between 1 and 10000")
-	case !validateDeciderEndpoint(c.Auto.Conversations.T3Code.URL):
-		return refuse("auto.conversations.t3code.url must be an https:// URL without userinfo, query, or fragment")
-	case strings.TrimSpace(c.Auto.Conversations.T3Code.Token.Reveal()) == "":
-		return refuse("auto.conversations.t3code.token is required")
+		return refuse("permissions.auto.model.max-calls-per-hour must be between 1 and 10000")
+	case !validateDeciderEndpoint(c.Permissions.Auto.Conversations.T3Code.URL):
+		return refuse("permissions.auto.conversations.t3code.url must be an https:// URL without userinfo, query, or fragment")
+	case strings.TrimSpace(c.Permissions.Auto.Conversations.T3Code.Token.Reveal()) == "":
+		return refuse("permissions.auto.conversations.t3code.token is required")
 	}
 	return nil
 }
