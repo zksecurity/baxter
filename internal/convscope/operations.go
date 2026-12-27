@@ -139,6 +139,9 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		perm = op
 	}
 	if strings.Contains(op, ":") && !strings.Contains(op, " ") {
+		if op != perm {
+			return call{}, fmt.Errorf("%s is not an operation of %s", op, perm)
+		}
 		op = "" // the permission again, of a request without an operation
 	}
 	if req.Path != "" && !plainPath(req.Path) {
@@ -339,9 +342,5 @@ func fits(op, permission string) bool {
 }
 
 func isRead(op string) bool {
-	switch op {
-	case "read", "git.fetch", "repo.readme", "run.jobs", "run.job", "run.annotations", "run.artifacts":
-		return true
-	}
-	return strings.HasSuffix(op, ".view") || strings.HasSuffix(op, ".list")
+	return op == "read" || slices.Contains(readOperations, op)
 }
