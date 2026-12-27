@@ -100,13 +100,15 @@ func TestUnfinishedHandshakes(t *testing.T) {
 		t.Errorf("%d of 12 handshakes were let in, %d open", stalled, open)
 	}
 	close(release)
-	for i := 0; ; i++ {
+	// If the packets that end a connection get lost, only the timeout frees its place.
+	deadline := time.Now().Add(2 * DefaultHandshakeTimeout)
+	for {
 		c, err := dial(nil)
 		if err == nil {
 			_ = c.CloseWithError(0, "")
 			return
 		}
-		if i == 20 {
+		if time.Now().After(deadline) {
 			t.Fatalf("no place after the others ended: %v", err)
 		}
 		time.Sleep(100 * time.Millisecond)
