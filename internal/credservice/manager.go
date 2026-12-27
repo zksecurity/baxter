@@ -798,7 +798,8 @@ func (m *Manager) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error) {
 	}
 	c.usage.record("agent_identity_ca", m.enrollment.LastIssue())
 	snap, err := c.StatusSnapshot(ctx)
-	if err != nil || len(snap.Sessions) == 0 {
+	working := c.workingMembers()
+	if err != nil || len(snap.Sessions)+len(working) == 0 {
 		return snap, err
 	}
 	err = m.enrollment.WithOperatorStore(func(store *namestore.Store) error {
@@ -824,9 +825,24 @@ func (m *Manager) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error) {
 			}
 		}
 		// Sub-identities have no session of their own. Show them all, so that
-		// each can be removed.
+		// each can be removed, also below an agent without a session.
+		tops := make([]string, 0, len(snap.Sessions))
 		for _, session := range snap.Sessions {
-			for _, name := range store.Descendants(session.Identity.Name) {
+			tops = append(tops, session.Identity.Name)
+		}
+		for _, top := range working {
+			claims, ok := store.LookupEnrollment(top)
+			if !ok || seen[top] {
+				continue
+			}
+			seen[top] = true
+			tops = append(tops, top)
+			snap.IdleParents = append(snap.IdleParents, SessionView{
+				Identity: IdentityView{Name: top, Client: claims.Client, EnrolledAt: time.Unix(0, claims.EnrolledAtUnixNano).UTC()},
+			})
+		}
+		for _, top := range tops {
+			for _, name := range store.Descendants(top) {
 				if seen[name] {
 					continue
 				}

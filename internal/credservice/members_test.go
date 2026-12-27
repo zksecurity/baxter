@@ -246,3 +246,34 @@ func TestApprovalsSurviveTheRemovalOfASubIdentity(t *testing.T) {
 		}
 	}
 }
+
+// The owner can also remove a box whose agent has no session.
+func TestStatusShowsSubIdentitiesWithoutASession(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newConcManager(t, memberConfig(t))
+		parent, id := enrollTestPeer(t, m)
+		box := mintTestMember(t, m, parent, time.Minute)
+		admitTestPeer(t, m, box.req)
+		tree := func() map[string]string {
+			t.Helper()
+			snap, err := m.StatusSnapshot(t.Context())
+			if err != nil || len(snap.Sessions) != 0 {
+				t.Fatalf("%d sessions, %v", len(snap.Sessions), err)
+			}
+			out := map[string]string{}
+			for _, v := range snap.IdleParents {
+				out[v.Identity.Name] = v.Parent
+			}
+			return out
+		}
+		top := id.principal().Name()
+		if got := tree(); len(got) != 2 || got[box.name] != top {
+			t.Errorf("tree: %v", got)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if got := tree(); len(got) != 0 {
+			t.Errorf("tree after the lease: %v", got)
+		}
+	})
+}

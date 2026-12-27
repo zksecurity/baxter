@@ -3,6 +3,8 @@ package credservice
 import (
 	"bytes"
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/enroll"
@@ -132,4 +134,18 @@ func (c *memoryCore) memberTimes(name string) (until, lastSeen time.Time) {
 		return m.until, m.lastSeen
 	}
 	return time.Time{}, time.Time{}
+}
+
+// workingMembers returns the agents that sub-identities with a valid
+// certificate act for.
+func (c *memoryCore) workingMembers() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tops := make(map[string]bool)
+	for _, m := range c.members {
+		if c.now().Before(m.until) {
+			tops[m.peer.Principal().Name()] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(tops))
 }
