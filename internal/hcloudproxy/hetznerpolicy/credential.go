@@ -83,8 +83,11 @@ type HetznerAuthResult struct {
 	// PairContexts maps each authorized pair in Pairs to the contexts of the
 	// live grants backing that pair at authorization time.
 	PairContexts map[grantval.Pair][]context.Context
-	// ConfirmUse returns the selected grants' contexts and their effective deadline.
+	// ConfirmUse returns the selected grants' contexts and their effective deadline. Its context
+	// names the request (credservice.WithRequest), as a policy may decide about each. Refusal is
+	// then why it refused.
 	ConfirmUse func(ctx context.Context, used []grantval.Pair) ([]context.Context, time.Time, bool)
+	Refusal    error
 	// FinishUse rechecks the selected grants before disclosure, records
 	// accepted use, and returns the resulting effective deadline.
 	FinishUse func(ctx context.Context, accepted bool) (time.Time, bool)

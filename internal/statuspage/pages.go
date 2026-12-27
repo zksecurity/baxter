@@ -22,6 +22,7 @@ import (
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
+	"github.com/zksecurity/baxter/internal/logtext"
 	"github.com/zksecurity/baxter/internal/requestid"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -197,6 +198,7 @@ type grantAction struct {
 	IntentAnchor string
 	AuthorityID  string
 	GrantID      string
+	Only         string // the one request that the grant is for
 	CanRevoke    bool
 	RevokeLabel  string
 	// RevokeText is the visible text of the touch swipe button; it says
@@ -1310,6 +1312,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			baseAction := grantAction{
 				AuthorityID:    identity.ID,
 				GrantID:        grant.ID,
+				Only:           logtext.EscapeHashed(grant.Only, 200),
 				CanRevoke:      data.CanRevokeAll || grant.OwnedByActor,
 				Approver:       grant.ApprovedBy,
 				ApproverName:   sess.displayNameFor(grant.ApprovedBy),

@@ -32,7 +32,7 @@ func (e Explorer) Prompt(goal, policy string, req requestinfo.RequestInfo) (Prom
 	if err != nil {
 		return p, err
 	}
-	e.command = op == "ssh.exec"
+	e.command, e.api = op == "ssh.exec", req.Method != ""
 	var failed error
 	text := func(v any) string { // maps are sorted by key, so it is the same each time
 		var b strings.Builder

@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -171,6 +173,24 @@ func writeCloudflareNoGrant(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusForbidden)
 	_, _ = io.WriteString(w, cloudflareNoGrantBody)
+}
+
+// methodOverrides are headers that some APIs take as the method.
+var methodOverrides = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
+
+// refusal explains why Baxter did not decide for a request.
+func refusal(w http.ResponseWriter, err error) (auditlog.DenialCode, int, string) {
+	if limited, ok := errors.AsType[*credservice.AutoDecideRateLimitError](err); ok {
+		w.Header().Set("Retry-After", strconv.Itoa(limited.RetryAfterSeconds()))
+		return auditlog.DenialLimitReached, http.StatusTooManyRequests, limited.Error()
+	}
+	message := "Baxter: your intent does not cover this request."
+	if missing, ok := errors.AsType[*credservice.MissingGrantError](err); ok {
+		if needs := missing.Needs(); len(needs) == 1 {
+			message += " " + needs[0].AdviceText()
+		}
+	}
+	return auditlog.DenialGrantMissing, http.StatusForbidden, message
 }
 
 func writeServiceUnavailableJSON(w http.ResponseWriter, payload string) {
@@ -476,6 +496,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			deny(auditlog.DenialUpgradeWithBody, http.StatusBadRequest, "upgrade request must not have a body")
 			return
 		}
+	}
+
+	if authRes.Decide != nil {
+		// A policy decides by the method and path, so nothing may tell the API another one.
+		if slices.ContainsFunc(methodOverrides, func(name string) bool { return len(r.Header.Values(name)) != 0 }) {
+			deny(auditlog.DenialInvalidRequest, http.StatusForbidden, "Baxter: a request that a policy decides must not have a header that changes its method")
+			return
+		}
+		decided, err := authRes.Decide(upstreamCtx, r.Method, rawUpstreamPath)
+		if err != nil {
+			reason, status, message := refusal(w, err)
+			deny(reason, status, message)
+			return
+		}
+		authRes = decided
+		var cancel context.CancelFunc
+		sendCtx, cancel = credservice.BindContext(sendCtx, authRes.DecidedCtx)
+		defer cancel()
+		startWatch(authRes, isUpgrade)
 	}
 
 	if upload != nil {

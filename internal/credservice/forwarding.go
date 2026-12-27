@@ -48,7 +48,7 @@ func (m *Manager) AuthorizeForwardingGrant(ctx context.Context, identity Identit
 		return nil, err
 	}
 	g := s.grants[grantID]
-	if g == nil || !c.isGrantLiveLocked(g, now) || !grants.Covers(g.pairs[0], pair) {
+	if g == nil || !g.allowsCall(toolOperation{}) || !c.isGrantLiveLocked(g, now) || !grants.Covers(g.pairs[0], pair) {
 		return nil, ErrAccessDenied
 	}
 	if err := ctx.Err(); err != nil {
@@ -163,6 +163,38 @@ func (m *Manager) AuthorizeToken(ctx context.Context, rawToken, origin string, s
 		ExpiresAt: earliestDeadline(b.expiresAt, b.slot.deadline), Ctx: b.ctx, Done: b.grant.ctx.Done()}
 	cfg, cf := c.cfg, c.cf
 	current := func() bool { return cfg == c.cfg }
+	if b.grant.opens() {
+		allowed := current
+		// The bearer allows nothing itself. Without a decision, there is no credential below.
+		if selected != nil && selected.decided != nil {
+			if g := selected.decided; b.slot.grants[g.id] != g || !c.isGrantLiveLocked(g, c.now().UTC()) {
+				return nil, ErrInvalidToken
+			}
+			res.decided, res.DecidedCtx = selected.decided, selected.decided.ctx
+		} else {
+			res.Decide = func(ctx context.Context, method, path string) (*TokenAuthResult, error) {
+				c.mu.Lock()
+				defer c.unlock()
+				if !allowed() || !c.canUseBearerLocked(ctx, b, c.now().UTC()) {
+					return nil, ErrInvalidToken
+				}
+				g, err := c.decideCallLocked(WithRequest(ctx, method, path), b.slot, pair, b.grant.cloudflareResource)
+				if err != nil {
+					return nil, err
+				}
+				if !allowed() || !c.canUseBearerLocked(ctx, b, c.now().UTC()) {
+					return nil, ErrInvalidToken // that took a while
+				}
+				next := *res
+				next.Decide, next.decided, next.DecidedCtx = nil, g, g.ctx
+				return &next, nil
+			}
+		}
+		current = func() bool {
+			g := res.decided
+			return allowed() && g != nil && b.slot.grants[g.id] == g && c.isGrantLiveLocked(g, c.now().UTC())
+		}
+	}
 	res.ConfirmUse = func(ctx context.Context) (time.Time, error) {
 		c.mu.Lock()
 		defer c.unlock()
@@ -194,7 +226,10 @@ func (m *Manager) AuthorizeToken(ctx context.Context, rawToken, origin string, s
 		if !ok {
 			return res, ErrAccessDenied
 		}
-		res.SecretValue, res.Inject, res.UpstreamCA, res.Upgrade = inject.Value, inject.Inject, inject.UpstreamCA, inject.Upgrade
+		res.Inject, res.UpstreamCA, res.Upgrade = inject.Inject, inject.UpstreamCA, inject.Upgrade
+		if res.Decide == nil {
+			res.SecretValue = inject.Value
+		}
 	case grants.TargetCloudflare:
 		if b.origin != origin {
 			return res, ErrDestinationMismatch

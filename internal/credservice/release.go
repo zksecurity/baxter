@@ -210,7 +210,7 @@ func (c *memoryCore) release(ctx context.Context, identity Identity, in releaseI
 	if c.pruneSessionLocked(s, now) && !in.All {
 		for _, gid := range s.grantOrder {
 			g := s.grants[gid]
-			if g.isStanding() {
+			if g.isStanding() || !g.allowsCall(toolOperation{}) {
 				continue
 			}
 			if len(sel.pairSelectors) == 0 || slices.ContainsFunc(sel.pairSelectors, func(ps grants.Pair) bool {

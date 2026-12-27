@@ -321,7 +321,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 </form></details>{{end}}
 {{- end -}}
 {{- define "approver" -}}{{if .IntentAnchor}}<a href="#{{.IntentAnchor}}">Approved Intent</a>{{else if or .AutoApproved .AutoIntentID}}<span class="auto-approved">Auto-Approved</span>{{else}}Approved by {{if .ApproverName}}<bdi title="{{.Approver}}">{{.ApproverName}}</bdi>{{else}}<code><bdi>{{.Approver}}</bdi></code>{{end}}{{end}}{{- end -}}
-{{- define "grantRowMeta" -}}{{if .ShowApprover}}{{template "approver" .Grant}}{{if .Grant.LastUsedAt}} · {{end}}{{end}}{{if .Grant.LastUsedAt}}Last used {{.Grant.LastUsedAt}}{{end}}{{- end -}}
+{{- define "grantRowMeta" -}}{{with .Grant.Only}}Only <code><bdi>{{.}}</bdi></code> · {{end}}{{if .ShowApprover}}{{template "approver" .Grant}}{{if .Grant.LastUsedAt}} · {{end}}{{end}}{{if .Grant.LastUsedAt}}Last used {{.Grant.LastUsedAt}}{{end}}{{- end -}}
 {{- define "revokeButton" -}}
 <form class="revoke-form" method="post" action="/revoke/grant"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="authority_id" value="{{.Grant.AuthorityID}}"><input type="hidden" name="grant_id" value="{{.Grant.GrantID}}"><button class="revoke-x" type="submit" aria-label="{{.Grant.RevokeLabel}}" title="{{.Grant.RevokeLabel}}">{{revokeIcon}}</button></form>
 {{- end -}}

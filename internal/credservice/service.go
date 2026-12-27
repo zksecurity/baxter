@@ -1012,6 +1012,9 @@ func preferredGrant(g, current *grantState) bool {
 	if current == nil {
 		return true
 	}
+	if g.opens() != current.opens() {
+		return !g.opens() // one that allows something
+	}
 	end, previous := g.expiry(), current.expiry()
 	if !end.Equal(previous) {
 		return end.IsZero() || (!previous.IsZero() && end.After(previous))
@@ -1622,7 +1625,8 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 	if s != nil {
 		res.AuthorityGeneration = s.id
 		for _, gid := range s.grantOrder {
-			if g, ok := s.grants[gid]; ok && !g.isStanding() && c.isGrantLiveLocked(g, now) {
+			// An agent would take one for a single request as one for all.
+			if g, ok := s.grants[gid]; ok && !g.isStanding() && g.allowsCall(toolOperation{}) && c.isGrantLiveLocked(g, now) {
 				res.LiveGrants = append(res.LiveGrants, grantToView(g))
 				res.LiveGrantTerms = append(res.LiveGrantTerms, c.liveGrantResultLocked(s, g, g.pairs[0]))
 			}
@@ -1951,6 +1955,7 @@ func grantToView(g *grantState) GrantView {
 	}
 	return GrantView{
 		ID:                    g.id,
+		Only:                  g.operation.call.String(),
 		ApprovedBy:            g.approvedBy,
 		Pairs:                 append([]grants.Pair(nil), g.pairs...),
 		Lifetime:              g.lifetime,

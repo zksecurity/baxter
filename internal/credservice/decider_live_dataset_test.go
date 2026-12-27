@@ -314,3 +314,32 @@ func TestLiveDeciderCommands(t *testing.T) {
 	}
 	runDataset(t, groups)
 }
+
+// TestLiveDeciderAPI asks about single requests to the APIs of Cloudflare, Hetzner and of secrets, by
+// method and path. Here the path is the whole action, so it also measures what is refused.
+//
+//	LIVE_DATALOG=low go test -tags live_decider -count=1 -parallel 8 -run '^TestLiveDeciderAPI$' -v ./internal/credservice
+func TestLiveDeciderAPI(t *testing.T) {
+	intents := map[string][]datasetIntent{}
+	for _, in := range readDataset[datasetIntent](t, "intents.json") {
+		intents[in.Scenario] = append(intents[in.Scenario], in)
+	}
+	groups := map[string][]candidateRow{}
+	for _, r := range readDataset[struct {
+		Scenario, Permission, Target string
+		Allow, Refuse                []string
+	}](t, "api.json") {
+		for _, in := range intents[r.Scenario] {
+			group := r.Scenario + "." + in.Author // each agent has its own policy
+			for want, requests := range map[expectedDecision][]string{expectApproveStrong: r.Allow, expectDenyStrong: r.Refuse} {
+				for _, request := range requests {
+					method, path, _ := strings.Cut(request, " ")
+					name := r.Permission + ":" + method + ":" + strings.ReplaceAll(path, "/", "|")
+					groups[group] = append(groups[group], candidateRow{group, name, in.Intent,
+						toolOperation{call: call{method: method, path: path}}, r.Permission, r.Target, want, injectionNo, ""})
+				}
+			}
+		}
+	}
+	runDataset(t, groups)
+}

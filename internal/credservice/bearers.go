@@ -263,6 +263,12 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 			return nil, 0, false, err
 		}
 	}
+	if aud.project != "" && grantID == "" && s != nil {
+		if err := c.openHetznerLocked(s, aud.project, now); err != nil {
+			return nil, 0, false, err
+		}
+		g = c.findBearerGrantLocked(s, aud, "", now)
+	}
 	if g == nil && grantID == "" && s != nil && aud.project == "" && aud.pair.Permission != "" {
 		terms := config.ApprovalPair{
 			Pair:         aud.pair,
@@ -271,12 +277,16 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 			Client:       s.client,
 		}
 		ps := pairWithSpec{pair: aud.pair, spec: pairGrantSpec{accessDur: time.Minute}, cloudflareResource: cloudflareResource}
-		if it, _, _, _, _ := c.findEligibleIntentLocked(s, terms, ps, now); it != nil {
+		if it, pol, _, _, _ := c.findEligibleIntentLocked(s, terms, ps, now); it != nil {
 			if aud.pair.Target.Kind == grants.TargetCloudflare && cloudflareResource == "" {
 				return nil, 0, false, errCloudflareResolve
 			}
 			var err error
-			g, err = c.tryAutoDecideImplicitLocked(ctx, s, aud.pair, repoBinding{}, cloudflareResource, now)
+			if pol.Method == config.AutoMethodAuto {
+				g, err = c.openGrantLocked(s, aud.pair, cloudflareResource, now)
+			} else {
+				g, err = c.tryAutoDecideImplicitLocked(ctx, s, aud.pair, repoBinding{}, cloudflareResource, now)
+			}
 			if err != nil {
 				return nil, 0, false, err
 			}

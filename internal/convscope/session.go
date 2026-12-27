@@ -226,8 +226,8 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		if s.LogDropped != nil && len(problems) > 0 {
 			s.LogDropped(problems)
 		}
-		if err == nil && try == 0 && op == "ssh.exec" {
-			// With commands, a deny() for all but some is common. It would settle each variant.
+		if err == nil && try == 0 && (op == "ssh.exec" || req.Method != "") {
+			// With commands and API requests, a deny() for all but some is common. It would settle each variant.
 			err = contradiction(ctx, policy, len(turns), facts)
 		}
 		if err == nil {

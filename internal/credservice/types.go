@@ -321,6 +321,14 @@ type TokenAuthResult struct {
 	// OnUpstreamStatus, when set, is called with the upstream response status
 	// (used to notice a minted credential the provider no longer accepts).
 	OnUpstreamStatus func(status int)
+	// Decide is set if the bearer allows nothing itself: each request with it is decided. Until
+	// then there is no credential, and ConfirmUse and RecordUse fail. The result is for the one
+	// request, and is what later calls of AuthorizeToken take as the selection. The path is as
+	// it is sent, without the query.
+	Decide func(ctx context.Context, method, path string) (*TokenAuthResult, error)
+	// DecidedCtx ends with the grant that a decision gave. It is nil if there was none.
+	DecidedCtx context.Context
+	decided    *grantState
 }
 
 // RequestAccessResult holds the result returned to request_access (§5.2 step 2).
@@ -645,6 +653,7 @@ type IntentView struct {
 type GrantView struct {
 	ReviewPairs    []ApprovePairView `json:"-"` // Captured evidence and constraints for the owner UI.
 	ID             string
+	Only           string `json:"only,omitempty"` // the one request that it is for, or empty for all
 	ApprovedBy     string
 	Pairs          []grants.Pair
 	Lifetime       string

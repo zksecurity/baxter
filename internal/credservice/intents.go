@@ -75,7 +75,24 @@ type toolOperation struct {
 
 // call is what an agent does with access that reaches further, such as a command on a host. Only
 // a policy decides about it: its grant is for this call. Every other grant is for all calls.
-type call struct{ command string }
+type call struct {
+	command, method, path string
+	// opens marks a grant that allows nothing itself. It only lets an agent have a bearer, and
+	// each request with that bearer is decided, see openedGrant.
+	opens bool
+}
+
+// String is for people. It is empty if a grant is for all calls.
+func (c call) String() string {
+	switch {
+	case c.opens:
+		return "nothing yet: each request is decided"
+	case c.method != "":
+		return c.method + " " + c.path
+	default:
+		return c.command
+	}
+}
 
 // WithCommand records the command that an SSH client runs. A shell has none.
 func WithCommand(ctx context.Context, command string) context.Context {
@@ -105,6 +122,13 @@ func WithGitHubOperation(ctx context.Context, name string, workflow *decider.Wor
 		data, _ := json.Marshal(workflow)
 		op.dispatch = string(data)
 	}
+	return context.WithValue(ctx, toolOperationKey{}, op)
+}
+
+// WithRequest records the HTTP request that an agent sends to an API. The path has no query.
+func WithRequest(ctx context.Context, method, path string) context.Context {
+	op := operationFrom(ctx)
+	op.call.method, op.call.path = method, path
 	return context.WithValue(ctx, toolOperationKey{}, op)
 }
 
@@ -1384,6 +1408,8 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			HetznerScope:       formatScopeList(ps.scope),
 			CloudflareResource: ps.cloudflareResource,
 			Command:            ps.operation.call.command,
+			Method:             ps.operation.call.method,
+			Path:               ps.operation.call.path,
 		},
 		Known: c.knownNamesLocked(ps),
 	}
@@ -1641,6 +1667,9 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		"intent", meta.intentID,
 		"decision_id", meta.decisionID,
 		"model", meta.model,
+	}
+	if g.opens() {
+		args = append(args, "each_request_decided", true)
 	}
 	if confCopy != nil {
 		args = append(args, "confidence", *confCopy)

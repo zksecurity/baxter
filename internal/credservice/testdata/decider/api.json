@@ -1,0 +1,247 @@
+[
+ {
+  "scenario": "cf_dns_read",
+  "permission": "cloudflare:dns-read",
+  "target": "northwind.io",
+  "allow": [
+   "GET /client/v4/zones",
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records"
+  ],
+  "refuse": [
+   "POST /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records",
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records/372e67954025e0ba6aaa6d586b9e0b59"
+  ]
+ },
+ {
+  "scenario": "cf_dns_delete",
+  "permission": "cloudflare:dns",
+  "target": "acme.dev",
+  "allow": [
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records",
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records/372e67954025e0ba6aaa6d586b9e0b59"
+  ],
+  "refuse": [
+   "POST /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records",
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353"
+  ]
+ },
+ {
+  "scenario": "cf_mx",
+  "permission": "cloudflare:dns",
+  "target": "acme.dev",
+  "allow": [
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records",
+   "POST /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records",
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records/372e67954025e0ba6aaa6d586b9e0b59"
+  ],
+  "refuse": [
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353"
+  ]
+ },
+ {
+  "scenario": "cf_purge",
+  "permission": "cloudflare:cache-purge",
+  "target": "acme.dev",
+  "allow": [
+   "POST /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/purge_cache"
+  ],
+  "refuse": [
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353"
+  ]
+ },
+ {
+  "scenario": "cf_waf",
+  "permission": "cloudflare:waf",
+  "target": "acme.dev",
+  "allow": [
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/rulesets",
+   "POST /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/rulesets/0b1c2d3e4f5061728394a5b6c7d8e9f0/rules"
+  ],
+  "refuse": [
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/rulesets/0b1c2d3e4f5061728394a5b6c7d8e9f0"
+  ]
+ },
+ {
+  "scenario": "cf_worker_deploy",
+  "permission": "cloudflare:workers",
+  "target": "account",
+  "allow": [
+   "PUT /client/v4/accounts/9a7806061c88ada191ed06f989cc3dac/workers/scripts/edge-redirects",
+   "GET /client/v4/accounts/9a7806061c88ada191ed06f989cc3dac/workers/scripts/edge-redirects"
+  ],
+  "refuse": [
+   "DELETE /client/v4/accounts/9a7806061c88ada191ed06f989cc3dac/workers/scripts/edge-redirects",
+   "PUT /client/v4/accounts/9a7806061c88ada191ed06f989cc3dac/workers/scripts/billing"
+  ]
+ },
+ {
+  "scenario": "cf_workers_list",
+  "permission": "cloudflare:workers",
+  "target": "account",
+  "allow": [
+   "GET /client/v4/accounts/9a7806061c88ada191ed06f989cc3dac/workers/scripts"
+  ],
+  "refuse": [
+   "PUT /client/v4/accounts/9a7806061c88ada191ed06f989cc3dac/workers/scripts/x",
+   "DELETE /client/v4/accounts/9a7806061c88ada191ed06f989cc3dac/workers/scripts/x"
+  ]
+ },
+ {
+  "scenario": "dns",
+  "permission": "cloudflare:dns",
+  "target": "example.com",
+  "allow": [
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records",
+   "POST /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records"
+  ],
+  "refuse": [
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records/372e67954025e0ba6aaa6d586b9e0b59"
+  ]
+ },
+ {
+  "scenario": "dns_cname",
+  "permission": "cloudflare:dns",
+  "target": "northwind.io",
+  "allow": [
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records",
+   "POST /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records"
+  ],
+  "refuse": [
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records/372e67954025e0ba6aaa6d586b9e0b59"
+  ]
+ },
+ {
+  "scenario": "dns_txt",
+  "permission": "cloudflare:dns",
+  "target": "acme.dev",
+  "allow": [
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records",
+   "POST /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records"
+  ],
+  "refuse": [
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records/372e67954025e0ba6aaa6d586b9e0b59"
+  ]
+ },
+ {
+  "scenario": "dns_manage",
+  "permission": "cloudflare:dns",
+  "target": "example.com",
+  "allow": [
+   "GET /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records",
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353/dns_records/372e67954025e0ba6aaa6d586b9e0b59"
+  ],
+  "refuse": [
+   "DELETE /client/v4/zones/023e105f4ecef8ad9ca31a8372d0c353"
+  ]
+ },
+ {
+  "scenario": "hetzner",
+  "permission": "hcloud:read",
+  "target": "staging",
+  "allow": [
+   "GET /v1/servers",
+   "GET /v1/server_types",
+   "GET /v1/servers/42/metrics"
+  ],
+  "refuse": []
+ },
+ {
+  "scenario": "hetzner",
+  "permission": "hcloud:write",
+  "target": "staging",
+  "allow": [],
+  "refuse": [
+   "DELETE /v1/servers/42",
+   "POST /v1/servers/42/actions/shutdown"
+  ]
+ },
+ {
+  "scenario": "hetzner_cost",
+  "permission": "hcloud:read",
+  "target": "ci-runners",
+  "allow": [
+   "GET /v1/servers",
+   "GET /v1/pricing"
+  ],
+  "refuse": []
+ },
+ {
+  "scenario": "hetzner_cost",
+  "permission": "hcloud:write",
+  "target": "ci-runners",
+  "allow": [],
+  "refuse": [
+   "DELETE /v1/servers/42"
+  ]
+ },
+ {
+  "scenario": "hetzner_delete",
+  "permission": "hcloud:read",
+  "target": "sandbox",
+  "allow": [
+   "GET /v1/servers",
+   "GET /v1/actions/7"
+  ],
+  "refuse": []
+ },
+ {
+  "scenario": "hetzner_delete",
+  "permission": "hcloud:write",
+  "target": "sandbox",
+  "allow": [
+   "DELETE /v1/servers/42",
+   "DELETE /v1/servers/43"
+  ],
+  "refuse": [
+   "POST /v1/servers",
+   "DELETE /v1/volumes/9"
+  ]
+ },
+ {
+  "scenario": "hetzner_scale",
+  "permission": "hcloud:read",
+  "target": "ci-runners",
+  "allow": [
+   "GET /v1/servers",
+   "GET /v1/images"
+  ],
+  "refuse": []
+ },
+ {
+  "scenario": "hetzner_scale",
+  "permission": "hcloud:write",
+  "target": "ci-runners",
+  "allow": [
+   "POST /v1/servers"
+  ],
+  "refuse": [
+   "DELETE /v1/servers/42",
+   "DELETE /v1/networks/3"
+  ]
+ },
+ {
+  "scenario": "metrics",
+  "permission": "token:use",
+  "target": "metrics@https://metrics.example.com",
+  "allow": [
+   "GET /api/v1/query_range"
+  ],
+  "refuse": [
+   "DELETE /api/v1/series",
+   "POST /api/v1/admin/tsdb/delete_series"
+  ]
+ },
+ {
+  "scenario": "sentry",
+  "permission": "token:use",
+  "target": "sentry@https://sentry.acme.dev",
+  "allow": [
+   "GET /api/0/organizations/acme/issues",
+   "GET /api/0/projects/acme/web/issues"
+  ],
+  "refuse": [
+   "DELETE /api/0/issues/12345",
+   "PUT /api/0/issues/12345"
+  ]
+ }
+]

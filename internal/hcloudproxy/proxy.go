@@ -264,6 +264,23 @@ func writePolicyError(w http.ResponseWriter, pErr *policyError, need *credservic
 	}
 }
 
+// writeRefusal answers a request that no policy allows.
+func writeRefusal(w http.ResponseWriter, err error) {
+	if limited, ok := errors.AsType[*credservice.AutoDecideRateLimitError](err); ok {
+		w.Header().Set("Retry-After", strconv.Itoa(limited.RetryAfterSeconds()))
+		writeUpstreamErrorBody(w, http.StatusTooManyRequests, "rate_limit_exceeded", limited.Error())
+		return
+	}
+	const message = "Baxter: your intent does not cover this request"
+	if missing, ok := errors.AsType[*credservice.MissingGrantError](err); ok {
+		if needs := missing.Needs(); len(needs) == 1 {
+			writeErrorBody(w, http.StatusForbidden, errcode.GrantMissing, message+"; "+needs[0].AdviceText(), &needs[0])
+			return
+		}
+	}
+	writeErrorBody(w, http.StatusForbidden, errcode.PermissionDenied, message, nil)
+}
+
 // writeUpstreamErrorBody writes a JSON error in Hetzner's shape using an
 // upstream Hetzner error code (such as rate_limit_exceeded) rather than a
 // Baxter policy code.
@@ -826,7 +843,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			evidence = nil
 		}
 		var end time.Time
-		selected, end, confirmed = authRes.ConfirmUse(upstreamCtx, used)
+		selected, end, confirmed = authRes.ConfirmUse(credservice.WithRequest(upstreamCtx, r.Method, "/v1"+matched.CanonicalPath), used)
 		if confirmed && applyOperationDeadline(end) {
 			confirmedPairs = used
 			for _, grantCtx := range selected {
@@ -873,6 +890,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	policyClient = nil
 	client.onZonesPage = nil
 	rawBody = nil
+	if !confirmed && authRes.Refusal != nil && !ended() {
+		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantMissing, http.StatusForbidden)
+		writeRefusal(w, authRes.Refusal)
+		return
+	}
 	if !confirmed || ended() {
 		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 		writeGrantEnded(w)

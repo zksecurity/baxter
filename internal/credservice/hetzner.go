@@ -70,7 +70,9 @@ func (c *memoryCore) hetznerUsePairsLocked(s *sessionState, project string, now 
 	var held []grants.Pair
 	for _, g := range s.grants {
 		if matchesHetznerProject(g, project) && !standingDangerous(g) && c.isGrantLiveLocked(g, now) {
-			held = append(held, g.projectPairs()...)
+			if !g.opens() && g.operation.call == callOfAll { // others allow no more than one request
+				held = append(held, g.projectPairs()...)
+			}
 		}
 	}
 	return func(g *grantState) []grants.Pair {
@@ -120,6 +122,9 @@ func (c *memoryCore) projectHetznerLocked(ctx context.Context, s *sessionState, 
 		if (b != nil && b.grant != nil && g != b.grant) || !matchesHetznerProject(g, project) ||
 			!c.isGrantLiveLocked(g, now) || len(pairsOf(g)) == 0 {
 			continue
+		}
+		if g.operation.call != callOfAll && (!g.opens() || c.holdsHetznerLocked(s, project, g.pairs[0].Permission, false, now)) {
+			continue // for one request, or in the way of what a person allowed
 		}
 		if preferredGrant(g, best) {
 			best = g
@@ -212,6 +217,22 @@ func (c *memoryCore) projectHetznerLocked(ctx context.Context, s *sessionState, 
 				choices = append(choices, best)
 			}
 		}
+		for _, g := range slices.Clone(choices) {
+			if !g.opens() {
+				continue
+			}
+			decided, err := c.decideCallLocked(ctx, s, g.pairs[0], "")
+			if err != nil {
+				meta.Refusal = err
+				return nil, time.Time{}, false
+			}
+			choices = append(choices, decided)
+		}
+		// Decisions take a while.
+		now = c.now().UTC()
+		if ctx.Err() != nil || !current(ctx, now) || slices.ContainsFunc(choices, func(g *grantState) bool { return !live(g, now) }) {
+			return nil, time.Time{}, false
+		}
 		c.usage.record("hetzner:"+project, now)
 		selected = choices
 		contexts := make([]context.Context, 0, len(selected))
@@ -290,6 +311,9 @@ func (m *Manager) AuthorizeHetznerToken(ctx context.Context, raw, project string
 	now := c.now().UTC()
 	if b.grant == nil {
 		if err := c.standingHetznerLocked(b.slot, project, now); err != nil {
+			return nil, err
+		}
+		if err := c.openHetznerLocked(b.slot, project, now); err != nil {
 			return nil, err
 		}
 	}

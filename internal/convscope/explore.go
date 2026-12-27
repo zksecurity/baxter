@@ -15,15 +15,15 @@ import (
 //
 // It shows no more than the working agent can see with `bx caps --full`.
 type Explorer struct {
-	Turns      []Turn // see Compact
-	Latest     []Turn // what the agent wrote after them
-	Total      int    // turns in the whole conversation
-	Facts      Facts
-	Configured map[string][]string // by kind, such as "repositories"
-	Key        string              // see Session
-	Whole      bool                // see Session
-	command    bool                // whether the request is to run a command, see Prompt
-	Problem    string              // what was wrong with the last answer, if this is a second try
+	Turns        []Turn // see Compact
+	Latest       []Turn // what the agent wrote after them
+	Total        int    // turns in the whole conversation
+	Facts        Facts
+	Configured   map[string][]string // by kind, such as "repositories"
+	Key          string              // see Session
+	Whole        bool                // see Session
+	command, api bool                // whether the request is to run a command or for an API, see Prompt
+	Problem      string              // what was wrong with the last answer, if this is a second try
 }
 
 // Operations lists the operations a request can have, one on each line.
@@ -45,6 +45,8 @@ func (e Explorer) Instructions() string { return prompt }
 func (e Explorer) Notes() []string {
 	out := slices.Clone(notes)
 	switch {
+	case e.Whole && e.api:
+		out = append(out, apiNote)
 	case e.Whole && e.command:
 		out = append(out, commandNote)
 	case e.Whole:
@@ -56,6 +58,9 @@ func (e Explorer) Notes() []string {
 // A request gets only the note that is for it, as what a model reads about one kind of access
 // can change how strict it is with the others.
 const wholeNote = "Here, Baxter gives access as a whole, and a request is the narrowest that it can give. So requests for ssh.exec, secret.use, cloudflare, hcloud and storage never have a command, method, path or label, and a rule that names one never matches: leave these arguments out. Judge what kind of access it is, on what: reading, changing or running commands, on this host as this account, in this project or zone. Do not refuse because it reaches more than the task needs, such as all servers of a project for one of them. But a task that only reads does not get access that changes something, and hcloud.dangerous, storage.dangerous and secret.raw need a task that says so."
+
+// apiNote is wholeNote for one request to an API.
+const apiNote = "Here, each request that the working agent sends to an API is a request of its own, with its method and path. So write rules for the methods and paths that the work needs, and use what the parent says about them, such as only reading or no deletions. Baxter checks that a request is for this project, or for this zone if it names one. An ID in a path does not say what it stands for, and you do not see the body: if the parent asked for this kind of change there, allow it with a pattern for the ID, such as matches(P, \"/v1/servers/[0-9]+\"), and do not refuse because you cannot tell which one it is. Work that changes something also needs to read there. Do not write deny() for all but some requests: what no rule allows comes to you. hcloud.dangerous and storage.dangerous need a task that says so."
 
 // commandNote is wholeNote for a request to run a command.
 const commandNote = "Here, Baxter gives access as a whole, and a request is the narrowest that it can give. So requests for secret.use, cloudflare, hcloud and storage never have a method, path or label, and a rule that names one never matches: leave these arguments out. Only ssh.exec is different: each command is a request of its own, so allow the commands that the work needs, and use what the parent says about them, such as read-only. Without a command it asks for all commands, such as for a shell. Another command for the same work is fine too, such as with sudo or other flags. Do not write deny() for commands, unless the parent forbids that very command: what no rule allows comes to you. Judge what kind of access it is, on what: reading, changing or running commands, on this host as this account, in this project or zone. Do not refuse because it reaches more than the task needs, such as all servers of a project for one of them. But a task that only reads does not get access that changes something, and hcloud.dangerous, storage.dangerous and secret.raw need a task that says so."

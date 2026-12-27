@@ -2361,3 +2361,17 @@ func TestUILogDistinctClientsDoNotShareRing(t *testing.T) {
 		},
 	)
 }
+
+// A grant for one request says so. Otherwise it looks like all of the access.
+func TestStatusShowsWhatGrantIsFor(t *testing.T) {
+	svc := &reviewRenderService{snapshot: credservice.StatusSnapshot{Sessions: []credservice.SessionView{{ID: "s", Client: "dev", Grants: []credservice.GrantView{
+		{ID: "gr_1", Only: "DELETE /v1/servers/7", ApprovedBy: "auto:int", AutoIntentID: "int"},
+		{ID: "gr_2", Only: "echo <b>", ApprovedBy: "auto:int", AutoIntentID: "int"},
+		{ID: "gr_3", ApprovedBy: "approver-1"},
+	}}}}}
+	page := renderTestUI(t, svc, auditlog.New(io.Discard, 10))(http.MethodGet, "/", nil)
+	expectPage(t, page, http.StatusOK, []string{"Only <code><bdi>DELETE /v1/servers/7</bdi></code>", "echo &lt;b&gt;"}, []string{"echo <b>"})
+	if got := strings.Count(page.Body.String(), "Only <code>"); got != 2 {
+		t.Errorf("%d grants for one request, want 2", got)
+	}
+}
