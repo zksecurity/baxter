@@ -180,14 +180,11 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		}
 		switch {
 		case op != "" && op != "git.push":
-		case req.Tag != "" && req.AllowDelete:
-			op = "git.delete_tag"
-		case req.Tag != "" && req.AllowUpdate:
-			op = "git.move_tag"
+		case req.AllowDelete || req.AllowUpdate:
+			// A grant with these flags also allows pushes, or new tags. No operation says all that.
+			return call{}, errOneThing
 		case req.Tag != "":
 			op = "git.create_tag"
-		case req.AllowDelete:
-			op = "git.delete_branch"
 		default:
 			op = "git.push"
 		}

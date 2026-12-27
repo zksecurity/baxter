@@ -121,3 +121,18 @@ func TestMergesArePushes(t *testing.T) {
 		}
 	}
 }
+
+// A grant to delete a branch also allows pushes to it, which no operation says.
+func TestGrantsWithFlagsAreRefused(t *testing.T) {
+	for _, req := range []requestinfo.RequestInfo{
+		{Tag: "release", AllowDelete: true, AllowUpdate: true},
+		{Tag: "release", AllowUpdate: true},
+		{Branch: "release", AllowDelete: true},
+		{Branch: "release", AllowDelete: true, Operation: "git.push"},
+	} {
+		req.Permission, req.Target = "github:contents:write", "acme/widgets"
+		if run := Evaluate(t.Context(), "allow().", 1, Facts{}, req); run.Allow {
+			t.Errorf("allowed as one operation: %+v", req)
+		}
+	}
+}
