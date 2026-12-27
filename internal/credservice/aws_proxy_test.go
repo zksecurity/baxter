@@ -333,3 +333,47 @@ func TestAWSRequestLimits(t *testing.T) {
 		t.Error("the memory was not given back")
 	}
 }
+
+// Over the limit for decisions, an AWS client has to try again. It would give up on a refusal.
+func TestAWSDecisionLimit(t *testing.T) {
+	judge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, openAIApproveAtJSON("gpt-6-luna", 0.99))
+	}))
+	defer judge.Close()
+	issuer := stsfake.NewServer(t, time.Now, func(*http.Request, stsfake.Call) bool { return true })
+	provider := awsRoundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}, nil
+	})
+	cfg := intentTestConfig(t, judge.URL+"/v1/decisions")
+	limit := 1
+	cfg.Decider.MaxCallsPerMinute = &limit
+	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", Region: "us-east-1",
+		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
+	cfg.CredentialGroups["aws"] = []string{"aws:s3:GetObject us-east-1@arn:aws:s3:::example-bucket/*"}
+	cfg.Access["aws"] = &config.AccessEntry{Principals: []string{"user:alice"}, Auto: true}
+	m, _, _ := newIntentTestManager(t, cfg, judge.Client(), nil)
+	peer, id := enrollTestPeer(t, m)
+	intent, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Read all reports in example-bucket: example-bucket/one and example-bucket/two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveIntentForTest(t, m, intent.RequestID, "alice")
+	h := m.AgentHandler(map[string]AgentOperation{aws.ProxyRoute: m.AWSOperation(provider)})
+	get := func(name string) *httptest.ResponseRecorder {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, enrolled.Origin+aws.ProxyRoute+"s3/us-east-1/example-bucket/"+name, nil)
+		r.TLS = peer.TLS
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := get("one"); w.Code != http.StatusOK {
+		t.Fatalf("within the limit: HTTP %d %s", w.Code, w.Body)
+	}
+	if w := get("two"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" ||
+		!strings.Contains(w.Body.String(), "<Code>ThrottlingException</Code>") {
+		t.Errorf("over the limit: HTTP %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	if w := get("one"); w.Code != http.StatusOK {
+		t.Errorf("what is decided already: HTTP %d", w.Code)
+	}
+}

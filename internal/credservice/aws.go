@@ -86,6 +86,9 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 				}
 			}
 			uses = append(uses, awsUse{pair, auth})
+			if limited, ok := errors.AsType[*AutoDecideRateLimitError](err); ok {
+				return aws.WriteThrottled(w, service, limited.RetryAfterSeconds(), limited.Error())
+			}
 			if err != nil {
 				msg := "Baxter denied this AWS operation."
 				if missing, ok := errors.AsType[*MissingGrantError](err); ok {

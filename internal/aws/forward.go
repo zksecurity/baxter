@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/zksecurity/baxter/internal/strictjson"
@@ -163,6 +164,14 @@ func lambdaMetadata(w http.ResponseWriter, resp *http.Response) int {
 func WriteProxyError(w http.ResponseWriter, service string, status int, message string) int {
 	w.Header().Set(AdviceHeader, message)
 	return writeError(w, service, status, "Baxter", message)
+}
+
+// WriteThrottled asks the client to try again later. AWS clients do that by themselves for this
+// status and code, but not after a refusal.
+func WriteThrottled(w http.ResponseWriter, service string, seconds int, message string) int {
+	w.Header().Set(AdviceHeader, message)
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	return writeError(w, service, http.StatusTooManyRequests, "ThrottlingException", message)
 }
 
 func writeError(w http.ResponseWriter, service string, status int, code, message string) int {
