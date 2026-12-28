@@ -1,36 +1,35 @@
 # Secrets and `bx run`
 
-`bx run PROG [ARGS...]` starts a program with Baxter access. Environment
-variables whose whole value is a `bxref:` reference are replaced just before
-the program starts; nothing is written to disk.
-
-## Examples
-
-Raw secret value in a program's environment (`token:raw`, only for secrets
-`bx caps --full` marks `raw=true`). With standing access (`token:raw` under
-`standing` in `bx caps`) just use the reference; a budget the operator set
-makes `bx add` grant it at once; otherwise it needs approval:
+For API access, give the program a relay bearer. Baxter sends the real
+token only to the configured destination. Use the supplied CA and URL.
 
 ```sh
-bx caps --full                              # secrets: <raw-secret> raw=true ...
-bx add token:raw=<raw-secret>               # standing
-API_KEY=bxref:raw/<raw-secret> bx run ./deploy.sh
-bx add token:raw=<secret> --max-redemptions 1   # refused (invalid_pairs)
-```
-
-Use a configured API token without ever seeing it (`token:use`, forwarded by
-Baxter):
-
-```sh
-bx add token:use=<secret>@https://api.example.com   # needs approval
-bx wait
 # Send the bearer in the header configured for the secret (here Authorization).
 EXAMPLE_TOKEN=bxref:token/<secret>@https://api.example.com bx run sh -c \
   'curl --cacert "$EXAMPLE_TOKEN_BX_CA_FILE" -H "Authorization: Bearer $EXAMPLE_TOKEN" "$EXAMPLE_TOKEN_BX_URL/v1/items"'
 ```
 
-Keep a secret you produced out of files and logs. Storing it gives you a
-`token:redeem` and a `token:delete` grant on it at once:
+A rule can narrow the destination further by method and path.
+
+```datalog
+allow() :- request("secret.use", "example", "https://api.example.com", "GET", "/v1/status").
+```
+
+## Raw values
+
+Use raw access only when a program must see the actual value. It requires
+both `raw: true` on the configured secret and a separate policy decision
+such as `allow() :- request("secret.raw", "deploy-key").` Anyone with
+the value can keep it after access ends. Never log the value.
+
+```sh
+API_KEY=bxref:raw/deploy-key bx run ./deploy.sh
+```
+
+## Stored secrets
+
+Keep values you generate out of files and logs. Storing a value gives
+you a reference. Each operation requires its own policy decision.
 
 ```sh
 REF="$(openssl rand -hex 32 | bx tokenize --description "Staging DB password")"
@@ -39,83 +38,39 @@ bx tokenize --list
 bx tokenize --delete "$REF"
 ```
 
-Use a secret another agent stored (it gives you the reference; a human
-approves), or your own after your grants on it ended:
-
-```sh
-bx add "token:redeem=bxref:stored/<id>"     # needs approval
-bx wait
-DB_PASS=bxref:stored/<id> bx run ./migrate
-```
-
-An `<id>` is the name of the agent that stored the secret and a number, such as
-`bxref:stored/brisk-otter/1`. Older ones have 32 hex characters.
-
-Shell syntax needs an explicit shell: `bx run sh -c '...'`.
-
-## References
-
-| Value | Needs | Program receives |
-| --- | --- | --- |
-| `bxref:raw/<secret>` | live `token:raw=<secret>` | The secret value. |
-| `bxref:raw/<secret>#<grant_id>` | that grant | The secret value from that grant. |
-| `bxref:stored/<id>` | live `token:redeem=bxref:stored/<id>` (you get one when you store it) | The stored value. Each use restarts the grant's idle timeout. |
-| `bxref:token/<secret>@https://<host>[:<port>]` | live `token:use` | A local token in the variable, the forwarding URL in `<NAME>_BX_URL` and the CA bundle in `<NAME>_BX_CA_FILE`. Send the local token in the secret's configured header to that URL. |
-| `bxref:cloudflare/<scope>@<zone>\|account` | live `cloudflare:<scope>` | See [Cloudflare](cloudflare.md). |
-
-- References inside arguments or inside longer values pass through literally.
-- Leave `<NAME>_BX_URL` and `<NAME>_BX_CA_FILE` unset; `bx run` refuses to
-  overwrite them.
-- Each raw grant used spends one redemption per launch, even if the program
-  then fails. A missing or exhausted grant aborts before anything is spent
-  with `raw grant is missing or exhausted for "<VAR>"; run: bx add 'token:raw=<secret>'`
-  (add `--max-redemptions <n>` if policy needs a budget);
-  `BX_ALLOW_MISSING=1` drops those variables and runs anyway.
-- The relay supplies its CA bundle automatically. `BX_CA_FILE` is optional.
-- `bx run` also connects AWS SDKs and Hetzner tools to their proxies (see [AWS](aws.md),
-  [Hetzner](hetzner.md)). The program's exit status is `bx run`'s exit status;
-  a missing grant exits 4 with the `bx add` to run.
-
-## Permissions
-
-| Permission | Target | Covers |
-| --- | --- | --- |
-| `token:raw` | `<secret>` (marked `raw=true` in `bx caps --full`) | Receive the value via `bxref:raw/`. `--max-redemptions <n>` sets a budget; omit for unlimited. |
-| `token:use` | `<secret>@https://<host>[:<port>]` or `https://<host>[:<port>]` | Use the secret through Baxter's forwarding proxy for that destination. |
-| `token:redeem` | `bxref:stored/<id>` | Receive a stored secret's value via `bx run`. Needs a human's approval (or an approved `bx intent`, if policy allows), except the grant you get when you store it. |
-| `token:delete` | `bxref:stored/<id>` | Delete a stored secret. Same policy. Neither of the two implies the other. |
-
-## `bx tokenize`
-
-| Command | Effect |
+| Command | Policy operation |
 | --- | --- |
-| `bx tokenize [--description <text>]` | Read a secret from stdin (not a terminal; one trailing newline stripped; up to 64 KiB, no NUL), print `bxref:stored/<id>`, and give you `token:redeem` and `token:delete` on it. The description (single line, up to 200 bytes, printable characters and ASCII spaces, no hidden/control/bidi/tag runes or padding) is shown to approvers and passed to automatic deciders as unverified data; it is never logged. |
-| `bx tokenize --list` | List the stored secrets you stored or hold a grant on: reference, who stored it, description, size, dates, and each live grant with when it ends. Never values. |
-| `bx tokenize --delete <ref>...` | Delete stored secrets by `bxref:stored/<id>`. Needs a live `token:delete` grant on each; without one it prints the `bx add` to run. |
-| `bx tokenize --delete --all` | Delete every stored secret you hold a `token:delete` grant on. |
+| `bx tokenize [--description <text>]` | `secret.store` |
+| `bx tokenize --list` | `secret.list` for metadata on values you created or accessed |
+| `bx run` with `bxref:stored/<id>` | `secret.redeem` on the reference |
+| `bx tokenize --delete <ref>...` | `secret.delete` on each reference |
+| `bx tokenize --delete --all` | Delete your own stored secrets, subject to the same checks |
 
-- The reference is the only handle and no secret: others can guess it, and ask
-  for access. Baxter policy decides (usually a human).
-- Baxter does not tell you whether a secret exists that you have no access to:
-  `bx run` and `--delete` ask for a grant either way, and `bx add` waits for the
-  human, who sees that no secret has the reference and has to decline. Check the
-  reference with whoever stored the secret before you ask.
-- Your own grants have Baxter's `tokenize.lifetimes` terms (by default
-  an idle timeout of 30 days, restarted by each use). When they end
-  (expiry, `bx rm`, the human revoking them) the secret stays, and you ask
-  again with `bx add token:redeem=<ref>` like anyone else.
-- The operator must set `tokenize.encryption-key` to enable storage. Encrypted
-  values survive a lock or restart. Only unexpired human approvals can return.
-  Ask for access again if your initial grants ended. An agent with
-  `token:delete` or the human on the Credentials page can delete the secret.
-  Deleting it ends every grant on it. Each identity can store up to 64 secrets.
+A reference such as `bxref:stored/brisk-otter/1` identifies a value.
+Treat descriptions as untrusted text. Another agent with the reference
+also needs access to redeem it. The operator must configure
+`tokenize.encryption-key` to enable storage. Encrypted values survive
+a restart. Deleting a value prevents future use through Baxter.
+
+## Environment
+
+Use a complete reference as an environment variable. References inside
+arguments and longer values pass through unchanged. Leave `<NAME>_BX_URL`
+and `<NAME>_BX_CA_FILE` unset so Baxter can provide them. A raw reference
+can pin a specific authorization with `bxref:raw/<secret>#<grant_id>`.
+A missing required secret stops the launch. `BX_ALLOW_MISSING=1` lets
+the program run with missing variables removed.
+
+Shell syntax needs an explicit shell such as `bx run sh -c '...'`.
+See [AWS](aws.md), [Cloudflare](cloudflare.md) and [Hetzner](hetzner.md)
+for provider-specific references and environment variables.
 
 ## Forwarding refusals
 
-`token:use` and Cloudflare bearers go through Baxter's forwarding proxy.
+`secret.use` and Cloudflare bearers go through Baxter's forwarding proxy.
 A locked, fenced or shutting-down Baxter answers 503 with a JSON `locked`,
 `store_fenced` or `shutting_down` code (see [requests](requests.md)). Other
-refusals are an HTTP status with a plain-text message; anything else is the
+refusals are an HTTP status with a plain-text message. Anything else is the
 destination's own response.
 
 | Status | Message | What to do |
@@ -124,10 +79,10 @@ destination's own response.
 | 400 | `only WebSocket upgrades are supported`, `upgrade request must not have a body` | Only plain WebSocket upgrades are relayed. |
 | 401 | `TLS peer required` | Use the supplied `<NAME>_BX_URL` and `<NAME>_BX_CA_FILE` together. |
 | 401 | `invalid token` | The bearer expired or its grant ended. Start the program again with `bx run`. |
-| 403 | Cloudflare API error `[10000] No Cloudflare grant for this request ...` | On the Cloudflare API route, instead of `invalid token` or a missing bearer: no live Cloudflare bearer. Follow the message (`bx caps --full`, `bx add cloudflare:...`). |
+| 403 | Cloudflare API error 10000 | Check the selected scope and target. |
 | 401, 403 | `token placement rejected` | Send the bearer once, in the secret's configured header, and nowhere else. |
 | 403 | `destination mismatch` | The bearer is for another destination. Use the URL from the same reference. |
-| 403 | `access denied` | No live grant, or it ended mid-request. `bx add` the `token:use` (or `cloudflare:`) pair. |
+| 403 | `access denied` | Check the policy for the destination and request. |
 | 403 | `upgrade not permitted` | This secret does not allow WebSocket upgrades. |
 | 403 | `destination address is not public` | The destination resolves to a private address. Tell the human. |
 | 405 | `method not allowed` | `TRACE` and `CONNECT` are not relayed. |

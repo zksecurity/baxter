@@ -25,25 +25,18 @@ func TestSkillRefusalFields(t *testing.T) {
 		printed map[string]string
 	}{
 		{reflect.TypeFor[credservice.PairIssue](), requests.text, map[string]string{
-			"index":       "pair[<index>]",
-			"code":        "(<code>)",
-			"message":     "<text>",
-			"usage":       "`usage:`",
-			"suggestion":  "`suggestion:`",
-			"alternative": "`alternative: run: bx add ...`",
-			"capability":  "`capability:`",
-			"pair":        "`pair:`",
+			"index":      "pair[<index>]",
+			"code":       "(<code>)",
+			"message":    "<text>",
+			"usage":      "`usage:`",
+			"suggestion": "`suggestion:`",
+			"pair":       "`pair:`",
 		}},
 		{reflect.TypeFor[credservice.GrantNeed](), all.String(), map[string]string{
-			"ask":             "bx request --policy <file>",
-			"permission":      "run: bx add",
-			"target":          "run: bx add",
-			"capability":      "`capability:`",
-			"max_redemptions": "--max-redemptions <n>",
-			"refused":         "Baxter policy does not allow ...: ask the human",
-			"requires_intent": `submit an intent with bx intent "...", wait for approval with bx wait, then retry the operation`,
-			"standing":        "(standing access: no bx add needed)",
-			"alternative":     "or use ... instead (run: bx add ...)",
+			"ask":        "bx request --policy <file>",
+			"permission": "permission",
+			"target":     "target",
+			"refused":    "refused",
 		}},
 	} {
 		for i := range tc.typ.NumField() {

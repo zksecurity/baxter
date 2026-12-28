@@ -1,53 +1,31 @@
 # Raw secrets
 
-A raw grant allows a secret value to leave Baxter and be placed into a
-child process environment via `bx run`. Once delivered, the child process can
-read or copy the bytes; releasing, revoking, or expiring the grant stops future
-redemptions, not use of existing copies. Rotate the secret at its source to
-invalidate copies.
-
-## Request and run with `bx`
-
-Check `bx caps --full` (or `GET /gw/v1/capabilities`) for secrets marked `raw=true`
-(`raw: true` in JSON), request `token:raw=<secret>` with an optional redemption
-budget, and pass `bxref:raw/<secret>` (or `bxref:raw/<secret>#<grant_id>`) to
-`bx run`:
+Use `bx run` when a child must receive an actual secret. For API
+requests prefer [forwarding](/gw/v1/docs/run) so the token stays on
+Baxter. A raw value can be copied and kept after the policy expires.
 
 ```sh
-bx caps --full
-bx add token:raw=deploy-key --max-redemptions 2
-bx wait
-DEPLOY_KEY=bxref:raw/deploy-key bx run ./deploy
+DEPLOY_KEY=bxref:raw/deploy-key bx run ./deploy.sh
 ```
 
-Omit `--max-redemptions` to request unlimited redemptions, or specify an integer
-from 1 to 2147483647. Baxter does not shrink a request to fit a policy cap.
-An existing grant counts as `held` only if that single grant still meets all
-requested terms, including remaining redemptions. Check `bx caps --full` or `bx status --full`
-for `grant_id`, `max_redemptions`, and `remaining_redemptions` (unlimited grants
-omit the two budget fields).
+The operator must enable raw access on the secret. An applicable policy
+must also allow `request("secret.raw", "deploy-key")`. Each launch is
+checked independently. The policy has no counter. You can pin the
+reference to a live authorization using `bxref:raw/deploy-key#<grant_id>`.
 
-`bx run` redeems all raw references in one batch immediately before starting the
-child program. Multiple environment variables resolving to the same grant spend
-a single redemption for that launch. Once redeemed, the use is spent even if the
-child exits nonzero; request any needed AWS or Hetzner grants before launching
-programs that combine provider access with raw secrets. By default, an
-unavailable raw grant aborts launch before spending any redemptions; set
-`BX_ALLOW_MISSING=1` to omit unavailable variables and launch with the rest. See
-[Run programs](/gw/v1/docs/run) for details.
+If a required value is unavailable, the child does not start. With
+`BX_ALLOW_MISSING=1`, the child can run with missing variables removed.
+See [stored secrets](/gw/v1/docs/tokenize) for values created by agents.
 
 ## HTTP API
 
-Request a raw grant through `POST /gw/v1/requests` (see
-[requests](/gw/v1/docs/requests)):
+With `baxter.catalog`, `GET /gw/v1/capabilities` lists configured
+secret names and which support raw access. Access to the catalog is
+independent from permission to receive a value.
 
-```json
-{"pairs":[{"permission":"token:raw","target":"deploy-key","max_redemptions":2}]}
-```
-
-Redeem a batch with the workspace client certificate via `POST /gw/v1/raw/redeem`
-(send no `Authorization` header and no environment variable names; a `bxref:`
-string itself carries no authority):
+Send a batch to `POST /gw/v1/raw/redeem` with the workspace client
+certificate. Omit the `Authorization` header and environment variable
+names. A `bxref:` string itself carries no authority.
 
 ```json
 {
@@ -57,18 +35,14 @@ string itself carries no authority):
 }
 ```
 
-Include one item per consumer variable in order, setting `"grant"` only to pin a
-specific grant ID (or `{"stored":"<id>","max_value_bytes":N}` for a secret stored
-with [bx tokenize](/gw/v1/docs/tokenize), which needs a `token:redeem` grant on
-it and restarts that grant's idle timeout). Unpinned items pick the earliest
-expiring matching grant, then least remaining budget, then lowest grant ID.
-Batches accept up to 128 items and 16 KiB of JSON; each value is at most 64 KiB
-and the encoded response at most 1 MiB. Every delivered item counts against
-`available_value_bytes`, while items resolving to the same grant spend one
-redemption together.
+Include one item per consumer variable in order. Set `"grant"` only to pin
+a specific ID. Use `{"stored":"<id>","max_value_bytes":N}` for stored
+values. Those need `secret.redeem` on the exact reference.
 
-The response returns `results` with zero-based `index` and `value` fields (or
-per-item `error` objects when `allow_missing` is `true`; malformed requests or
-size overflows still abort the entire batch). Never log or display redemption
-responses, and do not retry a lost response automatically—check remaining budget
-first.
+Batches accept up to 128 items and 16 KiB of JSON. Each value is at most
+64 KiB and the encoded response at most 1 MiB. Each delivered item
+counts against `available_value_bytes`. The response includes `results`
+with zero-based `index` and `value` fields. With `allow_missing`, missing
+items can have `error` objects instead. Invalid selectors and size overflows
+still abort the batch. Never log the response. A lost response stops the
+launch without automatically repeating the request.

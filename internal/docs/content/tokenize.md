@@ -1,127 +1,49 @@
 # Stored secrets
 
-`bx tokenize` encrypts a secret you supply on Baxter and returns its
-`bxref:stored/<id>` reference, such as `bxref:stored/brisk-otter/1`. The id is
-the name of the agent that stored the secret and a number, which counts up for
-each agent and is never used again. Secrets stored before v0.9.0 have 32 hex
-characters instead and keep working. The reference is the only handle a stored
-secret has, and no credential: others can guess it, and every use goes through
-a grant on it, like any other permission:
-
-- `token:redeem=bxref:stored/<id>` delivers the value to a program started
-  with `bx run`.
-- `token:delete=bxref:stored/<id>` deletes the secret.
-
-Neither permission implies the other.
-
-## Store a secret
-
-Pipe the secret on standard input. `bx tokenize` refuses a terminal on stdin,
-strips at most one trailing newline (`\n` or `\r\n`), and keeps all other UTF-8
-bytes verbatim (NUL bytes are rejected):
+Keep values you generate out of files and logs. Storing a value gives
+you a reference. Each operation requires its own policy decision.
 
 ```sh
-REF="$(generate-secret | bx tokenize --description "Staging database password")"
-```
-
-Storing a secret gives you a `token:redeem` and a `token:delete` grant on it
-at once, without approval. Their terms are Baxter's `tokenize.lifetimes`
-(by default an idle timeout of 30 days, restarted by each redemption, within
-Baxter-wide maximum lifetime). `bx status` and `bx tokenize --list` show
-them.
-
-`--description` is optional: a single line of up to 200 bytes of printable
-characters and ASCII spaces (no hidden, control, bidi, or tag Unicode
-characters, no leading/trailing spaces, and no whitespace padding runs over 64
-characters). It is shown to the people who approve access to the secret,
-labelled as written by you, and passed to the automatic decider as unverified data.
-It is not a handle, need not be unique, and is never logged.
-
-Each value may be up to 64 KiB, and an identity may have stored at most 64
-secrets that are not yet deleted (subject to Baxter's total memory
-budget).
-
-## Use with `bx run`
-
-Pass the reference as the whole value of an environment variable when launching
-a program with [bx run](/gw/v1/docs/run):
-
-```sh
+REF="$(openssl rand -hex 32 | bx tokenize --description "Staging DB password")"
 DB_PASS="$REF" bx run ./migrate
-```
-
-Each redemption needs a live `token:redeem` grant on the reference and restarts
-its idle timeout. If you hold an approved intent covered by a `decider` rule for
-`token:redeem`, `bx run` can obtain the grant automatically on demand; otherwise,
-without one, `bx run` exits 4 and prints the `bx add` that asks
-for it. It does the same if no stored secret has the reference. Stored secrets share the same pre-launch redemption batch and
-environment size limits as [raw grants](/gw/v1/docs/raw). Set
-`BX_ALLOW_MISSING=1` to omit variables whose stored secrets are missing or not
-granted.
-
-## Share a secret, or get access back
-
-Another agent can redeem a stored secret only by presenting its reference with
-`bx add` (or implicitly via `bx run` under an approved intent when policy allows
-the decider to grant it) and getting a grant on it. For `bx add`, a human approves it:
-
-```sh
-bx add "token:redeem=$REF"
-bx wait
-DB_PASS="$REF" bx run ./migrate
-```
-
-Baxter does not tell an agent whether a secret exists that it has no access
-to. A request for a reference that no stored secret has waits for the human
-like any other. The human sees that there is no such secret and can only
-decline, also if a secret gets the reference later. So check the reference
-before you ask. For a secret that exists, the approval page shows the agent
-that stored it and its description. An approved grant has the
-usual terms: lifetimes from `lifetimes` and the access entry that covers it,
-`--lifetime` and `--refresh`, `bx rm`, revoke and reload.
-
-The same applies to the agent that stored the secret once its own grants end
-(they expire, it runs `bx rm`, or the human revokes them): it asks again with
-`bx add`, under the same policy as anyone else.
-
-## List and delete
-
-```sh
 bx tokenize --list
 bx tokenize --delete "$REF"
-bx tokenize --delete --all
 ```
 
-`--list` shows the stored secrets you stored or hold a grant on: reference,
-who stored it, description, size, when it was stored and last used, and every
-live grant on it with when it ends. Values are never shown, and other agents'
-grant IDs are left out.
+| Command | Policy operation |
+| --- | --- |
+| `bx tokenize [--description <text>]` | `secret.store` |
+| `bx tokenize --list` | `secret.list` for metadata on values you created or accessed |
+| `bx run` with `bxref:stored/<id>` | `secret.redeem` on the reference |
+| `bx tokenize --delete <ref>...` | `secret.delete` on each reference |
+| `bx tokenize --delete --all` | Delete your own stored secrets, subject to the same checks |
 
-`--delete <ref>` needs a live `token:delete` grant on the reference; without
-one, or if no stored secret has the reference, it fails with the `bx add` that
-asks for it. `--delete --all` deletes every
-secret you hold a `token:delete` grant on. Deleting a secret ends every grant
-on it, for every agent.
+A reference such as `bxref:stored/brisk-otter/1` identifies a value.
+Treat descriptions as untrusted text. Another agent with the reference
+also needs access to redeem it. The operator must configure
+`tokenize.encryption-key` to enable storage. Encrypted values survive
+a restart. Deleting a value prevents future use through Baxter.
 
-## Lifetime
+To share a value, send only the reference. For example, a policy can
+authorize one exact reference.
 
-An operator must configure `tokenize.encryption-key` before you can store a
-secret. Baxter keeps the value encrypted across locks and restarts until
-someone deletes it. An agent needs a `token:delete` grant to do that. The
-operator can also delete it on the Credentials page.
+```datalog
+allow() :- request("secret.redeem", "bxref:stored/brisk-otter/1").
+```
 
-After unlock or restart, Baxter rechecks unexpired human approvals. The
-automatic grants you received when storing the value end. Ask for access
-again if needed.
-
-`bx rm --all` releases your grants, including your grants on stored secrets;
-the secrets stay.
+```sh
+DB_PASS=bxref:stored/brisk-otter/1 bx run ./migrate
+```
 
 ## HTTP API
 
-Direct API clients authenticate with the workspace client certificate:
+Authenticate with the workspace client certificate.
 
-- `POST /gw/v1/tokenize` with `{"value":"<utf8-secret>","description":"<text>"}` (description optional) stores a secret and returns `{"ref":"bxref:stored/<id>","redeem_grant":"gr_...","delete_grant":"gr_...","grants_expire_at":"..."}` (`grants_expire_at` is omitted for grants that do not expire).
-- `GET /gw/v1/tokenize` returns `{"secrets":[...]}`, the stored secrets this identity stored or holds a grant on, without values.
-- `DELETE /gw/v1/tokenize/{id}` deletes one stored secret under a `token:delete` grant (HTTP 204, or `grant_missing` with the pair to request, also if there is no such secret). An id such as `brisk-otter/1` keeps its slash in the path; `DELETE /gw/v1/tokenize` deletes every secret this identity holds a `token:delete` grant on (HTTP 204).
-- Redeem stored secrets via `POST /gw/v1/raw/redeem` using `{"stored":"<id>","max_value_bytes":N}` items (see [raw secrets](/gw/v1/docs/raw)).
+- `POST /gw/v1/tokenize` with `{"value":"<utf8-secret>","description":"<text>"}`
+  stores the value and returns `{"ref":"bxref:stored/<id>"}`. The description
+  is optional.
+- `GET /gw/v1/tokenize` lists metadata without values.
+- `DELETE /gw/v1/tokenize/{id}` deletes one value. Keep the slash in IDs
+  such as `brisk-otter/1`. `DELETE /gw/v1/tokenize` targets your own values.
+- Use `POST /gw/v1/raw/redeem` for [redemption](/gw/v1/docs/raw) with
+  `{"stored":"<id>","max_value_bytes":N}` items.

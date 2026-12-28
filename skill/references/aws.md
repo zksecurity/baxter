@@ -1,80 +1,76 @@
 # AWS
 
-Run the installed AWS CLI through Baxter. If the `aws` symlink to `bx` comes
-first on `PATH`, plain `aws` does the same thing.
+Use the native CLI through Baxter. The CLI and SDKs see local relay
+credentials. The gateway chooses the operator's role and signs each
+authorized request. A single CLI command can make several calls.
 
 ```sh
 bx aws --region us-east-1 s3 cp s3://example-bucket/config/app.json -
 ```
 
-Baxter checks each API call. One command can make several calls. Under an
-approved intent, run the command and let Baxter ask for each permission it
-needs. If human approval is required, use the exact pair in the error and
-follow the [approval flow](requests.md). Check `bx caps --full` for the
-permissions available to your client.
+For example, the following policy covers reads of that object.
 
-```sh
-bx add aws:s3:GetObject=us-east-1@arn:aws:s3:::example-bucket/config/app.json   # standing
+```datalog
+allow() :- request("aws", "s3", "GetObject", "us-east-1", "arn:aws:s3:::example-bucket/config/app.json").
 ```
 
-## Supported permissions
+## Named actions
 
-Use the region alone for regional operations. For an S3 bucket or object,
-use `REGION@ARN` with the exact bucket or object ARN. A filter on an EC2
-query or a prefix on an S3 listing narrows the returned data. The grant
-still covers that action across the region or bucket.
+Each rule specifies a service, IAM action and region. Add the exact
+resource ARN for a bucket, object, queue or function. A client-side filter
+does not narrow the policy. A list rule on a bucket includes every prefix.
 
-| Permission | Target | What it covers |
+| Service / action | Target | What it covers |
 | --- | --- | --- |
-| `aws:sts:GetCallerIdentity` | Region | Identify the role session |
-| `aws:ec2:DescribeAvailabilityZones` | Region | Availability zones |
-| `aws:ec2:DescribeInstances` | Region | Instance descriptions |
-| `aws:ec2:DescribeRegions` | Region | AWS regions visible to the account |
-| `aws:ec2:DescribeSecurityGroups` | Region | Security groups |
-| `aws:ec2:DescribeSubnets` | Region | Subnets |
-| `aws:ec2:DescribeVolumes` | Region | EBS volumes |
-| `aws:ec2:DescribeVpcs` | Region | VPCs |
-| `aws:s3:ListAllMyBuckets` | Region | List buckets |
-| `aws:s3:GetBucketLocation` | Bucket | Look up a bucket’s region |
-| `aws:s3:ListBucket` | Bucket | List objects or check a bucket |
-| `aws:s3:GetObject` | Object | Download or check an object |
-| `aws:s3:PutObject` | Object | Create or replace an object, including multipart uploads |
-| `aws:s3:AbortMultipartUpload` | Object | Cancel a multipart upload |
-| `aws:s3:DeleteObject` | Object | Delete an object |
+| `sts` / `GetCallerIdentity` | Region | Identify the role session |
+| `ec2` / `DescribeAvailabilityZones` | Region | Availability zones |
+| `ec2` / `DescribeInstances` | Region | Instance descriptions |
+| `ec2` / `DescribeRegions` | Region | AWS regions visible to the account |
+| `ec2` / `DescribeSecurityGroups` | Region | Security groups |
+| `ec2` / `DescribeSubnets` | Region | Subnets |
+| `ec2` / `DescribeVolumes` | Region | EBS volumes |
+| `ec2` / `DescribeVpcs` | Region | VPCs |
+| `s3` / `ListAllMyBuckets` | Region | List buckets |
+| `s3` / `GetBucketLocation` | Bucket | Look up a bucket’s region |
+| `s3` / `ListBucket` | Bucket | List objects or check a bucket |
+| `s3` / `GetObject` | Object | Download or check an object |
+| `s3` / `PutObject` | Object | Create or replace an object, including multipart uploads |
+| `s3` / `AbortMultipartUpload` | Object | Cancel a multipart upload |
+| `s3` / `DeleteObject` | Object | Delete an object |
 
 ## Queues and functions
 
-Use the native SQS and Lambda commands. `bx caps --full` lists the configured
-actions. Queue and function operations use an exact ARN in the configured
-account. A qualified function includes its alias or version in the ARN.
+Use the native SQS and Lambda commands. Queue and function operations
+use an exact ARN in the configured account. A qualified function includes
+its alias or version in the ARN.
 
 ```sh
 bx aws --region us-west-2 sqs get-queue-url --queue-name jobs
 bx aws --region us-west-2 lambda get-function --function-name worker
 ```
 
-SQS batch operations use the single-message IAM action. Passing a Lambda
-execution role needs separate `aws:iam:PassRole` access on the exact role.
-To create a mapping, name both the source and the destination with
-`REGION@SOURCE-ARN@FUNCTION-ARN`. See `bx docs aws`.
+SQS batches use the single-message IAM action. Passing an execution role
+requires a separate `aws` rule for service `iam` and action `PassRole` on
+the exact role. For a mapping, pass the source ARN and function ARN as
+separate arguments. See `bx docs aws`.
 
-| Target | Permissions |
+| Target | Services / actions |
 | --- | --- |
-| Region | `aws:sqs:ListQueues`, `aws:lambda:ListFunctions`, `aws:lambda:ListEventSourceMappings` |
-| Queue | `aws:sqs:GetQueueUrl`, `aws:sqs:GetQueueAttributes`, `aws:sqs:ListDeadLetterSourceQueues` |
-| Queue | `aws:sqs:ListQueueTags`, `aws:sqs:SendMessage`, `aws:sqs:ReceiveMessage` |
-| Queue | `aws:sqs:ChangeMessageVisibility`, `aws:sqs:DeleteMessage`, `aws:sqs:CreateQueue` |
-| Queue | `aws:sqs:SetQueueAttributes`, `aws:sqs:PurgeQueue`, `aws:sqs:DeleteQueue` |
-| Queue | `aws:sqs:TagQueue`, `aws:sqs:UntagQueue`, `aws:sqs:AddPermission` |
-| Queue | `aws:sqs:RemovePermission` |
-| Function | `aws:lambda:GetFunction`, `aws:lambda:GetFunctionConfiguration`, `aws:lambda:InvokeFunction` |
-| Function | `aws:lambda:CreateFunction`, `aws:lambda:UpdateFunctionCode`, `aws:lambda:UpdateFunctionConfiguration` |
-| Function | `aws:lambda:DeleteFunction`, `aws:lambda:ListVersionsByFunction`, `aws:lambda:PublishVersion` |
-| Function | `aws:lambda:ListAliases`, `aws:lambda:GetAlias`, `aws:lambda:CreateAlias` |
-| Function | `aws:lambda:UpdateAlias`, `aws:lambda:DeleteAlias` |
-| Mapping | `aws:lambda:GetEventSourceMapping`, `aws:lambda:UpdateEventSourceMapping`, `aws:lambda:DeleteEventSourceMapping` |
-| Source and function | `aws:lambda:CreateEventSourceMapping` |
-| Function or mapping | `aws:lambda:ListTags`, `aws:lambda:TagResource`, `aws:lambda:UntagResource` |
+| Region | `sqs` / `ListQueues`, `lambda` / `ListFunctions`, `lambda` / `ListEventSourceMappings` |
+| Queue | `sqs` / `GetQueueUrl`, `sqs` / `GetQueueAttributes`, `sqs` / `ListDeadLetterSourceQueues` |
+| Queue | `sqs` / `ListQueueTags`, `sqs` / `SendMessage`, `sqs` / `ReceiveMessage` |
+| Queue | `sqs` / `ChangeMessageVisibility`, `sqs` / `DeleteMessage`, `sqs` / `CreateQueue` |
+| Queue | `sqs` / `SetQueueAttributes`, `sqs` / `PurgeQueue`, `sqs` / `DeleteQueue` |
+| Queue | `sqs` / `TagQueue`, `sqs` / `UntagQueue`, `sqs` / `AddPermission` |
+| Queue | `sqs` / `RemovePermission` |
+| Function | `lambda` / `GetFunction`, `lambda` / `GetFunctionConfiguration`, `lambda` / `InvokeFunction` |
+| Function | `lambda` / `CreateFunction`, `lambda` / `UpdateFunctionCode`, `lambda` / `UpdateFunctionConfiguration` |
+| Function | `lambda` / `DeleteFunction`, `lambda` / `ListVersionsByFunction`, `lambda` / `PublishVersion` |
+| Function | `lambda` / `ListAliases`, `lambda` / `GetAlias`, `lambda` / `CreateAlias` |
+| Function | `lambda` / `UpdateAlias`, `lambda` / `DeleteAlias` |
+| Mapping | `lambda` / `GetEventSourceMapping`, `lambda` / `UpdateEventSourceMapping`, `lambda` / `DeleteEventSourceMapping` |
+| Source and function | `lambda` / `CreateEventSourceMapping` |
+| Function or mapping | `lambda` / `ListTags`, `lambda` / `TagResource`, `lambda` / `UntagResource` |
 
 ## Scripts
 

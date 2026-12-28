@@ -2,31 +2,26 @@
 
 ## Using `bx git`
 
-Use `bx git <args>` for Git operations on GitHub repositories managed by Baxter
-(including `bx git clone`, partial clones, lazy blob fetches, pushes, and
-submodules):
+Use `bx git <args>` with GitHub and configured SSH Git hosts. Set up
+[signing](/gw/v1/docs/git) before using `commit -S`.
+
 
 ```sh
-bx add github:contents:read=OWNER/REPO 'github:contents:write=OWNER/REPO@agent/<your-name>/*' sign:commit
-bx wait
 bx git clone https://github.com/OWNER/REPO.git
 bx git -C REPO checkout -b agent/<your-name>/change
 bx git -C REPO commit -S -m "fix: handle empty response"
 bx git -C REPO push -u origin HEAD
 ```
 
-- `bx git` adds transient Baxter routing for GitHub URLs in the child process
-  environment and never writes routing config or credentials into a repository.
-  Push scope is governed by `github:contents:write` grants naming branch
-  patterns (`OWNER/REPO@agent/<your-name>/*`, `OWNER/REPO@release/*`), bare
-  `OWNER/REPO` (meaning any branch `OWNER/REPO@*`, never tags), or tag
-  patterns (`OWNER/REPO@tag:v*`), with optional `delete` (branches and tags)
-  and `update` (tags only) permissions. By default deletions are refused and
-  tags are immutable (and pushing tags requires a matching `@tag:` grant). Refs outside `refs/heads/` and `refs/tags/`
-  are always refused; history and file-path restrictions (such as blocking
-  force pushes or protecting `.github/workflows/` paths—which
-  `github:contents:write` can otherwise modify over SSH Git) are enforced by
-  GitHub repository rulesets.
+- `bx git` adds routing in the child process. It leaves repository
+  configuration and credentials untouched.
+- Use `git.fetch` for reads, `git.push` to create or update a branch and
+  `git.delete_branch` for branch deletions. The independent tag operations
+  are `git.create_tag`, `git.move_tag` and `git.delete_tag`. Baxter checks
+  every ref in a push before forwarding its pack. Other ref types are
+  refused. Enforce file restrictions and fast-forward rules upstream.
+- Name repositories as `host/owner/repo`. Baxter lowercases paths, including
+  on custom hosts. Use a lowercase repository name on case-sensitive servers.
 - Plain `git` on a cloned repository has no Baxter routing or Baxter
   credentials; it uses Git's normal transport and your own credentials (so
   public repositories can still be read anonymously, and private operations use
@@ -37,8 +32,8 @@ bx git -C REPO push -u origin HEAD
 - Git chooses its SSH command in order: `GIT_SSH_COMMAND`, then
   `core.sshCommand`, then `GIT_SSH`, then `ssh`. Under `bx git`, your
   `GIT_SSH_COMMAND`, config-file `core.sshCommand`, `GIT_SSH`, or `ssh` is
-  preserved for non-GitHub hosts (command-line `-c core.sshCommand=...` is not
-  inspected for non-GitHub hosts). When a non-GitHub SSH command uses shell
+  preserved for unmanaged hosts (command-line `-c core.sshCommand=...` is not
+  inspected for unmanaged hosts). When a custom SSH command uses shell
   syntax, `bx` passes it via the environment rather than shell arguments so
   `$0` inside the shell snippet is `sh`.
 - Longer caller URL rewrites always take precedence over `bx` (in config files,
@@ -49,9 +44,8 @@ bx git -C REPO push -u origin HEAD
   directly using your own credentials), whereas command-line `-c` rules are
   read after `bx`'s environment entries so `bx` wins an equal-length tie
   against `-c` (use a longer matching prefix with `-c` to override `bx`).
-- Remotes configured with both GitHub and non-GitHub URLs push to all
-  configured destinations (routing GitHub URLs through Baxter and
-  non-GitHub URLs via your SSH launcher) and fetch from the first URL as
+- With several remote URLs, Git pushes to all destinations and fetches
+  from the first. Baxter routes GitHub and configured Git hosts.
   native Git does.
 - Baxter access errors are reported at connection time.
 - When the grant ends during a fetch or push (revoked, released with `bx rm`,
@@ -82,9 +76,10 @@ See [Git and signing](/gw/v1/docs/git) (`bx docs git`) for commit and tag signin
 
 ## Using `bx ssh`
 
-Use an account and the box name or hostname from `bx caps --full`. A box name
-takes precedence over a hostname. Baxter uses the port configured for that
-box. Unmatched destinations go to system SSH. A refusal for a configured box
+Use `bx ssh web+ops@baxter` to connect to the configured account directly.
+With `baxter.catalog`, you can also use an account and box name or hostname
+from `bx caps --full`. A box name takes precedence over a hostname.
+Unmatched destinations go to system SSH. A refusal for a configured box
 stops the session.
 
 ```sh
@@ -94,7 +89,7 @@ bx ssh -t ops@web top
 ```
 
 OpenSSH handles the local terminal, including `-t`, `-T`, resizing and
-signals. Shells and commands require `ssh:web:ops:exec` in this example.
+signals. Shells and commands require `request("ssh.exec", "web", "ops")` in this example.
 Baxter opens the upstream SSH connection with the account key and verifies
 the box's pinned host key. It refuses port, agent and X11 forwarding.
 
@@ -106,9 +101,9 @@ bx scp -r ops@web:/var/log/app/ ./logs/
 rsync -a -e 'bx ssh' ./site/ ops@web:/srv/site/
 ```
 
-Modern `scp` uses SFTP, which requires `ssh:web:ops:sftp`. Legacy
-`scp -O` and rsync run commands, so they require `ssh:web:ops:exec`.
-The account permission `ssh:web:ops` covers both.
+Modern `scp` requires `request("ssh.sftp", "web", "ops")`. Legacy
+`scp -O` and rsync run commands, so they require `ssh.exec`.
+Authorize the operations separately.
 
 ## Agent transport
 
@@ -116,7 +111,7 @@ Baxter accepts QUIC on the agent's UDP port. The client pins the server
 certificate and uses its enrolled identity for both protocols.
 
 - HTTP/3 carries enrollment, control requests and signing. The commit and
-  annotated tag routes require `sign:commit` and `sign:tag` respectively.
+  annotated tag routes require `sign.commit` and `sign.tag` respectively.
   The signed identity must match the configured identity.
 - `baxter-ssh/1` carries a command, shell, SFTP session or Git operation.
   For box sessions, OpenSSH talks to a local helper over private pipes.

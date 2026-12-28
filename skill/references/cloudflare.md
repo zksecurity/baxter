@@ -1,18 +1,14 @@
 # Cloudflare
 
-Each `cloudflare:<scope>` grant mints a Cloudflare API token limited to one
-configured scope and one zone (or the account). You never see the token:
-`bx cf` runs Cloudflare's `cf` CLI with a Baxter bearer and Baxter URL as
-its API base, and Baxter forwards each request with the token. With
-standing access (`cloudflare:<scope>` under `standing` in `bx caps`) no
-`bx add` is needed.
+Select the configured scope and target with `BX_CLOUDFLARE_GRANT`. Use a
+zone name for a zone scope or `account` for an account scope. A visible
+catalog (`bx caps --full`) can help identify the scope. Selecting a route
+does not authorize any API request.
 
-## Examples
+## DNS
 
 ```sh
-bx caps --full                            # cloudflare: ... then one line per scope
-bx add cloudflare:dns-edit=example.com    # needs approval
-bx wait
+export BX_CLOUDFLARE_GRANT=dns-edit@example.com
 bx cf zones list
 bx cf dns records list --zone <zone-id>
 bx cf dns records create --zone <zone-id> \
@@ -22,69 +18,39 @@ bx cf dns records create --zone <zone-id> \
 If `cf` is a link to `bx` earlier in `PATH`, plain `cf ...` is the same as
 `bx cf ...`.
 
-Account-level scope (for example Workers):
+For example, a rule to read DNS records in the zone could be
+
+```datalog
+allow() :- request("cloudflare", "example.com", "GET", Path),
+           matches(Path, "/client/v4/zones/[^/]+/dns_records").
+```
+
+Creating a record also needs a rule for POST. A path rule covers every
+body sent to that path.
+
+## Workers
 
 ```sh
-bx add cloudflare:workers=account         # needs approval
-bx wait
+export BX_CLOUDFLARE_GRANT=workers@account
 bx cf workers list
 bx cf deploy
 ```
 
-With several Cloudflare candidates (live grants or standing rules), choose one:
+Account requests use `request("cloudflare", "account", Method, Path)`.
+Set `CLOUDFLARE_ACCOUNT_ID` if the CLI cannot discover the account.
 
-```sh
-BX_CLOUDFLARE_GRANT=workers@account bx cf workers list
-```
+## Other clients
 
-Other programs get the bearer and API base URL from `bx run`:
+Use a Cloudflare reference to give a program a relay URL and bearer.
 
 ```sh
 CF_API_TOKEN=bxref:cloudflare/dns-edit@example.com bx run sh -c \
   'curl -H "Authorization: Bearer $CF_API_TOKEN" "$CF_API_TOKEN_BX_URL/zones"'
 ```
 
-## Reference
-
-| Item | Value |
-| --- | --- |
-| Permission | `cloudflare:<scope>`, one per scope listed under `cloudflare:` in `bx caps --full` |
-| Target | A zone name (`example.com`) for zone scopes, or `account` for account scopes. No wildcards. |
-| `bx cf` | Picks the sole candidate when live Cloudflare grants and exact standing rules together name one `<scope>@<target>`, or `BX_CLOUDFLARE_GRANT=<scope>@<zone>` / `<scope>@account` (a live grant or standing access must cover it). Sets the local `CLOUDFLARE_API_TOKEN` (or `bx-no-cloudflare-grant`), `CLOUDFLARE_API_BASE_URL` and `NODE_EXTRA_CA_CERTS`. Clears `CLOUDFLARE_API_HEADERS`. |
-| Reference | `bxref:cloudflare/<scope>@<zone>` or `bxref:cloudflare/<scope>@account` in an environment variable for `bx run` |
-| Program gets | `<NAME>` = bearer (send as `Authorization: Bearer`), `<NAME>_BX_URL` = local Cloudflare API base, `<NAME>_BX_CA_FILE` = relay CA bundle |
-
-- Commands that do not call the API (help, `--version`, `--dry-run`,
-  `cf dev`, `cf build`, ...) work without a grant.
-- No selectable grant (none live and no standing access, several without
-  `BX_CLOUDFLARE_GRANT`, or a selection neither covers): `cf` gets the
-  placeholder token
-  `bx-no-cloudflare-grant`, and API commands fail with
-  `[10000] No Cloudflare grant for this request. Run "bx caps --full" ...`. Run
-  `bx caps --full`, then `bx add cloudflare:<scope>=<zone>` (or `=account`), or set
-  `BX_CLOUDFLARE_GRANT=<scope>@<zone>` (also when `bx add` prints `standing`:
-  a rule for every zone covers it).
-- Not enrolled, no Cloudflare on Baxter, or the
-  Baxter unreachable, locked or at its live bearer limit: `bx cf` says so on
-  stderr and still runs `cf`; its API calls fail.
-  `BX_CLOUDFLARE_GRANT` without the `<scope>@<target>` form exits 2, as does
-  one Baxter refuses under a standing rule for every zone (no such zone,
-  or a scope that does not fit the target; the reason is printed).
-- Account commands need the account ID; if `cf` cannot look it up, set
-  `CLOUDFLARE_ACCOUNT_ID`. Without a grant, that lookup prints only
-  `A request to the Cloudflare API (/accounts) failed.`; check `bx caps --full`.
-- These reach other hosts and do not go through Baxter: `cf docs search`,
-  `cf auth login`, `cf containers push`, `cf access`. Do not log in with
-  `cf auth login`; use a grant. `cf` also contacts sparrow.cloudflare.com
-  (telemetry; `bx cf` sets `CF_SEND_TELEMETRY=false` unless you set it),
-  registry.npmjs.org (update check, only in a terminal) and
-  update.argotunnel.com (cloudflared download). None of these gets the bearer.
-- A call outside the grant's zone or scope is refused by Cloudflare (403);
-  `bx add` the scope and target you need.
-- The local bearer lasts for this launch. Baxter deletes the Cloudflare
-  token when the grant ends. `BX_CA_FILE` can supply extra trusted roots.
-- Refusals from the forwarding proxy are listed in [secrets](secrets.md#forwarding-refusals).
-- When Cloudflare is not configured or this client has no Cloudflare scopes,
-  `bx run` says `no Cloudflare scopes available to this client` (exit 1), and
-  `bx cf` prints the same note before running `cf`: no grant helps; tell the
-  human.
+Keep the supplied base URL and CA settings. The relay checks each
+request. Avoid `cf auth login` and commands that contact other hosts
+directly. If an API command fails, check the selected scope, target
+and policy. Without a configured scope, `bx run` reports
+`no Cloudflare scopes available to this client` (exit 1).
+Local commands such as `bx cf --help` need no API access.

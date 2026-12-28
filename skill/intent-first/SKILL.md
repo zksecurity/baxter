@@ -1,88 +1,74 @@
 ---
 name: bx-github-ssh-cloud-access
-description: "How to get credentials and remote access through Baxter's `bx` client by describing the task once as an intent: GitHub repositories, pull requests, issues and CI, git push and commit signing, SSH to configured boxes, AWS, Cloudflare, Hetzner and secrets. Use whenever a task needs any of these."
+description: "How to get credentials and remote access through Baxter's `bx` client for GitHub repositories, pull requests, issues and CI, git push and commit signing, SSH to configured boxes, AWS, Cloudflare, Hetzner and secrets. Use whenever a task needs any of these."
 ---
-
 # Using `bx`, intent first
 
-You hold no credentials. Baxter holds them. Instead of asking for each
-permission, you describe your task once. A human approves that description
-(your intent), and Baxter then decides the individual requests you make while
-working on it.
-
-## 1. Describe your task
-
-At the start of a task, run `bx intent` with what you are trying to do and
-which access you expect to need. Be concrete: repositories, branches, boxes,
-cloud projects, secrets.
+Baxter holds the credentials. Start with `bx caps`. When intents are enabled,
+run `bx intent` to draft a message to the policy agent. Name each repository,
+branch, signing operation, service and secret destination the task needs.
+An approved message joins earlier instructions for this agent.
 
 ```sh
-bx intent "Fix the flaky TestRelayCompletionGrid test in acme/widgets.
-Read the CI logs and related issues, push the fix to my own branch,
-open a pull request and answer review comments."
+bx intent "Fix the flaky TestRelay test in acme/widgets. Read CI logs, sign the commit, push my own branch, open a pull request and reply to reviews."
 ```
 
-For a longer plan, pipe it in: `bx intent < plan.md`.
+For longer messages use `bx intent < plan.md`. If intents are disabled,
+use operations permitted by the client policy or its configured conversation
+integration. Where Baxter offers owner review, use `bx request --policy <file>`.
 
-If no automatic rules apply to you, Baxter disables intents. Use `bx add`
-for each permission instead
-(see [Requests and refusals](references/requests.md)).
+## Human review
 
-## 2. Ask the human to approve
-
-Send one message as soon as `bx intent` prints an `approval_url`:
+When a submission prints `approval_url`, send one message immediately.
+Replace `approval_url` with the full URL exactly as printed. Keep the angle brackets.
 
 ```text
 Please approve <approval_url>
 ```
 
-Replace `approval_url` with the full URL exactly as `bx` printed it. Keep the
-angle brackets. Then run `bx wait` in the same turn (command timeout of at
-least 60 seconds). If the human declines, report it and stop.
+Run `bx wait` in the same turn with a timeout of at least 60 seconds.
+Stop if the human declines. Approval of a message sends it to the policy
+agent as a user instruction. Baxter checks each operation against Datalog.
 
-## 3. Work
-
-Once approved, just use your tools. Baxter decides each request against your
-intent; you do not need `bx add` for things your intent covers.
+## Working with Baxter
 
 ```sh
-bx git clone https://github.com/acme/widgets.git && cd widgets
-bx git checkout -b agent/<name>/fix-flaky-relay-test
-# edit, then:
-bx git commit -am "test: make relay completion grid deterministic"
+bx git clone https://github.com/acme/widgets.git
+cd widgets
+bx git checkout -b agent/<name>/fix-typo
+# Edit the file and test the change.
+bx git commit -am "fix the typo in the examples"
 bx git push -u origin HEAD
 bx gh pr list -R acme/widgets
 ```
 
-Native `gh` supports scoped issue and PR creation, comments and reruns.
-For workflow dispatch, the operator must allow the exact workflow ID, ref
-and inputs. Baxter can then evaluate that dispatch under your intent.
-The same intent flow applies to `bx ssh`, `bx aws`, `bx cf`, `bx hcloud` and
-`bx run` with secrets.
+Use the name shown by `bx caps`. A Git branch prefix has no special
+authority. Check the rules before assuming you can push to it. GitHub API
+access, Git transport, commit signing and tag signing are independent.
 
-## When something is refused
+Keep enrollment files and all bearer values out of logs, chat and commits.
+Use `bx run` to pass a reference to a program. Prefer forwarding to an
+approved destination. An authorized raw reference gives the program the
+actual secret.
 
-- If the refusal suggests `bx add ...` to ask a human for access, run it,
-  send its `approval_url` with the same message, and `bx wait`.
-- If your task has changed or expanded, run `bx intent` again with the whole
-  updated task instead of asking for permissions one by one; once approved, it
-  replaces your current intent.
-- "Rate limited, retry after N s": wait that long and retry.
-- If policy refuses outright, it says so; ask the human.
-
-## Rules
-
-- One intent per task. Describe the task honestly and completely; the human
-  approves exactly what you wrote.
-- An intent ends when its lifetime ends or the human revokes it; grants made
-  under it end with it. Start a new `bx intent` for a new task.
-- Never print, copy or commit Baxter state (`BX_DIR` or `.bx/`), bearer values
-  or raw secret values.
+If a request fails, follow the printed advice. A new approved message can
+clarify a denied action or extend the task. State what changed and why.
+For a policy review, put precise Datalog in a file and run
+`bx request --policy <file>`. If no rule authorizes a review, stop and tell
+the user what was denied. Respect retry delays.
 
 ## References
 
-The reference pages are the same as for the main skill:
-[GitHub and git](references/github.md), [Commit and tag signing](references/signing.md),
-[SSH](references/ssh.md), [Secrets and `bx run`](references/secrets.md),
-[AWS](references/aws.md), [Cloudflare](references/cloudflare.md),
-[Hetzner](references/hetzner.md), [Requests and refusals](references/requests.md).
+- [GitHub and Git](references/github.md) covers repository lists, API requests, branches and tags.
+- [Signing](references/signing.md) covers commits, tags and verification.
+- [SSH](references/ssh.md) covers shells and file transfers.
+- [Secrets](references/secrets.md) covers forwarding, storage and `bx run`.
+- [AWS](references/aws.md) covers IAM actions and service requests.
+- [Cloudflare](references/cloudflare.md) covers scopes, zones and accounts.
+- [Hetzner](references/hetzner.md) covers projects, DNS, Storage Boxes and Terraform.
+- [Requests and refusals](references/requests.md) covers review, lifetimes, exit codes and errors.
+
+`bx skill` prints the installed client’s instructions. `bx skill install <dir>`
+writes the skill and references, replacing the contents of an earlier
+installation. Add `--intent-first` to either command for the version that
+starts by sending a message. Both use the same policy agent.

@@ -1,8 +1,14 @@
 # Commit and tag signing
 
 Baxter holds the signing key. `bx git` sends signing requests to it when
-your git config names the key `bx:baxter`. Commit signing (`sign:commit`) and
-tag signing (`sign:tag`) are separate permissions; neither implies the other.
+your Git configuration names `bx:baxter`. The policy checks `sign.commit`
+and `sign.tag` separately. A signature authorizes no push. The signing
+request does not identify a repository, so a repository filter cannot
+restrict which payload is signed.
+
+```datalog
+allow() :- request("sign.commit").
+```
 
 ## Examples
 
@@ -11,8 +17,6 @@ Run signed commits with `bx git commit` when you use Baxter signing key.
 Sign a commit with settings for this invocation:
 
 ```sh
-bx add sign:commit   # needs approval
-bx wait
 bx caps --full | grep -E '^(commit_identity|git_signing_oneshot|signing_public_key):'
 cd REPO
 bx git -c gpg.format=ssh -c user.signingKey=bx:baxter -c user.name="<name>" -c user.email="<email>" commit -S -m "fix: handle empty input"
@@ -21,8 +25,6 @@ bx git -c gpg.format=ssh -c user.signingKey=bx:baxter -c user.name="<name>" -c u
 Sign every commit in a clone when `.git/config` is writable:
 
 ```sh
-bx add sign:commit   # needs approval
-bx wait
 bx caps --full | grep -E '^(commit_identity|git_signing_config):'
 cd REPO
 bx git config gpg.format ssh
@@ -39,14 +41,7 @@ Sign a single commit without `commit.gpgSign`:
 bx git commit -S -m "fix: handle empty input"
 ```
 
-Sign an annotated tag (needs `sign:tag`, separate from `sign:commit`; the usual
-policy has no `sign:tag` rule, so there `bx add` refuses it):
-
-```sh
-bx add sign:tag   # refused
-```
-
-When your Baxter's policy allows `sign:tag` and the grant is approved:
+When the policy allows `sign.tag`, sign an annotated tag with `-s`.
 
 ```sh
 bx git tag -s v1.0.0 -m "Release v1.0.0"
@@ -65,11 +60,9 @@ bx git config gpg.ssh.allowedSignersFile ~/.config/git/allowed_signers
 bx git verify-tag v1.0.0
 ```
 
-You committed before the grant arrived; sign the last commit afterwards:
+If the user authorizes rewriting your last commit, sign it after approval.
 
 ```sh
-bx add sign:commit   # needs approval
-bx wait
 bx git commit --amend --no-edit -S
 ```
 
@@ -81,11 +74,11 @@ Use `--global` instead of the repo-local `config` to opt in everywhere when
 
 | Item | Value |
 | --- | --- |
-| Permissions | `sign:commit` (commits, no target) and `sign:tag` (annotated tags, no target); neither implies the other |
+| Permissions | `sign.commit` (commits, no target) and `sign.tag` (annotated tags, no target); neither implies the other |
 | Opt-in | `gpg.format ssh` and `user.signingKey bx:baxter` in your own git config; `commit.gpgSign true` / `tag.gpgSign true` to sign by default |
 | Identity | Commit author and committer, or tagger, must equal `commit_identity` from `bx caps --full` |
 | Public key | `signing_public_key` in `bx caps --full` (for GitHub or `gpg.ssh.allowedSignersFile`) |
-| Signs | Commits (`sign:commit`) and annotated tags (`sign:tag`). Lightweight tags and `--no-sign` do not sign. Signed pushes are not supported. |
+| Signs | Commits (`sign.commit`) and annotated tags (`sign.tag`). Lightweight tags and `--no-sign` do not sign. Signed pushes are not supported. |
 
 - `bx git` only adds routing for the run (`url.*.insteadOf` for GitHub,
   `GIT_SSH_COMMAND`, `gpg.ssh.program`). It never sets `gpg.format`,
@@ -97,13 +90,10 @@ Use `--global` instead of the repo-local `config` to opt in everywhere when
 - A local file literally named `bx:baxter` is shadowed; refer to it as
   `./bx:baxter`.
 
+
 ## Errors
 
-| Message starts with | What to do |
-| --- | --- |
-| `commit signing failed: missing sign:commit grant` | `bx add sign:commit`, `bx wait`, retry; or commit with `--no-gpg-sign`. If it says `Baxter policy does not allow it: ask the human`, ask the human or commit with `--no-gpg-sign`. |
-| `tag signing failed: missing sign:tag grant` | `bx add sign:tag`, `bx wait`, retry; or tag with `git tag --no-sign` (or `tag.gpgSign=false`). If it says `Baxter policy does not allow it: ask the human`, ask the human or tag with `--no-sign`. |
-| `commit author/committer does not match Baxter commit identity` | Set `user.name`/`user.email` to the printed identity; for amend, rebase or cherry-pick of others' commits add `--reset-author`; or `--no-gpg-sign`. |
-| `tagger does not match Baxter commit identity` | Set `user.name`/`user.email` to the printed identity (and clear `GIT_COMMITTER_*` overrides), or tag with `--no-sign`. |
-| `commit signing is not configured on this Baxter` / `tag signing is not configured on this Baxter` | No signing key on this Baxter. Commit with `--no-gpg-sign` or tag with `--no-sign` and tell the human. |
-| `signing refused: payload is not an unsigned git commit or tag` / `tag signing refused: payload is not an unsigned git tag` | Merge tags and already-signed payloads cannot be signed. |
+Use the advice printed by the signing command. A request to sign a commit
+or tag may require an approved message or a reviewed policy. Check the
+configured identity and signing key with `bx caps --full`. Never silently
+drop a requested signature.

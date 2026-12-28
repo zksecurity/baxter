@@ -11,16 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
-	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/gwclient"
-	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 )
 
 // The agent skill in skill/ must name every command, flag,
-// permission and refusal code that bx and Baxter define, and name
+// refusal code that bx and Baxter define, and name
 // nothing that does not exist. These tests read the definitions from the
 // command, flag, route, catalog and error tables.
 
@@ -544,66 +541,12 @@ var skillExcludedCommands = map[string]string{
 	"logs": "reading Baxter log is irrelevant for almost all agents; bx docs logs covers it",
 }
 
-// skillExcludedPermissions are catalog permissions the agent skill leaves out
-// on purpose, with the reason. `bx docs` documents them instead.
-var skillExcludedPermissions = map[string]string{
-	"aws:api":          "internal request identifier, the policy uses aws.api",
-	logpolicy.PermLogs: "reading Baxter log is irrelevant for almost all agents; bx docs logs covers it",
-}
-
-var skillPermission = regexp.MustCompile(`(?:^|[^A-Za-z0-9:/_.-])((?:github|sign|token|ssh|hcloud|hetzner|aws|cloudflare):[A-Za-z0-9<>_:.-]*[A-Za-z0-9>])`)
-
-var placeholder = regexp.MustCompile(`<([a-z-]+)>`)
-
-func TestSkillPermissions(t *testing.T) {
-	pages := loadSkill(t)
-	units := allUnits(pages)
-	catalog := credservice.PermissionCapabilities(true, &cloudflare.Capability{
-		Scopes: []cloudflare.ScopeInfo{{Name: "<scope>"}},
-	})
-	known := make(map[string]bool, len(catalog))
-	for _, p := range catalog {
-		known[p.Permission] = true
-	}
-	code := strings.Join(units, "\n")
-	for perm := range known {
-		if _, excluded := skillExcludedPermissions[perm]; excluded {
-			continue
-		}
-		if !strings.Contains(code, perm) {
-			t.Errorf("skill never shows permission %s", perm)
-		}
-	}
-	for perm := range skillExcludedPermissions {
-		if !known[perm] {
-			t.Errorf("excluded permission %s is not in the catalog", perm)
-		}
-		for _, p := range pages {
-			if strings.Contains(p.text, perm) {
-				t.Errorf("%s names %s, which the skill leaves out", p.name, perm)
-			}
-		}
-	}
-	for _, u := range units {
-		for _, m := range skillPermission.FindAllStringSubmatch(u, -1) {
-			perm := m[1]
-			if known[perm] {
-				continue
-			}
-			concrete := placeholder.ReplaceAllString(perm, "$1")
-			var err error
-			switch {
-			case strings.HasPrefix(perm, sshpolicy.PermissionPrefix):
-				_, _, _, err = sshpolicy.ParsePermission(concrete, nil)
-			case cloudflare.IsPermission(perm):
-				_, err = cloudflare.ParsePermission(concrete, nil)
-			default:
-				t.Errorf("skill shows unknown permission %s in %q", perm, u)
-				continue
-			}
-			if err != nil {
-				t.Errorf("skill shows invalid permission %s in %q: %v", perm, u, err)
-			}
+// No provider example may reintroduce a retired permission selector.
+func TestSkillDatalogOnly(t *testing.T) {
+	legacy := regexp.MustCompile(`\bbx add\b|(?:github|aws|cloudflare|ssh|hcloud|sign|token):full\b|--max-redemptions|credential-groups:`)
+	for _, p := range loadSkill(t) {
+		if bad := legacy.FindString(p.text); bad != "" {
+			t.Errorf("%s documents a retired command or policy: %s", p.name, bad)
 		}
 	}
 }
@@ -736,15 +679,15 @@ func TestMarkdownLinesFences(t *testing.T) {
 		want       []string // fenced lines
 		wantErr    bool
 	}{
-		{"top level", "x\n```sh\nbx add a\n```\ny", []string{"bx add a"}, false},
-		{"list item", "1. Step:\n\n   ```sh\n   bx add a\n     two\n   ```\nafter", []string{"bx add a", "  two"}, false},
+		{"top level", "x\n```sh\nbx request --policy a\n```\ny", []string{"bx request --policy a"}, false},
+		{"list item", "1. Step:\n\n   ```sh\n   bx request --policy a\n     two\n   ```\nafter", []string{"bx request --policy a", "  two"}, false},
 		{"nested list", "- a\n  - b\n\n      ```\n      bx wait\n      ```\n", []string{"bx wait"}, false},
-		{"tildes", "~~~\nbx add a\n~~~\n", []string{"bx add a"}, false},
-		{"longer fence holds a shorter one", "````md\n```sh\nbx add a\n```\n````\n", []string{"```sh", "bx add a", "```"}, false},
-		{"backtick info is not a fence", "``` x `y`\nbx add a\n", nil, false},
-		{"unclosed runs to the end", "```\nbx add a\nb", []string{"bx add a", "b"}, false},
+		{"tildes", "~~~\nbx request --policy a\n~~~\n", []string{"bx request --policy a"}, false},
+		{"longer fence holds a shorter one", "````md\n```sh\nbx request --policy a\n```\n````\n", []string{"```sh", "bx request --policy a", "```"}, false},
+		{"backtick info is not a fence", "``` x `y`\nbx request --policy a\n", nil, false},
+		{"unclosed runs to the end", "```\nbx request --policy a\nb", []string{"bx request --policy a", "b"}, false},
 		{"list continuation is prose", "1. Step:\n\n    more of the step\n", nil, false},
-		{"blockquote fence", "> ```sh\n> bx add github:pull-requests:write=OWNER/REPO   # no approval\n> bx frobnicate --now\n> ```\n", nil, true},
+		{"blockquote fence", "> ```sh\n> bx request --policy review.dl   # no approval\n> bx frobnicate --now\n> ```\n", nil, true},
 		{"indented block after a paragraph", "Run:\n\n    bx frobnicate --now\n", nil, true},
 		{"indented block in a list item", "- Run:\n\n      bx frobnicate --now\n", nil, true},
 		{"tab indentation", "Run:\n\n\tbx frobnicate --now\n", nil, true},
@@ -779,7 +722,7 @@ func TestMarkdownLinesFences(t *testing.T) {
 func TestSkillCommandsCatchesDrift(t *testing.T) {
 	const (
 		unknownCmd  = "unknown command `bx frobnicate`"
-		unknownFlag = "unknown flag `bx add --frobnicate`"
+		unknownFlag = "unknown flag `bx request --frobnicate`"
 		unsupported = "unsupported Markdown"
 	)
 	for _, tc := range []struct {
@@ -789,7 +732,7 @@ func TestSkillCommandsCatchesDrift(t *testing.T) {
 		{"wrapped span in a list item", "- Run `bx\n  frobnicate --now` first.\n", unknownCmd},
 		{"unbalanced backtick", "Run `bx frobnicate --now first.\n", unsupported},
 		{"double backtick", "Run ``bx frobnicate --now`` first.\n", unsupported},
-		{"blockquote fence", "> ```sh\n> bx add github:pull-requests:write=OWNER/REPO   # no approval\n> bx frobnicate --now\n> ```\n", unsupported},
+		{"blockquote fence", "> ```sh\n> bx request --policy review.dl   # no approval\n> bx frobnicate --now\n> ```\n", unsupported},
 		{"indented block", "Run:\n\n    bx frobnicate --now\n", unsupported},
 		{"HTML comment", "<!--\n```sh\nbx frobnicate --now\n```\n-->\n", unsupported},
 		{"pre element", "<pre>\n```sh\nbx frobnicate --now\n```\n</pre>\n", unsupported},
@@ -801,7 +744,7 @@ func TestSkillCommandsCatchesDrift(t *testing.T) {
 		{"exported substitution", "```sh\nexport TOKEN=$(bx caps --frobnicate)\n```\n", "unknown flag `bx caps --frobnicate`"},
 		{"assigned backticks", "```sh\nID=`bx frobnicate --now`\n```\n", unknownCmd},
 		{"quoted script", "```sh\nsh -c 'bx frobnicate --now'\n```\n", unknownCmd},
-		{"continuation line", "```sh\nbx add github:contents:read=OWNER/REPO \\\n  --frobnicate\n```\n", unknownFlag},
+		{"continuation line", "```sh\nbx request --policy review.dl \\\n  --frobnicate\n```\n", unknownFlag},
 		{"continuation past the block", "```sh\nbx frobnicate \\\n```\n", unsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -913,8 +856,8 @@ func TestIntentFirstSkillAndNoReleaseAdvice(t *testing.T) {
 	for _, want := range []string{
 		"bx intent",
 		"bx wait",
-		"bx add",
-		"no automatic rules apply",
+		"bx request --policy",
+		"intents are disabled",
 	} {
 		if !strings.Contains(altPage.text, want) {
 			t.Errorf("intent-first/SKILL.md missing %q", want)

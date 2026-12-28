@@ -29,7 +29,9 @@ allow() :- request("gh.pr.create", "acme/widgets", H, "main"), matches(H, "agent
 
 Ask for the least access that fits the task. The server checks rules and
 imports before presenting the policy for approval. Use `bx intent list`
-to see existing approvals and `bx intent rm <intent_id>` to revoke one.
+to see existing approvals. `bx intent rm <intent_id>` withdraws that
+policy. For a message it also withdraws earlier messages, so an agent
+cannot undo a later instruction and resume an older one.
 Each approval has a lifetime. Baxter shows the terms before approval.
 When refresh is enabled, use extends the idle deadline up to the maximum
 lifetime. Revoking the approval ends the access it provided immediately.

@@ -1,32 +1,36 @@
-# Hetzner tools
+# Hetzner
 
-`bx hcloud` runs the installed CLI against a local HTTPS relay. It supplies
-the relay's CA through `SSL_CERT_FILE`. Set `BX_CA_FILE` only if you need to
-add extra roots from a PEM file.
+Use `BX_HCLOUD_PROJECT` to select a configured project. Omit it only when
+Baxter can select a single project from the visible catalog (`bx caps --full`). The gateway
+checks each API request, including lookups the client makes for you.
 
 ```sh
-bx add hcloud:read=PROJECT hetzner:storage:read=PROJECT
-bx wait
-bx hcloud server list
-bx hcloud storage-box list
+BX_HCLOUD_PROJECT=prod bx hcloud server list
+BX_HCLOUD_PROJECT=prod bx hcloud storage-box list
+BX_HCLOUD_PROJECT=staging bx hcloud server create --name dev-1 --type <type> --image <image>
+BX_HCLOUD_PROJECT=staging bx run terraform plan
 ```
 
-When exactly one project has a live grant or standing access, `bx hcloud`
-selects it automatically. Set `BX_HCLOUD_PROJECT` to choose among several
-(including when a live grant competes with standing access on another project).
-To resolve raw secret references, use `bx run hcloud`.
+## Cloud and Storage
 
-`bx hcloud` gives the native CLI an empty config and isolated home, and clears
-inherited `HCLOUD_*` and `HETZNER_*` settings. Use the native executable’s full path to manage
-your own contexts. Local commands such as help and version run without
-contacting Baxter. An explicit project requires a live grant for service
-commands. If you leave the project unset and have no live grant, the native
-CLI reports that it needs a token.
+These are separate APIs. To read both in a single project, use
 
-Each invocation supplies a new local token to the CLI. Keep the supplied
-endpoints for Baxter operations. An explicit `--endpoint` or
-`--hetzner-endpoint` overrides the corresponding URL and sends the local
-token to that server.
+```datalog
+allow() :- request("hcloud", "prod", "GET").
+allow() :- request("storage", "prod", "GET").
+```
+
+Add a path to narrow a rule, for example `request("hcloud", "prod",
+"GET", "/v1/servers")`. A create command also sends POST requests.
+A method and path rule applies to every body at that endpoint. Include
+the intended lookup and write operations when describing the task.
+
+## Refusals
+
+Check the project, API and HTTP method before requesting a policy change.
+The relay also enforces supported routes, request size, body validation
+and ownership checks for managed certificate domains. A policy cannot
+override those checks.
 
 ## Terraform and other tools
 
@@ -48,11 +52,8 @@ for the same identity, project and peer IP. The relay sends requests to
 (Hetzner Storage Boxes). Request bodies buffered for policy inspection
 are capped at 64 MiB (returning HTTP 413 when exceeded). Policy refusals are
 JSON in Hetzner's error shape (`{"error":{"code":...,"message":...}}`) with
-Baxter's own codes, never Hetzner's, so Hetzner clients take no
-Hetzner-specific path for them: a call no grant covers is `grant_missing` with
-the pair in `need` and the `bx add` command in `message` (or, when policy
-would refuse the pair, `refused` in `need` and "ask the human" in `message`);
-other refusals are `permission_denied` or `invalid_request`. Refusals for a
+Baxter's own codes. A `grant_missing` error includes `need` and any
+available review advice. Other refusals are `permission_denied` or `invalid_request`. Refusals for a
 failing upstream stay plain-text HTTP 502, which Hetzner clients retry by
 status. Upstream responses
 buffered in memory — pre-flight policy lookups (resource and collection

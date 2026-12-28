@@ -14,17 +14,13 @@ bx scp ./report.txt <account>@<box>:/tmp/
 rsync -a -e 'bx ssh' ./site/ <account>@<box>:/srv/site/
 ```
 
-| Access | Permission |
-| --- | --- |
-| Commands, shells, rsync and legacy scp (`-O`) | `ssh:<box>:<account>:exec` |
-| File transfers with modern scp (SFTP) | `ssh:<box>:<account>:sftp` |
-| Both | `ssh:<box>:<account>` |
+`ssh.exec` covers a shell, a command, rsync or legacy scp. `ssh.sftp` covers
+file transfers with SFTP, including modern scp. Grant each separately.
+Use an explicit `box+account@baxter` destination if the catalog is hidden.
 
-If Baxter asks for approval, request the indicated permission and wait.
-
-```sh
-bx add ssh:<box>:<account>:exec       # needs approval
-bx wait
+```datalog
+allow() :- request("ssh.exec","build","worker","uptime").
+allow() :- request("ssh.sftp","build","worker").
 ```
 
 ## Options

@@ -1,22 +1,14 @@
 # Baxter log
 
-`bx logs` prints Baxter's log of the last 24 hours. It needs a
-`gateway:logs` grant. Baxter's policy decides whether a person
-must approve it or it is approved at once:
+`bx logs` prints the last 24 hours by default. Allowing
+`request("baxter.logs")` exposes entries for every agent and repository,
+including ref names from other agents' pushes.
 
 ```sh
-bx add gateway:logs
-bx wait
 bx logs
 bx logs | grep <log id>
 bx logs --since 30d
 ```
-
-There is no standing access to the log, not even to your own entries:
-even where no approval is needed, `bx logs` works only after
-`bx add gateway:logs`.
-The grant shows every entry: all agents and all repositories, including
-the ref names GitHub reports for other agents' pushes.
 
 `--since` reaches further back, or less far: `1h`, `30d`, at most `365d`.
 More than 24 hours needs a Baxter whose operator keeps the log in files
@@ -45,8 +37,7 @@ looking for.
 Each read is itself logged, as a `gateway_logs_read` entry naming the
 reader and its grant.
 
-Without the grant, `bx logs` fails with `grant_missing` and prints the
-`bx add` command to run.
+On denial, check the review instructions in the error.
 
 ## HTTP
 
