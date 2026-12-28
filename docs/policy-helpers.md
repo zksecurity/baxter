@@ -61,6 +61,7 @@ named `inspect.dl` that builds on another helper.
 # @group: releases
 # @title: Inspect Repository
 # @description: Read the GitHub repository {Repo}.
+# @risk: low
 # Use for inspection without cloning or modifying the repository.
 # Example: inspect("acme/widgets").
 
@@ -77,6 +78,9 @@ gh_read_repo(Repo) :- inspect(Repo).
 - Optional `@group`, `@title`, and `@description` lines control the owner
   view. The description includes each parameter in braces and is also
   given to the policy agent. Values are inserted as plain text.
+- Optional `@risk` sets a **display rating** of `low`, `medium` or `high`.
+  Baxter omits it from the policy agent's instructions and the expanded
+  Datalog. Editing only this line leaves grants and approvals in force.
 - A group is a display heading. The built-in groups are `gh`, `git`, `aws`, `cloudflare`, `hetzner`, `ssh`, `sign`,
   `secret-api`, `secret-raw`, `baxter`, `everywhere`, and `custom`.
   Helpers without a group use `custom`. Use a service icon such as `gh`
@@ -106,3 +110,19 @@ the configured library. Comments in an agent's draft cannot hide rules
 or replace the operator's description. Baxter keeps the expanded program
 for enforcement and review, so an approved policy retains its meaning
 when a file changes.
+
+## Risk on the Agents Page
+
+The page rates the operation by default. For example, a read may have
+no marker, a write an amber marker and a delete a red one. Open the marker
+to see the reason. A helper can raise or lower the displayed level. You
+might mark a helper that writes to one knowledge base as `low` and one
+that publishes public releases as `high`.
+
+Baxter checks which installed helpers actually allowed this request.
+When several rules allow it independently, the page uses the highest
+applicable rating. A separate unrestricted write rule therefore keeps
+its usual warning alongside a low-risk knowledge base helper. If Baxter
+cannot establish which helper applied, it uses the operation's rating.
+An annotation in a draft has no effect. Only the operator's installed
+helper files can supply ratings. Ratings never change access.

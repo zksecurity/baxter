@@ -28,6 +28,11 @@
 .policy .rules { display: grid; grid-template-columns: minmax(14ch, max-content) minmax(0, 1fr); gap: 6px 24px; margin: 6px 0 16px; font-size: .875rem; font-weight: 500; line-height: 1.5; }
 .policy .rules dt, .rules dd { margin: 0; padding: 0; font: inherit; color: var(--fg); }
 .policy .rules .risky { color: var(--warning); }
+.policy .helper-risk { font-size: .8125rem; font-weight: 500; white-space: nowrap; text-transform: capitalize; }
+.policy h4 .helper-risk { margin-inline-start: .9rem; }
+.policy .helper-risk[data-risk="low"] { color: var(--success, light-dark(#166534, #86dfab)); }
+.policy .helper-risk[data-risk="medium"] { color: var(--warning); }
+.policy .helper-risk[data-risk="high"] { color: var(--danger); }
 .policy .rules .denied, .rules dd.denied { color: var(--danger); }
 .policy pre { margin: 20px 0 0; padding: 0; font: .875rem/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .policy ol.code { margin: 20px 0 0; padding: 0; list-style: none; counter-reset: line; font: .875rem/1.7 var(--mono); }

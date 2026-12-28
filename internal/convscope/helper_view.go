@@ -13,6 +13,7 @@ import (
 
 type helperHeader struct {
 	documentation, title, group, description string
+	risk                                     RiskLevel
 	params                                   []string
 }
 
@@ -35,6 +36,16 @@ func parseHelperHeader(name string, arity int, source string) (helperHeader, err
 		}
 		s = strings.TrimSpace(s)
 		key, value, _ := strings.Cut(s, ":")
+		// Owner UI only. Keep this line out of both the model's instructions
+		// and the digest used to invalidate a policy or an approval.
+		if key == "@risk" {
+			level := RiskLevel(strings.TrimSpace(value))
+			if h.risk != "" || level != RiskLow && level != RiskMedium && level != RiskHigh {
+				return h, fmt.Errorf("expected a single @risk: low, medium or high")
+			}
+			h.risk = level
+			continue
+		}
 		if slot := map[string]*string{"@group": &h.group, "@title": &h.title, "@description": &h.description}[key]; slot != nil {
 			if *slot != "" || strings.TrimSpace(value) == "" {
 				return h, fmt.Errorf("expected a single nonempty %s", key)
@@ -138,11 +149,12 @@ func (g Group) mark() groupIcon {
 type helperView struct {
 	group string
 	Title string
+	Risk  RiskLevel
 	Parts []helperPart
 }
 
 func (h helperHeader) view(name string, args []string) helperView {
-	v := helperView{Title: h.title, group: h.group}
+	v := helperView{Title: h.title, group: h.group, Risk: h.risk}
 	if v.Title == "" {
 		v.Title = name
 	}
@@ -160,6 +172,7 @@ func (h helper) definition(name string) string { return "\n\n# " + name + ".dl\n
 
 type importedFile struct {
 	groupIcon
+	Risk      RiskLevel
 	Signature []token
 	Lines     [][]token
 	Symbols   []token
@@ -167,23 +180,34 @@ type importedFile struct {
 
 func (h helper) imported(g Group) importedFile {
 	code := tokens(h.source)
-	return importedFile{groupIcon: g.mark(), Signature: tokens(h.signature), Lines: codeLines(code), Symbols: withSymbols(withoutNotes(code))}
+	return importedFile{groupIcon: g.mark(), Risk: h.header.risk, Signature: tokens(h.signature), Lines: codeLines(code), Symbols: withSymbols(withoutNotes(code))}
+}
+
+func (l *Library) separateImports(policy string) (string, []importedFile) {
+	l = l.effective()
+	source, names := l.importNames(policy)
+	var imports []importedFile
+	for _, name := range names {
+		h := l.helpers[name]
+		imports = append(imports, h.imported(l.groups[h.header.group]))
+	}
+	return source, imports
 }
 
 // Comments in a submitted policy must never be able to hide rules. Only
 // fold files when linking the visible program reproduces the full policy.
-func (l *Library) separateImports(policy string) (string, []importedFile) {
+func (l *Library) importNames(policy string) (string, []string) {
 	if !strings.Contains(policy, ".dl\n") {
 		return policy, nil
 	}
 	l = l.effective()
 	source := strings.TrimSuffix(policy, "\n")
-	var imports []importedFile
+	var imports []string
 	for {
 		before := source
 		for name, h := range l.helpers {
 			if prefix, ok := strings.CutSuffix(source, h.definition(name)); ok {
-				imports = append(imports, h.imported(l.groups[h.header.group]))
+				imports = append(imports, name)
 				source = prefix
 				break
 			}

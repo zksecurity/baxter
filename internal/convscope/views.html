@@ -28,7 +28,8 @@
 </div>
 {{end}}
 {{define "mark"}}{{if .Emoji}}<span aria-hidden="true">{{.Emoji}}</span>{{else}}{{.Icon}}{{end}}{{end}}
-{{define "signature"}}<summary>{{template "mark" .}}<code class="code">{{template "code" .Signature}}</code></summary>{{end}}
+{{define "riskLabel"}}{{with .}}<span class="helper-risk" data-risk="{{.}}">{{.}} risk</span>{{end}}{{end}}
+{{define "signature"}}<summary>{{template "mark" .}}<code class="code">{{template "code" .Signature}}</code>{{template "riskLabel" .Risk}}</summary>{{end}}
 {{define "source"}}<ol class="code">{{range .}}<li>{{template "code" .}}</li>{{end}}</ol>
 {{end}}
 {{define "code"}}{{range .}}{{if and (eq .Kind "allow") (eq .Text "⊤")}}<span class="allow" title="allow()" aria-label="allow()">⊤</span>{{else if and (eq .Kind "deny") (eq .Text "⊥")}}<span class="deny" title="deny()" aria-label="deny()">⊥</span>{{else if .Kind}}<span class="{{.Kind}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{end}}
@@ -36,7 +37,7 @@
 <section class="service"><div class="policy-service">{{template "mark" .}}<h3>{{or .Name "Everywhere"}}</h3></div>
 <div class="service-rules">
 {{range .Helpers}}<div class="helper">
-<h4>{{.Title}}</h4>
+<h4>{{.Title}}{{template "riskLabel" .Risk}}</h4>
 <p>{{range .Parts}}{{if .Argument}}<code><bdi>{{.Text}}</bdi></code>{{else}}{{.Text}}{{end}}{{end}}</p>
 </div>{{end}}
 {{range .Targets}}<div class="rule-group">{{if .Kind}}<h4>{{.Kind}}</h4>{{end}}{{if .Name}}<code class="target"><bdi>{{.Name}}</bdi></code>{{else if .Any}}<div class="target">{{.Any}}</div>{{end}}

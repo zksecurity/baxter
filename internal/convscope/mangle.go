@@ -167,7 +167,7 @@ func checkFunctions(clause ast.Clause) error {
 }
 
 // evalDatalog runs a program on one call. yes is the fact that allows it.
-func evalDatalog(ctx context.Context, yes ast.Atom, info *analysis.ProgramInfo, facts Facts, asked call) (allow, deny bool, err error) {
+func evalDatalog(ctx context.Context, yes ast.Atom, info *analysis.ProgramInfo, facts Facts, asked call, options ...engine.EvalOption) (allow, deny bool, err error) {
 	store := boundedStore{factstore.NewSimpleInMemoryStore(), ctx}
 	add := func(predicate string, args ...any) {
 		terms := make([]ast.BaseTerm, len(args))
@@ -206,7 +206,7 @@ func evalDatalog(ctx context.Context, yes ast.Atom, info *analysis.ProgramInfo, 
 		add("created", strings.ToLower(repo), number, base)
 	}
 
-	err = engine.EvalProgram(info, store, engine.WithCreatedFactLimit(maxFacts))
+	err = engine.EvalProgram(info, store, append(options, engine.WithCreatedFactLimit(maxFacts))...)
 	if ctx.Err() != nil {
 		return false, false, errTimeout
 	}

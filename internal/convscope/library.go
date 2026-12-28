@@ -22,6 +22,7 @@ var builtinFiles embed.FS
 // used when writing a policy. Already approved programs are self-contained.
 type Library struct {
 	helpers map[string]helper
+	hasRisk bool
 	groups  map[string]Group
 	docs    string
 	digest  [32]byte
@@ -136,6 +137,7 @@ func NewLibrary(files map[string]string, groups map[string]Group) (*Library, err
 			return nil, fmt.Errorf("%s: unknown @group %q", file, header.group)
 		}
 		h.header = header
+		l.hasRisk = l.hasRisk || header.risk != ""
 		if len(header.params) > 0 {
 			h.signature = name + "(" + strings.Join(header.params, ", ") + ")"
 		}
