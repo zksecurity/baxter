@@ -447,6 +447,7 @@ func (a callbackAuth) AuthorizeToken(ctx context.Context, rawToken, requestedDes
 func TestHandler_PreHeaderDenialsPreserveAuditAndResponses(t *testing.T) {
 	const (
 		tok        = "gwd_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+		agentID    = "bright-fern"
 		sessionID  = "sess-deny"
 		grantID    = "gr-deny"
 		secretName = "deny-secret"
@@ -615,6 +616,7 @@ func TestHandler_PreHeaderDenialsPreserveAuditAndResponses(t *testing.T) {
 
 			makeRes := func() *credservice.TokenAuthResult {
 				res := &credservice.TokenAuthResult{
+					AgentID:     agentID,
 					SessionID:   sessionID,
 					GrantID:     grantID,
 					SecretName:  secretName,
@@ -695,6 +697,7 @@ func TestHandler_PreHeaderDenialsPreserveAuditAndResponses(t *testing.T) {
 			}
 			wantAttrs := []auditlog.Attr{
 				{Key: "reason", Value: tc.wantReason},
+				{Key: "agent_id", Value: agentID},
 				{Key: "session", Value: sessionID},
 				{Key: "grant", Value: grantID},
 				{Key: "secret_name", Value: wantSecret},
@@ -1158,6 +1161,7 @@ func (b *eofOnRevokeBody) Close() error {
 func TestRevokedStreamCleanEOFIsAborted(t *testing.T) {
 	const (
 		tok        = "gwd_EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+		agentID    = "great-prism"
 		sessionID  = "sess-eof"
 		grantID    = "gr-eof"
 		secretName = "eof-secret"
@@ -1172,6 +1176,7 @@ func TestRevokedStreamCleanEOFIsAborted(t *testing.T) {
 	closeDone := func() { closeOnce.Do(func() { close(doneCh) }) }
 	auth := callbackAuth{fn: func(context.Context, string, string, *credservice.TokenAuthResult) (*credservice.TokenAuthResult, error) {
 		return &credservice.TokenAuthResult{
+			AgentID:     agentID,
 			SessionID:   sessionID,
 			GrantID:     grantID,
 			SecretName:  secretName,
@@ -1228,6 +1233,7 @@ func TestRevokedStreamCleanEOFIsAborted(t *testing.T) {
 		aborted = true
 		wantAttrs := []auditlog.Attr{
 			{Key: "reason", Value: "grant_ended"},
+			{Key: "agent_id", Value: agentID},
 			{Key: "session", Value: sessionID},
 			{Key: "grant", Value: grantID},
 			{Key: "secret_name", Value: secretName},
