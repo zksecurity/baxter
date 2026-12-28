@@ -798,11 +798,11 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 		t.Errorf("PR edit without read:org: %+v", got)
 	}
 	noTeamScope.Store(false)
-	// gh 2.46 needs the viewer's login before it can request a review.
-	// Newer gh sends the unsupported review mutation directly.
+	// gh 2.46 looks up users and teams concurrently and reports whichever
+	// refusal arrives first. Newer gh sends the review mutation directly.
 	reviewerReason := "not supported with scoped grants"
 	if gh246 {
-		reviewerReason = "Policy refused query viewer.login"
+		reviewerReason = "Policy refused query "
 	}
 	scopedRefusals(t, run, &trace, &writes, []string{"pr edit 42 --add-reviewer octo"}, reviewerReason)
 	scopedRefusals(t, run, &trace, &writes, []string{
