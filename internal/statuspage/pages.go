@@ -197,6 +197,7 @@ type grantTerm struct {
 
 type grantAction struct {
 	IntentAnchor string
+	IntentLabel  string
 	AuthorityID  string
 	GrantID      string
 	Only         string // the one request that the grant is for
@@ -222,6 +223,9 @@ type rightBadge struct {
 
 type permissionRow struct {
 	IconKind             string
+	WriteLabel           string
+	RequestGroup         string
+	RequestHost          string
 	EvidenceKind         string
 	CloudflareResource   string
 	HideVerifiedID       bool
@@ -310,8 +314,15 @@ type repoPermissionGroup struct {
 }
 
 type permissionEntry struct {
-	Repo *repoPermissionGroup
-	Row  *permissionRow
+	Repo     *repoPermissionGroup
+	Row      *permissionRow
+	Requests []githubRequestRow
+}
+
+type githubRequestRow struct {
+	Method, Target string
+	Term           grantTerm
+	Grant          *grantAction
 }
 
 type permissionInput struct {
@@ -355,11 +366,64 @@ func (v permissionListView) SingleRepoTerm() *grantTerm {
 }
 
 type permissionListView struct {
+	GitHub         *permissionListView
 	Entries        []permissionEntry
 	SharedTerm     *grantTerm
 	SharedApprover *grantAction
 	CSRFToken      string
 	CardClass      string
+}
+
+const apiRequests = "API Requests"
+
+// Keep API calls separate from verified repositories. Two paths can
+// look alike without referring to the same repository or even host.
+func (v *permissionListView) groupGitHub() {
+	gh := *v
+	gh.CardClass = "github-grants"
+	gh.Entries = nil
+	var other []permissionEntry
+	type group struct{ title, host string }
+	groups := make(map[group]int)
+	for _, entry := range v.Entries {
+		switch row := entry.Row; {
+		case entry.Repo != nil:
+			gh.Entries = append(gh.Entries, entry)
+		case row.IconKind != "github":
+			other = append(other, entry)
+		case row.RequestGroup != "" && row.Grant != nil && row.Grant.Only != "":
+			method, target, ok := strings.Cut(row.Grant.Only, " ")
+			key := group{title: row.RequestGroup}
+			if !ok {
+				method, target = "", row.Grant.Only
+			} else if key.title == apiRequests {
+				if host, path, found := strings.Cut(target, "/"); found {
+					key.host, target = host, "/"+path
+				}
+			}
+			idx, ok := groups[key]
+			if !ok {
+				idx = len(gh.Entries)
+				groups[key] = idx
+				header := &permissionRow{
+					Action: key.title, RequestHost: key.host,
+					FullAccessWarning: row.FullAccessWarning, WarningTipID: row.WarningTipID,
+				}
+				gh.Entries = append(gh.Entries, permissionEntry{Row: header})
+			}
+			gh.Entries[idx].Requests = append(gh.Entries[idx].Requests, githubRequestRow{
+				Method: method, Target: target, Term: row.Term, Grant: row.Grant,
+			})
+		default:
+			row.IconKind = ""
+			row.Action = strings.TrimPrefix(row.Action, "GitHub ")
+			gh.Entries = append(gh.Entries, entry)
+		}
+	}
+	if len(gh.Entries) > 0 {
+		v.GitHub = &gh
+		v.Entries = other
+	}
 }
 
 func (v permissionListView) RowAside(term grantTerm, grant *grantAction) asideContext {
@@ -414,6 +478,7 @@ func repoPermissionBadge(permission, fallback string) rightBadge {
 
 var permissionActions = map[string]string{
 	githubpolicy.PermAPI:               githubpolicy.TokenLabel,
+	githubpolicy.PermGraphQL:           "GitHub GraphQL",
 	aws.PermAPI:                        aws.APILabel,
 	githubpolicy.PermContentsRead:      "GitHub Contents:Read",
 	githubpolicy.PermContentsWrite:     "GitHub Contents:Write",
@@ -477,11 +542,14 @@ func newPermissionRow(pair grants.Pair, repoName string, scope []grants.Pair) (p
 	switch pair.Permission {
 	case githubpolicy.PermAPI:
 		row.FullAccessWarning = githubpolicy.TokenWarning
+		row.RequestGroup = apiRequests
+	case githubpolicy.PermGraphQL:
+		row.RequestGroup = "GraphQL"
 	case aws.PermAPI:
 		row.FullAccessWarning = aws.APIWarning
 	}
 	if row.Action == "" || pair.Target.Kind < grants.TargetNone || pair.Target.Kind >= grantval.TargetKindCount ||
-		(pair.Target.Kind == grants.TargetNone && !sshpolicy.IsSignPermission(pair.Permission) && pair.Permission != logpolicy.PermLogs && row.FullAccessWarning == "") ||
+		(pair.Target.Kind == grants.TargetNone && !sshpolicy.IsSignPermission(pair.Permission) && pair.Permission != logpolicy.PermLogs && pair.Permission != githubpolicy.PermGraphQL && row.FullAccessWarning == "") ||
 		(pair.Target.Kind != grants.TargetNone && strings.TrimSpace(row.Target) == "") {
 		return row, false
 	}
@@ -654,6 +722,7 @@ func sameGrantApprover(a, b *grantAction) bool {
 	}
 	return a.AutoApproved == b.AutoApproved &&
 		a.AutoIntentID == b.AutoIntentID &&
+		a.IntentLabel == b.IntentLabel &&
 		a.AutoModel == b.AutoModel &&
 		a.AutoConfidence == b.AutoConfidence &&
 		a.Approver == b.Approver &&
@@ -788,6 +857,9 @@ func buildPermissionEntriesWith(inputs []permissionInput, colliding map[string]b
 		}
 
 		badge := repoPermissionBadge(pv.Pair.Permission, row.Action)
+		if row.WriteLabel != "" {
+			badge.Label = row.WriteLabel
+		}
 		switch pv.Pair.Target.Kind {
 		case grants.TargetRepo:
 			item := repoRightItem{
@@ -801,7 +873,7 @@ func buildPermissionEntriesWith(inputs []permissionInput, colliding map[string]b
 			}
 			showApprover := hasGrantApprover(item.Grant) && (sharedApprover == nil || !sameGrantApprover(item.Grant, sharedApprover))
 			if (sharedTerm == nil || item.Term != *sharedTerm) || item.EscapedTarget != "" || item.Extension || item.Dangerous || item.CanApprovePR ||
-				showApprover || (item.Grant != nil && item.Grant.LastUsedAt != "") {
+				showApprover || (item.Grant != nil && (item.Grant.LastUsedAt != "" || item.Grant.Only != "")) {
 				group.DetailedRepoRights = true
 			}
 			group.RepoRights = append(group.RepoRights, item)
@@ -1270,6 +1342,11 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			term := grantTerm{Lifetime: grantLifetime(grant.Lifetime, grant.AccessDuration, grant.Refreshable, grant.MaxLifetime)}
 			if !grant.ExpiresAt.IsZero() {
 				term.ExpiresAt = displayDate(grant.ExpiresAt)
+				// A policy grants the remainder of an approval. Display the
+				// actual deadline instead of a different subsecond duration per use.
+				if grant.AutoIntentID != "" && !grant.Refreshable {
+					term.Lifetime = lifetimeView{}
+				}
 			}
 			if grant.Refreshable && grant.Deadline.After(grant.ExpiresAt) {
 				term.EndsBy = displayDate(grant.Deadline)
@@ -1293,6 +1370,10 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			for intentIdx, it := range identity.Intents {
 				if it.ID == grant.AutoIntentID {
 					baseAction.IntentAnchor = fmt.Sprintf("intent-%d-%d", agentIdx, intentIdx)
+					baseAction.IntentLabel = "Approved Message"
+					if grant.ManualPolicy {
+						baseAction.IntentLabel = "Manual Policy"
+					}
 					break
 				}
 			}
@@ -1327,6 +1408,12 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 					pv.Pair.Permission = ""
 				}
 				row.HideVerifiedID = true
+				if title, risky := convscope.OperationLabel(grant.GitHubWrite); title != "" && githubpolicy.IsPermission(pv.Pair.Permission) {
+					row.WriteLabel = title
+					row.Action = "GitHub " + title
+					row.CanApprovePR = grant.GitHubWrite == "gh.pr.approve"
+					row.Dangerous = row.Dangerous || risky
+				}
 				if row.Raw {
 					row.WarningTipID = fmt.Sprintf("unsafe-tip-%d-%d", agentIdx, itemIdx)
 				} else if row.FullAccessWarning != "" {
@@ -1335,7 +1422,11 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				row.Term = term
 				_, repoName := repoGroupKeyAndName(pv)
 				showRepoID := ok && githubpolicy.IsPermission(pv.Pair.Permission) && pv.RepoID > 0 && colliding[strings.ToLower(repoName)]
-				itemLabels = append(itemLabels, grantItemLabel(row, grant.ID, !ok, showRepoID))
+				item := grantItemLabel(row, grant.ID, !ok, showRepoID)
+				if baseAction.Only != "" {
+					item += " " + baseAction.Only
+				}
+				itemLabels = append(itemLabels, item)
 				grantInputs = append(grantInputs, permissionInput{PairView: pv, Row: row})
 				itemIdx++
 			}
@@ -1347,8 +1438,6 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				grantInputs[i].Row.Grant = &action
 			}
 			inputs = append(inputs, grantInputs...)
-			for range grantInputs {
-			}
 		}
 		sharedTerm, sharedApprover := sharedTermAndApprover(inputs)
 		entries, ok := buildPermissionEntriesWith(inputs, colliding, sharedTerm, sharedApprover)
@@ -1400,6 +1489,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 		if op, ok := h.svc.(operatorService); ok {
 			agent.Permissions.applyLabels(op)
 		}
+		agent.Permissions.groupGitHub()
 		data.Agents = append(data.Agents, agent)
 	}
 	data.Groups = h.clientGroups(snap, data.Agents)

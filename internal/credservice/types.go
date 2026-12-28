@@ -621,6 +621,8 @@ type IntentView struct {
 // GrantView is a non-secret view of one grant.
 type GrantView struct {
 	ReviewPairs    []ApprovePairView `json:"-"` // Captured evidence and constraints for the owner UI.
+	GitHubWrite    string            `json:"-"` // Validated mutation, when narrower than its permission.
+	ManualPolicy   bool              `json:"-"` // Derived from Datalog approved directly by the owner.
 	ID             string
 	Only           string `json:"only,omitempty"` // the one request that it is for, or empty for all
 	ApprovedBy     string

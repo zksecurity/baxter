@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/decider"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
@@ -168,7 +169,57 @@ func TestApprovedPolicyForCommands(t *testing.T) {
 	}
 }
 
-// github:api is the whole account. A policy that allows one request to the API gives only that one.
+func TestStatusSnapshotMixedApproval(t *testing.T) {
+	const text = "Read acme/project"
+	model, _ := newFakeDeciderServer(t, func(*http.Request, []byte) (int, string) {
+		return http.StatusOK, policyResponse(text, `allow() :- request("gh.read", "acme/project").`)
+	})
+	m, _, id := newIntentTestManager(t, intentTestConfig(t, model.URL+"/v1/responses"), model.Client(), nil)
+	intent := askPolicy(t, m, id, CreateIntentInput{
+		Text: text, Policy: `allow() :- request("gh.read", "acme/docs").`,
+	})
+	for _, repo := range []string{"acme/docs", "acme/project"} {
+		if _, err := authorizeTool(t, m, id, "github:contents:read", repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := m.StatusSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snap.Sessions[0].Grants
+	if len(got) != 2 || got[0].AutoIntentID != intent || got[1].AutoIntentID != intent ||
+		!got[0].ManualPolicy || got[1].ManualPolicy {
+		t.Fatalf("expected a direct and an agent-written grant from the same approval: %+v", got)
+	}
+}
+
+func TestStatusSnapshotShowsOnlyThePermittedPRWrite(t *testing.T) {
+	m, _, id, _ := policyFixture(t, func(cfg *config.Config) {
+		cfg.PolicyAgent = nil
+		testPolicy(cfg, `approval() :- request("gh.pr.create").`)
+	})
+	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("gh.pr.create", "acme/widgets", "dev", "main").`})
+	pair := concPair(t, "github:pull-requests:write", "acme/widgets")
+	create := WithGitHubWrite(t.Context(), "gh.pr.create", decider.GitHubTarget{Head: "dev", Base: "main"})
+	if _, err := m.Authorize(create, id, pair); err != nil {
+		t.Fatal(err)
+	}
+	approve := WithGitHubWrite(t.Context(), "gh.pr.approve", decider.GitHubTarget{Number: "12"})
+	if _, err := m.Authorize(approve, id, pair); err == nil {
+		t.Fatal("opening a PR also allowed approving it")
+	}
+	snap, err := m.StatusSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snap.Sessions[0].Grants
+	if len(got) != 1 || got[0].GitHubWrite != "gh.pr.create" || got[0].Only != "dev → main" {
+		t.Fatalf("expected a grant to open one PR: %+v", got)
+	}
+}
+
+// A policy that allows one request to the API gives only that one.
 func TestApprovedPolicyForGitHubAPI(t *testing.T) {
 	m, _, id, _ := policyFixture(t, func(cfg *config.Config) {
 		cfg.PolicyAgent = nil

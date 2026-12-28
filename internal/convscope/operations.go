@@ -89,6 +89,13 @@ var operationByName = func() map[string]Operation {
 	return m
 }()
 
+// OperationLabel gives the same title and risk marker as the policy view.
+// Unknown operations have no title.
+func OperationLabel(name string) (title string, risky bool) {
+	op := operationByName[name]
+	return op.Title, op.Risky
+}
+
 // String shows the operation as a policy writes it.
 func (o Operation) String() string {
 	return fmt.Sprintf("request(%s)", strings.Join(append([]string{fmt.Sprintf("%q", o.Op)}, o.Args...), ", "))

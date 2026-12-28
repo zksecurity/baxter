@@ -313,7 +313,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 </dl>
 {{- end -}}
 {{- define "lifetime" -}}
-<span class="pill{{if .Class}} {{.Class}}{{end}}">{{.Label}}</span>
+{{if .Label}}<span class="pill{{if .Class}} {{.Class}}{{end}}">{{.Label}}</span>{{end}}
 {{- end -}}
 {{- define "rawSecretWarning" -}}When the agent redeems this grant, its process receives the secret value. It can be copied and used outside Baxter. Revoking access cannot recall copies. Rotate the secret to invalidate them.{{- end -}}
 {{define "agentSummary"}}<section class="card panel agent-summary" aria-labelledby="requesting-agent">
@@ -332,8 +332,9 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 <small class="danger-text" role="alert"></small>
 </form></details>{{end}}
 {{- end -}}
-{{- define "approver" -}}{{if .IntentAnchor}}<a href="#{{.IntentAnchor}}">Approved Intent</a>{{else if or .AutoApproved .AutoIntentID}}<span class="auto-approved">Auto-Approved</span>{{else}}Approved by {{if .ApproverName}}<bdi title="{{.Approver}}">{{.ApproverName}}</bdi>{{else}}<code><bdi>{{.Approver}}</bdi></code>{{end}}{{end}}{{- end -}}
-{{- define "grantRowMeta" -}}{{with .Grant.Only}}Only <code><bdi>{{.}}</bdi></code>, {{end}}{{if .ShowApprover}}{{template "approver" .Grant}}{{if .Grant.LastUsedAt}}, {{end}}{{end}}{{if .Grant.LastUsedAt}}Last used {{.Grant.LastUsedAt}}{{end}}{{- end -}}
+{{- define "approver" -}}{{if .IntentAnchor}}<a href="#{{.IntentAnchor}}">{{.IntentLabel}}</a>{{else if or .AutoApproved .AutoIntentID}}<span class="auto-approved">Auto-Approved</span>{{else}}Approved by {{if .ApproverName}}<bdi title="{{.Approver}}">{{.ApproverName}}</bdi>{{else}}<code><bdi>{{.Approver}}</bdi></code>{{end}}{{end}}{{- end -}}
+{{- define "grantRowMeta" -}}{{if .ShowApprover}}{{template "approver" .Grant}}{{if .Grant.LastUsedAt}}, {{end}}{{end}}{{if .Grant.LastUsedAt}}Last used {{.Grant.LastUsedAt}}{{end}}{{- end -}}
+{{- define "oneCall" -}}{{with .}}{{with .Only}}<code class="grant-call"><bdi>{{.}}</bdi></code>{{end}}{{end}}{{- end -}}
 {{- define "revokeButton" -}}
 <form class="revoke-form" method="post" action="/revoke/grant"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="authority_id" value="{{.Grant.AuthorityID}}"><input type="hidden" name="grant_id" value="{{.Grant.GrantID}}"><button class="revoke-x" type="submit" aria-label="{{.Grant.RevokeLabel}}" title="{{.Grant.RevokeLabel}}">{{revokeIcon}}</button></form>
 {{- end -}}
@@ -367,6 +368,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
     {{if .Row.AllowUpdate}}<span class="term danger-text">Allows overwriting existing tags.</span>{{end}}
     {{if .Row.EscapedTarget}}<span class="term">Escaped Target <code>{{.Row.EscapedTarget}}</code></span>{{end}}
     {{if .Row.Extension}}<span class="term">Extends existing grant</span>{{end}}
+    {{template "oneCall" .Row.Grant}}
   </div>
   {{if .Aside.HasContent}}{{template "termAside" .Aside}}{{end}}
 </li>
@@ -378,7 +380,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 <span class="term{{if .Class}} {{.Class}}{{end}}">{{if .Target}}<code><bdi>{{.Target}}</bdi></code>: {{end}}{{.Prefix}}{{if .Code}}<code>{{if .CodeBdi}}<bdi>{{.Code}}</bdi>{{else}}{{.Code}}{{end}}</code>{{end}}{{if .Bold}}<strong{{if .BoldClass}} class="{{.BoldClass}}"{{end}}>{{.Bold}}</strong>{{end}}{{.Suffix}}</span>
 {{- end -}}
 {{- define "permission" -}}
-<div class="permission-heading">{{icon .IconKind}}<strong>{{.Action}}</strong>{{if .Raw}}{{if .WarningTipID}} <span class="pill-tip"><span class="pill danger" tabindex="0" aria-describedby="{{.WarningTipID}}">Unsafe</span><span class="tip-body" role="tooltip" id="{{.WarningTipID}}">{{template "rawSecretWarning"}}</span></span>{{else}} <span class="pill danger">Unsafe</span>{{end}}{{else if .FullAccessWarning}} {{if .WarningTipID}}<span class="pill-tip"><span class="pill danger" tabindex="0" aria-describedby="{{.WarningTipID}}">Dangerous</span><span class="tip-body" role="tooltip" id="{{.WarningTipID}}">{{.FullAccessWarning}}</span></span>{{else}}<span class="pill danger">Dangerous</span>{{end}}{{else if .Dangerous}} <span class="pill danger">Dangerous</span>{{end}}</div>
+<div class="permission-heading">{{if .IconKind}}{{icon .IconKind}}{{end}}<strong>{{.Action}}</strong>{{with .RequestHost}}<code><bdi>{{.}}</bdi></code>{{end}}{{if .Raw}}{{if .WarningTipID}} <span class="pill-tip"><span class="pill danger" tabindex="0" aria-describedby="{{.WarningTipID}}">Unsafe</span><span class="tip-body" role="tooltip" id="{{.WarningTipID}}">{{template "rawSecretWarning"}}</span></span>{{else}} <span class="pill danger">Unsafe</span>{{end}}{{else if .FullAccessWarning}} {{if .WarningTipID}}<span class="pill-tip"><span class="pill danger" tabindex="0" aria-describedby="{{.WarningTipID}}">Dangerous</span><span class="tip-body" role="tooltip" id="{{.WarningTipID}}">{{.FullAccessWarning}}</span></span>{{else}}<span class="pill danger">Dangerous</span>{{end}}{{else if .Dangerous}} <span class="pill danger">Dangerous</span>{{end}}</div>
 {{if .Target}}<code class="target"><bdi>{{.Target}}</bdi></code>{{end}}
 {{if .EscapedTarget}}<span class="term">Escaped Target <code>{{.EscapedTarget}}</code></span>{{end}}
 
@@ -406,12 +408,31 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 {{- define "permissionList" -}}
 {{$list := .}}
 <ul class="{{.CardClass}}">
+  {{if .GitHub}}
+  <li class="permission-row github-group">
+    <div class="repo-title">{{icon "github"}}<strong>GitHub</strong></div>
+    {{template "permissionList" .GitHub}}
+  </li>
+  {{end}}
   {{range .Entries}}
-  {{if .Repo}}
+  {{if .Requests}}
+  <li class="permission-row permission-group">
+    {{template "permission" .Row}}
+    <ul class="repo-rights detailed">
+      {{range .Requests}}
+      {{$aside := $list.RowAside .Term .Grant}}
+      <li{{if $aside.HasContent}} class="has-aside"{{end}}{{if .Grant.CanRevoke}} data-swipe-revoke="{{.Grant.RevokeText}}"{{end}}>
+        <code class="grant-call api-call">{{if .Method}}<span>{{.Method}}</span> {{end}}<bdi>{{.Target}}</bdi></code>
+        {{if $aside.HasContent}}{{template "termAside" $aside}}{{end}}
+      </li>
+      {{end}}
+    </ul>
+  </li>
+  {{else if .Repo}}
   {{$repo := .Repo}}
   <li class="permission-row permission-group{{if $repo.Unverified}} blocked{{end}}">
     <div class="repo-heading">
-      <div class="repo-title">{{icon "github"}}<strong>GitHub</strong> <code><bdi>{{$repo.Name}}</bdi></code>{{if and $repo.ShowRepoID $repo.RepoID}} <span class="term-inline">(ID {{$repo.RepoID}})</span>{{end}}</div>
+      <div class="repo-title">{{if ne $list.CardClass "github-grants"}}{{icon "github"}}<strong>GitHub</strong> {{end}}<code><bdi>{{$repo.Name}}</bdi></code>{{if and $repo.ShowRepoID $repo.RepoID}} <span class="term-inline">(ID {{$repo.RepoID}})</span>{{end}}</div>
       {{with $list.SingleRepoTerm}}
       <div class="shared-lifetime">{{template "lifetime" .Lifetime}}{{with .Lifetime.Note}}<span class="term-inline">{{.}}</span>{{end}}</div>
       {{end}}
@@ -430,6 +451,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
             <span class="right-badge {{.Badge.Class}}">{{.Badge.Label}}</span>{{if .Dangerous}} <span class="pill danger">Dangerous</span>{{end}}{{if .CanApprovePR}} <span class="pill warning">Can approve</span>{{end}}
           </div>
 
+          {{template "oneCall" .Grant}}
           {{if .EscapedTarget}}<span class="term">Escaped Target <code>{{.EscapedTarget}}</code></span>{{end}}
           {{if .Extension}}<span class="term">Extends existing grant</span>{{end}}
         </div>
@@ -477,6 +499,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
   <li class="permission-row{{if .Row.Unverified}} blocked{{end}}{{if $aside.HasContent}} has-aside{{end}}"{{if and $aside.Grant $aside.Grant.CanRevoke}} data-swipe-revoke="{{$aside.Grant.RevokeText}}"{{end}}>
     <div class="permission-main">
       {{template "permission" .Row}}
+      {{with .Row.Grant}}{{with .Only}}<span class="term">Only <code><bdi>{{.}}</bdi></code></span>{{end}}{{end}}
     </div>
     {{if $aside.HasContent}}{{template "termAside" $aside}}{{end}}
   </li>
@@ -692,7 +715,7 @@ const sessionsPageHTML = `
           {{range .ActiveIntents}}
           <li class="intent-item" id="{{.Anchor}}">
             <div class="intent-item-head">
-              {{if .RequestID}}<a href="/approve/{{.RequestID}}">Approved {{if .Text}}Intent{{else}}Policy{{end}}</a>{{else}}Approved {{if .Text}}Intent{{else}}Policy{{end}}{{end}}
+              {{if .RequestID}}<a href="/approve/{{.RequestID}}">{{end}}{{if .Text}}Approved Message{{else}}Manual Policy{{end}}{{if .RequestID}}</a>{{end}}
               {{template "lifetime" .Term.Lifetime}}
               {{if .Term.ExpiresAt}}<span class="term">Expires {{.Term.ExpiresAt}}{{if .Term.EndsBy}}, no later than {{.Term.EndsBy}}{{end}}</span>{{end}}
               {{if .CanManage}}
@@ -711,7 +734,7 @@ const sessionsPageHTML = `
         </ul>
       </div>
       {{end}}
-      {{if .Permissions.Entries}}
+      {{if or .Permissions.Entries .Permissions.GitHub}}
       {{with .Permissions.SharedTerm}}<div class="shared-lifetime">{{template "lifetime" .Lifetime}}{{if .ExpiresAt}}<span class="term">Expires {{.ExpiresAt}}{{if .EndsBy}}, no later than {{.EndsBy}}{{end}}</span>{{end}}</div>{{end}}
       {{with .Permissions.SharedApprover}}{{if .IntentAnchor}}{{template "approver" .}}{{end}}{{end}}
       {{template "permissionList" .Permissions}}

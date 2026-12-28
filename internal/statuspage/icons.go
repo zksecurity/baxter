@@ -14,7 +14,7 @@ import (
 
 func permissionIconKind(permission string) string {
 	switch {
-	case githubpolicy.IsPermission(permission), githubpolicy.IsProjectPermission(permission), permission == githubpolicy.PermAPI:
+	case githubpolicy.IsPermission(permission), githubpolicy.IsProjectPermission(permission), permission == githubpolicy.PermAPI, permission == githubpolicy.PermGraphQL:
 		return "github"
 	case strings.HasPrefix(permission, "aws:"):
 		return "aws"

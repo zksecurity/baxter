@@ -1731,6 +1731,21 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 		for _, gid := range s.grantOrder {
 			if g, ok := s.grants[gid]; ok && !g.revoked && !g.opens() {
 				view := grantToView(g)
+				view.ManualPolicy = g.policy != nil
+				// matchesOperation binds a policy grant to the validated GitHub
+				// mutation. A traditional grant can cover every write in the pair.
+				if op := g.operation; g.autoIntentID != "" && op.write {
+					view.GitHubWrite = op.name
+					switch {
+					case op.Head != "":
+						view.Only = op.Head + " → " + cmp.Or(op.Base, "default branch")
+					case op.Number != "":
+						view.Only = "#" + op.Number
+						if op.Jobs != "" {
+							view.Only += " (" + op.Jobs + " jobs)"
+						}
+					}
+				}
 				view.OwnedByActor = g.ownedBy(actor.issuer, actor.subject)
 				for _, pair := range g.pairs {
 					key := repoSlug(pair)

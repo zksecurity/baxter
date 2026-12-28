@@ -321,7 +321,7 @@ dt { color: var(--muted); font-size: .75rem; }
 .term { display: block; margin-top: .15rem; }
 .term.warning-text { color: var(--warning); }
 .term.danger-text { color: var(--danger); }
-.row-meta { font-size: .75rem; color: var(--muted); white-space: nowrap; }
+.row-meta { font-size: .75rem; color: var(--muted); }
 .scope { padding-inline-start: 1.25rem; }
 .pill-tip { position: relative; display: inline-flex; align-items: center; }
 .pill-tip .pill { cursor: help; }
@@ -440,8 +440,22 @@ dt { color: var(--muted); font-size: .75rem; }
   .agent-wrap { padding-left: 26px; column-gap: 5px; }
   .agent-wrap .rename-button { min-height: 44px; }
 }
-.agent-permissions { margin-top: 0; }
+.agent-permissions { margin-top: 0; container-type: inline-size; }
 .agent-permissions .permission-row { padding: .55rem 1.25rem; }
+.agent-permissions li.has-aside { grid-template-columns: minmax(0, 1fr) fit-content(52%); }
+.agent-permissions .row-aside { min-width: 0; }
+.grant-call { display: block; min-width: 0; font-size: .85rem; overflow-wrap: anywhere; }
+.api-call { display: flex; align-items: baseline; gap: .55rem; }
+.api-call > span { flex: none; font-weight: 600; }
+.api-call > bdi { min-width: 0; }
+.github-grants { list-style: none; padding: 0 0 0 1.4rem; }
+.github-grants .permission-row { padding-block: .4rem; }
+.github-grants .permission-row:last-child { padding-bottom: 0; }
+.github-grants .repo-title, .github-grants .permission-heading { font-size: .925rem; font-weight: 600; }
+.github-grants .repo-title code { font-size: 1em; }
+.github-grants .repo-rights, .github-grants .repo-branches { padding-inline-start: .9rem; }
+.github-grants .repo-sublist-heading { padding-inline-start: .9rem; }
+.github-grants .repo-right-main { display: flex; flex-wrap: wrap; gap: .1rem .7rem; align-items: baseline; }
 .agent-permissions .repo-rights { margin-top: .35rem; }
 .agent-permissions .repo-rights.detailed li + li { margin-top: .2rem; }
 .agent-permissions .repo-sublist { margin-top: .45rem; }
@@ -580,14 +594,19 @@ th, td { padding: 10px 16px; border-top: 1px solid var(--line); text-align: star
   .pill-tip:hover .tip-body,
   .pill-tip:focus-within .tip-body { inset-inline: .875rem; width: auto; top: auto; margin-top: .375rem; }
   .identity-details { grid-template-columns: minmax(0, 1fr); }
-  /* Narrow rows: the revoke ✕ stays at the end of the first line; approver
-     and expiry wrap onto their own line below the target. */
-  .permission-row.has-aside > .row-aside,
-  .repo-rights li.has-aside > .row-aside,
-  .repo-branch.has-aside > .row-aside { display: contents; }
+}
+
+/* Deeply nested agents can be narrow even on a desktop. Keep the revoke
+   control beside the action and wrap the metadata below it. */
+@container (max-width: 44rem) {
+  .github-grants { padding-inline-start: .7rem; }
+  .github-grants .repo-rights, .github-grants .repo-branches, .github-grants .repo-sublist-heading { padding-inline-start: .5rem; }
+  .agent-permissions li.has-aside { grid-template-columns: minmax(0, 1fr) auto; gap: .1rem .5rem; }
+  .has-aside > .row-aside { display: contents; }
   .has-aside > .row-aside > .revoke-form { grid-column: 2; grid-row: 1; align-self: start; }
   .has-aside > .row-aside > .row-meta,
   .has-aside > .row-aside > .aside-term { grid-column: 1 / -1; justify-self: start; text-align: start; }
+  .agent-permissions .repo-rights.detailed li + li { margin-top: .65rem; }
   .has-aside[data-swipe-revoke].swipe-dragging > .row-aside > *,
   .has-aside[data-swipe-revoke].swipe-open > .row-aside > *,
   .has-aside[data-swipe-revoke].swipe-closing > .row-aside > * {
