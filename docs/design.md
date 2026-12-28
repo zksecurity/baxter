@@ -2,7 +2,17 @@
 
 Baxter serves agents and operators on separate ports.
 
-- **Agent QUIC listener (`listen.addr`, UDP `8443` in the example).** Both application protocols use the pinned server certificate and the same enrolled client identity. HTTP/3 handles enrollment, grant requests, API operations, signing and SDK traffic. `baxter-ssh/1` carries Git and box sessions. Baxter checks the requested operation on each connection and can close it on expiry or revocation.
+- **Agent QUIC listener (`listen.addr`, UDP `8443` in the example).** `bx`
+  pins the server public key and uses TLS 1.3. HTTP/3 permits connections
+  without a client certificate for `/gw/v1/enroll` and `/gw/v1/enroll/check`.
+  These routes require the bootstrap credential. Resuming a bound identity
+  also requires a signing request from its current or staged key.
+  Operations on an enrolled identity, including certificate renewal,
+  require mutual TLS. Baxter also checks that a forwarding bearer belongs
+  to the authenticated identity. Git and box sessions use `baxter-ssh/1`
+  over the same QUIC listener and require a client certificate at the
+  handshake. Baxter checks each operation and can close sessions on expiry
+  or revocation.
 - **Owner UI HTTPS listener (`status-page.addr`, example port `8444`).** Uses a server certificate trusted by the operator's browser and signs users in through the configured OIDC provider for unlock, request approval, active sessions/grants, and the audit log. A sign-in ends after `status-page.session.idle` without use (default 24h; each authenticated request restarts it) or `status-page.session.max` after sign-in (default 30d), whichever comes first. Baxter enforces both on the server; the session cookie lasts `max`, so a use never needs a new cookie. A config reload applies shorter values to existing sessions at once. A longer `max` applies from the next sign-in, because existing cookies keep the lifetime they were issued with. A restart signs everyone out, since sessions are kept in memory only. A longer session keeps a stolen session cookie usable for longer, and Baxter learns about IdP group changes only at the next sign-in, so shorten `max` where browsers are shared or group removals must take effect quickly.
 
 Enrollment allocates a unique durable agent name, binds it to the client
