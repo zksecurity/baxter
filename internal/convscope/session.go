@@ -86,7 +86,9 @@ type Session struct {
 	Idle time.Duration
 	Now  func() time.Time // time.Now if nil
 
-	key     string            // marks who wrote a message in the prompt; the agent must not learn it
+	key     string // marks who wrote a message in the prompt; the agent must not learn it
+	summary conversationSummary
+	basedOn prefix            // messages used for the last policy and goal
 	heard   string            // what the parent had said when Policy was written
 	denied  map[string]string // request to what the parent had said when it was refused
 	flagged map[string]bool   // message to what Screen said
@@ -205,7 +207,8 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 	if !hasUser {
 		return false
 	}
-	facts, heard := s.Facts(), heardFrom(turns)
+	facts, transcript := s.Facts(), heardFrom(turns)
+	heard := transcript.digest
 	// The permission agent read this too, so it writes the policy again when that changes.
 	if configured, err := json.Marshal([]any{s.Configured, facts.Repos, facts.Agent, s.Library.Digest()}); err != nil {
 		return false
@@ -229,18 +232,19 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 	if s.key == "" {
 		s.key = rand.Text()
 	}
-	explore := Explorer{Library: s.Library, Turns: s.screened(ctx, Compact(turns)), Latest: s.screened(ctx, latest(turns)),
-		Facts: facts, Configured: s.Configured, Key: s.key, Whole: s.Whole, Chat: s.Conversation != nil}
-	said := Saids(explore.Turns) // a message that was taken out is no reason either
-	size := 0
-	for _, turn := range explore.Turns {
-		size += len(turn.Text) + len(turn.Pasted) + len(turn.Cited)
+	explore := Explorer{Library: s.Library, Facts: facts, Configured: s.Configured, Key: s.key, Whole: s.Whole, Chat: s.Conversation != nil}
+	if !s.prepare(ctx, &explore, turns) {
+		return false
 	}
-	if size > maxConversation {
-		return false // leaving out words of the parent could widen the permission
+	goal, prior := s.Goal, s.authored
+	if s.basedOn != transcript && !s.basedOn.matches(turns) {
+		// An edit or withdrawal also invalidates the old model's account
+		// of it. Do not reintroduce deleted text via the amendment prompt.
+		goal, prior = "", ""
 	}
-	for try := range 2 { // a second one if something was wrong with the first
-		verdict, err := s.Agent.Judge(ctx, explore, s.Goal, s.authored, req)
+	said := Saids(explore.Turns) // only original, screened messages can supply evidence
+	for try := range 2 {         // a second one if something was wrong with the first
+		verdict, err := s.Agent.Judge(ctx, explore, goal, prior, req)
 		if err != nil {
 			return false // not remembered
 		}
@@ -268,11 +272,12 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 				// Writing takes time. Recheck even a denial before publishing:
 				// a new user instruction may have superseded the entire policy.
 				now, readErr := s.turns(ctx)
-				if readErr != nil || ctx.Err() != nil || heardFrom(now) != heardFrom(turns) {
+				if readErr != nil || ctx.Err() != nil || heardFrom(now) != transcript {
 					s.active = false
 					return false
 				}
 				s.Goal, s.Policy, s.authored, s.heard = verdict.Goal, policy, authored, heard
+				s.basedOn = transcript
 				s.active = true
 				s.Writes++
 				if run.Allow {

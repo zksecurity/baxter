@@ -16,7 +16,8 @@ import (
 // It shows no more than the agent can see with `bx caps --full`.
 type Explorer struct {
 	Library      *Library
-	Turns        []Turn // see Compact
+	Summary      string // untrusted context for older exchanges, never quote evidence
+	Turns        []Turn // original messages retained for the policy decision
 	Latest       []Turn // what the agent wrote after them
 	Facts        Facts
 	Configured   map[string][]string // by kind, such as "repositories"

@@ -58,16 +58,39 @@ type judge struct {
 	asked   func() // called before the first call of a decision
 }
 
-func (j *judge) Judge(ctx context.Context, e convscope.Explorer, goal, policy string, req requestinfo.RequestInfo) (convscope.Verdict, error) {
+func (j *judge) beforeCall() error {
 	if j.mayCall != nil {
 		if wait, ok := j.mayCall(); !ok {
 			j.failure = &decider.RateLimitError{Wait: wait}
-			return convscope.Verdict{}, j.failure
+			return j.failure
 		}
 	}
 	if j.asked != nil {
 		j.asked()
 		j.asked = nil
+	}
+	return nil
+}
+
+func (j *judge) Summarize(ctx context.Context, previous string, exchanges []convscope.Turn) (string, error) {
+	agent, ok := j.PermissionAgent.(convscope.Summarizer)
+	if !ok {
+		j.failure = errors.New("policy agent cannot summarize a long conversation")
+		return "", j.failure
+	}
+	if err := j.beforeCall(); err != nil {
+		return "", err
+	}
+	text, err := agent.Summarize(ctx, previous, exchanges)
+	if err != nil {
+		j.failure = err
+	}
+	return text, err
+}
+
+func (j *judge) Judge(ctx context.Context, e convscope.Explorer, goal, policy string, req requestinfo.RequestInfo) (convscope.Verdict, error) {
+	if err := j.beforeCall(); err != nil {
+		return convscope.Verdict{}, err
 	}
 	v, err := j.PermissionAgent.Judge(ctx, e, goal, policy, req)
 	if err != nil {

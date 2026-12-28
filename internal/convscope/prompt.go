@@ -11,8 +11,8 @@ import (
 // Prompt is what a permission agent reads, ordered for the cache of the
 // provider: a request costs little when it starts with the same bytes as an
 // earlier one. Shared is the same for all agents, Agent for all requests of one,
-// and Conversation only gets new parts at its end, one for each message of the
-// parent. Now differs each time and comes last.
+// and Conversation grows by one part per user message until the next summary.
+// Now differs each time and comes last.
 //
 // Each part has to be a content block of its own, as providers only look for a match
 // at the end of a block. A breakpoint belongs after Shared and after the last part of
@@ -51,6 +51,9 @@ func (e Explorer) Prompt(goal, policy string, req requestinfo.RequestInfo) (Prom
 	p.Agent = "# Configured\n\n" + text(e.Configured) + "Workspace: " + text(e.Facts.Repos)
 	if e.Chat {
 		p.Agent += "\n# Conversation\n\nThe key is " + e.Key + ".\n\n"
+		if e.Summary != "" {
+			p.Agent += e.message(Turn{Author: "summary", Text: e.Summary})
+		}
 	} else {
 		p.Agent += "\n# What the user approved\n\n"
 	}
@@ -93,7 +96,7 @@ func (e Explorer) message(turn Turn) string {
 	header := func(who string) string { return fmt.Sprintf("=== %s %s ===\n", e.Key, who) }
 	barred := func(text string) string {
 		// A model may take any of these for a new line.
-		text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n").Replace(text)
+		text = newlines.Replace(text)
 		return "| " + strings.ReplaceAll(text, "\n", "\n| ") + "\n"
 	}
 	out := header(string(turn.Author))
@@ -110,6 +113,8 @@ func (e Explorer) message(turn Turn) string {
 	}
 	return out
 }
+
+var newlines = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
 
 // describeRequest writes a request as the facts that a policy gets, with what the
 // operator says about its target.

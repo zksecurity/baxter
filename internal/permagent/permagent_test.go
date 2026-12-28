@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/decider"
@@ -119,6 +121,14 @@ func TestModel(t *testing.T) {
 	if sent.Model != "some-model" || sent.Store == nil || *sent.Store || len(sent.Input) != 2 || len(sent.Input[1].Content) != 3 {
 		t.Errorf("sent %+v", sent)
 	}
+	trace := &decider.Trace{}
+	sum, err := m.Summarize(decider.WithTrace(t.Context(), trace), "previous context", []convscope.Turn{{Author: convscope.Parent, Text: "Keep it private"}})
+	if err != nil || sum != "# @goal: G\nallow()." || sent.Store == nil || *sent.Store || sent.Input[0].Content[0].Text != summarize || len(sent.Input[1].Content) != 1 || !strings.Contains(sent.Input[1].Content[0].Text, "previous context") || !strings.Contains(sent.Input[1].Content[0].Text, "Keep it private") {
+		t.Fatal("summary was not a separate, non-stored request", err)
+	}
+	if calls := trace.Calls(); len(calls) != 1 || calls[0].Answer != "" {
+		t.Fatal("summary in debug trace")
+	}
 	for _, bad := range []struct {
 		status int
 		reply  string
@@ -127,6 +137,123 @@ func TestModel(t *testing.T) {
 		if _, err := ask(); err == nil {
 			t.Errorf("%d %s was accepted", bad.status, bad.reply)
 		}
+	}
+}
+
+func TestSummaryUsesCallLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Earlier work."}]}]}`)
+	}))
+	defer srv.Close()
+	j := &judge{PermissionAgent: &Model{Endpoint: srv.URL, HTTP: srv.Client()}, mayCall: func() (time.Duration, bool) { return time.Minute, false }}
+	var limit *decider.RateLimitError
+	if _, err := j.Summarize(t.Context(), "", nil); !errors.As(err, &limit) || limit.Wait != time.Minute {
+		t.Fatal("missing rate limit", err)
+	}
+}
+
+type conversation []convscope.Turn
+
+func (c conversation) Turns(context.Context) ([]convscope.Turn, error) { return c, nil }
+func (conversation) Subagents(context.Context) ([]convscope.Conversation, error) {
+	return nil, nil
+}
+
+func TestLongConversationThroughModel(t *testing.T) {
+	const instruction = "Push the relay fix to dev only."
+	turns := conversation{{Author: convscope.Parent, Text: instruction}}
+	for i := range 500 {
+		turns = append(turns,
+			convscope.Turn{Author: convscope.Child, Text: fmt.Sprintf("Report %d. ", i) + strings.Repeat("x", 900)},
+			convscope.Turn{Author: convscope.Parent, Text: fmt.Sprintf("Check the relay test %d.", i)})
+	}
+	var summaries, writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Store *bool
+			Input []message
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Store == nil || *body.Store ||
+			len(body.Input) != 2 || len(body.Input[0].Content) != 1 || len(body.Input[1].Content) == 0 {
+			t.Error("unexpected model request")
+			w.WriteHeader(400)
+			return
+		}
+		data := body.Input[1].Content
+		var answer string
+		if body.Input[0].Content[0].Text == summarize {
+			n := summaries.Add(1)
+			var batch struct {
+				Previous  string
+				Exchanges []convscope.Turn
+			}
+			if len(data) != 1 || json.Unmarshal([]byte(data[0].Text), &batch) != nil || len(batch.Exchanges) == 0 ||
+				batch.Exchanges[len(batch.Exchanges)-1].Author != convscope.Parent ||
+				n == 1 && (batch.Previous != "" || batch.Exchanges[0].Text != instruction) ||
+				n > 1 && batch.Previous != fmt.Sprintf("Earlier work %d", n-1) {
+				t.Error("lost progress or incomplete summary input")
+			}
+			answer = fmt.Sprintf("Earlier work %d", n)
+		} else {
+			var all strings.Builder
+			for _, p := range data {
+				all.WriteString(p.Text)
+			}
+			text := all.String()
+			switch writes.Add(1) {
+			case 1:
+				if len(text) > 100<<10 || !strings.Contains(text, fmt.Sprintf("| Earlier work %d", summaries.Load())) ||
+					!strings.Contains(text, instruction) || !strings.Contains(text, "Report 499.") || strings.Contains(text, "Report 0.") {
+					t.Error("wrong context in the policy prompt")
+				}
+				answer = "# @goal: Original relay task\n# @quote user: " + instruction + "\nallow() :- request(\"git.push\", _, \"dev\")."
+			case 2:
+				if !strings.Contains(text, "Original relay task") || !strings.Contains(text, "Continue with the relay") {
+					t.Error("a new user message lost the old policy")
+				}
+				answer = "# @goal: Continued task\n# @quote user: " + instruction + "\nallow() :- request(\"git.push\", _, \"dev\")."
+			case 3:
+				if strings.Contains(text, instruction) || strings.Contains(text, "Continued task") || !strings.Contains(text, "Stop now") {
+					t.Error("a deleted message resurfaced through the previous goal or policy")
+				}
+				answer = "deny()."
+			default:
+				t.Error("unexpected policy rewrite")
+			}
+		}
+		encoded, _ := json.Marshal(answer)
+		fmt.Fprintf(w, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":%s}]}]}`, encoded)
+	}))
+	defer srv.Close()
+	d := Decider{Agent: &Model{Endpoint: srv.URL, HTTP: srv.Client()}}
+	budget := 1
+	decide := func() (decider.Result, error) {
+		return d.Decide(t.Context(), decider.Input{Scope: "session", Conversation: turns, Request: push("dev")},
+			decider.Options{MayCall: func() (time.Duration, bool) {
+				budget--
+				return time.Minute, budget >= 0
+			}})
+	}
+	var limit *decider.RateLimitError
+	if r, err := decide(); !errors.As(err, &limit) || r.Approved || r.Written || summaries.Load() != 1 || writes.Load() != 0 {
+		t.Fatal("expected to stop after one batch", err)
+	}
+	budget = 10
+	if r, err := decide(); err != nil || !r.Approved || !r.Written || summaries.Load() < 2 || writes.Load() != 1 {
+		t.Fatal("could not resume after the rate limit", err)
+	}
+	before := budget
+	turns = append(turns, convscope.Turn{Author: convscope.Child, Text: strings.Repeat("noise", 14000)})
+	if r, err := decide(); err != nil || !r.Approved || r.Written || budget != before {
+		t.Fatal("agent-only activity triggered model work", err)
+	}
+	turns = append(turns, convscope.Turn{Author: convscope.Parent, Text: "Continue with the relay"})
+	if r, err := decide(); err != nil || !r.Approved || !r.Written || budget != before-1 {
+		t.Fatal("a small append required resummarizing", err)
+	}
+	turns = conversation{{Author: convscope.Parent, Text: "Stop now"}}
+	if r, err := decide(); err != nil || r.Approved || !r.Written || writes.Load() != 3 {
+		t.Fatal("old policy survived withdrawal", err)
 	}
 }
 

@@ -12,14 +12,12 @@ import (
 const (
 	fewTurns        = 3       // messages kept before each of the parent
 	maxOther        = 8000    // characters kept of a text the parent did not write
-	maxConversation = 400_000 // bytes, some 100k tokens; a longer one is refused, not cut
+	maxConversation = 400_000 // hard ceiling, including the user's original words
 )
 
-// Compact selects what the permission agent reads. That is not to save space, which
-// is rarely short, but so that the agent cannot argue its case. Every message of the
-// parent stays word for word: that is the permission. Before it come the last few
-// messages that it may answer, without which a "yes" means nothing. No model
-// summarizes anything, as a mistake in a summary would change the permission.
+// Compact bounds what an agent can contribute between user messages. Every
+// user message stays word for word, with the last few messages it may answer.
+// Session summarizes older exchanges separately, after screening them.
 //
 // What the parent has not answered yet is not part of it. So the result only
 // grows when the parent writes, and the cache of the provider stays valid.
@@ -72,11 +70,14 @@ func Saids(turns []Turn) []Said {
 			continue
 		}
 		said := Said{Text: strings.TrimSpace(citeMark.ReplaceAllString(turn.Text, ""))}
-		if i > 0 && turns[i-1].Author == Child && turns[i-1].Text != removed {
+		// When answering a selection, never fall back to an unrelated
+		// proposal if the selection was screened or compacted away.
+		if turn.Cited != "" || citeMark.MatchString(turn.Text) {
+			if turn.Cited != "" && turn.Cited != removed {
+				said.After = append(said.After, turn.Cited)
+			}
+		} else if i > 0 && turns[i-1].Author == Child && turns[i-1].Text != removed {
 			said.After = append(said.After, turns[i-1].Text)
-		}
-		if turn.Cited != "" && turn.Cited != removed {
-			said.After = append(said.After, turn.Cited)
 		}
 		// What was left out can turn the rest around, such as "Do not". So an answer to a
 		// message that is not whole is no agreement: the parent has to say it in its own words.
@@ -91,15 +92,35 @@ var (
 	leftOut  = regexp.MustCompile(`^\[\d+ characters left out\] `) // see ending
 )
 
-// heardFrom identifies what gives permission: what the parent wrote, and the messages before
-// it that the permission agent reads. It changes with a new message of the parent, and also
-// when one of these is edited or taken back.
-func heardFrom(turns []Turn) string {
-	h := sha256.New()
-	for _, turn := range Compact(turns) {
-		fmt.Fprintf(h, "%q %q %q %q\n", turn.Author, turn.Text, turn.Pasted, turn.Cited)
+// A policy or summary can be carried forward when the conversation grows,
+// but not when an earlier instruction has been edited or withdrawn.
+type prefix struct {
+	count  int
+	digest string
+}
+
+func (p prefix) matches(turns []Turn) bool {
+	return p.count == 0 || p.count <= len(turns) && p == fingerprint(turns[:p.count])
+}
+
+// Only the user advances the conversation. Recheck the entire prefix, even
+// parts now represented by a summary, when detecting edits and withdrawals.
+func heardFrom(turns []Turn) prefix {
+	for len(turns) > 0 && turns[len(turns)-1].Author != Parent {
+		turns = turns[:len(turns)-1]
 	}
-	return string(h.Sum(nil))
+	return fingerprint(turns)
+}
+
+func fingerprint(turns []Turn) prefix {
+	h := sha256.New()
+	for _, turn := range turns {
+		for _, field := range []string{string(turn.Author), turn.Text, turn.Pasted, turn.Cited} {
+			fmt.Fprintf(h, "%d:", len(field))
+			h.Write([]byte(field))
+		}
+	}
+	return prefix{len(turns), string(h.Sum(nil))}
 }
 
 // expired reports whether there was a silence longer than idle since the parent
