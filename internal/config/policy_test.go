@@ -99,6 +99,40 @@ func TestPolicyAgentSources(t *testing.T) {
 	}
 }
 
+func TestT3SPKIPins(t *testing.T) {
+	const profile = "\npolicy-agent:\n  api-key: sample\n  t3:\n"
+	const remote = "    client: claude\n    endpoint: https://t3.internal/mcp\n    token: sample\n"
+	const local = "    client: claude\n    endpoint: http://127.0.0.1/mcp\n    token: sample\n"
+	const socket = "    socket: /run/t3.sock\n"
+	first, next := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	base := string(loadFilledExampleGatewayYAML(t)) + profile
+	for _, tc := range []struct {
+		name, source, pins string
+		valid              bool
+	}{
+		{"one", remote, "[" + first + "]", true},
+		{"rotation", remote, "[" + first + ", " + next + "]", true},
+		{"empty list", remote, "[]", false},
+		{"null", remote, "null", false},
+		{"bare key", remote, "", false},
+		{"null element", remote, "[" + first + ", null]", false},
+		{"missing prefix", remote, "[" + first[7:] + "]", false},
+		{"noncanonical", remote, "[sha256:" + strings.Repeat("B", 64) + "]", false},
+		{"bad backup", remote, "[" + first + ", sha256:short]", false},
+		{"duplicate", remote, "[" + first + ", " + first + "]", false},
+		{"too many", remote, "[" + first + ", " + next + ", sha256:" + strings.Repeat("c", 64) + "]", false},
+		{"loopback HTTP", local, "[" + first + "]", false},
+		{"socket", socket, "[" + first + "]", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseStrict([]byte(base + tc.source + "    spki-pins: " + tc.pins + "\n"))
+			if tc.valid && err != nil || !tc.valid && (err == nil || !strings.Contains(err.Error(), "spki-pins")) {
+				t.Fatalf("valid=%t, got %v", tc.valid, err)
+			}
+		})
+	}
+}
+
 func TestT3ClientBinding(t *testing.T) {
 	text := strings.Replace(string(loadFilledExampleGatewayYAML(t)), "\nclients:\n  claude:\n",
 		"\nclients:\n  claude:\n    policy: |\n      auto() :- request(\"git.push\").\n", 1)
@@ -119,7 +153,9 @@ func TestT3ClientBinding(t *testing.T) {
 		cfg.ExternalSource("claude") != "" || !cfg.HasIntentApprover("claude") {
 		t.Fatal("incorrect source selection")
 	}
+	pinned := strings.Replace(source, "token: example", "token: example, spki-pins: [sha256:"+strings.Repeat("a", 64)+"]", 1)
 	if parse(strings.Replace(source, "token: example", "token: rotated", 1)).ExternalSource("codex") != first ||
+		parse(pinned).ExternalSource("codex") != first ||
 		parse(strings.Replace(source, "t3.internal", "other.internal", 1)).ExternalSource("codex") == first {
 		t.Fatal("expected endpoint changes alone to affect existing bindings")
 	}

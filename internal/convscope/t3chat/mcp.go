@@ -3,6 +3,7 @@ package t3chat
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json/jsontext"
 	"errors"
 	"io"
@@ -10,19 +11,22 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/strictjson"
 )
 
-// MCPSource connects to T3 directly. Endpoint and Token come from the
-// operator. Only the authenticated enrollment supplies ThreadID.
+// MCPSource connects to the operator's T3 endpoint. Only the authenticated
+// enrollment supplies ThreadID.
 type MCPSource struct {
 	Endpoint string
 	Token    secret.String
+	SPKIPins []string
 	ThreadID string
 }
 
@@ -40,16 +44,54 @@ const protocolVersion = "2025-06-18"
 
 var errUnavailable = errors.New("T3 conversation unavailable")
 
+// ValidSPKIPins allows an optional current and replacement key for HTTPS.
+// An explicitly empty list must never silently turn off pinning.
+func ValidSPKIPins(endpoint string, pins []string) bool {
+	if pins == nil {
+		return true
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || len(pins) == 0 || len(pins) > 2 {
+		return false
+	}
+	for i, pin := range pins {
+		if _, err := agentpki.ValidateSPKIDigest(pin); err != nil || slices.Contains(pins[:i], pin) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s MCPSource) transport() (*http.Transport, error) {
+	if !ValidEndpoint(s.Endpoint) || !ValidSPKIPins(s.Endpoint, s.SPKIPins) {
+		return nil, errUnavailable
+	}
+	tr := &http.Transport{MaxResponseHeaderBytes: 64 << 10}
+	if s.SPKIPins != nil {
+		pins := slices.Clone(s.SPKIPins)
+		// VerifyConnection runs after normal chain and hostname checks and
+		// before the HTTP client sends the MCP bearer. Only pin the leaf.
+		tr.TLSClientConfig = &tls.Config{VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 || !slices.Contains(pins, agentpki.SPKIDigest(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)) {
+				return errUnavailable
+			}
+			return nil
+		}}
+	}
+	return tr, nil
+}
+
 // Each read has a private MCP session. Do not follow redirects, forward
 // credentials to a proxy, or surface upstream bodies in denial messages.
 func (s MCPSource) Turns(ctx context.Context) ([]convscope.Turn, error) {
-	if !ValidEndpoint(s.Endpoint) || s.Token.IsEmpty() || s.ThreadID == "" {
+	tr, err := s.transport()
+	if err != nil || s.Token.IsEmpty() || s.ThreadID == "" {
 		return nil, errUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	c := &mcpReader{source: s, http: &http.Client{
-		Transport:     &http.Transport{MaxResponseHeaderBytes: 64 << 10},
+		Transport:     tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 	defer c.http.CloseIdleConnections()

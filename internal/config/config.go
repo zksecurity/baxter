@@ -250,6 +250,17 @@ func checkNoDuplicateKeys(node *yaml.Node, path string) error {
 			if strings.HasPrefix(childPath, "agent.") && v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
 				return fmt.Errorf("config: %s must not be null or empty; omit the key to leave it unset", childPath)
 			}
+			// YAML nulls would otherwise disappear when decoded into []string.
+			if childPath == "policy-agent.t3.spki-pins" {
+				if v.Kind != yaml.SequenceNode {
+					return fmt.Errorf("config: %s must be a list of public key digests", childPath)
+				}
+				for _, pin := range v.Content {
+					if pin.ShortTag() != "!!str" {
+						return fmt.Errorf("config: %s must contain only strings", childPath)
+					}
+				}
+			}
 			if childPath == "lifetimes.derived-ttl" {
 				var duration Duration
 				if v.ShortTag() != "!!str" || duration.UnmarshalYAML(v) != nil {

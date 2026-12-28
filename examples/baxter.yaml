@@ -136,8 +136,10 @@ age-identity: |
 #     client: claude
 #     endpoint: https://t3.example.net/mcp
 #     token: REPLACE_ME
+#     # Optional additional check on the HTTPS server's public key.
+#     # spki-pins: ["sha256:REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"]
 #
-# For an operator-managed Unix bridge, replace all three t3 fields
+# For an operator-managed Unix bridge, replace all t3 fields
 # with the single setting `socket: /run/baxter/t3.sock`.
 #
 # The helper definitions in docs/policy-helpers.md can be extended with

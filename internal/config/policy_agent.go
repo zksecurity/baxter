@@ -31,10 +31,11 @@ type T3Config struct {
 	Client   string        `yaml:"client,omitempty"`
 	Endpoint string        `yaml:"endpoint,omitempty"`
 	Token    secret.String `yaml:"token,omitempty"`
+	SPKIPins []string      `yaml:"spki-pins,omitempty"`
 }
 
 // Source binds enrollments to the operator-selected endpoint across reloads.
-// Rotating the read credential does not change the source.
+// Rotating the read credential or TLS keys does not change the source.
 func (t T3Config) Source() string {
 	if t.Endpoint == "" {
 		return ""
@@ -81,6 +82,8 @@ func (c *Config) validatePolicyAgent() error {
 	switch {
 	case !p.Intents && p.T3 == nil:
 		problem = "enable intents or configure t3, or both"
+	case t != nil && !t3chat.ValidSPKIPins(t.Endpoint, t.SPKIPins):
+		problem = "t3.spki-pins requires HTTPS and one or two distinct sha256:<64 lowercase hex> digests"
 	case t != nil && t.Socket != "" && (t.Client != "" || t.Endpoint != "" || t.Token.Reveal() != ""):
 		problem = "configure either t3.socket or a direct T3 endpoint"
 	case t != nil && t.Socket != "" && (!filepath.IsAbs(t.Socket) || grantval.ContainsDisallowedRune(t.Socket)):

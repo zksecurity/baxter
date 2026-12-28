@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"bytes"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/gwclient"
 	"github.com/zksecurity/baxter/internal/testfixture/agekey"
@@ -82,21 +84,27 @@ policy-agent:
     endpoint: %q
     token: %q
 `, enrolled.TokenizeKey.Reveal(), proxy(model.URL)+"/v1/responses", proxy(strings.TrimSuffix(chat, "/mcp"))+"/mcp", t3mcp.Token)
-	if _, err := config.ParseStrict([]byte(plain)); err != nil {
+	leaf, err := x509.ParseCertificate(pki.leafCert.Certificate[0])
+	if err != nil {
 		t.Fatal(err)
 	}
+	leafPin := agentpki.SPKIDigest(leaf.RawSubjectPublicKeyInfo)
+	issuerPin := agentpki.SPKIDigest(pki.caCert.RawSubjectPublicKeyInfo)
 	identity := agekey.NewX25519(t)
 	keyPath, cfgPath := filepath.Join(root, "identity.age"), filepath.Join(root, "baxter.yaml")
 	recipients := []string{identity.Recipient().String()}
 	enrolled.WritePrivateFile(t, keyPath, []byte(identity.String()+"\n"))
-	enrolled.WritePrivateFile(t, cfgPath, encryptSOPSConfig(t, []byte(plain), recipients, nil))
-	start := func() *gatewayProc {
+	start := func(pins ...string) *gatewayProc {
 		t.Helper()
+		data := []byte(plain + "    spki-pins: [" + strings.Join(pins, ", ") + "]\n")
+		if _, err := config.ParseStrict(data); err != nil {
+			t.Fatal(err)
+		}
+		enrolled.WritePrivateFile(t, cfgPath, encryptSOPSConfig(t, data, recipients, nil))
 		proc := startGatewayProcess(t, server, f, cfgPath, recipients, keyPath)
 		f.wait(t)
 		return proc
 	}
-	proc := start()
 	work := t.TempDir()
 	env := func(dir, id string) []string {
 		return append(runTestEnv(dir, f), "BX_CLIENT_TOKEN="+enrolled.Token, "T3CODE_THREAD_ID="+id)
@@ -108,6 +116,15 @@ policy-agent:
 			t.Fatalf("list exited %d, want %d after %d reads and %d model calls: %s", result.code, want, reads.Load(), policies.Load(), result.err)
 		}
 	}
+	// A trusted chain alone cannot satisfy a leaf pin. Correcting the
+	// pin on the same endpoint must preserve the permanent enrollment.
+	proc := start(issuerPin)
+	list(thread, 1)
+	if reads.Load() != 0 || policies.Load() != 0 {
+		t.Fatal("a mismatched T3 key reached the conversation or the model")
+	}
+	proc.stop()
+	proc = start(issuerPin, leafPin)
 	list(thread, 0)
 	// A bootstrap credential and the right thread ID cannot stand in for
 	// the workspace certificate, even after the policy has granted access.
@@ -144,7 +161,7 @@ policy-agent:
 	offline.Store(false)
 
 	proc.stop()
-	start()
+	start(leafPin)
 	other := t.TempDir()
 	result := runCommand(t, other, env(other, thread), bx, "init")
 	if result.code == 0 || !strings.Contains(result.err, "permanently bound") {

@@ -136,7 +136,9 @@ also withdraws the earlier messages. The owner can revoke an individual
 approval.
 
 The optional [direct T3 connection](setup.md#direct-t3-connections)
-uses a server-held read-only MCP session. The enrollment store permanently
+uses a server-held read-only MCP session. Baxter checks the HTTPS server
+certificate and any configured [public key pins](setup.md#pin-the-t3-server-key)
+before sending the credential. The enrollment store permanently
 reserves each claimed thread ID, including after the agent is retired.
 Only the selected client may make a first claim. The first claim relies
 on the supplied ID. Before sending it, `bx` durably saves the key inside

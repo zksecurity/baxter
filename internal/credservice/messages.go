@@ -121,7 +121,10 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 			if s.principal.ExternalSource() != t.Source() || s.principal.ExternalID() == "" {
 				return nil, ErrInvalidSession
 			}
-			source = t3chat.MCPSource{Endpoint: t.Endpoint, Token: t.Token, ThreadID: s.principal.ExternalID()}
+			source = t3chat.MCPSource{
+				Endpoint: t.Endpoint, Token: t.Token, SPKIPins: t.SPKIPins,
+				ThreadID: s.principal.ExternalID(),
+			}
 		}
 		input.Conversation = observedConversation{
 			Conversation: source,

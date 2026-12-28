@@ -2,6 +2,8 @@ package t3chat
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/testfixture/t3mcp"
@@ -171,6 +174,75 @@ func TestMCPProvenance(t *testing.T) {
 		if err != nil || len(turns) != 1 || turns[0].Author != convscope.Other {
 			t.Fatal(extra, err)
 		}
+	}
+}
+
+func TestMCPServerPins(t *testing.T) {
+	var requests atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Authorization") != "Bearer "+t3mcp.Token {
+			t.Error("missing MCP credential")
+		}
+		w.WriteHeader(http.StatusAccepted)
+	})
+	srv := httptest.NewTLSServer(handler)
+	defer srv.Close()
+	pin := agentpki.SPKIDigest(srv.Certificate().RawSubjectPublicKeyInfo)
+	other := agentpki.SPKIDigest([]byte("other key"))
+	for _, tc := range []struct {
+		name                string
+		pins                []string
+		untrusted, wrongDNS bool
+		allow               bool
+	}{
+		{name: "default HTTPS", allow: true},
+		{name: "leaf", pins: []string{pin}, allow: true},
+		{name: "current", pins: []string{pin, other}, allow: true},
+		{name: "replacement", pins: []string{other, pin}, allow: true},
+		{name: "wrong pin", pins: []string{other}},
+		{name: "untrusted chain", pins: []string{pin}, untrusted: true},
+		{name: "wrong hostname", pins: []string{pin}, wrongDNS: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := MCPSource{Endpoint: srv.URL + "/mcp", SPKIPins: tc.pins, Token: secret.New(t3mcp.Token)}
+			tr, err := s.transport()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tr.CloseIdleConnections()
+			if tr.TLSClientConfig == nil {
+				tr.TLSClientConfig = &tls.Config{}
+			}
+			tr.TLSClientConfig.RootCAs = x509.NewCertPool()
+			if !tc.untrusted {
+				tr.TLSClientConfig.RootCAs.AddCert(srv.Certificate())
+			}
+			if tc.wrongDNS {
+				tr.TLSClientConfig.ServerName = "wrong.invalid"
+			}
+			c := mcpReader{source: s, http: &http.Client{Transport: tr}}
+			before := requests.Load()
+			resp, err := c.request(t.Context(), http.MethodPost, nil)
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if tc.allow {
+				if err != nil || requests.Load() != before+1 {
+					t.Fatalf("expected one successful request, got %v", err)
+				}
+			} else if err != errUnavailable || requests.Load() != before {
+				t.Fatalf("failed TLS checks must stop the bearer before HTTP, got %v", err)
+			}
+		})
+	}
+
+	local := httptest.NewServer(handler)
+	defer local.Close()
+	before := requests.Load()
+	s := MCPSource{Endpoint: local.URL + "/mcp", SPKIPins: []string{pin}, Token: secret.New(t3mcp.Token), ThreadID: "alpha"}
+	if _, err := s.Turns(t.Context()); err != errUnavailable || requests.Load() != before {
+		t.Fatal("sent a pinned MCP request over plain HTTP")
 	}
 }
 

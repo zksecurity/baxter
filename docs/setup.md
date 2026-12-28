@@ -310,6 +310,8 @@ policy-agent:
   #   client: build
   #   endpoint: https://t3.example.net/mcp
   #   token: REPLACE_ME
+  #   # Optional for HTTPS. See "Pin the T3 server key" below.
+  #   # spki-pins: ["sha256:REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"]
 ```
 
 Replace the example token hash and protect the API key with SOPS.
@@ -322,21 +324,57 @@ messages by source, requests and resulting policies for the live session.
 
 ### Direct T3 connections
 
-Use the three `t3` settings in the example together. Set `client` to a
-dedicated Baxter bootstrap client for this T3 installation. Other clients
+Configure `client`, `endpoint` and `token` together. Use a dedicated
+Baxter bootstrap client for this T3 installation. Other clients
 can use approved messages when `intents` is enabled. Keep the T3 bearer
 on the Baxter server and encrypt it with SOPS alongside the model API key.
 Use a dedicated [T3 MCP session](https://t3.codes/docs/outside-agents)
 with subject `mcp-client` and only the `orchestration:read` scope. The token
 can read other conversations on that server. Protect it accordingly.
-Rotate it before expiry and reload Baxter. Only Baxter needs to reach
-the MCP endpoint.
+Rotate it before expiry and reload Baxter. The Baxter server contacts
+T3 directly. `bx` never receives the MCP credential.
 
 Use HTTPS for another machine. On the same machine, an address such as
-`http://127.0.0.1:3737/mcp` also works. The endpoint must end in `/mcp`
+`http://127.0.0.1:3773/mcp` also works. The endpoint must end in `/mcp`
 and have no user info, query or fragment. Use a stable URL. Changing it
-disables enrollments bound to the old source. Rotating the token does
-not affect their identity.
+disables enrollments bound to the old source. Rotating the token or TLS
+keys preserves their identity.
+
+Run `t3 mcp url` on the T3 host to check the advertised endpoint. If T3
+listens on loopback, `t3 serve --tailscale-serve` can expose the T3
+service over HTTPS inside the tailnet. Another option is a reverse proxy
+with an operator-managed key. Use the HTTPS URL ending in `/mcp` on
+Baxter. Restrict access to the intended devices. A pin authenticates the
+proxy, so protect its key and the local T3 listener from the agent.
+
+#### Pin the T3 server key
+
+By default Baxter verifies the HTTPS certificate chain, dates and hostname.
+To also require a specific public key, set `policy-agent.t3.spki-pins` to a
+list of one or two distinct SHA-256 digests of the leaf certificate's
+SubjectPublicKeyInfo (SPKI). If a reverse proxy handles HTTPS, use its
+leaf certificate. A mismatch stops the TLS handshake before Baxter sends
+the MCP credential. Pins require HTTPS, including on loopback.
+
+Obtain the public certificate from the operator over a trusted channel.
+To print the pin from that copy, run this in Bash.
+
+```bash
+set -o pipefail
+digest=$(openssl x509 -in t3-leaf.pem -noout -pubkey |
+  openssl pkey -pubin -outform DER |
+  openssl dgst -sha256 -r) && printf 'sha256:%s\n' "${digest%% *}"
+```
+
+Renewing a certificate with the same key keeps the pin valid. To change
+keys, add the next pin, reload Baxter, switch the server key, then remove
+the old pin and reload again. If the HTTPS service generates a new key
+automatically, arrange to update the pins or leave `spki-pins` unset.
+[Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
+terminates HTTPS on the T3 host and
+[can change the key on renewal](https://github.com/tailscale/tailscale/blob/main/feature/acme/cert.go#L739-L769).
+
+#### Enroll a thread
 
 Give each thread a private, persistent Baxter workspace. Upgrade `bx`
 before enabling the integration. An existing unbound identity for the
