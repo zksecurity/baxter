@@ -146,9 +146,10 @@ bx status   # grants and requests
   key, including on existing connections. The agent keeps its identity,
   current authorizations and messages. An open SSH stream still ends by the expiry of
   the certificate it presented when it connected.
-- **Idle workspaces.** Between commands there is no timer. Once the
-  certificate expires, the workspace needs a new enrollment. The same applies
-  at `enrollment_expires_at` (shown by `bx caps --full` and `bx status`).
+- **Idle workspaces.** Between commands there is no timer. An ordinary
+  workspace needs a new enrollment when its certificate expires or it reaches
+  `enrollment_expires_at` (shown by `bx caps --full` and `bx status`).
+  See [Direct T3 connections](#direct-t3-connections) for bound workspaces.
   An old backup can still authenticate until its key is retired or expires.
   Keep bootstrap tokens out of backups because they allow fresh enrollments.
 - **State location.** With `BX_DIR` set, `bx` uses that exact path and creates
@@ -163,8 +164,8 @@ bx status   # grants and requests
   your ignore file. Sandboxed or shared setups should always use `BX_DIR`
   (see [deploy.md](deploy.md#sandboxed-agents)).
 - **Never replaced while valid.** `bx init` on an identity Baxter accepts
-  reports it (`status: unchanged`) and changes nothing. An identity Baxter
-  rejects (expired, client CA rotated, client cut off or removed) is replaced
+  reports it (`status: unchanged`) and changes nothing. An ordinary identity
+  Baxter rejects (expired, client CA rotated, client cut off or removed) is replaced
   by `bx init`, or by the next command when its certificate expired or its
   renewal is refused. An enrollment for a different origin, or a rejected one
   found in a parent directory, is replaced only by `bx init --replace`.
@@ -288,7 +289,7 @@ Choose either source or both.
   owner must approve its exact text. Approved messages accumulate and
   stay available for later policy updates until withdrawn or expired.
   With only intents enabled, Baxter never reads a conversation.
-- `t3.socket` enables a trusted local conversation bridge, described below.
+- `t3` reads a conversation through T3's MCP service or a local Unix bridge.
   A conversation-only installation can omit `intents`.
 
 ```yaml
@@ -306,7 +307,9 @@ policy-agent:
   api-key: REPLACE_ME
   intents: true
   # t3:
-  #   socket: /run/baxter/t3.sock
+  #   client: build
+  #   endpoint: https://t3.example.net/mcp
+  #   token: REPLACE_ME
 ```
 
 Replace the example token hash and protect the API key with SOPS.
@@ -317,7 +320,89 @@ operation remains refused unless a later evaluation permits it. The model
 cannot change the client policy. The owner's History page records
 messages by source, requests and resulting policies for the live session.
 
+### Direct T3 connections
+
+Use the three `t3` settings in the example together. Set `client` to a
+dedicated Baxter bootstrap client for this T3 installation. Other clients
+can use approved messages when `intents` is enabled. Keep the T3 bearer
+on the Baxter server and encrypt it with SOPS alongside the model API key.
+Use a dedicated [T3 MCP session](https://t3.codes/docs/outside-agents)
+with subject `mcp-client` and only the `orchestration:read` scope. The token
+can read other conversations on that server. Protect it accordingly.
+Rotate it before expiry and reload Baxter. Only Baxter needs to reach
+the MCP endpoint.
+
+Use HTTPS for another machine. On the same machine, an address such as
+`http://127.0.0.1:3737/mcp` also works. The endpoint must end in `/mcp`
+and have no user info, query or fragment. Use a stable URL. Changing it
+disables enrollments bound to the old source. Rotating the token does
+not affect their identity.
+
+Give each thread a private, persistent Baxter workspace. Upgrade `bx`
+before enabling the integration. An existing unbound identity for the
+selected client needs a fresh enrollment. The first command that needs
+Baxter, or an explicit `bx init`, uses `T3CODE_THREAD_ID` automatically
+when the pinned gateway asks for an identifier. No T3 change or startup
+network call is required.
+
+**First claim wins.** The environment variable is a claim an agent can
+change. Anyone with this client’s bootstrap access who knows an unused
+ID can claim it first. Running `bx init` immediately at startup reduces
+this window. Protect the T3 server, its data and other threads' workspace
+files from the agent. Use the operator-controlled bridge below if the
+launcher cannot accept this first-claim risk.
+
+Baxter permanently binds the thread ID to one agent in the enrollment
+namespace. A second workspace cannot take it. Normal key rotation keeps
+the binding. After certificate expiry the original workspace can use
+its current or staged key and the bootstrap credential to resume the
+same agent. This does not extend `max-identity-age` or restore expired
+grants. A revoked or expired enrollment, or loss of the workspace key,
+requires a new thread.
+
+On first use, `bx` generates a key and sends a certificate signing request
+without a thread ID. For the selected client, Baxter requests the ID
+without allocating an agent. Then `bx` saves the key in the private
+workspace and syncs it to disk before sending the claim. The private key
+stays on the agent host.
+
+If enrollment stops, keep `pending-claim.json` private and run `bx init`
+in the same workspace and T3 session. Baxter checks for the original
+claim under the enrollment lock. It returns the same identity if the
+key matches, or registers the saved key if the claim never arrived.
+After saving the certificate, `bx` removes the pending file.
+
+For `auto()` Baxter reads the bound thread in message order from the
+beginning. It follows page and text continuations. If tool activity changes
+the thread timestamp during a multi-page read, Baxter requires a second
+matching message sequence. Only direct web and mobile messages written by
+the user can supply instructions. A failed, incomplete, closed or
+mismatched thread suspends conversation decisions, even when approved
+messages are also configured. The direct reader allows 20 seconds, 512
+reads and 8 MiB of message text per snapshot.
+
+### Long conversations
+
+Only user messages and approved instructions advance the policy agent's
+history. Between them Baxter keeps the last three agent or tool messages,
+up to 8,000 characters apiece. When more than 64 KiB of new conversation
+has accumulated, the policy model summarizes older exchanges in batches
+and keeps about 24 KiB of recent exchanges. Each summary call counts
+toward `max-calls-per-minute`. Baxter caches the summary in memory for
+the session, checks its source on reuse and rebuilds it after edits.
+An edit or deletion also keeps the old goal and policy out of the
+next model request. An unchanged prefix lets the model amend both.
+
+The summary provides background. Baxter checks policy quotes against
+original messages and keeps user instructions verbatim. A bare agreement
+cannot justify a write when its proposal has been removed or cut off.
+If the rendered conversation still exceeds 400,000 bytes or a summary
+fails, Baxter refuses the decision.
+
 ### T3 conversation bridge
+
+As an alternative to a direct connection, configure only
+`policy-agent.t3.socket`, for example `/run/baxter/t3.sock`.
 
 The operator supplies a local HTTP service listening on the configured
 Unix socket. This is an integration contract. Installing Baxter alone
@@ -380,7 +465,9 @@ See `bx docs aws` for the supported requests.
 | `bootstrap token must be 47 characters with prefix "gwc_" ...` | Wrong or truncated token; get a fresh one from the operator. |
 | `BX_DIR is set but empty; ...` | Unset `BX_DIR` or give it an absolute path. |
 | `workspace not found; run "bx init" to enroll` | No bootstrap token is set and the explicitly set `BX_DIR` does not exist yet, or (when `BX_DIR` is unset) no `.bx` exists above the working directory. Set the bootstrap token (then any command enrolls), or point `BX_DIR` at the existing state directory. |
-| `client certificate expired; ...` / `enrollment has expired; run "bx init" ...` / `enrollment is disabled; ...` / `client certificate issuer changed; ...` | Run `bx init` (needs the bootstrap token) to replace the identity; the new identity has a new name and no grants. |
+| `client certificate expired` | Run `bx init` in the original workspace with the bootstrap credential. A T3-bound agent can resume within its enrollment lifetime. Ordinary clients receive a fresh name and no grants. |
+| `enrollment has expired`, `enrollment is disabled` or `client certificate issuer changed` | Check the client configuration. For an ordinary client, `bx init` replaces a rejected identity. A retired T3 enrollment needs a new thread. |
+| `external_id_required` or `external_id_bound` | Check that T3 supplied the thread ID and that the original workspace is still available. A claimed ID cannot move to another agent. |
 | `... holds the enrollment <name> for <origin>, not for <BX_ORIGIN> ...` / `Baxter no longer accepts <name> (...), and its enrollment is in the parent directory ...` | `bx` does not replace these on its own. Run `bx init --replace` to replace that enrollment, or set `BX_DIR` to a different directory to keep it. |
 | `the Baxter server is locked; an operator must unlock it before agents can use it` | Ask the operator to unlock Baxter. Offline `bx git` commands still work. |
 | `bx <version> is too old. Upgrade bx to <min> or later.` | Install a newer `bx` (Baxter returned HTTP 426). |

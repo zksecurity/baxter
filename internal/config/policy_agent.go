@@ -1,12 +1,14 @@
 package config
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/config/cfgval"
+	"github.com/zksecurity/baxter/internal/convscope/t3chat"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/secret"
 )
@@ -22,10 +24,29 @@ type PolicyAgentConfig struct {
 	MaxCallsPerMinute *int      `yaml:"max-calls-per-minute,omitempty"`
 }
 
-// T3Config points at a trusted local service that maps an enrolled principal
-// to the complete, current messages of its thread. The agent cannot select it.
+// T3Config selects either a principal-aware Unix bridge or T3's MCP
+// endpoint. Only the named bootstrap client may reserve IDs at that endpoint.
 type T3Config struct {
-	Socket string `yaml:"socket"`
+	Socket   string        `yaml:"socket,omitempty"`
+	Client   string        `yaml:"client,omitempty"`
+	Endpoint string        `yaml:"endpoint,omitempty"`
+	Token    secret.String `yaml:"token,omitempty"`
+}
+
+// Source binds enrollments to the operator-selected endpoint across reloads.
+// Rotating the read credential does not change the source.
+func (t T3Config) Source() string {
+	if t.Endpoint == "" {
+		return ""
+	}
+	return fmt.Sprintf("t3:%x", sha256.Sum256([]byte(t.Endpoint)))
+}
+
+func (c *Config) ExternalSource(client string) string {
+	if !c.HasConversation(client) {
+		return ""
+	}
+	return c.PolicyAgent.T3.Source()
 }
 
 func (p PolicyAgentConfig) EffectiveTimeout() time.Duration {
@@ -42,8 +63,12 @@ func (p PolicyAgentConfig) EffectiveMaxCallsPerMinute() int {
 	return DefaultDeciderMaxCallsPerMinute
 }
 
-func (c *Config) HasConversation() bool {
-	return c != nil && c.PolicyAgent != nil && c.PolicyAgent.T3 != nil
+func (c *Config) HasConversation(client string) bool {
+	if c == nil || c.PolicyAgent == nil || c.PolicyAgent.T3 == nil {
+		return false
+	}
+	t := c.PolicyAgent.T3
+	return t.Socket != "" || t.Client == client && t.Endpoint != ""
 }
 
 func (c *Config) validatePolicyAgent() error {
@@ -52,11 +77,20 @@ func (c *Config) validatePolicyAgent() error {
 		return nil
 	}
 	var problem string
+	t := p.T3
 	switch {
 	case !p.Intents && p.T3 == nil:
 		problem = "enable intents or configure t3, or both"
-	case p.T3 != nil && (!filepath.IsAbs(p.T3.Socket) || grantval.ContainsDisallowedRune(p.T3.Socket)):
+	case t != nil && t.Socket != "" && (t.Client != "" || t.Endpoint != "" || t.Token.Reveal() != ""):
+		problem = "configure either t3.socket or a direct T3 endpoint"
+	case t != nil && t.Socket != "" && (!filepath.IsAbs(t.Socket) || grantval.ContainsDisallowedRune(t.Socket)):
 		problem = "t3.socket must be an absolute path"
+	case t != nil && t.Socket == "" && (!t3chat.ValidEndpoint(t.Endpoint) || grantval.ContainsDisallowedRune(t.Endpoint)):
+		problem = "t3.endpoint must be an HTTPS URL ending in /mcp, or HTTP on loopback"
+	case t != nil && t.Socket == "" && (t.Client == "" || c.Clients[t.Client].TokenHash == ""):
+		problem = "t3.client must name a configured client"
+	case t != nil && t.Socket == "" && (strings.TrimSpace(t.Token.Reveal()) == "" || strings.ContainsAny(t.Token.Reveal(), " \t\r\n") || grantval.ContainsDisallowedRune(t.Token.Reveal())):
+		problem = "t3.token must be a nonempty bearer credential"
 	case strings.TrimSpace(p.APIKey.Reveal()) == "":
 		problem = "api-key is required"
 	case p.Endpoint != "" && !validateDeciderEndpoint(p.Endpoint):

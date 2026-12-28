@@ -46,7 +46,7 @@ func (c *memoryCore) clearAutoPolicyLocked(s *sessionState) {
 func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, resource string) (*grantState, error) {
 	cfg, revision := c.cfg, s.revision
 	agent := c.intentPolicies
-	chat := cfg.HasConversation()
+	chat := cfg.HasConversation(s.client)
 	if agent == nil || !cfg.HasIntentApprover(s.client) && !chat {
 		return nil, nil
 	}
@@ -115,8 +115,16 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	input.Scope = fmt.Sprintf("%s/%d", s.id, s.policyEpoch)
 	input.Messages = messages
 	if chat {
+		t := cfg.PolicyAgent.T3
+		var source convscope.Conversation = t3chat.Source{Socket: t.Socket, PrincipalID: s.principal.ID()}
+		if t.Endpoint != "" {
+			if s.principal.ExternalSource() != t.Source() || s.principal.ExternalID() == "" {
+				return nil, ErrInvalidSession
+			}
+			source = t3chat.MCPSource{Endpoint: t.Endpoint, Token: t.Token, ThreadID: s.principal.ExternalID()}
+		}
 		input.Conversation = observedConversation{
-			Conversation: t3chat.Source{Socket: cfg.PolicyAgent.T3.Socket, PrincipalID: s.principal.ID()},
+			Conversation: source,
 			observe: func(turns []observedTurn, truncated bool) {
 				c.mu.Lock()
 				defer c.mu.Unlock()

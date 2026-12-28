@@ -140,6 +140,7 @@ func enrollmentView(p agentpki.SealedPrincipal, certificate, enrollment time.Tim
 func (c *memoryCore) identityDeadlineLocked(p agentpki.SealedPrincipal, now time.Time) time.Time {
 	client, enabled := c.cfg.Clients[p.Client()]
 	if !enabled || c.cfg.AgentIdentity == nil || p.IssuerSPKIDigest() != c.issuer.SPKI ||
+		p.ExternalSource() != c.cfg.ExternalSource(p.Client()) ||
 		now.Before(c.issuer.NotBefore) ||
 		(client.IdentitiesNotBefore != nil && p.EnrolledAtUnixNano() <= client.IdentitiesNotBefore.UnixNano()) {
 		return time.Time{}

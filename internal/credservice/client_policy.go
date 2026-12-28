@@ -109,7 +109,7 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 			break
 		}
 	}
-	v.intent = own.Auto && (cfg.HasConversation() || cfg.HasIntentApprover(s.client) && slices.ContainsFunc(s.intentOrder, func(id string) bool {
+	v.intent = own.Auto && (cfg.HasConversation(s.client) || cfg.HasIntentApprover(s.client) && slices.ContainsFunc(s.intentOrder, func(id string) bool {
 		it := s.intents[id]
 		return it.isLive(now) && it.text != "" && cfg.IsOwner(it.approvedBy)
 	}))

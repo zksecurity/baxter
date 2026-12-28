@@ -317,7 +317,7 @@ Replace the example token hash. Each tag operation, branch deletion
 and signature has a separate rule. Use [Git hosts](git-hosts.md) to
 route other SSH remotes. See [policy helpers](policy-helpers.md) for
 reusable rules and [policy agent setup](setup.md#policy-agent) for
-approved messages and the optional conversation bridge. Agent input
+approved messages, direct T3 connections and the optional Unix bridge. Agent input
 cannot change the configured client policy.
 
 **GitHub token scopes.** `github.token` serves every `bx gh` read and write. Git pushes and fetches use `github.ssh-key` instead. The token needs the following access. Without it, the listed reads degrade or fail as they do in `gh`:
@@ -459,7 +459,8 @@ Baxter never deletes a file, so watch the disk; you can delete or compress the f
 | Baxter | Cloudflare API | TCP `443` (HTTPS) | Per-grant token minting and cleanup |
 | Baxter | Hetzner API | TCP `443` (HTTPS) | Proxied Hetzner Cloud/Storage operations |
 | Baxter | Configured `policy-agent.endpoint` (default `api.openai.com`) | TCP `443` (HTTPS) | Generate policies for `auto()` requests |
-| Baxter | Optional `policy-agent.t3.socket` | Local Unix socket | Read a complete conversation bound to the enrollment |
+| Baxter | Optional `policy-agent.t3.endpoint` | HTTPS, or loopback HTTP | Read the bound conversation with a read-only T3 MCP session |
+| Baxter | Optional `policy-agent.t3.socket` | Local Unix socket | Read a complete conversation through the operator's bridge |
 | Baxter | Configured Git upstreams | TCP `22` or configured SSH port | Git fetch and push with pinned host keys |
 | Baxter | Configured `secrets.*.destinations` | TCP `443` (HTTPS) | Forwarded secret requests (`/fwd/`) |
 | Baxter | Configured `boxes.*.host` | TCP `22` (or configured `port`, SSH) | SSH commands, shells and SFTP |
@@ -498,11 +499,28 @@ bx status   # enrolls first, printing the name Baxter chose
 
 `bx` pins the agent listener's public key using `BX_SERVER_CERT`. Allow UDP from agent hosts to `listen.addr`. Clients and Baxter must both support QUIC. A TCP-only HTTPS reverse proxy cannot forward this traffic.
 
-Enrolling (`bx init`, or the first command that needs Baxter) generates a local ML-DSA-65 workspace keypair, enrolls via `POST /gw/v1/enroll`, and stores the resulting short-lived client certificate in `BX_DIR` (or `.bx/` when `BX_DIR` is unset). Baxter chooses the agent's name. Subsequent commands authenticate over mTLS and renew automatically through `POST /gw/v1/renew`.
+On `bx init` or the first command that needs Baxter, `bx` generates a
+local ML-DSA-65 key pair and requests a certificate via `POST /gw/v1/enroll`.
+Baxter chooses the agent's name. For direct T3 connections, `bx` saves
+the key before claiming the thread. It stores the certificate alongside
+the key in `BX_DIR` (or `.bx/` when `BX_DIR` is unset). Subsequent
+commands authenticate over mTLS and renew automatically through
+`POST /gw/v1/renew`.
 
 For the full agent-side setup (environment variables, wrapper symlinks, Git signing), see [setup.md](setup.md).
 
-Rotating the bootstrap bearer affects new enrollment only. To retire existing enrollments for a client, advance `clients.<name>.identities-not-before` to at least its durable enrollment watermark. For a CA compromise, rotate to a fresh client CA key and keep the existing name store.
+Rotating the bootstrap bearer affects new enrollments and attempts to
+resume a bound workspace after certificate expiry. To retire existing
+enrollments for a client, advance `clients.<name>.identities-not-before`
+to at least its durable enrollment watermark. For a CA compromise, rotate
+to a fresh client CA key and keep the existing name store.
+
+[Direct T3 connections](setup.md#direct-t3-connections) reserve a thread
+ID permanently in the namespace. Retirement retains the ID, agent name,
+client, principal ID and last public key fingerprint. These records count
+toward the snapshot limit and client share. Keep the namespace and its
+checkpoints when upgrading. Once it contains thread bindings, earlier
+versions that cannot read those fields reject the snapshot.
 
 To enable `bx tokenize`, set `tokenize.encryption-key` in the SOPS-encrypted
 config to a unique, high-entropy string. Baxter trims surrounding whitespace.

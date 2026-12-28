@@ -127,11 +127,18 @@ age-identity: |
 # Configure one or both sources. A client opts in with auto() rules.
 # An intent is an agent-drafted message that the owner must review.
 # An intents-only installation never requests a conversation.
+# A direct T3 connection permanently binds each thread to its first
+# enrollment for the named client. See docs/setup.md before enabling it.
 # policy-agent:
 #   api-key: REPLACE_ME
 #   intents: true
 #   t3:
-#     socket: /run/baxter/t3.sock
+#     client: claude
+#     endpoint: https://t3.example.net/mcp
+#     token: REPLACE_ME
+#
+# For an operator-managed Unix bridge, replace all three t3 fields
+# with the single setting `socket: /run/baxter/t3.sock`.
 #
 # The helper definitions in docs/policy-helpers.md can be extended with
 # operator-managed files relative to this configuration.

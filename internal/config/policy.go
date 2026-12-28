@@ -36,8 +36,14 @@ func (c *Config) validatePolicies() error {
 			c.expandedPolicies[name] = program
 		}
 		// Without a model, these rules could never decide anything.
-		if convscope.NeedsModel(program) && c.PolicyAgent == nil {
+		if !convscope.NeedsModel(program) {
+			continue
+		}
+		if c.PolicyAgent == nil {
 			return fmt.Errorf("config: clients.%s.policy: auto() needs a model configured under policy-agent", name)
+		}
+		if !c.PolicyAgent.Intents && !c.HasConversation(name) {
+			return fmt.Errorf("config: clients.%s.policy: auto() needs a source of user instructions for this client", name)
 		}
 	}
 	return nil

@@ -59,6 +59,10 @@ func RuntimeConfigFromConfig(cfg *config.Config) RuntimeConfig {
 	}
 	clientsCopy := make(map[string]config.ClientConfig, len(cfg.Clients))
 	maps.Copy(clientsCopy, cfg.Clients)
+	for name, client := range clientsCopy {
+		client.ExternalSource = cfg.ExternalSource(name)
+		clientsCopy[name] = client
+	}
 	return RuntimeConfig{
 		Clients:          clientsCopy,
 		GitHosts:         slices.Sorted(maps.Keys(cfg.Git)),

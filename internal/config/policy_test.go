@@ -76,6 +76,12 @@ func TestPolicyAgentSources(t *testing.T) {
 	}{
 		{"  intents: true\n", true, false, ""},
 		{"  t3: {socket: /run/t3.sock}\n", false, true, ""},
+		{"  t3: {client: claude, endpoint: 'https://t3.internal/mcp', token: sample}\n", false, true, ""},
+		{"  t3: {client: claude, endpoint: 'http://127.0.0.1:3737/mcp', token: sample}\n  intents: true\n", true, true, ""},
+		{"  t3: {client: claude, endpoint: 'http://t3.internal/mcp', token: sample}\n", false, false, "t3.endpoint"},
+		{"  t3: {client: unknown, endpoint: 'https://t3.internal/mcp', token: sample}\n", false, false, "t3.client"},
+		{"  t3: {client: claude, endpoint: 'https://t3.internal/mcp'}\n", false, false, "t3.token"},
+		{"  t3: {socket: /run/t3.sock, endpoint: 'https://t3.internal/mcp', token: sample}\n", false, false, "either"},
 		{"  t3: {socket: /run/t3.sock}\n  intents: true\n", true, true, ""},
 		{"", false, false, "enable intents"},
 		{"  t3: {socket: relative}\n", false, false, "absolute path"},
@@ -87,9 +93,35 @@ func TestPolicyAgentSources(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.problem) {
 				t.Errorf("%s: %v, want %s", tc.options, err, tc.problem)
 			}
-		} else if err != nil || cfg.HasIntentApprover("claude") != tc.intents || cfg.HasConversation() != tc.chat {
+		} else if err != nil || cfg.HasIntentApprover("claude") != tc.intents || cfg.HasConversation("claude") != tc.chat {
 			t.Errorf("wrong sources for %s: %v", tc.options, err)
 		}
+	}
+}
+
+func TestT3ClientBinding(t *testing.T) {
+	text := strings.Replace(string(loadFilledExampleGatewayYAML(t)), "\nclients:\n  claude:\n",
+		"\nclients:\n  claude:\n    policy: |\n      auto() :- request(\"git.push\").\n", 1)
+	const source = "\npolicy-agent:\n  api-key: sample\n  t3: {client: codex, endpoint: 'https://t3.internal/mcp', token: example}\n"
+	if _, err := ParseStrict([]byte(text + source)); err == nil || !strings.Contains(err.Error(), "clients.claude.policy") {
+		t.Errorf("an unrelated client could rely on the T3 source: %v", err)
+	}
+	parse := func(t3 string) *Config {
+		cfg, err := ParseStrict([]byte(text + t3 + "  intents: true\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	cfg := parse(source)
+	first := cfg.ExternalSource("codex")
+	if first == "" || !cfg.HasConversation("codex") || cfg.HasConversation("claude") ||
+		cfg.ExternalSource("claude") != "" || !cfg.HasIntentApprover("claude") {
+		t.Fatal("incorrect source selection")
+	}
+	if parse(strings.Replace(source, "token: example", "token: rotated", 1)).ExternalSource("codex") != first ||
+		parse(strings.Replace(source, "t3.internal", "other.internal", 1)).ExternalSource("codex") == first {
+		t.Fatal("expected endpoint changes alone to affect existing bindings")
 	}
 }
 

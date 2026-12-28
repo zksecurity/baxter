@@ -482,7 +482,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 							bind(it)
 						}
 					}
-					if len(result.grantCtxs) == 1 && !cfg.HasConversation() {
+					if len(result.grantCtxs) == 1 && !cfg.HasConversation(s.client) {
 						return nil, ErrAccessDenied
 					}
 				}

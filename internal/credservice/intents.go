@@ -1229,7 +1229,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		approverSub:        meta.approverSub,
 		autoIntentID:       meta.intentID,
 		byManualPolicy:     meta.manual,
-		fromChat:           !meta.manual && c.cfg.HasConversation(),
+		fromChat:           !meta.manual && c.cfg.HasConversation(s.client),
 		operation:          ps.operation,
 		autoModel:          meta.model,
 		byPolicy:           meta.byPolicy,
