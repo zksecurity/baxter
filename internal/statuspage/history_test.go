@@ -14,6 +14,34 @@ import (
 	"github.com/zksecurity/baxter/internal/idp"
 )
 
+func TestHistoryDiffAcrossManualPolicy(t *testing.T) {
+	events := []credservice.PolicyEvent{
+		{Source: "Manual Policy Revoked", RelatedRevision: 1}, // already evicted
+		{Revision: 2, Policy: `allow() :- request("gh.read", "acme/old").`},
+		{Revision: 3, Manual: true, Policy: `allow() :- request("gh.read", "acme/manual").`},
+		{Source: "Approved Message", Text: "Read the new repo"},
+		{Revision: 4, Policy: `allow() :- request("gh.read", "acme/new").`},
+		{Source: "Manual Policy Expired", RelatedRevision: 3},
+		{Revision: 5, Policy: `allow() :- request("gh.read", "acme/new").`},
+	}
+	rec := httptest.NewRecorder()
+	renderPage(rec, http.StatusOK, historyTemplate.Lookup("timeline"), historyPage{ID: "agent", Entries: historyEntries(events)})
+	body := rec.Body.String()
+	for _, want := range []string{"<strong>Manual Policy</strong>", "Manual Policy Expired", "Approved Message", "acme/old", "acme/new", "No changes."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, absent := range []string{"Approved Policy", "acme/manual", "/policy/agent/1"} {
+		if strings.Contains(body, absent) {
+			t.Errorf("unexpected %q", absent)
+		}
+	}
+	if strings.Count(body, "Show Changes") != 1 || strings.Count(body, "/policy/agent/3") != 2 || strings.Count(body, ">View Policy</a>") != 5 {
+		t.Errorf("unexpected links or diffs: %s", body)
+	}
+}
+
 func TestHistoryAndPolicyPages(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	path := "/policy/" + id

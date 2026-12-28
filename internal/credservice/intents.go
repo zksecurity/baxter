@@ -387,7 +387,10 @@ func (it *intentState) isLive(now time.Time) bool {
 
 func (it *intentState) historyLabel() string {
 	if it.text == "" {
-		return "Policy"
+		return "Manual Policy"
+	}
+	if it.policy != "" {
+		return "Message and Manual Policy"
 	}
 	return "Message"
 }
@@ -666,7 +669,7 @@ func (c *memoryCore) revokeIntentLocked(s *sessionState, it *intentState) {
 	}
 	if s != nil {
 		delete(s.intents, it.id)
-		s.history.record(PolicyEvent{At: c.now().UTC(), Source: it.historyLabel() + " Revoked"})
+		s.history.record(PolicyEvent{At: c.now().UTC(), Source: it.historyLabel() + " Revoked", RelatedRevision: it.policyVersion})
 		c.messagesChangedLocked(s, it, true)
 		s.intentOrder = slices.DeleteFunc(s.intentOrder, func(id string) bool { return id == it.id })
 	}
@@ -693,8 +696,7 @@ func (c *memoryCore) scheduleIntentExpiryLocked(s *sessionState, it *intentState
 			c.scheduleIntentExpiryLocked(s, it, now)
 			return
 		}
-		c.revokeIntentLocked(s, it)
-		c.queueInfoLocked("intent_expired", "session", s.id, "intent", it.id, "client", s.client)
+		// Use the same expiry path as a request that gets here before the timer.
 		c.pruneSessionLocked(s, now)
 	})
 }
@@ -724,7 +726,7 @@ func (c *memoryCore) pruneIntentsLocked(s *sessionState, now time.Time) {
 			it.cancel()
 		}
 		delete(s.intents, id)
-		s.history.record(PolicyEvent{At: now, Source: it.historyLabel() + " Expired"})
+		s.history.record(PolicyEvent{At: it.expiry(), Source: it.historyLabel() + " Expired", RelatedRevision: it.policyVersion})
 		c.messagesChangedLocked(s, it, true)
 		c.queueInfoLocked("intent_expired", "session", s.id, "intent", id, "client", s.client)
 	}

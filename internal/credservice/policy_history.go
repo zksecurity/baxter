@@ -19,6 +19,7 @@ type PolicyEvent struct {
 	Text, Policy, Operation, Request string
 	Key                              uint64
 	Revision                         int
+	RelatedRevision                  int // The manual policy that expired or was revoked.
 	Manual, Pending                  bool
 }
 

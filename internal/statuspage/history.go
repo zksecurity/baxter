@@ -35,6 +35,7 @@ func historyPath(path string) (string, int) {
 
 type historyEntry struct {
 	credservice.PolicyEvent
+	Link     int
 	Previous int
 	Changes  []convscope.Change
 }
@@ -49,9 +50,16 @@ type historyPage struct {
 
 func historyEntries(events []credservice.PolicyEvent) []historyEntry {
 	entries := make([]historyEntry, 0, len(events))
+	manual := make(map[int]bool)
 	var previous credservice.PolicyEvent
 	for _, event := range events {
-		entry := historyEntry{PolicyEvent: event}
+		entry := historyEntry{PolicyEvent: event, Link: event.Revision}
+		if event.Manual && event.Revision != 0 && !event.Pending {
+			manual[event.Revision] = true
+		} else if manual[event.RelatedRevision] {
+			// A bounded history can lose the policy before its expiry event.
+			entry.Link = event.RelatedRevision
+		}
 		// Owner-approved policies are independent of the model's policy.
 		if event.Revision != 0 && !event.Manual && !event.Pending {
 			if previous.Revision != 0 {
@@ -159,7 +167,7 @@ const historyHTML = `
     <li class="timeline-item{{if .Pending}} timeline-writing{{else if .Revision}} timeline-policy{{end}}">
       <div class="timeline-head">
         {{if .Pending}}<strong role="status">Policy<span class="sr-only"> in progress</span></strong>
-        {{else if .Revision}}<strong>Policy</strong>{{if .Manual}}<span class="timeline-source">Approved Policy</span>{{end}}
+        {{else if .Revision}}<strong>{{if .Manual}}Manual Policy{{else}}Policy{{end}}</strong>
         {{else if .Operation}}<strong>Requested <code><bdi>{{.Operation}}</bdi></code></strong>{{else}}<strong>{{.Source}}</strong>{{end}}
         {{with .Origin}}<span class="timeline-source">{{.}}</span>{{end}}
         <time datetime="{{.At.UTC.Format "2006-01-02T15:04:05Z"}}">{{date .At}}</time>
@@ -169,8 +177,8 @@ const historyHTML = `
         <pre class="code request-code"><bdi>{{range highlight .Request}}{{if eq .Text ")"}}<span class="close-call">)</span>{{else if eq .Text " "}}<span class="arg-space"> </span>{{else if .Kind}}<span class="{{.Kind}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}</bdi></pre>
       </details>{{end}}
       {{if .Text}}<p class="timeline-text"><bdi>{{.Text}}</bdi></p>{{end}}
-      {{if and .Revision (not .Pending)}}<div class="timeline-actions">
-        <a class="timeline-view" href="/policy/{{$.ID}}/{{.Revision}}" aria-label="View Policy from {{date .At}}">View Policy</a>
+      {{if and .Link (not .Pending)}}<div class="timeline-actions">
+        <a class="timeline-view" href="/policy/{{$.ID}}/{{.Link}}"{{if .Revision}} aria-label="View Policy from {{date .At}}"{{end}}>View Policy</a>
       {{if .Previous}}
       {{if .Changes}}<details class="timeline-diff" data-event="policy-{{.Revision}}">
         <summary><span class="when-closed">Show Changes</span><span class="when-open">Hide Changes</span></summary>

@@ -78,6 +78,55 @@ func TestPolicyHistoryOnlyApprovedMessagesAndWrites(t *testing.T) {
 	}
 }
 
+func TestPolicyHistoryManualPolicyEnds(t *testing.T) {
+	for _, path := range []string{"timer", "prune", "revoke"} {
+		t.Run(path, func(t *testing.T) {
+			now, advance := reviewTestClock()
+			m, _, id := newIntentTestManager(t, intentTestConfig(t, "https://example.com/v1/responses"), nil, now)
+			askPolicy(t, m, id, CreateIntentInput{Text: firstMessage, Lifetime: "2h"})
+			start := now()
+			manual := askPolicy(t, m, id, CreateIntentInput{Policy: readAndPush, Lifetime: "30m", Refresh: new(false)})
+			c, err := m.getCore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.mu.Lock()
+			s := c.active[id.ID()]
+			it := s.intents[manual]
+			c.mu.Unlock()
+			wantAt, wantSource := start.Add(30*time.Minute), "Manual Policy Expired"
+			switch path {
+			case "timer":
+				// Wake the real timer after the deadline, before reading history.
+				c.mu.Lock()
+				advance(40 * time.Minute)
+				c.scheduleIntentExpiryLocked(s, it, now())
+				c.mu.Unlock()
+				select {
+				case <-it.ctx.Done():
+				case <-time.After(5 * time.Second):
+					t.Fatal("expiry timer did not end the policy")
+				}
+			case "prune":
+				advance(time.Hour)
+			case "revoke":
+				advance(5 * time.Minute)
+				wantAt, wantSource = now(), "Manual Policy Revoked"
+				ctx := WithActorIdentity(t.Context(), "https://idp.example.com", "alice")
+				if err := m.RevokeIntent(ctx, s.id, manual, "alice", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h := historyFor(t, m, id)
+			if len(h.Events) != 3 || h.Events[0].Source != "Approved Message" || !h.Events[1].Manual ||
+				h.Events[1].Revision != 1 || h.Events[2].RelatedRevision != 1 || h.Events[2].Revision != 0 ||
+				h.Events[2].Source != wantSource || !h.Events[2].At.Equal(wantAt) {
+				t.Fatalf("unexpected history: %+v", h.Events)
+			}
+		})
+	}
+}
+
 func TestPolicyHistoryWhileWriting(t *testing.T) {
 	started, finish := make(chan struct{}), make(chan struct{})
 	m, id := messageFixture(t, nil, func(_ []string) string { close(started); <-finish; return firstPolicy })
