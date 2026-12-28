@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"archive/zip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -78,12 +79,18 @@ func serviceExamples() []serviceExample {
 }
 
 func serviceRules(region string) []string {
-	rules := []string{"aws:iam:PassRole " + region + "@" + fixtureRole}
+	rules := []string{fmt.Sprintf(`allow() :- request("aws", "iam", "PassRole", %q, %q).`, region, fixtureRole)}
 	for _, ex := range serviceExamples() {
-		r := "aws:" + ex.action + " " + region
+		service, action, _ := strings.Cut(ex.action, ":")
+		r := fmt.Sprintf(`allow() :- request("aws", %q, %q, %q`, service, action, region)
 		if ex.resource != "" {
-			r += "@" + ex.resource
+			resource, fn, linked := strings.Cut(ex.resource, "@")
+			r += fmt.Sprintf(", %q", resource)
+			if linked {
+				r += fmt.Sprintf(", %q", fn)
+			}
 		}
+		r += ")."
 		if !slices.Contains(rules, r) {
 			rules = append(rules, r)
 		}

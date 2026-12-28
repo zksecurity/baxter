@@ -157,17 +157,8 @@ func writeShuttingDownError(w http.ResponseWriter) {
 	writeServiceUnavailableJSON(w, errcode.Body(errcode.ShuttingDown, "Baxter is shutting down."))
 }
 
-// cloudflareNoGrantBody is a Cloudflare API error (the envelope cf and other
-// Cloudflare clients print) for a request on the Cloudflare route without a
-// live Baxter bearer: gw cf's placeholder token when no grant is
-// selectable, or an unknown or expired bearer. Its message says how to get
-// a grant.
-const cloudflareNoGrantBody = `{"success":false,"errors":[{"code":10000,"message":` +
-	`"No Cloudflare grant for this request. Run \"bx caps --full\" to see the Cloudflare scopes, ` +
-	`then \"bx add cloudflare:<scope>=<zone>\" or \"bx add cloudflare:<scope>=account\". ` +
-	`With several Cloudflare grants, or when \"bx add\" prints \"standing\" for the zone, ` +
-	`set BX_CLOUDFLARE_GRANT=<scope>@<zone>."}],` +
-	`"messages":[],"result":null}` + "\n"
+// Match the error envelope expected by Cloudflare clients.
+const cloudflareNoGrantBody = `{"success":false,"errors":[{"code":10000,"message":"No Cloudflare access for this request. Set BX_CLOUDFLARE_GRANT=<scope>@<zone> or <scope>@account and check the policy with bx caps --full."}],"messages":[],"result":null}` + "\n"
 
 func writeCloudflareNoGrant(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
@@ -184,7 +175,7 @@ func refusal(w http.ResponseWriter, err error) (auditlog.DenialCode, int, string
 		w.Header().Set("Retry-After", strconv.Itoa(limited.RetryAfterSeconds()))
 		return auditlog.DenialLimitReached, http.StatusTooManyRequests, limited.Error()
 	}
-	message := "Baxter: your intent does not cover this request."
+	message := "Baxter: the policy does not allow this request."
 	if missing, ok := errors.AsType[*credservice.MissingGrantError](err); ok {
 		if needs := missing.Needs(); len(needs) == 1 {
 			message += " " + needs[0].AdviceText()

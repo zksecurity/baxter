@@ -271,7 +271,7 @@ func writeRefusal(w http.ResponseWriter, err error) {
 		writeUpstreamErrorBody(w, http.StatusTooManyRequests, "rate_limit_exceeded", limited.Error())
 		return
 	}
-	const message = "Baxter: your intent does not cover this request"
+	const message = "Baxter: the policy does not allow this request"
 	if missing, ok := errors.AsType[*credservice.MissingGrantError](err); ok {
 		if needs := missing.Needs(); len(needs) == 1 {
 			writeErrorBody(w, http.StatusForbidden, errcode.GrantMissing, message+"; "+needs[0].AdviceText(), &needs[0])

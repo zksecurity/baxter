@@ -47,7 +47,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/gwclient"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
@@ -313,7 +312,7 @@ if [ "$1" = get ]; then printf 'username=helper-user\npassword=helper-dummy-secr
 	}
 	t.Cleanup(func() { _ = opened.Close() })
 	fixture.owner = opened.HTTPClient
-	fixture.grant(t, githubpolicy.PermAPI, "")
+	fixture.approveRules(t, `allow() :- request("git.https").`)
 
 	harness := "[http]\n\tcurloptResolve = github.com:443:127.0.0.1\n\tcurloptResolve = api.github.com:443:127.0.0.1\n" +
 		"\tcurloptResolve = github.com:80:127.0.0.1\n\tcurloptResolve = evil.example:443:127.0.0.1\n" +

@@ -243,8 +243,8 @@ func scopedReasons(t *testing.T, run func(...string) commandResult) {
 		{[]string{"workflow", "run", "checks.yml", "--ref", "main", "-f", "suite=smoke"}, plain + " The operator's rules do not allow this workflow, ref and inputs."},
 		{[]string{"run", "list", "--commit", "bbbbbbb"}, "the commit filter is not a full commit SHA of 40 characters"},
 		{[]string{"run", "list", "--user", "@me"}, "the user filter must be a login name, not @me"},
-		{[]string{"repo", "view", "--json", "issues"}, plain + " Unsupported field: Repository.issues."},
-		{[]string{"repo", "view", "--json", "pullRequests"}, plain + " Unsupported field: Repository.pullRequests."},
+		{[]string{"repo", "view", "--json", "issues"}, "Policy refused query repository.issues."},
+		{[]string{"repo", "view", "--json", "pullRequests"}, "Policy refused query repository.pullRequests."},
 		{[]string{"issue", "comment", "7", "-b", " "}, "the body is empty"},
 		{[]string{"pr", "edit", "42", "-t", "a\tb"}, "the title is empty, too long or has control characters"},
 	} {

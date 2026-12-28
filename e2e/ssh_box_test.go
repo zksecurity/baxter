@@ -27,6 +27,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/grants/grantval"
+
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/testfixture/agekey"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
@@ -109,7 +111,7 @@ func (r *sshBoxRun) wait(t *testing.T, within time.Duration) commandResult {
 }
 
 // TestIntegrationGWSSHBox drives the compiled gw binary as an agent would
-// (bx init, bx add ssh:<box>:<account>:exec, approval, bx wait, then
+// (bx init, bx request --policy, approval, bx wait, then
 // bx ssh <account>@<box> <command>) through the real Baxter process
 // to a real OpenSSH server: the box CI starts as a container
 // (SSHGW_E2E_HOST), or a local sshd elsewhere. The box is a real sshd, so
@@ -199,22 +201,14 @@ idp:
   groups-scope: groups
   username-claim: preferred_username
   username-claim-unique: true
-credential-groups:
-  boxes:
-    - "ssh:box:%[11]s:exec"
-    - "ssh:box:%[11]s:sftp"
-    - "ssh:box:other:exec"
-    - "ssh:spare:%[11]s:exec"
-    - "ssh:moved:%[11]s:exec"
-    - "ssh:down:%[11]s:exec"
-    - "ssh:box:stranger:exec"
-access:
-  "gateway:sessions": ["idp:ops"]
-  "gateway:revoke": ["idp:ops"]
-  boxes: ["idp:ops"]
+owner: owner
 clients:
   test-agent:
     token-hash: %[15]q
+    policy: |
+      allow() :- request("baxter.catalog").
+      approval() :- request("ssh.exec").
+      approval() :- request("ssh.sftp").
 `, strings.TrimPrefix(f.agentOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn,
 		strings.TrimPrefix(f.uiOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn, f.uiOrigin,
 		f.agentOrigin,
@@ -241,13 +235,13 @@ clients:
 		t.Helper()
 		return gw(stdin, append([]string{"ssh"}, args...)...)
 	}
-	// approve approves the request bx add printed; it takes the calling
-	// (sub)test's t, so a failure fails that test.
+	var activeReviews []string
 	approve := func(t *testing.T, add commandResult) {
 		t.Helper()
 		if add.code != 10 || add.err != "" {
-			t.Fatalf("bx add: %+v", add)
+			t.Fatalf("bx request: %+v", add)
 		}
+		activeReviews = append(activeReviews, extractCLIField(t, add.out, "intent_id: "))
 		link := extractCLIField(t, add.out, "approval_url: ")
 		id := strings.TrimPrefix(link, f.uiOrigin+"/approve/")
 		form := loadForm(t, ui, link, "/approve/"+id+"/continue")
@@ -258,15 +252,18 @@ clients:
 			t.Fatalf("bx wait: %+v", got)
 		}
 	}
-	// freshGrant removes every grant, then adds and approves the box exec
-	// grant (with bx add's extra args), so a subtest does not depend on
-	// what earlier subtests left.
+	// Reset policy state between independent streaming scenarios.
+	execPolicy := fmt.Sprintf(`allow() :- request("ssh.exec","box",%q).`, acct)
 	freshGrant := func(t *testing.T, args ...string) {
 		t.Helper()
-		if got := runSSHBoxCommand(t, work, env, nil, gwBin, "rm", "--all"); got.code != 0 {
-			t.Fatalf("bx rm --all: %+v", got)
+		for _, id := range activeReviews {
+			got := runSSHBoxCommand(t, work, env, nil, gwBin, "intent", "rm", id)
+			if got.code != 0 && !strings.Contains(got.err, "not found") {
+				t.Fatalf("revoke: %+v", got)
+			}
 		}
-		approve(t, runSSHBoxCommand(t, work, env, nil, gwBin, append(append([]string{"add"}, args...), "ssh:box:"+acct+":exec")...))
+		activeReviews = nil
+		approve(t, runSSHBoxCommand(t, work, env, nil, gwBin, append([]string{"request", "--policy", policyPath(t, execPolicy)}, args...)...))
 	}
 
 	// The oracle: native OpenSSH logged in directly to the box as acct.
@@ -307,7 +304,7 @@ clients:
 	}
 
 	missing := func(perm, target string) string {
-		return "Baxter: access denied: missing " + perm + " " + target + "; run: bx add '" + perm + "=" + target + "'\n"
+		return "Baxter: access denied for " + perm + " " + target + ". " + grantval.AskPolicy.Text() + "\n"
 	}
 	boxPerm := "ssh:box:" + acct + ":exec"
 
@@ -338,12 +335,12 @@ clients:
 	gwRemote := func(path string) string { return gwDest + ":" + path }
 	nativeRemote := func(path string) string { return acct + "@" + boxHost + ":" + path }
 
-	t.Run("no grant names the bx add to run", func(t *testing.T) {
+	t.Run("no grant names how to request access", func(t *testing.T) {
 		got := gwSSH(nil, gwDest, "true")
 		requireCommandResult(t, got, commandResult{err: missing(boxPerm, "box"), code: 1})
 	})
 
-	t.Run("rsync without a grant names the bx add to run", func(t *testing.T) {
+	t.Run("rsync without a grant names how to request access", func(t *testing.T) {
 		got := rsync(gwRsh, "-a", work+"/", gwRemote(remoteBase+"/nogrant/"))
 		// bx ssh exits 1 with Baxter's message; rsync then reports its
 		// protocol stream error (12).
@@ -352,7 +349,10 @@ clients:
 		}
 	})
 
-	approve(t, runSSHBoxCommand(t, work, env, nil, gwBin, "add", "ssh:box:"+acct+":exec", "ssh:moved:"+acct+":exec", "ssh:down:"+acct+":exec", "ssh:box:stranger:exec"))
+	approve(t, runSSHBoxCommand(t, work, env, nil, gwBin, "request", "--policy", policyPath(t, fmt.Sprintf(`%s
+allow() :- request("ssh.exec","moved",%q).
+allow() :- request("ssh.exec","down",%q).
+allow() :- request("ssh.exec","box","stranger").`, execPolicy, acct, acct))))
 
 	t.Run("remote output and status match native ssh", func(t *testing.T) {
 		binary := make([]byte, 256*1024)
@@ -518,7 +518,7 @@ clients:
 		if denied.code == 0 || !strings.Contains(denied.err, perm) {
 			t.Fatalf("exec alone must not grant the SFTP subsystem: %+v", denied)
 		}
-		approve(t, gw(nil, "add", perm))
+		approve(t, gw(nil, "request", "--policy", policyPath(t, fmt.Sprintf(`allow() :- request("ssh.sftp","box",%q).`, acct))))
 		for _, mode := range [][]string{nil, {"-O"}} {
 			cmd := append([]string{"scp"}, mode...)
 			requireCommandResult(t, gw(nil, append(cmd, file, remote)...), commandResult{})
@@ -631,8 +631,7 @@ clients:
 		})
 		t.Run("unconfigured box", func(t *testing.T) {
 			got := gwSSH(nil, "nowhere+"+acct+"@127.0.0.1", "true")
-			want := "bx ssh: " + acct + "@nowhere is unavailable. Check the box and account with bx caps --full.\n"
-			requireCommandResult(t, got, commandResult{err: want, code: 255})
+			requireCommandResult(t, got, commandResult{err: missing("ssh:nowhere:"+acct+":exec", "nowhere"), code: 1})
 		})
 		// Baxter cannot reach or log in to the box: the command does
 		// not run, stderr names the reason and a log id, and the exit
@@ -679,10 +678,7 @@ clients:
 			}
 		})
 	})
-	if got := gw(nil, "rm", "ssh:moved:"+acct+":exec", "ssh:down:"+acct+":exec", "ssh:box:stranger:exec"); got.code != 0 {
-		t.Fatalf("bx rm moved, down and stranger: %+v", got)
-	}
-
+	freshGrant(t)
 	// loop runs on the box until its output pipe breaks, recording its PID.
 	newLoop := func(t *testing.T) (remote, pidFile string) {
 		pidFile = fmt.Sprintf("/tmp/gw-ssh-e2e-%d-%d.pid", os.Getpid(), time.Now().UnixNano())
@@ -774,14 +770,15 @@ clients:
 		t.Fatalf("native ssh uploading on a dropped connection: %+v, want %+v", dropped, want)
 	}
 
-	t.Run("human revokes the grant during a session", func(t *testing.T) {
+	t.Run("human revokes the policy during a session", func(t *testing.T) {
 		r, pidFile := live(t)
-		revoke := loadForm(t, ui, f.uiOrigin+"/", "/revoke/grant")
+		revoke := loadForm(t, ui, f.uiOrigin+"/", "/revoke/intent")
 		submitForm(t, ui, f.uiOrigin, revoke, http.StatusOK)
+		activeReviews = nil
 		requireClosed(t, r, pidFile, 10*time.Second)
 	})
 
-	t.Run("human revokes the grant during an upload", func(t *testing.T) {
+	t.Run("human revokes the policy during an upload", func(t *testing.T) {
 		freshGrant(t)
 		pidFile := uploadFile()
 		t.Cleanup(func() {
@@ -791,17 +788,19 @@ clients:
 		})
 		r := startSSHBoxRunStdin(t, work, env, zeros{}, gwBin, "ssh", acct+"@box", remoteUpload(pidFile))
 		r.ready(t)
-		revoke := loadForm(t, ui, f.uiOrigin+"/", "/revoke/grant")
+		revoke := loadForm(t, ui, f.uiOrigin+"/", "/revoke/intent")
 		submitForm(t, ui, f.uiOrigin, revoke, http.StatusOK)
+		activeReviews = nil
 		requireClosed(t, r, pidFile, 10*time.Second)
 	})
 
-	t.Run("agent removes the grant during a session", func(t *testing.T) {
+	t.Run("agent removes the policy during a session", func(t *testing.T) {
 		freshGrant(t)
 		r, pidFile := live(t)
-		if got := gw(nil, "rm", "--all"); got.code != 0 {
-			t.Fatalf("bx rm --all: %+v", got)
+		if got := gw(nil, "intent", "rm", activeReviews[0]); got.code != 0 {
+			t.Fatalf("bx intent rm: %+v", got)
 		}
+		activeReviews = nil
 		requireClosed(t, r, pidFile, 10*time.Second)
 	})
 

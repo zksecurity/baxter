@@ -32,10 +32,10 @@ func TestIntegrationLogs(t *testing.T) {
 	gatewayBin := buildGatewayBinary(t)
 	for _, tc := range []struct {
 		name   string
-		access string // the gateway:logs access rule; "" means the approvers
+		access string // "allow" grants direct access, "approval" requires a reviewed policy
 	}{
-		{name: "approved"},
-		{name: "approval-free", access: "none"},
+		{name: "approved", access: "approval"},
+		{name: "approval-free", access: "allow"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testGWLogs(t, gwBin, gatewayBin, tc.access)
@@ -56,14 +56,8 @@ func testGWLogs(t *testing.T, gwBin, gatewayBin, access string) {
 	enrolled.WritePrivateFile(t, keyPath, []byte(identity.String()+"\n"))
 	recipient := identity.Recipient().String()
 
-	const acl = "idp:ops"
-	rule := `["` + acl + `"]`
-	if access != "" {
-		rule = access
-	}
-	plain := f.yaml(issuer, "gateway-enrollment", "groups", acl, "", ca, enrolled.Token, "")
-	plain = strings.Replace(plain, "credential-groups:\n", "credential-groups:\n  gateway-logs: [\"gateway:logs\"]\n", 1)
-	plain = strings.Replace(plain, "access:\n", "access:\n  gateway-logs: "+rule+"\n", 1)
+	policy := lifecyclePolicy + "\n" + access + `() :- request("baxter.logs").`
+	plain := f.yaml(issuer, "gateway-enrollment", "groups", "owner", policy, ca, enrolled.Token, "")
 	if _, err := config.ParseStrict([]byte(plain)); err != nil {
 		t.Fatal(err)
 	}
@@ -98,30 +92,27 @@ func testGWLogs(t *testing.T, gwBin, gatewayBin, access string) {
 	reader := workspace("reader")
 	writer := workspace("writer")
 
-	// The writer leaves its own entries: an approval-free grant.
-	if got := writer("add", "token:use=fixture@https://api.example.com"); got.code != 0 || !strings.Contains(got.out, "status: approved") {
-		t.Fatalf("writer bx add: %+v", got)
+	// Enrolling a second agent must also leave entries visible to the reader.
+	if got := writer("caps"); got.code != 0 {
+		t.Fatalf("writer: %+v", got)
 	}
 
 	refused := func(when string) {
 		t.Helper()
 		got := reader("logs")
 		if got.code == 0 || got.out != "" || !strings.Contains(got.err, "grant_missing") ||
-			!strings.Contains(got.err, "run: bx add 'gateway:logs'") {
+			!strings.Contains(got.err, "bx request --policy") {
 			t.Fatalf("bx logs %s: %+v", when, got)
 		}
 	}
-	refused("without the grant")
-
-	add := reader("add", "gateway:logs")
-	if access == "none" {
-		if add.code != 0 || !strings.Contains(add.out, "status: approved") {
-			t.Fatalf("approval-free bx add gateway:logs: %+v", add)
-		}
-	} else {
+	var approvedID string
+	if access == "approval" {
+		refused("before approval")
+		add := reader("request", "--policy", policyPath(t, logsPolicy))
 		if add.code != 10 {
-			t.Fatalf("bx add gateway:logs: %+v", add)
+			t.Fatalf("logs review: %+v", add)
 		}
+		approvedID = extractCLIField(t, add.out, "intent_id: ")
 		refused("while the request is pending")
 		link := extractCLIField(t, add.out, "approval_url: ")
 		id := strings.TrimPrefix(link, f.uiOrigin+"/approve/")
@@ -129,7 +120,7 @@ func testGWLogs(t *testing.T, gwBin, gatewayBin, access string) {
 		if body := submitForm(t, ui, f.uiOrigin, form, http.StatusOK); !strings.Contains(body, "Access Approved") {
 			t.Fatal("approval page did not confirm approval")
 		}
-		if got := reader("wait"); got.code != 0 || !strings.Contains(got.out, "gateway:logs") {
+		if got := reader("wait"); got.code != 0 || !strings.Contains(got.out, "status: approved") {
 			t.Fatalf("bx wait: %+v", got)
 		}
 	}
@@ -192,22 +183,26 @@ func testGWLogs(t *testing.T, gwBin, gatewayBin, access string) {
 		readerID = id
 	}
 
-	readOverHTTP3(t, f, writer)
+	readOverHTTP3(t, f, writer, access == "approval")
 	n = reads(read())
 	if n[readerID] != 2 || len(n) != 2 {
 		t.Fatalf("bx logs after the HTTP/3 reads shows reads by %v, want two by the reader and the HTTP/3 reader's", n)
 	}
 
-	if got := reader("rm", "gateway:logs"); got.code != 0 || !strings.Contains(got.out, "released_grants: 1") {
-		t.Fatalf("bx rm gateway:logs: %+v", got)
+	if access == "approval" {
+		if got := reader("intent", "rm", approvedID); got.code != 0 {
+			t.Fatalf("revoke: %+v", got)
+		}
+		refused("after revocation")
 	}
-	refused("after bx rm")
 }
+
+const logsPolicy = `allow() :- request("baxter.logs").`
 
 // readOverHTTP3 enrolls a third agent outside gw, gives it gateway:logs and
 // reads the log over HTTP/3: in full, then ending the stream early many
 // times. Baxter must stay up and keep serving gw.
-func readOverHTTP3(t *testing.T, f lifecycle, alive func(args ...string) commandResult) {
+func readOverHTTP3(t *testing.T, f lifecycle, alive func(args ...string) commandResult, needsReview bool) {
 	t.Helper()
 	_, cert := f.enroll(t, f.agent(t, nil), enrolled.Token)
 	client := f.agent(t, cert)
@@ -217,11 +212,11 @@ func readOverHTTP3(t *testing.T, f lifecycle, alive func(args ...string) command
 		RequestID string `json:"request_id"`
 		Status    string `json:"status"`
 	}
-	resp := f.expectWith(t, client, http.MethodPost, "/gw/v1/requests", `{"pairs":[{"permission":"gateway:logs"}]}`)
-	if err := json.Unmarshal(resp, &sub); err != nil {
-		t.Fatal(err)
-	}
-	if sub.Status != "approved" {
+	if needsReview {
+		f.expect(t, client, "/gw/v1/intents", "", map[string]string{"policy": logsPolicy}, http.StatusOK, &sub)
+		if sub.Status != "pending" {
+			t.Fatal(sub.Status)
+		}
 		ui := f.pki.httpClient(t, "localhost")
 		ui.Jar, _ = cookiejar.New(nil)
 		submitForm(t, ui, f.uiOrigin, loadForm(t, ui, f.uiOrigin+"/", "/login"), http.StatusOK)
@@ -290,24 +285,4 @@ func readOverHTTP3(t *testing.T, f lifecycle, alive func(args ...string) command
 	if got := alive("status"); got.code != 0 {
 		t.Fatalf("bx status after HTTP/3 logs reads: %+v", got)
 	}
-}
-
-// expectWith sends a control request and returns its 200 body.
-func (f lifecycle) expectWith(t *testing.T, c *http.Client, method, route, body string) []byte {
-	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, f.agentOrigin+route, strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("%s %s = %d: %s", method, route, resp.StatusCode, raw)
-	}
-	return raw
 }

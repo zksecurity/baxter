@@ -43,7 +43,7 @@ func TestLocalE2EZeroExternalConnections(t *testing.T) {
 	issuer := integrationIssuer(t, pki)
 	gatewayBin := buildGatewayBinary(t)
 
-	plain := f.yaml(issuer, "gateway-enrollment", "groups", "idp:ops", "", enrolled.Namespace(t, time.Now()), enrolled.Token, "")
+	plain := f.yaml(issuer, "gateway-enrollment", "groups", "owner", "", enrolled.Namespace(t, time.Now()), enrolled.Token, "")
 	identity := agekey.NewX25519(t)
 	keyPath := filepath.Join(root, "identity.age")
 	enrolled.WritePrivateFile(t, keyPath, []byte(identity.String()+"\n"))

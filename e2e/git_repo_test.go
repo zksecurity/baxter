@@ -44,15 +44,10 @@ type repoGateway struct {
 
 // startRepoGateway starts a Baxter instance whose fake GitHub serves owner/repo,
 // spelled as given: like GitHub, both the API and git match the name in any
-// case and answer with this spelling. rules are the credential group's
-// entries and access its approvers ("none" for approval-free).
-func startRepoGateway(t *testing.T, owner, repo, access string, rules ...string) *repoGateway {
+// case and answer with this spelling.
+func startRepoGateway(t *testing.T, owner, repo, policy string) *repoGateway {
 	t.Helper()
 	return startConfiguredRepoGateway(t, owner, repo, func(base string, up *integrationUpstreamGit, api string) string {
-		var group strings.Builder
-		for _, r := range rules {
-			fmt.Fprintf(&group, "    - %q\n", r)
-		}
 		return base + fmt.Sprintf(`github:
   token: "ghp_git_repo_fixture"
   api-base-url: %q
@@ -60,16 +55,11 @@ func startRepoGateway(t *testing.T, owner, repo, access string, rules ...string)
   ssh-upstream-addr: %q
   host-keys: [%q]
   identity: {name: Fixture Owner, email: owner@example.com}
-credential-groups:
-  git:
-%saccess:
-  "gateway:sessions": ["idp:ops"]
-  "gateway:revoke": ["idp:ops"]
-  git: %s
 clients:
   test-agent:
     token-hash: %q
-`, api, up.owner.privPEM, up.addr, up.host.pubAuth, group.String(), access, config.HashClientToken(enrolled.Token))
+    policy: %q
+`, api, up.owner.privPEM, up.addr, up.host.pubAuth, config.HashClientToken(enrolled.Token), policy)
 	})
 }
 
@@ -191,11 +181,20 @@ func (g *repoGateway) gwIn(t *testing.T, dir string, args ...string) commandResu
 	return runSSHBoxCommand(t, dir, g.env, nil, g.gwBin, args...)
 }
 
-// approve has the operator approve the pending request that bx add printed.
+func policyPath(t *testing.T, source string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "review.dl")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// approve completes the pending review and checks its receipt.
 func (g *repoGateway) approve(t *testing.T, add commandResult) {
 	t.Helper()
 	if add.code != 10 || add.err != "" {
-		t.Fatalf("bx add: %+v", add)
+		t.Fatalf("bx request: %+v", add)
 	}
 	link := extractCLIField(t, add.out, "approval_url: ")
 	id := strings.TrimPrefix(link, g.f.uiOrigin+"/approve/")
@@ -223,22 +222,15 @@ func nativeGitHubMissingRepo(t *testing.T, g *repoGateway, dir string, args ...s
 }
 
 // TestIntegrationGWGitMissingRepository: a repository GitHub does not show
-// Baxter's credential (the fake answers 404) is refused by bx add as
-// repo_not_found, and under standing access bx git clone, fetch and push
-// print what git prints for GitHub's own answer, and bx gh names it.
+// GitHub checks the repository at use time, after policy evaluation.
 func TestIntegrationGWGitMissingRepository(t *testing.T) {
 	const (
 		owner   = "acme"
 		missing = owner + "/ghost"
 	)
-	g := startRepoGateway(t, owner, "widgets", "none",
-		"github:contents:read "+owner+"/*", "github:issues:read "+owner+"/*", "github:contents:write "+owner+"/*@agent/{agent}/*")
-
-	add := g.gw(t, "add", "github:contents:read="+missing)
-	if add.code != 1 || !strings.Contains(add.err, "(repo_not_found): GitHub repository "+missing+" was not found, or Baxter's GitHub credential cannot access it.") {
-		t.Fatalf("bx add of a missing repository: %+v", add)
-	}
-
+	g := startRepoGateway(t, owner, "widgets", `allow() :- request("git.fetch",Repo),matches(Repo,"github[.]com/acme/.*").
+allow() :- request("gh.read",Repo),matches(Repo,"acme/.*").
+allow() :- request("git.push",Repo,B),matches(Repo,"github[.]com/acme/.*"),matches(B,"agent/{agent}/.*").`)
 	clone := g.gw(t, "git", "clone", "https://github.com/"+missing)
 	requireCommandResult(t, clone, nativeGitHubMissingRepo(t, g, t.TempDir(), "clone", "git@github.com:"+missing+".git"))
 	requireCommandResult(t, clone, commandResult{code: 128, err: "Cloning into 'ghost'...\nERROR: Repository not found.\n" +
@@ -270,7 +262,7 @@ func TestIntegrationGWGitMissingRepository(t *testing.T) {
 // an end of output it cannot tell from a lost connection.
 func TestIntegrationGWGitImmediateCloseFails(t *testing.T) {
 	const owner = "acme"
-	g := startRepoGateway(t, owner, "widgets", "none", "github:contents:read "+owner+"/*")
+	g := startRepoGateway(t, owner, "widgets", `allow() :- request("git.fetch",Repo),matches(Repo,"github[.]com/acme/.*").`)
 	if got := g.gw(t, "git", "clone", "-q", "https://github.com/"+owner+"/widgets", "first"); got.code != 0 {
 		t.Fatalf("bx git clone from an upstream that waits for the client: %+v", got)
 	}
@@ -330,22 +322,19 @@ func TestIntegrationGWGitMixedCaseRepository(t *testing.T) {
 		repo  = "Lattice-proofs-over-Z"
 		slug  = owner + "/" + repo
 	)
+	policy := fmt.Sprintf(`allow() :- request("git.fetch","github.com/%[1]s").
+allow() :- request("git.push","github.com/%[1]s",Branch),matches(Branch,"agent/{agent}/.*").`, slug)
 	for _, tc := range []struct {
-		name, access string
+		name, program string
+		review        bool
 	}{
-		{"approved grant", `["idp:ops"]`},
-		{"standing access", "none"},
+		{"approved policy", `approval() :- request("git.fetch"). approval() :- request("git.push").`, true},
+		{"client policy", policy, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := startRepoGateway(t, owner, repo, tc.access,
-				"github:contents:read "+slug, "github:contents:write "+slug+"@agent/{agent}/*")
-			add := g.gw(t, "add", "github:contents:read="+slug, "github:contents:write="+slug+"@agent/"+g.name+"/*")
-			if tc.access == "none" {
-				if add.code != 0 || add.err != "" {
-					t.Fatalf("bx add of standing pairs: %+v", add)
-				}
-			} else {
-				g.approve(t, add)
+			g := startRepoGateway(t, owner, repo, tc.program)
+			if tc.review {
+				g.approve(t, g.gw(t, "request", "--policy", policyPath(t, policy)))
 			}
 			clone := g.gw(t, "git", "clone", "https://github.com/"+slug)
 			requireCommandResult(t, clone, commandResult{err: "Cloning into '" + repo + "'...\n"})
@@ -436,7 +425,7 @@ func TestIntegrationGWStaleEnrollment(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := startRepoGateway(t, "acme", "widgets", "none", "github:contents:read acme/*")
+			g := startRepoGateway(t, "acme", "widgets", `allow() :- request("git.fetch","github.com/acme/widgets").`)
 			tc.stale(t, g)
 			for _, cmd := range []string{"caps", "status", "docs"} {
 				requireCommandResult(t, g.gw(t, cmd), commandResult{code: 1, err: "bx " + cmd + ": " + tc.want + "\n"})
@@ -473,8 +462,8 @@ func TestIntegrationGWStaleEnrollment(t *testing.T) {
 // how a bx init aimed at a test Baxter, run below a workspace without
 // BX_DIR, overwrote that workspace's real enrollment.
 func TestIntegrationGWInitGuards(t *testing.T) {
-	prod := startRepoGateway(t, "acme", "widgets", "none", "github:contents:read acme/*")
-	test := startRepoGateway(t, "acme", "widgets", "none", "github:contents:read acme/*")
+	prod := startRepoGateway(t, "acme", "widgets", `allow() :- request("git.fetch","github.com/acme/widgets").`)
+	test := startRepoGateway(t, "acme", "widgets", `allow() :- request("git.fetch","github.com/acme/widgets").`)
 	withToken := func(env []string) []string { return append(slices.Clone(env), "BX_CLIENT_TOKEN="+enrolled.Token) }
 	gwState := filepath.Join(prod.work, ".bx")
 	sub := filepath.Join(prod.work, "nested")

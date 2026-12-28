@@ -89,7 +89,19 @@ func startLocalGitHubAPI(t *testing.T, pki *e2ePKI) string {
 	return srv.URL
 }
 
-func (f lifecycle) yaml(issuer, clientID, groupsScope, acl, unlock string, ca *config.AgentIdentityConfig, bearer, cutoff string) string {
+const lifecyclePolicy = `allow() :- request("baxter.catalog").
+allow() :- request("secret.use","fixture","https://api.example.com").
+allow() :- request("aws","s3","GetObject","us-west-2",Key), matches(Key,"arn:aws:s3:::fixture/.*").
+approval() :- request("secret.use","review","https://review.example.com").
+approval() :- request("secret.raw","raw-fixture").`
+
+const reviewPolicy = `allow() :- request("secret.use","review","https://review.example.com").`
+const rawPolicy = `allow() :- request("secret.raw","raw-fixture").`
+
+func (f lifecycle) yaml(issuer, clientID, groupsScope, owner, policy string, ca *config.AgentIdentityConfig, bearer, cutoff string) string {
+	if policy == "" {
+		policy = lifecyclePolicy
+	}
 	extra := ""
 	if cutoff != "" {
 		extra = fmt.Sprintf("    identities-not-before: %q\n", cutoff)
@@ -97,9 +109,6 @@ func (f lifecycle) yaml(issuer, clientID, groupsScope, acl, unlock string, ca *c
 	githubAPILine := ""
 	if f.githubOrigin != "" {
 		githubAPILine = fmt.Sprintf("  api-base-url: %q\n", f.githubOrigin)
-	}
-	if unlock != "" {
-		unlock = "# baxter-bootstrap\n" + unlock
 	}
 	return fmt.Sprintf(`# baxter-bootstrap
 instance: enroll-e2e
@@ -122,11 +131,8 @@ idp:
   groups-scope: %q
   username-claim: preferred_username
   username-claim-unique: true
-credential-groups:
-  fixture-access: ["token:use fixture@https://api.example.com"]
-  review-access: ["token:use review@https://review.example.com"]
-  fixture-aws: ["aws:s3:GetObject us-west-2@arn:aws:s3:::fixture/*"]
-  fixture-raw: ["token:raw raw-fixture"]
+# baxter-bootstrap
+owner: %q
 aws:
   role-arn: arn:aws:iam::123456789012:role/fixture
 secrets:
@@ -141,22 +147,15 @@ secrets:
     value: test-only-review-secret
     destinations: ["https://review.example.com"]
     inject: {header: "Authorization: Bearer {}"}
-access:
-  "gateway:sessions": [%q]
-  "gateway:revoke": [%q]
-  fixture-access: none
-  fixture-aws: none
-  review-access: [%q]
-  fixture-raw: {approvers: [%q], max-redemptions: 1}
 clients:
   test-agent:
     token-hash: %q
+    policy: %q
 %s`, strings.TrimPrefix(f.agentOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn,
 		strings.TrimPrefix(f.uiOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn, f.uiOrigin, f.agentOrigin,
 		githubAPILine, f.githubKey,
-		issuer, clientID, groupsScope, acl, acl, acl, acl, config.HashClientToken(bearer), extra) + unlock + enrolled.YAML(ca)
+		issuer, clientID, groupsScope, owner, config.HashClientToken(bearer), policy, extra) + enrolled.YAML(ca)
 }
-
 func (f lifecycle) wait(t *testing.T) {
 	t.Helper()
 	waitForTLSListener(t, f.pki, strings.TrimPrefix(f.uiOrigin, "https://"), "localhost")
@@ -261,7 +260,7 @@ func TestIntegration(t *testing.T) {
 	token := enrolled.Token
 	symRecipient := testSymRecipient
 	plain := func(identity *config.AgentIdentityConfig, bearer, cutoff string) string {
-		return f.yaml(issuer, "gateway-enrollment", "groups", "idp:ops", "owner: owner\n", identity, bearer, cutoff)
+		return f.yaml(issuer, "gateway-enrollment", "groups", "owner", "", identity, bearer, cutoff)
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "baxter.yaml")
@@ -311,7 +310,7 @@ func TestIntegration(t *testing.T) {
 		f.expect(t, bootstrap, route, token, struct{}{}, http.StatusUnauthorized, nil)
 	}
 
-	f.expect(t, bootstrap, "/gw/v1/requests", token, struct{}{}, http.StatusUnauthorized, nil)
+	f.expect(t, bootstrap, "/gw/v1/intents", token, struct{}{}, http.StatusUnauthorized, nil)
 	initial, cert := f.enroll(t, bootstrap, token)
 	if initial.Name == "" || initial.IssuerSPKI != checked.IssuerSPKI || initial.Client != checked.Client {
 		t.Fatal("bootstrap check allocated a name or differed from enrollment")
@@ -345,27 +344,15 @@ func TestIntegration(t *testing.T) {
 		caps.EnrollmentExpiresAt != initial.EnrollmentExpiresAt || len(caps.LiveGrants) != 0 {
 		t.Fatalf("initial capabilities: %+v, %v", caps, err)
 	}
-	pair := map[string]string{"permission": "token:use", "target": "fixture@https://api.example.com"}
-	// A lifetime asks for a grant, which the approval-free rule gives at once.
-	batch := map[string]any{"pairs": []map[string]string{pair, {"permission": "not:a-permission"}}, "defaults": map[string]string{"lifetime": "default"}}
-	f.expect(t, authenticated, "/gw/v1/requests", "", batch, http.StatusBadRequest, nil)
+
+	// A retired permission endpoint cannot change access, even over mTLS.
+	f.expect(t, authenticated, "/gw/v1/requests", "", map[string]string{}, http.StatusMethodNotAllowed, nil)
+	f.expect(t, authenticated, "/gw/v1/intents", "", map[string]string{"policy": "malformed("}, http.StatusBadRequest, nil)
 	if err := json.Unmarshal(capabilities(authenticated, http.StatusOK), &caps); err != nil || len(caps.LiveGrants) != 0 {
-		t.Fatalf("rejected batch changed live grants: %+v, %v", caps, err)
-	}
-	batch["pairs"] = []map[string]string{pair}
-	var granted struct {
-		RequestID string `json:"request_id"`
-		Pairs     []struct {
-			Outcome string `json:"outcome"`
-			GrantID string `json:"grant_id"`
-		} `json:"pairs"`
-	}
-	f.expect(t, authenticated, "/gw/v1/requests", "", batch, http.StatusOK, &granted)
-	if granted.RequestID == "" || len(granted.Pairs) != 1 || granted.Pairs[0].Outcome != "new" || granted.Pairs[0].GrantID == "" {
-		t.Fatalf("unexpected automatic grant: %+v", granted)
+		t.Fatal("invalid review changed access")
 	}
 	assertIntegrationAWS(t, f, ui, authenticated)
-	exerciseRawApproval(t, f, ui, bootstrap, authenticated)
+	rawID := exerciseRawApproval(t, f, ui, bootstrap, authenticated)
 	f.expect(t, authenticated, enroll.RouteEnrollCheck, token, check, http.StatusBadRequest, nil)
 	var renewed enrollproto.RenewResponse
 	f.expect(t, authenticated, enroll.RouteRenew, "", enrollproto.RenewRequest{}, http.StatusOK, &renewed)
@@ -391,21 +378,23 @@ func TestIntegration(t *testing.T) {
 	waitForCheck(t, f, bootstrap, replacementBearer, checked.IssuerSPKI)
 	f.expect(t, bootstrap, enroll.RouteEnrollCheck, token, check, http.StatusUnauthorized, nil)
 	f.expect(t, authenticated, enroll.RouteRenew, "", enrollproto.RenewRequest{}, http.StatusOK, nil)
-	grantID := granted.Pairs[0].GrantID
-	batch["defaults"] = map[string]string{"lifetime": "30m"}
-	held := granted
-	held.Pairs = nil
-	f.expect(t, authenticated, "/gw/v1/requests", "", batch, http.StatusOK, &held)
-	if len(held.Pairs) != 1 || held.Pairs[0].Outcome != "held" || held.Pairs[0].GrantID != grantID {
-		t.Fatalf("bootstrap rotation affected the live grant: %+v", held)
+	// Rotating the enrollment secret must preserve an approved policy.
+	resp, err := authenticated.Get(f.agentOrigin + "/gw/v1/intents")
+	if err != nil {
+		t.Fatal(err)
 	}
-	var released struct {
-		ReleasedGrantIDs []string `json:"released_grant_ids"`
+	var live struct {
+		Intents []struct {
+			ID string `json:"id"`
+		} `json:"intents"`
 	}
-	f.expect(t, authenticated, "/gw/v1/release", "", map[string]any{"pairs": []map[string]string{pair}}, http.StatusOK, &released)
-	if len(released.ReleasedGrantIDs) != 1 || released.ReleasedGrantIDs[0] != held.Pairs[0].GrantID {
-		t.Fatalf("release did not report the granted pair: %+v", released)
+	decodeErr := json.NewDecoder(resp.Body).Decode(&live)
+	resp.Body.Close()
+	if decodeErr != nil || len(live.Intents) != 1 || live.Intents[0].ID != rawID {
+		t.Fatalf("rotation changed approved policy: %v %+v", decodeErr, live)
 	}
+	revokeApproved(t, f, authenticated, rawID)
+	checkRawDenied(t, f, authenticated)
 	exerciseApproval(t, f, ui, authenticated, initial)
 	// Publish a larger ceiling with a distinct bearer as a reload observation.
 	// The certificate remains authenticated and renewal issues a distinct leaf.
@@ -492,7 +481,26 @@ func TestIntegration(t *testing.T) {
 	})
 }
 
-func exerciseRawApproval(t *testing.T, f lifecycle, ui, bootstrap, agent *http.Client) {
+func revokeApproved(t *testing.T, f lifecycle, c *http.Client, id string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, f.agentOrigin+"/gw/v1/intents/"+id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("policy revocation returned %d", resp.StatusCode)
+	}
+}
+func checkRawDenied(t *testing.T, f lifecycle, c *http.Client) {
+	t.Helper()
+	f.expect(t, c, "/gw/v1/raw/redeem", "", json.RawMessage(`{"items":[{"secret":"raw-fixture","max_value_bytes":128}],"available_value_bytes":256}`), http.StatusForbidden, nil)
+}
+func exerciseRawApproval(t *testing.T, f lifecycle, ui, bootstrap, agent *http.Client) string {
 	t.Helper()
 	const route = "/gw/v1/raw/redeem"
 	const fixtureValue = "test-only-raw-secret"
@@ -500,21 +508,19 @@ func exerciseRawApproval(t *testing.T, f lifecycle, ui, bootstrap, agent *http.C
 	f.expect(t, bootstrap, route, enrolled.Token, in, http.StatusUnauthorized, nil)
 	f.expect(t, agent, route, "", in, http.StatusForbidden, nil)
 	var request struct {
-		ID     string `json:"request_id"`
-		Status string `json:"status"`
+		ID       string `json:"request_id"`
+		Status   string `json:"status"`
+		IntentID string `json:"intent_id"`
 	}
-	batch := json.RawMessage(`{"pairs":[{"permission":"token:raw","target":"raw-fixture","max_redemptions":1}]}`)
-	f.expect(t, agent, "/gw/v1/requests", "", batch, http.StatusOK, &request)
+	f.expect(t, agent, "/gw/v1/intents", "", map[string]string{"policy": rawPolicy}, http.StatusOK, &request)
 	if request.ID == "" || request.Status != "pending" {
 		t.Fatal("raw grant did not require human approval")
 	}
 	path := "/approve/" + request.ID
 	form := loadForm(t, ui, f.uiOrigin+path, path+"/continue")
 	approved := submitForm(t, ui, f.uiOrigin, form, http.StatusOK)
-	if !strings.Contains(approved, "Access Approved") ||
-		!strings.Contains(approved, "its process receives the secret value") ||
-		!strings.Contains(approved, "Redemption Limit 1") || strings.Contains(approved, fixtureValue) {
-		t.Fatal("approval page did not safely describe raw delivery and the budget")
+	if !strings.Contains(approved, "Access Approved") || !strings.Contains(approved, "secret.raw") || !strings.Contains(approved, "raw-fixture") || strings.Contains(approved, fixtureValue) {
+		t.Fatal("review must identify raw access without the value")
 	}
 	var out struct {
 		Results []struct {
@@ -527,43 +533,25 @@ func exerciseRawApproval(t *testing.T, f lifecycle, ui, bootstrap, agent *http.C
 		out.Results[0].Value != fixtureValue || out.Results[1].Value != fixtureValue {
 		t.Fatal("mTLS redemption did not return both indexed aliases")
 	}
-	f.expect(t, agent, route, "", in, http.StatusForbidden, nil)
+	// A second use asks the same policy question.
+	f.expect(t, agent, route, "", in, http.StatusOK, &out)
+	return request.IntentID
 }
 
 func assertIntegrationAWS(t *testing.T, f lifecycle, ui, agent *http.Client) {
 	t.Helper()
-	const target = "us-west-2@arn:aws:s3:::fixture/object"
-	batch := map[string]any{"pairs": []map[string]any{
-		{"permission": "aws:s3:GetObject", "target": target, "lifetime": "2m", "refresh": false},
-	}}
-	var granted struct {
-		Pairs []struct {
-			ID        string    `json:"grant_id"`
-			ExpiresAt time.Time `json:"expires_at"`
-		}
-	}
-	f.expect(t, agent, "/gw/v1/requests", "", batch, http.StatusOK, &granted)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.uiOrigin+"/", nil)
+	resp, err := agent.Get(f.agentOrigin + "/gw/v1/capabilities")
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := ui.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	defer resp.Body.Close()
+	var caps struct {
+		Policy string `json:"policy"`
 	}
-	page, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("active agents returned %d: %v", resp.StatusCode, err)
+	if err := json.NewDecoder(resp.Body).Decode(&caps); err != nil || !strings.Contains(caps.Policy, `request("aws","s3","GetObject"`) {
+		t.Errorf("missing S3 policy: %v %s", err, caps.Policy)
 	}
-	for _, term := range []string{"AWS:s3:GetObject", target} {
-		if !bytes.Contains(page, []byte(term)) {
-			t.Errorf("active AWS grant is missing %q", term)
-		}
-	}
-	f.expect(t, agent, "/gw/v1/release", "", map[string][]string{"grant_ids": {granted.Pairs[0].ID}}, http.StatusOK, nil)
 }
-
 func verifyNamespaceRecovery(t *testing.T, bin, dir string) {
 	t.Helper()
 	report, err := namestore.Verify(dir)
@@ -698,12 +686,7 @@ func revokeIdentity(t *testing.T, ui *http.Client, origin, principalID string) s
 
 func exerciseApproval(t *testing.T, f lifecycle, ui, agent *http.Client, identity enrollproto.EnrollResponse) {
 	t.Helper()
-	batch := map[string]any{
-		"pairs": []map[string]any{{
-			"permission": "token:use", "target": "review@https://review.example.com",
-			"lifetime": "1h", "refresh": false,
-		}},
-	}
+	batch := map[string]any{"policy": reviewPolicy, "lifetime": "1h", "refresh": false}
 	var result struct {
 		ID     string `json:"request_id"`
 		URL    string `json:"approval_url"`
@@ -711,7 +694,7 @@ func exerciseApproval(t *testing.T, f lifecycle, ui, agent *http.Client, identit
 	}
 	start := func() string {
 		t.Helper()
-		f.expect(t, agent, "/gw/v1/requests", "", batch, http.StatusOK, &result)
+		f.expect(t, agent, "/gw/v1/intents", "", batch, http.StatusOK, &result)
 		path := "/approve/" + result.ID
 		if result.ID == "" || result.URL != f.uiOrigin+path || result.Status != "pending" {
 			t.Fatalf("unexpected approval response: %+v", result)
@@ -729,7 +712,7 @@ func exerciseApproval(t *testing.T, f lifecycle, ui, agent *http.Client, identit
 
 	path := start()
 	decline := loadForm(t, ui, result.URL, path+"/decline")
-	checkPage(submitForm(t, ui, f.uiOrigin, decline, http.StatusOK), "Request Declined", "No grants were created")
+	checkPage(submitForm(t, ui, f.uiOrigin, decline, http.StatusOK), "Request Declined", "review.example.com")
 
 	path = start()
 	delReq, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, f.agentOrigin+"/gw/v1/requests", nil)
@@ -765,7 +748,7 @@ func exerciseApproval(t *testing.T, f lifecycle, ui, agent *http.Client, identit
 	approve.Fields.Set("approval_terms", "stale")
 	bodyText := submitForm(t, ui, f.uiOrigin, approve, http.StatusConflict)
 	checkPage(bodyText, "Approval terms changed", identity.Name,
-		"review@https://review.example.com", "1h Fixed", ">Approve</button>")
+		"https://review.example.com", "1h Fixed", ">Approve</button>")
 	if spki := agentpki.SPKIDigest(enrolled.Certificate(t, identity.Certificate).RawSubjectPublicKeyInfo); strings.Contains(bodyText, spki) {
 		t.Fatalf("approval page unexpectedly leaked fingerprint %q", spki)
 	}

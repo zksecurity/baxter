@@ -18,7 +18,7 @@ import (
 
 func setFixturePolicy(cfg *config.Config, policy string) {
 	cfg.Owner = "approver"
-	cfg.Access, cfg.CredentialGroups = nil, nil
+
 	client := cfg.Clients[enrolled.Client]
 	client.Policy = policy
 	cfg.Clients[enrolled.Client] = client

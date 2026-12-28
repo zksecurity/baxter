@@ -39,11 +39,9 @@ func TestIntegrationPolicyDecidesRequests(t *testing.T) {
 	}))
 	defer model.Close()
 	f := newBearerFixtureWithOptions(t, time.Hour, func(cfg *config.Config) {
-		cfg.Decider = &config.DeciderConfig{APIKey: secret.New("k"), FastCheck: &config.DeciderFastCheck{Endpoint: model.URL + "/v1/decisions"},
-			Policy: &config.DeciderPolicy{Endpoint: model.URL + "/v1/responses"}}
-		for _, group := range []string{"forwarding", "cloudflare", "hetzner"} {
-			cfg.Access[group].Auto, cfg.Access[group].AutoMethod = true, config.AutoMethodAuto
-		}
+		cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: secret.New("k"), DeciderPolicy: config.DeciderPolicy{Endpoint: model.URL + "/v1/responses"}}
+		setFixturePolicy(cfg, `auto() :- request(_).
+approval() :- request("secret.use").`)
 	}, []credservice.ManagerOption{credservice.WithDeciderHTTPClient(model.Client())})
 	var intent struct {
 		RequestID string `json:"request_id"`
@@ -63,7 +61,7 @@ func TestIntegrationPolicyDecidesRequests(t *testing.T) {
 	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/servers", hcloud.Token, http.StatusOK)
 	calls := f.calls.Load()
 	for _, r := range [][3]string{{"GET", "networks"}, {"GET", "zones"}, {"POST", "networks", `{"name":"n","ip_range":"10.0.0.0/16"}`}} {
-		if _, body := f.requestBody(t, f.owner, r[0], "/hcloud/fixture/v1/"+r[1], hcloud.Token, strings.NewReader(r[2]), http.StatusForbidden); !strings.Contains(body, "bx add") {
+		if _, body := f.requestBody(t, f.owner, r[0], "/hcloud/fixture/v1/"+r[1], hcloud.Token, strings.NewReader(r[2]), http.StatusForbidden); !strings.Contains(body, "bx intent") {
 			t.Errorf("%s %s: %s", r[0], r[1], body)
 		}
 	}
@@ -93,7 +91,7 @@ func TestIntegrationPolicyDecidesRequests(t *testing.T) {
 
 	// What a person allows needs no policy.
 	before := policies.Load()
-	f.grant(t, "token:use", "fixture@"+f.upstream.URL)
+	f.approveRules(t, `allow() :- request("secret.use","fixture",_,"POST","/upload").`)
 	allowed := f.issue(t, forwarded, "")
 	if _, body := f.requestBody(t, f.owner, "POST", api+"/upload", allowed.Token, strings.NewReader("x"), http.StatusOK); body != "x" {
 		t.Errorf("allowed by a person: %q", body)
@@ -101,7 +99,7 @@ func TestIntegrationPolicyDecidesRequests(t *testing.T) {
 	if policies.Load() != before {
 		t.Error("asked about what a person allowed")
 	}
-	// The bearers end with the intent.
+	// The same bearer loses authority when its source message is revoked.
 	snapshot, err := f.service.StatusSnapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -109,8 +107,8 @@ func TestIntegrationPolicyDecidesRequests(t *testing.T) {
 	if err := f.service.RevokeIntent(t.Context(), snapshot.Sessions[0].ID, snapshot.Sessions[0].Intents[0].ID, "approver", nil); err != nil {
 		t.Fatal(err)
 	}
-	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/servers", hcloud.Token, http.StatusUnauthorized)
-	f.request(t, f.owner, "GET", api+"/echo", token.Token, http.StatusUnauthorized)
+	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/servers", hcloud.Token, http.StatusForbidden)
+	f.request(t, f.owner, "GET", api+"/echo", token.Token, http.StatusForbidden)
 }
 
 func sendRaw(t *testing.T, f *bearerFixture, method, path, token string, header map[string]string) (*http.Response, error) {
@@ -134,7 +132,8 @@ func sendRaw(t *testing.T, f *bearerFixture, method, path, token string, header 
 func TestIntegrationApprovedPolicyForRequests(t *testing.T) {
 	f := newConfiguredBearerFixture(t, time.Hour, nil)
 	forwarded := "token/fixture@" + f.upstream.URL
-	f.gateway.expect(t, f.owner, bearerRoute, "", map[string]string{"audience": "hetzner/fixture"}, http.StatusForbidden, nil)
+	probe := f.issue(t, "hetzner/fixture", "")
+	f.request(t, f.owner, "GET", "/hcloud/fixture/v1/servers", probe.Token, http.StatusForbidden)
 	var asked struct {
 		RequestID string `json:"request_id"`
 	}

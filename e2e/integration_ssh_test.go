@@ -303,25 +303,20 @@ idp:
   groups-scope: groups
   username-claim: preferred_username
   username-claim-unique: true
-credential-groups:
-  ssh-all:
-    - "github:contents:read %s"
-    - "github:contents:write %s@agent/{agent}/*"
-    - "github:contents:write %s@agent/other/*"
-    - "github:contents:write %s@release/* delete"
-    - "github:contents:write %s@tag:v*"
-    - "github:contents:write %s@tag:mutable-* update"
-    - "sign:commit"
-    - "ssh:box:%s:exec"
-access:
-  "gateway:sessions": ["idp:ops"]
-  "gateway:revoke": ["idp:ops"]
-  ssh-all: ["idp:ops"]
 # baxter-bootstrap
 owner: owner
 clients:
   test-agent:
     token-hash: %q
+    policy: |
+      allow() :- request("baxter.catalog").
+      approval() :- request("git.fetch","github.com/%s").
+      approval() :- request("git.push","github.com/%s").
+      approval() :- request("git.delete_branch").
+      approval() :- request("git.create_tag").
+      approval() :- request("git.move_tag").
+      approval() :- request("sign.commit").
+      approval() :- request("ssh.exec","box","%s").
 `, strings.TrimPrefix(f.agentOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn,
 		strings.TrimPrefix(f.uiOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn, f.uiOrigin,
 		f.agentOrigin,
@@ -329,8 +324,7 @@ clients:
 		ghToken, ghAPI, upGit.owner.privPEM, upGit.addr, upGit.host.pubAuth,
 		boxSrv.addr, boxSrv.hostKey.pubAuth, boxAccount, boxSrv.acctKey.privPEM,
 		issuer,
-		repoSlug, repoSlug, repoSlug, repoSlug, repoSlug, repoSlug, boxAccount,
-		config.HashClientToken(token)) + enrolled.YAML(ca)
+		config.HashClientToken(token), repoSlug, repoSlug, boxAccount) + enrolled.YAML(ca)
 
 	if _, err := config.ParseStrict([]byte(plainYAML)); err != nil {
 		t.Fatalf("ParseStrict integration SSH config: %v", err)
@@ -393,14 +387,14 @@ clients:
 	}
 	assertMissing := func(got commandResult, pair string) {
 		t.Helper()
-		if got.code == 0 || got.out != "" || !strings.Contains(got.err, "bx add '"+pair) {
+		if got.code == 0 || got.out != "" || !strings.Contains(got.err, "bx request --policy") {
 			t.Fatalf("expected refusal with hint for %q, got %+v", pair, got)
 		}
 	}
 	assertNoGrantHints := func() {
 		t.Helper()
 		out, err := runIntegrationGit("", gitEnv, "-c", "protocol.version=2", "ls-remote", "git@gateway.internal:"+repoSlug+".git")
-		if err == nil || !strings.Contains(out, "bx add 'github:contents:read="+repoSlug+"'") {
+		if err == nil || !strings.Contains(out, "bx request --policy") {
 			t.Fatalf("no-grant git fetch: err=%v out=%q", err, out)
 		}
 		assertMissing(run("git@gateway.internal", "git-receive-pack '"+repoSlug+".git'", nil), "github:contents:write="+repoSlug+"@agent/")
@@ -410,32 +404,30 @@ clients:
 
 	assertNoGrantHints()
 
-	// Approved grants, not standing access: the test covers refusals before
-	// each grant exists and after revocation.
-	grantPairs := func(pairs ...map[string]string) {
+	submit := func(policy string) string {
 		t.Helper()
-		var added struct {
+		var result struct {
 			RequestID string `json:"request_id"`
+			IntentID  string `json:"intent_id"`
 			Status    string `json:"status"`
 		}
-		f.expect(t, agentClient, "/gw/v1/requests", "", map[string]any{"pairs": pairs}, http.StatusOK, &added)
-		if added.Status != "pending" {
-			return
+		f.expect(t, agentClient, "/gw/v1/intents", "", map[string]string{"policy": policy}, http.StatusOK, &result)
+		if result.Status != "pending" || result.IntentID == "" {
+			t.Fatalf("review: %+v", result)
 		}
-		path := "/approve/" + added.RequestID
+		path := "/approve/" + result.RequestID
 		form := loadForm(t, ui1, f.uiOrigin+path, path+"/continue")
 		if body := submitForm(t, ui1, f.uiOrigin, form, http.StatusOK); !strings.Contains(body, "Access Approved") {
-			t.Fatal("approval page did not confirm approval")
+			t.Fatal("approval not confirmed")
 		}
+		return result.IntentID
 	}
+	var gitApproval, boxApproval string
 	grantAll := func() {
-		t.Helper()
-		grantPairs(
-			map[string]string{"permission": "github:contents:read", "target": repoSlug},
-			map[string]string{"permission": "github:contents:write", "target": repoSlug + "@" + wantPrefix + "*"},
-			map[string]string{"permission": "sign:commit"},
-			map[string]string{"permission": "ssh:box:" + boxAccount + ":exec", "target": "box"},
-		)
+		gitApproval = submit(fmt.Sprintf(`allow() :- request("git.fetch","github.com/%[1]s").
+allow() :- request("git.push","github.com/%[1]s",B),matches(B,"agent/{agent}/.*").
+allow() :- request("sign.commit").`, repoSlug))
+		boxApproval = submit(fmt.Sprintf(`allow() :- request("ssh.exec","box",%q).`, boxAccount))
 	}
 	grantAll()
 
@@ -443,7 +435,15 @@ clients:
 	cloneDir := verifyIntegrationGit(t, upGit, gitEnv, repoSlug, wantPrefix, issued.Generation)
 
 	// Exercise policy-driven foreign branch takeover, branch delete, and tag create/update options.
-	verifyIntegrationGitPolicyGrants(t, upGit, gitEnv, cloneDir, repoSlug, grantPairs)
+	var extraPolicies []string
+	verifyIntegrationGitPolicyGrants(t, upGit, gitEnv, cloneDir, repoSlug, func(policy string) string {
+		id := submit(policy)
+		extraPolicies = append(extraPolicies, id)
+		return id
+	})
+	for _, id := range extraPolicies {
+		revokeApproved(t, f, agentClient, id)
+	}
 
 	// Exercise sign@.
 	assertSignAndVerify(t, run, allowedSigners)
@@ -480,14 +480,12 @@ clients:
 		}
 	}
 	interrupt(func() {
-		f.expect(t, agentClient, "/gw/v1/release", "", map[string]any{
-			"pairs": []map[string]string{{"permission": "ssh:box:" + boxAccount + ":exec", "target": "box"}},
-		}, http.StatusOK, nil)
+		revokeApproved(t, f, agentClient, boxApproval)
 	})
 	assertMissing(run(box, "echo ok", nil), "ssh:box:"+boxAccount+":exec=box'")
 	assertSignAndVerify(t, run, allowedSigners)
 
-	f.expect(t, agentClient, "/gw/v1/release", "", map[string]any{"all": true}, http.StatusOK, nil)
+	revokeApproved(t, f, agentClient, gitApproval)
 	assertNoGrantHints()
 	grantAll()
 	interrupt(func() {
@@ -521,7 +519,8 @@ clients:
 	}
 	assertSignAndVerify(t, run, allowedSigners)
 	assertBox()
-	f.expect(t, agentClient, "/gw/v1/release", "", map[string]any{"all": true}, http.StatusOK, nil)
+	revokeApproved(t, f, agentClient, boxApproval)
+	revokeApproved(t, f, agentClient, gitApproval)
 	assertNoGrantHints()
 }
 
@@ -575,21 +574,14 @@ idp:
   groups-scope: groups
   username-claim: preferred_username
   username-claim-unique: true
-credential-groups:
-  sign-only:
-    - "sign:commit"
-  sign-tag-only:
-    - "sign:tag"
-access:
-  "gateway:sessions": ["idp:ops"]
-  "gateway:revoke": ["idp:ops"]
-  sign-only: ["idp:ops"]
-  sign-tag-only: ["idp:ops"]
 # baxter-bootstrap
 owner: owner
 clients:
   test-agent:
     token-hash: %q
+    policy: |
+      approval() :- request("sign.commit").
+      approval() :- request("sign.tag").
 `, strings.TrimPrefix(f.agentOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn,
 		strings.TrimPrefix(f.uiOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn, f.uiOrigin,
 		f.agentOrigin,
@@ -688,7 +680,7 @@ clients:
 	//    - unsigned commit (commit.gpgSign unset) makes zero Baxter calls and
 	//      preserves the user's own git identity unchanged.
 	//    - explicit `-S` or `commit.gpgSign=true` fails with descriptive error
-	//      naming the operation, `bx add sign:commit`, and `--no-gpg-sign`.
+	//      naming the operation, `bx request --policy`, and `--no-gpg-sign`.
 	logsBeforeUnsigned := proc1.logs.String()
 	res := runCommand(t, repoDir, localIdentEnv, gwBin, "git", "commit", "-m", "unsigned initial")
 	if res.code != 0 {
@@ -715,7 +707,7 @@ clients:
 		if res.code == 0 {
 			t.Fatalf("%s without sign:commit unexpectedly succeeded", tc.name)
 		}
-		for _, want := range []string{"commit signing", "bx add sign:commit", "git commit --no-gpg-sign", "commit.gpgSign=false"} {
+		for _, want := range []string{"commit signing", "bx request --policy", "git commit --no-gpg-sign", "commit.gpgSign=false"} {
 			if !strings.Contains(res.err, want) {
 				t.Fatalf("%s missing-grant stderr missing %q:\n%s", tc.name, want, res.err)
 			}
@@ -756,11 +748,11 @@ clients:
 	ui := unlockGatewayUI(t, f, lifecyclePassphrase)
 
 	// An operator approves the grant: sign:commit is not standing access here.
-	reqRes := runCommand(t, wsDir, baseEnv, gwBin, "add", "sign:commit")
+	reqRes := runCommand(t, wsDir, baseEnv, gwBin, "request", "--policy", policyPath(t, `allow() :- request("sign.commit").`))
 	_, rest, _ := strings.Cut(reqRes.out, "request_id: ")
 	reqID, _, _ := strings.Cut(rest, "\n")
 	if reqRes.code != 10 || reqID == "" {
-		t.Fatalf("bx add sign:commit failed: code=%d out=%q err=%q", reqRes.code, reqRes.out, reqRes.err)
+		t.Fatalf("bx request --policy failed: code=%d out=%q err=%q", reqRes.code, reqRes.out, reqRes.err)
 	}
 	approveForm := loadForm(t, ui, f.uiOrigin+"/approve/"+reqID, "/approve/"+reqID+"/continue")
 	if body := submitForm(t, ui, f.uiOrigin, approveForm, http.StatusOK); !strings.Contains(body, "Access Approved") {
@@ -844,12 +836,12 @@ clients:
 	}
 
 	// Without sign:tag (even while sign:commit is held), tag signing fails
-	// naming bx add sign:tag, git tag --no-sign, and tag.gpgSign=false.
+	// naming bx request --policy, git tag --no-sign, and tag.gpgSign=false.
 	tagRes := runCommand(t, repoDir, baseEnv, gwBin, "git", "-c", "tag.gpgSign=true", "tag", "-a", "v1", "-m", "signed tag")
 	if tagRes.code == 0 {
 		t.Fatalf("tag.gpgSign=true without sign:tag unexpectedly succeeded")
 	}
-	for _, want := range []string{"tag signing", "bx add sign:tag", "git tag --no-sign", "tag.gpgSign=false"} {
+	for _, want := range []string{"tag signing", "bx request --policy", "git tag --no-sign", "tag.gpgSign=false"} {
 		if !strings.Contains(tagRes.err, want) {
 			t.Fatalf("tag.gpgSign=true without sign:tag stderr missing %q:\n%s", want, tagRes.err)
 		}
@@ -857,11 +849,11 @@ clients:
 
 	// Request and approve sign:tag, then verify tag -s and tag.gpgSign=true
 	// produce Baxter signatures verified by plain git verify-tag.
-	tagReqRes := runCommand(t, wsDir, baseEnv, gwBin, "add", "sign:tag")
+	tagReqRes := runCommand(t, wsDir, baseEnv, gwBin, "request", "--policy", policyPath(t, `allow() :- request("sign.tag").`))
 	_, tagRest, _ := strings.Cut(tagReqRes.out, "request_id: ")
 	tagReqID, _, _ := strings.Cut(tagRest, "\n")
 	if tagReqRes.code != 10 || tagReqID == "" {
-		t.Fatalf("bx add sign:tag failed: code=%d out=%q err=%q", tagReqRes.code, tagReqRes.out, tagReqRes.err)
+		t.Fatalf("bx request --policy failed: code=%d out=%q err=%q", tagReqRes.code, tagReqRes.out, tagReqRes.err)
 	}
 	tagApproveForm := loadForm(t, ui, f.uiOrigin+"/approve/"+tagReqID, "/approve/"+tagReqID+"/continue")
 	if body := submitForm(t, ui, f.uiOrigin, tagApproveForm, http.StatusOK); !strings.Contains(body, "Access Approved") {
@@ -898,11 +890,11 @@ clients:
 
 	// Releasing sign:commit leaves sign:tag active: commits fail missing
 	// sign:commit while tag signing still succeeds.
-	if r := runCommand(t, wsDir, baseEnv, gwBin, "rm", "sign:commit"); r.code != 0 {
-		t.Fatalf("bx rm sign:commit failed: code=%d err=%q", r.code, r.err)
+	if r := runCommand(t, wsDir, baseEnv, gwBin, "intent", "rm", extractCLIField(t, reqRes.out, "intent_id: ")); r.code != 0 {
+		t.Fatalf("bx intent rm failed: code=%d err=%q", r.code, r.err)
 	}
 	commitWithTagOnly := runCommand(t, repoDir, baseEnv, gwBin, "git", "commit", "-S", "--allow-empty", "-m", "commit with sign:tag only")
-	if commitWithTagOnly.code == 0 || !strings.Contains(commitWithTagOnly.err, "bx add sign:commit") {
+	if commitWithTagOnly.code == 0 || !strings.Contains(commitWithTagOnly.err, "bx request --policy") {
 		t.Fatalf("commit -S with only sign:tag: code=%d err=%q", commitWithTagOnly.code, commitWithTagOnly.err)
 	}
 	if r := runCommand(t, repoDir, baseEnv, gwBin, "git", "tag", "-s", "v3", "-m", "tag with sign:tag only"); r.code != 0 {
@@ -911,7 +903,7 @@ clients:
 	mustIntegrationGit(t, repoDir, nil, "-c", "gpg.format=ssh", "-c", "gpg.ssh.allowedSignersFile="+allowedSigners, "verify-tag", "v3")
 
 	// Re-approve sign:commit for the remaining commit-identity checks below.
-	reReqRes := runCommand(t, wsDir, baseEnv, gwBin, "add", "sign:commit")
+	reReqRes := runCommand(t, wsDir, baseEnv, gwBin, "request", "--policy", policyPath(t, `allow() :- request("sign.commit").`))
 	_, reRest, _ := strings.Cut(reReqRes.out, "request_id: ")
 	reReqID, _, _ := strings.Cut(reRest, "\n")
 	if reReqRes.code != 10 || reReqID == "" {

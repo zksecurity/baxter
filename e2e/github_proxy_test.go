@@ -30,6 +30,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/ghproxy"
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
@@ -395,8 +396,8 @@ func TestNativeGitHubProxy(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(work, ".bx")); !os.IsNotExist(err) {
 		t.Fatalf("offline native gh changed the workspace: %v", err)
 	}
-	const tokenAdvice = "missing github:api"
-	const scopedAdvice = "missing github:contents:read acme/widgets"
+	const tokenAdvice = "access denied for github:api"
+	const scopedAdvice = "access denied for github:contents:read acme/widgets"
 	if got := runCommand(t, work, bootstrapEnv, gw, "run", "gh", "api", "repos/"+slug); got.code != 1 ||
 		strings.Count(got.err, enrollmentNotice) != 1 || strings.Count(got.err, scopedAdvice) != 1 ||
 		strings.Contains(got.err, tokenAdvice) || calls.Load() != 0 {
@@ -965,10 +966,6 @@ func newConfiguredProxyGateway(t *testing.T, fake *httptest.Server, opts proxyOp
 	t.Helper()
 	log := &syncBuffer{}
 	logger := auditlog.New(log, 1000)
-	access := &config.AccessEntry{Principals: []string{"user:approver"}}
-	if opts.standing {
-		access = &config.AccessEntry{None: true}
-	}
 	cfg := enrolled.Config(t, &config.Config{
 		Instance:  "github-proxy-e2e",
 		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
@@ -977,28 +974,25 @@ func newConfiguredProxyGateway(t *testing.T, fake *httptest.Server, opts proxyOp
 			Token: secret.New(proxyFixtureToken), SSHKey: secret.New("fixture"),
 			Identity: githubpolicy.GitIdentity{Name: "Fixture", Email: "fixture@example.invalid"},
 		},
-		Capabilities: map[string]config.CapabilityConfig{
-			"github-native": {Description: "Use native GitHub tools.", Pairs: []string{githubpolicy.PermAPI}},
-		},
-		CredentialGroups: map[string][]string{
-			"github-token":  {githubpolicy.PermAPI},
-			"github-scoped": {"github:* */*"},
-		},
-		Access: map[string]*config.AccessEntry{
-			"github-token":           access,
-			"github-scoped":          {Principals: []string{"user:approver"}},
-			config.BuiltinPermRevoke: {Principals: []string{"user:approver"}},
-		},
 	}, time.Now())
-	if opts.policy != "" {
-		cfg.Owner = "approver"
-		cfg.Capabilities = nil
-		cfg.Access = nil
-		cfg.CredentialGroups = nil
+	cfg.Owner = "approver"
+	if opts.policy == "" {
+		opts.policy = `approval() :- request(_).`
+		if opts.standing {
+			opts.policy = "gh_full()."
+		}
+		if opts.decider != nil {
+			opts.policy = `auto() :- request("gh.read").`
+		}
+	}
+	{
 		// This fixture constructs only the proxy portion of a config.
 		program, err := cfg.Library.Expand(opts.policy)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if err := (convscope.Policies{Client: program}).Check(); err != nil {
+			t.Fatalf("bad fixture policy: %v", err)
 		}
 		for name, client := range cfg.Clients {
 			client.Policy = program
@@ -1010,8 +1004,7 @@ func newConfiguredProxyGateway(t *testing.T, fake *httptest.Server, opts proxyOp
 		return githubpolicy.RepoIdentity{ID: id, DefaultBranch: "main"}, err
 	})}
 	if d := opts.decider; d != nil {
-		cfg.Decider = &config.DeciderConfig{FastCheck: &config.DeciderFastCheck{Endpoint: d.URL + "/v1/decisions", Model: "gpt-6-luna"}, APIKey: secret.New("fixture")}
-		cfg.Access["github-scoped"] = &config.AccessEntry{Auto: true}
+		cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: secret.New("fixture"), DeciderPolicy: config.DeciderPolicy{Endpoint: d.URL + "/v1/responses"}}
 		options = append(options, credservice.WithDeciderHTTPClient(d.Client()))
 	}
 	svc, err := credservice.NewUnlocked(cfg, logger, options...)
@@ -1051,33 +1044,4 @@ func newConfiguredProxyGateway(t *testing.T, fake *httptest.Server, opts proxyOp
 	quictest.Serve(t, ln, tlsCfg, observe, nil)
 	f := lifecycle{pki: pki, agentOrigin: fmt.Sprintf("https://%s", ln.LocalAddr())}
 	return &bearerFixture{gateway: f, service: svc, plain: f.agent(t, nil), log: log}
-}
-
-// approveRules approves a policy for the enrolled CLI client and returns
-// a revoker for that exact revision. Several can coexist on one session.
-func (f *bearerFixture) approveRules(t *testing.T, rules string) func() {
-	t.Helper()
-	var response struct {
-		RequestID string `json:"request_id"`
-	}
-	f.gateway.expect(t, f.owner, "/gw/v1/intents", "", map[string]string{"policy": rules}, http.StatusOK, &response)
-	view, err := f.service.ApprovePageView(t.Context(), response.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx := credservice.WithApprovalTerms(credservice.WithRequestNonce(t.Context(), view.RequestNonce), view.Terms)
-	res, err := f.service.ApproveRequest(ctx, response.RequestID, "approver", nil)
-	if err != nil || res.IntentID == "" {
-		t.Fatalf("approve policy: %v", err)
-	}
-	snap, err := f.service.StatusSnapshot(t.Context())
-	if err != nil || len(snap.Sessions) != 1 {
-		t.Fatalf("policy session: %v", err)
-	}
-	return func() {
-		t.Helper()
-		if err := f.service.RevokeIntent(t.Context(), snap.Sessions[0].ID, res.IntentID, "approver", nil); err != nil {
-			t.Fatal(err)
-		}
-	}
 }

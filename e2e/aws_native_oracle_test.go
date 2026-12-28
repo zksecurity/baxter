@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -189,36 +190,40 @@ func TestAWSNativeOracle(t *testing.T) {
 	})
 	const intent = "Read objects task/a and task/b from example-archives in us-west-2."
 	var decisions atomic.Int32
-	decisionAPI := newToolDecider(t, func(req decisionRequest) bool {
-		decisions.Add(1)
-		d := req.Details
-		if req.Intent != intent || d["permission"] != "aws:s3:GetObject" || d["aws_region"] != region || d["target"] != runOracleAccount || d["agent_id"] == "" {
-			t.Errorf("wrong AWS intent or target: %+v", req)
+	decisionAPI := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := decisions.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		for _, want := range []string{intent, "GetObject", region, arn + "/task/"} {
+			if !bytes.Contains(body, []byte(want)) {
+				t.Errorf("missing AWS policy input %q", want)
+			}
 		}
-		return d["aws_resource"] == arn+"/task/a" || d["aws_resource"] == arn+"/task/b"
-	})
+		program := "# @quote user: " + intent + "\n" + fmt.Sprintf(`allow() :- request("aws", "s3", "GetObject", %q, %q).`, region, arn+"/task/a")
+		if n > 1 {
+			program += "\n" + fmt.Sprintf(`allow() :- request("aws", "s3", "GetObject", %q, %q).`, region, arn+"/task/b")
+		}
+		writePolicyResponse(t, w, r, program)
+	}))
+	t.Cleanup(decisionAPI.Close)
 	f := newBearerFixtureWithOptions(t, time.Hour, func(cfg *config.Config) {
 		cfg.AWS = aws.Config{RoleARN: role, Region: region, STSEndpointURL: sts.URL, AccessKeyID: "fixture-issuer", SecretAccessKey: secret.New("fixture-issuer-secret")}
-		cfg.CredentialGroups["native"] = []string{
-			"aws:sts:GetCallerIdentity " + region,
-			"aws:s3:ListBucket " + region + "@" + arn,
-			"aws:s3:ListAllMyBuckets " + region, "aws:s3:GetBucketLocation " + region + "@" + arn,
-			"aws:s3:PutObject " + region + "@" + arn + "/reports/latest-parts",
-			"aws:s3:AbortMultipartUpload " + region + "@" + arn + "/reports/latest-parts",
-			"aws:s3:DeleteObject " + region + "@" + arn + "/reports/latest-old",
-			"aws:s3:GetObject " + region + "@" + arn + "/reports/*",
-			"aws:s3:PutObject " + region + "@" + arn + "/reports/latest",
-		}
+		rules := []string{`allow() :- request("aws", "sts", "GetCallerIdentity", "us-west-2").
+allow() :- request("aws", "s3", "ListAllMyBuckets", "us-west-2").
+allow() :- request("aws", "s3", "ListBucket", "us-west-2", "arn:aws:s3:::example-archives").
+allow() :- request("aws", "s3", "GetBucketLocation", "us-west-2", "arn:aws:s3:::example-archives").
+allow() :- request("aws", "s3", "PutObject", "us-west-2", "arn:aws:s3:::example-archives/reports/latest-parts").
+allow() :- request("aws", "s3", "AbortMultipartUpload", "us-west-2", "arn:aws:s3:::example-archives/reports/latest-parts").
+allow() :- request("aws", "s3", "DeleteObject", "us-west-2", "arn:aws:s3:::example-archives/reports/latest-old").
+allow() :- request("aws", "s3", "GetObject", "us-west-2", R), matches(R, "arn:aws:s3:::example-archives/reports/.*").
+allow() :- request("aws", "s3", "PutObject", "us-west-2", "arn:aws:s3:::example-archives/reports/latest").
+approval() :- request("aws", "ec2", "DescribeInstances", "us-east-1").
+auto() :- request("aws", "s3", "GetObject", "us-west-2", R), matches(R, "arn:aws:s3:::example-archives/task/.*").`}
 		for action := range ec2 {
-			cfg.CredentialGroups["native"] = append(cfg.CredentialGroups["native"], "aws:ec2:"+action+" "+region)
+			rules = append(rules, fmt.Sprintf(`allow() :- request("aws", "ec2", %q, %q).`, action, region))
 		}
-		cfg.CredentialGroups["native"] = append(cfg.CredentialGroups["native"], serviceRules(region)...)
-		cfg.Access["native"] = &config.AccessEntry{None: true}
-		cfg.CredentialGroups["manual"] = []string{"aws:ec2:DescribeInstances us-east-1"}
-		cfg.Access["manual"] = &config.AccessEntry{Principals: []string{"user:approver"}}
-		cfg.CredentialGroups["reports"] = []string{"aws:s3:GetObject " + region + "@" + arn + "/task/*"}
-		cfg.Decider = &config.DeciderConfig{APIKey: secret.New("fixture"), FastCheck: &config.DeciderFastCheck{Endpoint: decisionAPI.URL + "/v1/decisions"}}
-		cfg.Access["reports"] = &config.AccessEntry{Auto: true}
+		rules = append(rules, serviceRules(region)...)
+		setFixturePolicy(cfg, strings.Join(rules, "\n"))
+		cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: secret.New("fixture"), DeciderPolicy: config.DeciderPolicy{Endpoint: decisionAPI.URL + "/v1/responses"}}
 	}, []credservice.ManagerOption{credservice.WithAWSProxyTransport(provider), credservice.WithDeciderHTTPClient(decisionAPI.Client())}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/gw/v1/capabilities" {
@@ -366,7 +371,7 @@ else:
 			{"lambda invoke --function-name worker output-denied.bin", "Baxter denied"},
 			{"lambda update-function-configuration --function-name worker --role " + fixtureRole + "-other", "Baxter denied"},
 			{"lambda create-event-source-mapping --function-name other --event-source-arn " + fixtureQueue, "Baxter denied"},
-			{"ec2 describe-instances --region us-east-1", "bx add 'aws:ec2:DescribeInstances=us-east-1'"},
+			{"ec2 describe-instances --region us-east-1", "bx request --policy"},
 		} {
 			if got := run(strings.Fields(test.args)...); got.code == 0 || !strings.Contains(got.err, test.want) {
 				t.Errorf("aws %s exited %d, want %q in stderr, got %q", test.args, got.code, test.want, got.err)
@@ -380,7 +385,7 @@ else:
 		t.Fatal("AWS relay consulted capabilities before use")
 	}
 	t.Run("intent", func(t *testing.T) {
-		f.approveAdd(t, runCommand(t, work, env, gw, "intent", intent))
+		f.approveSubmission(t, runCommand(t, work, env, gw, "intent", intent))
 		if got := runCommand(t, work, env, gw, "wait"); got.code != 0 {
 			t.Fatal("intent approval:", got.err)
 		}
@@ -518,7 +523,7 @@ func testAWSAPI(t *testing.T, root, bin, work, gw string) {
 	f := newBearerFixtureWithOptions(t, time.Hour, func(cfg *config.Config) {
 		cfg.AWS = aws.Config{RoleARN: scoped, APIRoleARN: apiRole, Region: "us-west-2", STSEndpointURL: sts.URL, AccessKeyID: "fixture-issuer", SecretAccessKey: secret.New("fixture-issuer-secret")}
 		cfg.Owner = "approver"
-		cfg.CredentialGroups, cfg.Access, cfg.Capabilities = nil, nil, nil
+
 		for name, client := range cfg.Clients {
 			client.Policy = `approval() :- request("aws.api").
 allow() :- request("aws", "sqs", "ListQueues", "us-west-2").`
@@ -539,7 +544,7 @@ allow() :- request("aws.api", "iam", "us-east-1", "POST", "/", "ListRoles").
 allow() :- request("aws.api", "dynamodbstreams", "us-west-2", "POST", "/").`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	f.approveAdd(t, run("request", "--policy", policy))
+	f.approveSubmission(t, run("request", "--policy", policy))
 	if got := run("wait"); got.code != 0 {
 		t.Fatal(got.err)
 	}
@@ -556,24 +561,14 @@ allow() :- request("aws.api", "dynamodbstreams", "us-west-2", "POST", "/").`), 0
 	}
 }
 
-// newToolDecider answers the Decisions API with what allow says.
-func newToolDecider(t *testing.T, allow func(decisionRequest) bool) *httptest.Server {
+func writePolicyResponse(t *testing.T, w http.ResponseWriter, r *http.Request, program string) {
 	t.Helper()
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		req, err := parseDecisionRequest(body)
-		if err != nil {
-			t.Error(err)
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		answer := decisionsApproveJSON(0.96)
-		if !allow(req) {
-			answer = strings.NewReplacer("approve", "deny", "deny", "approve").Replace(answer)
-		}
-		_, _ = io.WriteString(w, answer)
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+	if r.URL.Path != "/v1/responses" {
+		t.Errorf("unexpected model endpoint %s", r.URL.Path)
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{
+		map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": program}}}}})
 }

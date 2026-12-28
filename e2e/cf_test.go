@@ -35,8 +35,7 @@ func TestCFStandingWildcardSelection(t *testing.T) {
 	writeHCloudOracleFile(t, filepath.Join(native, "cf"),
 		"#!/bin/sh\necho \"cf $CLOUDFLARE_API_TOKEN $CLOUDFLARE_API_BASE_URL\"\n", 0o700)
 	f := newConfiguredBearerFixture(t, time.Hour, func(cfg *config.Config) {
-		cfg.CredentialGroups["cloudflare-standing"] = []string{"cloudflare:dns *"}
-		cfg.Access["cloudflare-standing"] = &config.AccessEntry{None: true}
+		setFixturePolicy(cfg, `allow() :- request("cloudflare","example.com").`)
 	})
 	env := append(runTestEnv(home, f.gateway), "PATH="+native+":/usr/bin:/bin")
 	run := func(extra ...string) commandResult {

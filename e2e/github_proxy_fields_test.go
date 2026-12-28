@@ -69,7 +69,7 @@ func scopedFields(t *testing.T, run func(...string) commandResult) {
 	}
 	t.Run("refusal names the field", func(t *testing.T) {
 		got := run("api", "graphql", "-f", `query={repository(owner:"Acme",name:"widgets"){pullRequest(number:42){clientAlias:timelineItems(first:1){totalCount}}}}`)
-		if got.code == 0 || !strings.Contains(got.err, "This GitHub operation is not supported with scoped grants. Unsupported field: PullRequest.timelineItems.") || strings.Contains(got.err, "clientAlias") {
+		if got.code == 0 || !strings.Contains(got.err, "timelineItems") || !strings.Contains(got.err, "bx request --policy") || strings.Contains(got.err, "clientAlias") {
 			t.Errorf("got %+v", got)
 		}
 	})
@@ -100,11 +100,11 @@ func scopedLinkedItems(t *testing.T, run func(...string) commandResult, fixture 
 	}
 	same, linked := fmt.Sprintf("%d@Acme/widgets", number), fmt.Sprintf("%d@Other/upstream", number+1)
 	check("a grant for the same repository", same)
-	otherGrant := fixture.grant(t, permission, other)
+	otherGrant := fixture.approveGitHub(t, permission, other)
 	check("grants for both repositories", same, linked)
 	fixture.revoke(t, grant)
 	check("a grant for the other repository", linked)
 	fixture.revoke(t, otherGrant)
 	check("no grant")
-	return fixture.grant(t, permission, repo)
+	return fixture.approveGitHub(t, permission, repo)
 }

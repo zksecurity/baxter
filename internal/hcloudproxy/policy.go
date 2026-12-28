@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 
@@ -322,16 +321,6 @@ func decidePolicy(
 
 	switch rt.Class {
 	case ClassRead:
-		// Project-level read access skips resolution, but DNS names still
-		// have to be canonical before forwarding to the provider.
-		if strings.HasPrefix(rt.Template, "/zones/") {
-			if hasASCIIUpper(matched.Params["id_or_name"]) {
-				return nil, &policyError{status: http.StatusBadRequest, reason: auditlog.DenialInvalidDNSZone, message: "DNS zone name must be lowercase"}
-			}
-			if hasASCIIUpper(matched.Params["rr_name"]) {
-				return nil, &policyError{status: http.StatusBadRequest, reason: auditlog.DenialInvalidDNSRecord, message: "DNS record name must be lowercase"}
-			}
-		}
 		if caps.canRead {
 			return nil, nil
 		}

@@ -82,15 +82,10 @@ idp:
   groups-scope: groups
   username-claim: preferred_username
   username-claim-unique: true
-credential-groups:
-  git:
-    - "github:contents:read %s"
-access:
-  "gateway:sessions": ["idp:ops"]
-  "gateway:revoke": ["idp:ops"]
-  git: ["idp:ops"]
+owner: owner
 clients:
   test-agent:
+    policy: 'approval() :- request("git.fetch","github.com/%s").'
     token-hash: %q
 `, strings.TrimPrefix(f.agentOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn,
 		strings.TrimPrefix(f.uiOrigin, "https://"), f.pki.leafCertFn, f.pki.leafKeyFn, f.uiOrigin,
@@ -119,12 +114,14 @@ clients:
 	if got := runSSHBoxCommand(t, work, append(slices.Clone(env), "BX_CLIENT_TOKEN="+enrolled.Token), nil, gwBin, "init"); got.code != 0 || got.err != "" {
 		t.Fatalf("bx init: %+v", got)
 	}
+	var active string
 	grant := func(t *testing.T) {
 		t.Helper()
-		add := gw(t, "add", "github:contents:read="+slug)
+		add := gw(t, "request", "--policy", policyPath(t, fmt.Sprintf(`allow() :- request("git.fetch","github.com/%s").`, slug)))
 		if add.code != 10 || add.err != "" {
-			t.Fatalf("bx add: %+v", add)
+			t.Fatalf("bx request: %+v", add)
 		}
+		active = extractCLIField(t, add.out, "intent_id: ")
 		link := extractCLIField(t, add.out, "approval_url: ")
 		id := strings.TrimPrefix(link, f.uiOrigin+"/approve/")
 		form := loadForm(t, ui, link, "/approve/"+id+"/continue")
@@ -140,8 +137,8 @@ clients:
 	if got := gw(t, "git", "ls-remote", remote, "refs/heads/main"); got.code != 0 || got.out != upGit.mainOID+"\trefs/heads/main\n" {
 		t.Fatalf("bx git ls-remote with the grant: %+v", got)
 	}
-	if got := gw(t, "rm", "--all"); got.code != 0 {
-		t.Fatalf("bx rm --all: %+v", got)
+	if got := gw(t, "intent", "rm", active); got.code != 0 {
+		t.Fatalf("bx intent rm: %+v", got)
 	}
 
 	// git's own report of a connection that closed before the server said
@@ -203,7 +200,7 @@ clients:
 		got := commandResult{out: stdout.String(), err: stderr.String(), code: cmd.ProcessState.ExitCode()}
 		requireCommandResult(t, got, commandResult{err: "Connection to github.com closed by remote host.\r\n" + gitFatal, code: 128})
 		after := gw(t, "git", "ls-remote", remote)
-		if after.code == 0 || !strings.Contains(after.err, "run: bx add 'github:contents:read="+slug+"'") {
+		if after.code == 0 || !strings.Contains(after.err, "bx request --policy") {
 			t.Fatalf("bx git ls-remote after the grant ended: %+v", after)
 		}
 	}
@@ -218,14 +215,14 @@ clients:
 		t.Run("human revokes the grant "+phase.name, func(t *testing.T) {
 			grant(t)
 			midFetch(t, phase.hold, func(t *testing.T) {
-				submitForm(t, ui, f.uiOrigin, loadForm(t, ui, f.uiOrigin+"/", "/revoke/grant"), http.StatusOK)
+				submitForm(t, ui, f.uiOrigin, loadForm(t, ui, f.uiOrigin+"/", "/revoke/intent"), http.StatusOK)
 			})
 		})
 		t.Run("agent removes the grant "+phase.name, func(t *testing.T) {
 			grant(t)
 			midFetch(t, phase.hold, func(t *testing.T) {
-				if got := gw(t, "rm", "--all"); got.code != 0 {
-					t.Fatalf("bx rm --all: %+v", got)
+				if got := gw(t, "intent", "rm", active); got.code != 0 {
+					t.Fatalf("bx intent rm: %+v", got)
 				}
 			})
 		})

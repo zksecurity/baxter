@@ -18,7 +18,7 @@ import (
 )
 
 // Pending requests live in Baxter's memory, so a restart loses them.
-// bx wait says so, and says to run bx add again, whether Baxter
+// bx wait says so, and says to run bx request again, whether Baxter
 // restarted while bx wait was waiting or before it ran.
 func TestIntegrationWaitAcrossGatewayRestart(t *testing.T) {
 	root := t.TempDir()
@@ -38,7 +38,7 @@ func TestIntegrationWaitAcrossGatewayRestart(t *testing.T) {
 	keyPath := filepath.Join(root, "identity.age")
 	enrolled.WritePrivateFile(t, keyPath, []byte(identity.String()+"\n"))
 	recipient := identity.Recipient().String()
-	plain := f.yaml(issuer, "gateway-enrollment", "groups", "idp:ops", "", ca, enrolled.Token, "")
+	plain := f.yaml(issuer, "gateway-enrollment", "groups", "owner", "", ca, enrolled.Token, "")
 	if _, err := config.ParseStrict([]byte(plain)); err != nil {
 		t.Fatal(err)
 	}
@@ -59,15 +59,15 @@ func TestIntegrationWaitAcrossGatewayRestart(t *testing.T) {
 	if got := runGW([]string{"BX_CLIENT_TOKEN=" + enrolled.Token}, "init"); got.code != 0 || got.err != "" {
 		t.Fatalf("bx init: %+v", got)
 	}
-	add := func() {
+	request := func() {
 		t.Helper()
-		if got := runGW(nil, "add", "token:use=review@https://review.example.com"); got.code != 10 || got.err != "" {
-			t.Fatalf("bx add: %+v", got)
+		if got := runGW(nil, "request", "--policy", policyPath(t, reviewPolicy)); got.code != 10 || got.err != "" {
+			t.Fatalf("bx request: %+v", got)
 		}
 	}
 
 	// Baxter restarts while bx wait waits.
-	add()
+	request()
 	var stdout, stderr bytes.Buffer
 	wait := exec.CommandContext(t.Context(), gwBin, "wait")
 	wait.Dir, wait.Env, wait.Stdout, wait.Stderr = work, env, &stdout, &stderr
@@ -101,16 +101,16 @@ func TestIntegrationWaitAcrossGatewayRestart(t *testing.T) {
 		<-done
 		t.Fatal("bx wait still running a minute after Baxter restarted")
 	}
-	const lost = "bx wait: request no longer exists on Baxter: pending requests do not survive a restart; run \"bx add\" again\n"
-	if code := wait.ProcessState.ExitCode(); code != 1 || stdout.Len() != 0 || stderr.String() != lost {
+	const lost = "pending reviews do not survive a Baxter restart"
+	if code := wait.ProcessState.ExitCode(); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), lost) {
 		t.Fatalf("bx wait across a restart: exit %d, stdout %q, stderr %q; want exit 1 and %q", code, stdout.String(), stderr.String(), lost)
 	}
 
 	// Baxter restarted before bx wait ran.
-	add()
+	request()
 	proc.stop()
 	start()
-	const none = "bx wait: no pending request (pending requests do not survive a Baxter restart); run \"bx add\" to request access\n"
+	const none = "bx wait: no pending review. Use bx status to see recent requests.\n"
 	if got := runGW(nil, "wait"); got.code != 1 || got.out != "" || got.err != none {
 		t.Fatalf("bx wait after a restart: %+v, want exit 1 and %q", got, none)
 	}

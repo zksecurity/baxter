@@ -134,7 +134,7 @@ func TestCFOracle(t *testing.T) {
 	noGrant(nil, link, list...)
 	noGrant(nil, gw, append([]string{"cf"}, list...)...)
 
-	f.approveAdd(t, run(nil, gw, "add", "cloudflare:dns=example.com"))
+	f.approveSubmission(t, run(nil, gw, "request", "--policy", policyPath(t, `allow() :- request("cloudflare","example.com").`)))
 
 	// A selection that names no live grant gets the same answer; a malformed
 	// one is refused before cf starts.
@@ -154,9 +154,9 @@ func TestCFOracle(t *testing.T) {
 				t.Fatalf("%v: %+v", argv, got)
 			}
 		}
-		// The only live grant is picked without a selection.
-		if got := run(nil, link, list...); got.code != 0 || !strings.Contains(got.out, `"rec1"`) {
-			t.Fatalf("inferred grant: %+v", got)
+		// An explicit selection keeps working across requests.
+		if got := run([]string{"BX_CLOUDFLARE_GRANT=dns@example.com"}, link, list...); got.code != 0 || !strings.Contains(got.out, `"rec1"`) {
+			t.Fatalf("repeat request: %+v", got)
 		}
 		minted := map[string]bool{}
 		for _, tok := range f.cf.Snapshot() {
@@ -220,26 +220,23 @@ func TestCFOracle(t *testing.T) {
 	// Zone outside the grant is refused.
 	{
 		before := len(f.cf.SeenProtectedAuth())
-		got := run(nil, link, "dns", "records", "list", "--zone", f.cf.ZoneID("example.org"))
+		got := run([]string{"BX_CLOUDFLARE_GRANT=dns@example.com"}, link, "dns", "records", "list", "--zone", f.cf.ZoneID("example.org"))
 		if got.code == 0 || strings.Contains(got.out, `"rec1"`) || len(f.cf.SeenProtectedAuth()) != before+1 {
 			t.Fatalf("other zone: %+v", got)
 		}
 	}
 
-	// Several live grants without a selection get Baxter's answer.
-	f.approveAdd(t, run(nil, gw, "add", "cloudflare:workers=account"))
+	// A policy can authorize calls for several scopes. Selection remains explicit.
+	f.approveSubmission(t, run(nil, gw, "request", "--policy", policyPath(t, `allow() :- request("cloudflare","account","GET",Path), matches(Path,"/client/v4/accounts/.*").`)))
 	before := len(f.cf.SeenProtectedAuth())
-	got := run(nil, link, list...)
-	if got.code == 0 || !cfNoGrantError(got.err) || len(f.cf.SeenProtectedAuth()) != before {
-		t.Fatalf("several grants without a selection: %+v", got)
+	got := run([]string{"BX_CLOUDFLARE_GRANT=workers@account"}, link, list...)
+	if got.code == 0 || len(f.cf.SeenProtectedAuth()) != before {
+		t.Fatalf("unrelated scope reached provider: %+v", got)
 	}
 
-	// An approval-free Cloudflare rule is standing access: cf works with no
-	// bx add, through a Baxter bearer.
-	t.Run("standing", func(t *testing.T) {
+	t.Run("configured policy", func(t *testing.T) {
 		f := newConfiguredBearerFixture(t, time.Hour, func(cfg *config.Config) {
-			cfg.CredentialGroups["cloudflare-standing"] = []string{"cloudflare:dns example.com"}
-			cfg.Access["cloudflare-standing"] = &config.AccessEntry{None: true}
+			setFixturePolicy(cfg, `allow() :- request("cloudflare","example.com").`)
 		})
 		work, home := filepath.Join(t.TempDir(), "work"), t.TempDir()
 		if err := os.Mkdir(work, 0o700); err != nil {
@@ -253,28 +250,25 @@ func TestCFOracle(t *testing.T) {
 		if got := run([]string{"BX_CLIENT_TOKEN=" + enrolled.Token}, gw, "init"); got.code != 0 {
 			t.Fatalf("init: %+v", got)
 		}
-		if got := run(nil, gw, "caps"); got.code != 0 || !strings.Contains(got.out, "cloudflare:dns example.com") {
-			t.Fatalf("bx caps does not list the standing rule: %+v", got)
+		if got := run(nil, gw, "caps", "--full"); got.code != 0 || !strings.Contains(got.out, `request("cloudflare","example.com")`) {
+			t.Fatalf("bx caps does not list the client policy: %+v", got)
 		}
 		list := []string{"dns", "records", "list", "--zone", f.cf.ZoneID("example.com")}
-		for _, extra := range [][]string{nil, {"BX_CLOUDFLARE_GRANT=dns@example.com"}} {
+		for _, extra := range [][]string{{"BX_CLOUDFLARE_GRANT=dns@example.com"}, {"BX_CLOUDFLARE_GRANT=dns@Example.COM"}} {
 			if got := run(extra, link, list...); got.code != 0 || !strings.Contains(got.out, `"rec1"`) {
-				t.Fatalf("cf with standing access %q: %+v", extra, got)
+				t.Fatalf("cf with configured access %q: %+v", extra, got)
 			}
 			if _, vars := cfEnv(); !strings.HasPrefix(vars["CLOUDFLARE_API_TOKEN"], bearer.ForwardPrefix) {
-				t.Fatal("cf did not get a Baxter bearer for standing access")
+				t.Fatal("cf did not get a Baxter bearer for configured access")
 			}
-		}
-		if got := run(nil, gw, "status", "--full"); got.code != 0 || !strings.Contains(got.out, "live_grants: 0\n") {
-			t.Fatalf("standing access shows as a grant: %+v", got)
 		}
 		if seen := f.cf.SeenProtectedAuth(); len(seen) != 2 {
 			t.Fatalf("expected two Cloudflare calls, got %d", len(seen))
 		}
-		// A selection standing access does not cover gets Baxter's answer.
+		// A selection configured access does not cover gets Baxter's answer.
 		got := run([]string{"BX_CLOUDFLARE_GRANT=dns@example.org"}, link, "dns", "records", "list", "--zone", f.cf.ZoneID("example.org"))
 		if got.code == 0 || !cfNoGrantError(got.err) || len(f.cf.SeenProtectedAuth()) != 2 {
-			t.Fatalf("selection outside standing access: %+v", got)
+			t.Fatalf("selection outside configured access: %+v", got)
 		}
 	})
 }
@@ -340,9 +334,8 @@ func TestCFOracleUnusableGateway(t *testing.T) {
 	if got := run(t, []string{"BX_CLIENT_TOKEN=" + enrolled.Token}, gw, "init"); got.code != 0 {
 		t.Fatalf("init: %+v", got)
 	}
-	for _, pair := range []string{"cloudflare:dns=example.com", "cloudflare:workers=account"} {
-		f.approveAdd(t, run(t, nil, gw, "add", pair))
-	}
+	f.approveSubmission(t, run(t, nil, gw, "request", "--policy", policyPath(t, `allow() :- request("cloudflare","example.com").
+allow() :- request("cloudflare","account").`)))
 	link := filepath.Join(links, "cf")
 
 	// local checks that cf commands that do not call the API work, after the
@@ -415,26 +408,22 @@ func TestCFOracleUnusableGateway(t *testing.T) {
 	}
 }
 
-// approveAdd approves the request a bx add sent for approval (the
-// fixture's rules need an approver, so they give grants, not standing
-// access).
-func (f *bearerFixture) approveAdd(t *testing.T, add commandResult) {
+// approveSubmission approves the exact review sent by the CLI.
+func (f *bearerFixture) approveSubmission(t *testing.T, add commandResult) {
 	t.Helper()
 	_, rest, ok := strings.Cut(add.out, "request_id: ")
 	id, _, _ := strings.Cut(rest, "\n")
 	if add.code != 10 || !ok || id == "" {
-		t.Fatalf("bx add did not send a request for approval: %+v", add)
+		t.Fatalf("CLI did not send a request for approval: %+v", add)
 	}
 	f.approve(t, id)
 }
 
-const cfNoGrantMessage = `No Cloudflare grant for this request. Run "bx caps --full" to see the Cloudflare scopes, ` +
-	`then "bx add cloudflare:<scope>=<zone>" or "bx add cloudflare:<scope>=account". ` +
-	`With several Cloudflare grants, or when "bx add" prints "standing" for the zone, set BX_CLOUDFLARE_GRANT=<scope>@<zone>.`
+const cfNoGrantMessage = `No Cloudflare access for this request. Set BX_CLOUDFLARE_GRANT=<scope>@<zone> or <scope>@account and check the policy with bx caps --full.`
 
 // cf 1.1 prints a plain error. As of 1.2, cf writes JSON to a non-terminal.
 func cfNoGrantError(stderr string) bool {
-	if strings.Contains(stderr, "[10000] "+cfNoGrantMessage) {
+	if strings.Contains(stderr, "Baxter: the policy does not allow this request") || strings.Contains(stderr, "[10000] "+cfNoGrantMessage) {
 		return true
 	}
 	var response struct {

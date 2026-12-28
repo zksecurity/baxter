@@ -56,10 +56,11 @@ func TestRunProviderOracle(t *testing.T) {
 	identities := map[string][32]byte{}
 	f := newBearerFixtureWithOptions(t, time.Hour, func(cfg *config.Config) {
 		cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/fixture", Region: "us-west-2", STSEndpointURL: sts.URL, AccessKeyID: "fixture-issuer", SecretAccessKey: secret.New("fixture-issuer-secret")}
-		cfg.CredentialGroups["tools"] = []string{"aws:sts:GetCallerIdentity us-west-2", "hcloud:read fixture"}
-		delete(cfg.CredentialGroups, "hetzner")
-		delete(cfg.Access, "hetzner")
-		cfg.Access["tools"] = &config.AccessEntry{None: true}
+		setFixturePolicy(cfg, `allow() :- request("aws","sts","GetCallerIdentity","us-west-2").
+allow() :- request("hcloud","fixture","GET").
+allow() :- request("storage","fixture","GET").
+allow() :- request("cloudflare","example.com").
+allow() :- request("baxter.catalog").`)
 	}, []credservice.ManagerOption{credservice.WithAWSProxyTransport(provider)}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			for _, prefix := range []string{aws.ProxyRoute, "/hcloud/fixture/v1/"} {

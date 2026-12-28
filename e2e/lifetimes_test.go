@@ -17,11 +17,8 @@ import (
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
-// TestIntegrationLifetimeMaximum drives the real gw binary against the real
-// Baxter with a Baxter-wide maximum lifetime of 7d and a rule whose access
-// entry sets a 30m idle timeout and a 1h maximum: bx caps shows both, bx add
-// refuses a longer lifetime or never and prints the plain bx add, and a
-// plain bx add is approved with the rule's terms and a hard deadline.
+// TestIntegrationLifetimeMaximum checks the idle timeout and hard deadline
+// at submission, review and after approval through the real CLI and gateway.
 func TestIntegrationLifetimeMaximum(t *testing.T) {
 	gwBin := buildRunGW(t, t.TempDir())
 	gatewayBin := buildGatewayBinary(t)
@@ -37,17 +34,8 @@ func TestIntegrationLifetimeMaximum(t *testing.T) {
 	enrolled.WritePrivateFile(t, keyPath, []byte(identity.String()+"\n"))
 	recipient := identity.Recipient().String()
 
-	const acl = "idp:ops"
-	plain := f.yaml(issuer, "gateway-enrollment", "groups", acl, "", ca, enrolled.Token, "")
-	for _, r := range [][2]string{
-		{"lifetimes: {idle: 1h}\n", "lifetimes: {idle: 1h, max: 7d}\n"},
-		{"  review-access: [\"" + acl + "\"]\n", "  review-access: {approvers: [\"" + acl + "\"], lifetimes: {idle: 30m, max: 1h}}\n"},
-	} {
-		if !strings.Contains(plain, r[0]) {
-			t.Fatalf("config fixture lacks %q", r[0])
-		}
-		plain = strings.Replace(plain, r[0], r[1], 1)
-	}
+	plain := f.yaml(issuer, "gateway-enrollment", "groups", "owner", "", ca, enrolled.Token, "")
+	plain = strings.Replace(plain, "lifetimes: {idle: 1h}", "lifetimes: {idle: 30m, max: 1h}", 1)
 	if _, err := config.ParseStrict([]byte(plain)); err != nil {
 		t.Fatal(err)
 	}
@@ -74,47 +62,19 @@ func TestIntegrationLifetimeMaximum(t *testing.T) {
 		t.Fatalf("bx init: %+v", got)
 	}
 
-	const review = "token:use=review@https://review.example.com"
-	caps := gw(nil, "caps", "--full")
-	for _, want := range []string{
-		"lifetimes: idle=1h max=7d\n",
-		"rule_lifetimes: 1\n  token:use review@https://review.example.com idle=30m max=1h\n",
-	} {
-		if caps.code != 0 || !strings.Contains(caps.out, want) {
-			t.Fatalf("bx caps lacks %q: %+v", want, caps)
+	review := policyPath(t, reviewPolicy)
+	for _, lifetime := range []string{"2h", "never"} {
+		got := gw(nil, "request", "--policy", review, "--lifetime", lifetime)
+		if got.code != 1 || !strings.Contains(got.err, "invalid_lifetime") {
+			t.Fatalf("excessive lifetime %s: %+v", lifetime, got)
 		}
 	}
-
-	for _, tc := range []struct {
-		args        []string
-		maximum     string
-		alternative string
-	}{
-		{[]string{review, "--lifetime", "2h"}, "1h", "alternative: run: bx add '" + review + "'\n"},
-		{[]string{review, "--lifetime", "never"}, "1h", "alternative: run: bx add '" + review + "'\n"},
-		// The approval-free fixture rule is standing access with the
-		// Baxter-wide maximum: without --lifetime it needs no bx add.
-		{[]string{"token:use=fixture@https://api.example.com", "--lifetime", "8d"}, "7d",
-			"alternative: token:use=fixture@https://api.example.com (standing access: no bx add needed)\n"},
-	} {
-		got := gw(nil, append([]string{"add"}, tc.args...)...)
-		for _, want := range []string{
-			"request rejected; nothing was changed",
-			"(lifetime_exceeds_maximum): The requested lifetime exceeds this pair's maximum lifetime of " + tc.maximum + ".",
-			tc.alternative,
-		} {
-			if got.code != 1 || !strings.Contains(got.err, want) {
-				t.Fatalf("bx add %v lacks %q: %+v", tc.args, want, got)
-			}
-		}
+	if got := gw(nil, "status", "--full"); got.code != 0 || !strings.Contains(got.out, "requests: 0\n") {
+		t.Fatalf("refused request left state: %+v", got)
 	}
-	if got := gw(nil, "status", "--full"); got.code != 0 || !strings.Contains(got.out, "live_grants: 0\n") || !strings.Contains(got.out, "requests: 0\n") {
-		t.Fatalf("refused adds left state: %+v", got)
-	}
-
-	add := gw(nil, "add", review)
-	if add.code != 10 || !strings.Contains(add.out, "lifetime=default duration=30m refresh=true max_lifetime=1h") {
-		t.Fatalf("plain bx add: %+v", add)
+	add := gw(nil, "request", "--policy", review)
+	if add.code != 10 || !strings.Contains(add.out, "lifetime: 30m\n") || !strings.Contains(add.out, "max_lifetime: 1h\n") || !strings.Contains(add.out, "refresh: true") {
+		t.Fatalf("lifetime: %+v", add)
 	}
 	link := extractCLIField(t, add.out, "approval_url: ")
 	resp, err := ui.Get(link)
@@ -134,9 +94,9 @@ func TestIntegrationLifetimeMaximum(t *testing.T) {
 	if got := gw(nil, "wait"); got.code != 0 {
 		t.Fatalf("bx wait: %+v", got)
 	}
-	status := gw(nil, "status")
-	if status.code != 0 || !strings.Contains(status.out, "max_lifetime=1h expires_at=") || !strings.Contains(status.out, " deadline=") {
-		t.Fatalf("bx status does not show the capped grant: %+v", status)
+	status := gw(nil, "intent", "list")
+	if status.code != 0 || !strings.Contains(status.out, "max_lifetime=1h") || !strings.Contains(status.out, " deadline=") {
+		t.Fatalf("bx intent list does not show the capped policy: %+v", status)
 	}
 	expires := extractTerm(t, status.out, "expires_at=")
 	deadline := extractTerm(t, status.out, "deadline=")

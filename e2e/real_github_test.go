@@ -86,6 +86,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -96,7 +97,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 	"github.com/zksecurity/baxter/internal/gitgw"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/gitident"
@@ -269,14 +272,24 @@ func renderRealGitHubGatewayConfig(p realGitHubGatewayParams) string {
 	if p.sshUpstreamAddr != "" {
 		fmt.Fprintf(&extraGitHubLines, "  ssh-upstream-addr: %q\n", p.sshUpstreamAddr)
 	}
-	rules := []string{
-		fmt.Sprintf("github:contents:read %s", p.repoSlug),
-		fmt.Sprintf("github:contents:write %s@%s*", p.repoSlug, expectedCanaryBranchPrefix),
-		fmt.Sprintf("github:contents:write %s@%s* delete", p.repoSlug, canaryWriteBranchPrefix),
-		fmt.Sprintf("github:contents:write %s@tag:%s* delete", p.repoSlug, canaryTagPrefix),
-		"sign:commit",
-		"sign:tag",
+	rules := []string{`allow() :- request("sign.commit").`, `allow() :- request("sign.tag").`}
+	addRepo := func(slug string, primary bool) {
+		slug = strings.ToLower(slug)
+		repo := "github.com/" + slug
+		rules = append(rules, fmt.Sprintf(`gh_read_repo(%q).`, slug), fmt.Sprintf(`allow() :- request("git.fetch",%q).`, repo))
+		scoped := func(op, prefix string) {
+			rules = append(rules, fmt.Sprintf(`allow() :- request(%q,%q,Ref), matches(Ref,%q).`, op, repo, regexp.QuoteMeta(prefix)+".*"))
+		}
+		if primary {
+			scoped("git.push", expectedCanaryBranchPrefix)
+			scoped("git.create_tag", canaryTagPrefix)
+			scoped("git.delete_tag", canaryTagPrefix)
+		} else {
+			scoped("git.push", canaryWriteBranchPrefix)
+		}
+		scoped("git.delete_branch", canaryWriteBranchPrefix)
 	}
+	addRepo(p.repoSlug, true)
 	if p.probe.workflowID > 0 {
 		fmt.Fprintf(&extraGitHubLines, `  repos:
     %q:
@@ -286,19 +299,16 @@ func renderRealGitHubGatewayConfig(p realGitHubGatewayParams) string {
           ref: %q
           inputs: {suite: %q}
 `, p.repoSlug, p.probe.ref, p.probe.workflowID, p.probe.ref, p.probe.suite)
-		for _, perm := range []string{githubpolicy.PermPullRequestsWrite, githubpolicy.PermIssuesWrite, githubpolicy.PermActionsWrite} {
-			rules = append(rules, perm+" "+p.repoSlug)
+		for _, op := range []string{"gh.pr.create", "gh.pr.edit", "gh.pr.comment", "gh.issue.create", "gh.issue.comment", "gh.workflow.dispatch", "gh.run.rerun"} {
+			rules = append(rules, fmt.Sprintf(`allow() :- request(%q,%q).`, op, strings.ToLower(p.repoSlug)))
 		}
 	}
 	if p.collabRepoSlug != "" {
-		rules = append(rules,
-			fmt.Sprintf("github:contents:read %s", p.collabRepoSlug),
-			fmt.Sprintf("github:contents:write %s@%s* delete", p.collabRepoSlug, canaryWriteBranchPrefix),
-		)
+		addRepo(p.collabRepoSlug, false)
 	}
 	var rulesYAML strings.Builder
 	for _, r := range rules {
-		fmt.Fprintf(&rulesYAML, "    - %q\n", r)
+		fmt.Fprintf(&rulesYAML, "      %s\n", r)
 	}
 	return fmt.Sprintf(`# baxter-bootstrap
 instance: real-github-e2e
@@ -324,15 +334,12 @@ idp:
   groups-scope: groups
   username-claim: preferred_username
   username-claim-unique: true
-credential-groups:
-  canary:
-%saccess:
-  "gateway:sessions": ["idp:ops"]
-  "gateway:revoke": ["idp:ops"]
-  canary: none
+# baxter-bootstrap
+owner: alice
 clients:
   canary-agent:
-    token-hash: %q
+    policy: |
+%s    token-hash: %q
 `,
 		strings.TrimPrefix(p.lifecycle.agentOrigin, "https://"), p.lifecycle.pki.leafCertFn, p.lifecycle.pki.leafKeyFn,
 		strings.TrimPrefix(p.lifecycle.uiOrigin, "https://"), p.lifecycle.pki.leafCertFn, p.lifecycle.pki.leafKeyFn, p.lifecycle.uiOrigin,
@@ -911,43 +918,13 @@ func checkRealGitHubConfig(t *testing.T) {
 		repoPolicy.Dispatches[0].WorkflowID != 45 || repoPolicy.Dispatches[0].Ref != "main" || repoPolicy.Dispatches[0].Inputs["suite"] != "probe-a" {
 		t.Fatal("canary workflow or pull request base policy differs from the fixture")
 	}
-	for _, perm := range []string{githubpolicy.PermPullRequestsWrite, githubpolicy.PermIssuesWrite, githubpolicy.PermActionsWrite} {
-		for _, slug := range []string{defaultRealGitHubRepo, "canary-owner/GW-Canary-Private"} {
-			pair, err := grants.ParsePair(perm, slug, nil)
-			if err != nil || cfg.IsAutoApprovedPair(pair) != (slug == defaultRealGitHubRepo) {
-				t.Fatalf("unexpected canary rule for %s on %s: %v", perm, slug, err)
-			}
-		}
+	for _, op := range []string{"gh.pr.create", "gh.issue.create", "gh.run.rerun", "gh.workflow.dispatch"} {
+		checkCanaryPolicy(t, cfg, op, defaultRealGitHubRepo, "", true)
+		checkCanaryPolicy(t, cfg, op, "canary-owner/GW-Canary-Private", "", false)
 	}
-	// New Baxter-assigned agent names must not change the fixed canary namespaces.
-	if !strings.Contains(plainYAML, defaultRealGitHubRepo+"@"+expectedCanaryBranchPrefix+"*") ||
-		!strings.Contains(plainYAML, defaultRealGitHubRepo+"@"+canaryWriteBranchPrefix+"* delete") ||
-		!strings.Contains(plainYAML, "canary-owner/GW-Canary-Private@"+canaryWriteBranchPrefix+"* delete") {
-		t.Fatalf("rendered Baxter config did not use literal canary branch patterns:\n%s", plainYAML)
-	}
-
-	readPair, err := grants.ParsePair("github:contents:read", defaultRealGitHubRepo, nil)
-	if err != nil || !cfg.IsAutoApprovedPair(readPair) {
-		t.Fatalf("expected github:contents:read to be auto-approved (err=%v)", err)
-	}
-	signPair, err := grants.ParsePair("sign:commit", "", nil)
-	if err != nil || !cfg.IsAutoApprovedPair(signPair) {
-		t.Fatalf("expected sign:commit to be auto-approved (err=%v)", err)
-	}
-	signTagPair, err := grants.ParsePair("sign:tag", "", nil)
-	if err != nil || !cfg.IsAutoApprovedPair(signTagPair) {
-		t.Fatalf("expected sign:tag to be auto-approved (err=%v)", err)
-	}
-	mainWrite, err := grants.ParsePair("github:contents:write", defaultRealGitHubRepo+"@main", nil)
-	if err != nil || cfg.IsAutoApprovedPair(mainWrite) {
-		t.Fatalf("expected github:contents:write on main to be denied (err=%v)", err)
-	}
-	if !grantval.MatchGlob(expectedCanaryBranchPrefix+"*", expectedCanaryHeartbeatBranch) ||
-		grantval.MatchGlob(expectedCanaryBranchPrefix+"*", "main") ||
-		grantval.MatchGlob(expectedCanaryBranchPrefix+"*", "agent/other/heartbeat") {
-		t.Fatal("unexpected branch glob matching for canary write rule")
-	}
-
+	checkCanaryPolicy(t, cfg, "git.push", defaultRealGitHubRepo, expectedCanaryHeartbeatBranch, true)
+	checkCanaryPolicy(t, cfg, "git.push", defaultRealGitHubRepo, "main", false)
+	checkCanaryPolicy(t, cfg, "git.push", defaultRealGitHubRepo, "agent/other/heartbeat", false)
 	combinedPath := buildCombinedCABundle(t, root, pki.caPEM)
 	raw, err := os.ReadFile(combinedPath)
 	if err != nil {
@@ -1316,14 +1293,31 @@ func canaryTestConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-// TestCanaryRefusalAdvice checks the advice each expected refusal carries
-// against the canary Baxter config: the pair is neither standing access,
-// approval-free nor approvable, and has no agent-specific alternative.
+func checkCanaryPolicy(t *testing.T, cfg *config.Config, op, slug, ref string, allowed bool) {
+	t.Helper()
+	req := requestinfo.RequestInfo{Operation: op, Target: strings.ToLower(slug)}
+	switch op {
+	case "gh.workflow.dispatch":
+		req.Workflow = []byte(`{"id":"45","ref":"main","inputs":{"suite":"probe-a"}}`)
+	case "git.fetch":
+		req.Permission = githubpolicy.PermContentsRead
+	case "git.push", "git.delete_branch":
+		req.Permission = githubpolicy.PermContentsWrite
+		req.Branch = ref
+	case "git.create_tag", "git.delete_tag", "git.move_tag":
+		req.Permission = githubpolicy.PermContentsWrite
+		req.Tag = ref
+	case "sign.commit", "sign.tag":
+		req.Permission, req.Operation = strings.Replace(op, ".", ":", 1), ""
+	}
+	outcome := (convscope.Policies{Client: cfg.ClientPolicy("canary-agent")}).Decide(t.Context(), convscope.Facts{Agent: canaryRuleAgentName}, req)
+	if outcome.Allow != allowed {
+		t.Errorf("%s %s %s: got %+v, want allow=%t", op, slug, ref, outcome, allowed)
+	}
+}
+
 func TestCanaryRefusalAdvice(t *testing.T) {
 	cfg := canaryTestConfig(t)
-	terms := func(p grants.Pair) config.ApprovalPair {
-		return config.ApprovalPair{Pair: p, AgentName: canaryRuleAgentName}
-	}
 	mustRefusal := func(r canaryRefusal, err error) canaryRefusal {
 		t.Helper()
 		if err != nil {
@@ -1337,19 +1331,15 @@ func TestCanaryRefusalAdvice(t *testing.T) {
 		want    string
 	}{
 		{"default_branch", mustRefusal(canaryRefusedBranchWrite(defaultRealGitHubRepo, "main")),
-			"Baxter: access denied: missing github:contents:write gw-test-user/GW-Canary@main; Baxter policy does not allow it: ask the human"},
+			"Baxter: access denied for github:contents:write gw-test-user/GW-Canary@main. Baxter policy denies this request. Tell the user"},
 		{"foreign_branch", mustRefusal(canaryRefusedBranchWrite(defaultRealGitHubRepo, "agent/other/heartbeat")),
-			"Baxter: access denied: missing github:contents:write gw-test-user/GW-Canary@agent/other/heartbeat; Baxter policy does not allow it: ask the human"},
+			"Baxter: access denied for github:contents:write gw-test-user/GW-Canary@agent/other/heartbeat. Baxter policy denies this request. Tell the user"},
 		{"tag", mustRefusal(canaryRefusedPair(githubpolicy.PermContentsWrite, defaultRealGitHubRepo+"@tag:canary-refused-abcd")),
-			"Baxter: access denied: missing github:contents:write gw-test-user/GW-Canary@tag:canary-refused-abcd; Baxter policy does not allow it: ask the human"},
+			"Baxter: access denied for github:contents:write gw-test-user/GW-Canary@tag:canary-refused-abcd. Baxter policy denies this request. Tell the user"},
 		{"unconfigured_repo_read", mustRefusal(canaryRefusedPair(githubpolicy.PermContentsRead, canaryUnconfiguredRepo(defaultRealGitHubRepo))),
-			"Baxter: access denied: missing github:contents:read gw-test-user/GW-Canary-unconfigured; Baxter policy does not allow it: ask the human"},
+			"Baxter: access denied for github:contents:read gw-test-user/GW-Canary-unconfigured. Baxter policy denies this request. Tell the user"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := terms(tc.refusal.pair)
-			if _, standing := cfg.StandingAccess(p); standing || cfg.IsAutoApproved(p) || cfg.HasApprover([]config.ApprovalPair{p}) {
-				t.Fatalf("canary config allows %s, want it refused", tc.refusal.pair)
-			}
 			if !tc.refusal.advice.Refused {
 				t.Fatal("advice does not mark the pair refused")
 			}
@@ -1361,57 +1351,36 @@ func TestCanaryRefusalAdvice(t *testing.T) {
 			}
 		})
 	}
-	// Every pair the canary agent uses is standing access, so releasing its
-	// grants leaves them usable.
-	for _, s := range []string{
-		"github:contents:read=" + defaultRealGitHubRepo,
-		"github:contents:write=" + defaultRealGitHubRepo + "@" + "agent/canary/probe",
-		"github:contents:write=" + defaultRealGitHubRepo + "@" + canaryWriteBranchPrefix + "* delete",
-		"github:contents:write=" + defaultRealGitHubRepo + "@tag:" + canaryTagPrefix + "* delete",
-		"github:contents:read=canary-owner/GW-Canary-Private",
-		"github:contents:write=canary-owner/GW-Canary-Private@" + canaryWriteBranchPrefix + "* delete",
-		"sign:commit",
-		"sign:tag",
-	} {
-		perm, target, _ := strings.Cut(s, "=")
-		pair, err := grants.ParsePair(perm, target, nil)
-		if err != nil {
-			t.Fatal(err)
+	const collab = "canary-owner/GW-Canary-Private"
+	for _, op := range []string{"sign.commit", "sign.tag"} {
+		checkCanaryPolicy(t, cfg, op, "", "", true)
+	}
+	for _, slug := range []string{defaultRealGitHubRepo, collab} {
+		checkCanaryPolicy(t, cfg, "gh.repo.view", slug, "", true)
+		checkCanaryPolicy(t, cfg, "git.fetch", slug, "", true)
+		for _, op := range []string{"git.push", "git.delete_branch"} {
+			checkCanaryPolicy(t, cfg, op, slug, canaryWriteBranchPrefix+"temporary", true)
+			checkCanaryPolicy(t, cfg, op, slug, "main", false)
+			checkCanaryPolicy(t, cfg, op, slug, "agent/other/heartbeat", false)
 		}
-		if _, standing := cfg.StandingAccess(terms(pair)); !standing {
-			t.Fatalf("%s is not standing access in the canary config", s)
+		for _, branch := range []string{expectedCanaryHeartbeatBranch, "agent/canary/probe", canarySubmoduleBranch, expectedCanaryBranchPrefix + "other"} {
+			checkCanaryPolicy(t, cfg, "git.delete_branch", slug, branch, false)
+			checkCanaryPolicy(t, cfg, "git.push", slug, branch, slug == defaultRealGitHubRepo)
+		}
+		for _, op := range []string{"git.create_tag", "git.delete_tag"} {
+			checkCanaryPolicy(t, cfg, op, slug, canaryTagPrefix+"tmp", slug == defaultRealGitHubRepo)
+			checkCanaryPolicy(t, cfg, op, slug, "canary-refused-abcd", false)
+		}
+		for _, op := range []string{"gh.pr.create", "gh.issue.create", "gh.run.rerun"} {
+			checkCanaryPolicy(t, cfg, op, slug, "", false)
 		}
 	}
-	// Only the per-run write branches and probe tags are deleted; the
-	// long-lived canary branches keep write without delete, and the
-	// collaborator repository refuses PR/issue/actions writes and non-write branches.
-	for _, s := range []string{
-		"github:pull-requests:write=" + defaultRealGitHubRepo,
-		"github:issues:write=" + defaultRealGitHubRepo,
-		"github:actions:write=" + defaultRealGitHubRepo,
-		"github:contents:write=" + defaultRealGitHubRepo + "@" + expectedCanaryHeartbeatBranch + " delete",
-		"github:contents:write=" + defaultRealGitHubRepo + "@" + "agent/canary/probe" + " delete",
-		"github:contents:write=" + defaultRealGitHubRepo + "@" + canarySubmoduleBranch + " delete",
-		"github:contents:write=" + defaultRealGitHubRepo + "@" + expectedCanaryBranchPrefix + "other delete",
-		"github:contents:write=canary-owner/GW-Canary-Private@main",
-		"github:pull-requests:write=canary-owner/GW-Canary-Private",
-		"github:issues:write=canary-owner/GW-Canary-Private",
-		"github:actions:write=canary-owner/GW-Canary-Private",
-	} {
-		perm, target, _ := strings.Cut(s, "=")
-		pair, err := grants.ParsePair(perm, target, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, standing := cfg.StandingAccess(terms(pair)); standing {
-			t.Fatalf("%s is unexpectedly standing access in the canary config", s)
-		}
-	}
+	checkCanaryPolicy(t, cfg, "gh.repo.view", canaryUnconfiguredRepo(defaultRealGitHubRepo), "", false)
 }
 
 func TestMatchRemoteRejectedLine(t *testing.T) {
 	const mainOID = "0123456789abcdef0123456789abcdef01234567"
-	const mainReason = "Baxter: access denied: missing github:contents:write gw-test-user/GW-Canary@main; Baxter policy does not allow it: ask the human"
+	const mainReason = "Baxter: access denied for github:contents:write gw-test-user/GW-Canary@main. Baxter policy denies this request. Tell the user"
 	mainOut := "To ssh://git@bx.invalid/gw-test-user/GW-Canary.git\n" +
 		" ! [remote rejected] " + mainOID + " -> main (" + mainReason + ")\n" +
 		"error: failed to push some refs\n"
@@ -1429,14 +1398,14 @@ func TestMatchRemoteRejectedLine(t *testing.T) {
 	if matchRemoteRejectedLine(mainOut, "HEAD", "main", mainReason) {
 		t.Fatal("matched wrong source ref")
 	}
-	if matchRemoteRejectedLine(mainOut, mainOID, "main", "Baxter: access denied: missing github:contents:write gw-test-user/GW-Canary@main") {
+	if matchRemoteRejectedLine(mainOut, mainOID, "main", "Baxter: access denied for github:contents:write gw-test-user/GW-Canary@main") {
 		t.Fatal("matched partial reason instead of exact complete reason")
 	}
 	if matchRemoteRejectedLine(mainOut+" ! [remote rejected] "+mainOID+" -> main ("+mainReason+") extra\n", mainOID, "main", mainReason+" extra") {
 		t.Fatal("matched trailing text outside parentheses")
 	}
 
-	const tagReason = "Baxter: access denied: missing github:contents:write gw-test-user/GW-Canary@tag:canary-refused-abcd; Baxter policy does not allow it: ask the human"
+	const tagReason = "Baxter: access denied for github:contents:write gw-test-user/GW-Canary@tag:canary-refused-abcd. Baxter policy denies this request. Tell the user"
 	tagOut := " ! [remote rejected] " + mainOID + " -> canary-refused-abcd (" + tagReason + ")\n"
 	if !matchRemoteRejectedLine(tagOut, mainOID, "canary-refused-abcd", tagReason) {
 		t.Fatalf("expected tag refusal line to match:\n%s", tagOut)
@@ -1452,7 +1421,7 @@ func TestMatchRemoteRejectedLine(t *testing.T) {
 		t.Fatal("matched local non-fast-forward rejection as remote Baxter refusal")
 	}
 
-	const readReason = "Baxter: access denied: missing github:contents:read gw-test-user/GW-Canary-unconfigured; Baxter policy does not allow it: ask the human"
+	const readReason = "Baxter: access denied for github:contents:read gw-test-user/GW-Canary-unconfigured. Baxter policy denies this request. Tell the user"
 	if !containsExactLine("remote: hello\n"+readReason+"\nfatal: Could not read\n", readReason) {
 		t.Fatal("containsExactLine failed to match exact diagnostic line")
 	}

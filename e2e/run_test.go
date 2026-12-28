@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/bearer"
-	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
@@ -116,24 +115,12 @@ func TestIntegrationRunForwarding(t *testing.T) {
 		}
 	}
 	must([]string{"BX_CLIENT_TOKEN=" + enrolled.Token}, "init")
-	grant := func(args ...string) {
+	grant := func(policy string) string {
 		t.Helper()
-		got := run(nil, append([]string{"add"}, args...)...)
-		_, rest, _ := strings.Cut(got.out, "request_id: ")
-		id, _, _ := strings.Cut(rest, "\n")
-		if got.code != 10 || id == "" {
-			t.Fatalf("bx add returned %d, stdout %q, stderr %q", got.code, got.out, got.err)
-		}
-		view, err := f.service.ApprovePageView(t.Context(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx := credservice.WithApprovalTerms(credservice.WithRequestNonce(t.Context(), view.RequestNonce), view.Terms)
-		if _, err := f.service.ApproveRequest(ctx, id, "approver", nil); err != nil {
-			t.Fatalf("approve %s: %v", id, err)
-		}
+		res := run(nil, "request", "--policy", policyPath(t, policy))
+		f.approveSubmission(t, res)
+		return extractCLIField(t, res.out, "intent_id: ")
 	}
-
 	offline := run([]string{"BX_SERVER_CERT=/no-pin"}, "run", "/bin/sh", "-c", "exit 42")
 	if offline != (commandResult{code: 42}) {
 		t.Fatalf("run without selections consulted enrollment settings: %+v", offline)
@@ -156,16 +143,24 @@ func TestIntegrationRunForwarding(t *testing.T) {
 		{[]string{envRef, "V_BX_URL="}, 2, "companion variable already set"},
 		{[]string{envRef, "V_BX_CA_FILE=hostile.pem"}, 2, "companion variable already set"},
 		{[]string{"V=bxref:cloudflare/dns"}, 2, "malformed reference"},
-		{[]string{envRef}, 4, "no matching forwarding grant"},
 	} {
 		got := run(tc.extra, "run", "/bin/sh", "-c", "echo launched")
 		if got.code != tc.code || got.out != "" || !strings.Contains(got.err, tc.text) || strings.Contains(got.err, "SECRET_SENTINEL") {
 			t.Fatalf("reference error: got %d %q %q", got.code, got.out, got.err)
 		}
 	}
-	if mints.Load() != 1 {
-		t.Fatalf("expected one denied mint attempt, got %d", mints.Load())
+	if mints.Load() != 0 {
+		t.Fatal("invalid inputs minted a bearer")
 	}
+	checkDenied := func() {
+		t.Helper()
+		before := f.calls.Load()
+		got := run([]string{envRef, "GW_RUN_TEST_CHILD=denied", "GW_RUN_TEST_ORIGIN=" + f.gateway.agentOrigin}, "run", executable, childTest)
+		if got.code != 0 || f.calls.Load() != before {
+			t.Fatalf("expected a local denial with no upstream calls: %d %q", got.code, got.err)
+		}
+	}
+	checkDenied()
 	for _, delimiter := range []string{"?", "#", ":"} {
 		fromEnv := run([]string{envRef + delimiter}, "run", "/bin/true")
 		if fromEnv.code != 2 || mints.Load() != 1 {
@@ -173,7 +168,10 @@ func TestIntegrationRunForwarding(t *testing.T) {
 		}
 	}
 
-	grant("token:use="+selector, "cloudflare:dns=example.com", "hcloud:read=fixture")
+	usePolicy := fmt.Sprintf(`allow() :- request("secret.use","fixture",%q).`, f.upstream.URL)
+	tokenID := grant(usePolicy)
+	grant(`allow() :- request("cloudflare","example.com").
+allow() :- request("hcloud","fixture","GET").`)
 
 	got := run([]string{envRef, "Z=bxref:token/fixture@https://other.example"}, "run", "/bin/sh", "-c", "echo launched")
 	if got.code != 4 || got.out != "" || issuedBearers() != 1 || deletes.Load() != 0 {
@@ -222,7 +220,7 @@ test -n "$V_BX_URL" && test -r "$V_BX_CA_FILE" &&
 		t.Fatal(err)
 	}
 	writeHCloudOracleFile(t, filepath.Join(bin, "hcloud"), "#!/bin/sh\nprintf '%s' \"$HCLOUD_TOKEN\"\n", 0o700)
-	project := run([]string{"PATH=" + bin + ":/usr/bin:/bin"}, "hcloud", "server", "list")
+	project := run([]string{"BX_HCLOUD_PROJECT=fixture", "PATH=" + bin + ":/usr/bin:/bin"}, "hcloud", "server", "list")
 	if project.code != 0 || !strings.HasPrefix(project.out, bearer.HetznerPrefix) || len(project.out) != bearer.HetznerLength {
 		t.Fatal("bx hcloud did not hand off a project bearer")
 	}
@@ -281,12 +279,9 @@ test -n "$V_BX_URL" && test -r "$V_BX_CA_FILE" &&
 			consumer.code, f.calls.Load(),
 			issuedBearers()-startIssued, deletes.Load())
 	}
-	must(nil, "rm", "token:use="+selector)
-	denied := run([]string{envRef}, "run", "/bin/true")
-	if denied.code != 4 {
-		t.Fatalf("released audience was reused: exit %d", denied.code)
-	}
-	grant("token:use=" + selector)
+	must(nil, "intent", "rm", tokenID)
+	checkDenied()
+	grant(usePolicy)
 	t.Run("parallel regrant runs", func(t *testing.T) {
 		for i := range 24 {
 			t.Run(fmt.Sprint(i), func(t *testing.T) {
@@ -299,9 +294,12 @@ test -n "$V_BX_URL" && test -r "$V_BX_CA_FILE" &&
 		}
 	})
 	replacement := getTokens()
-	if replacement[0] == initial[0] || replacement[1] == initial[1] || issuedBearers() != startIssued+1 {
-		t.Fatalf("release and regrant did not replace only the dead audience: issued=%d", issuedBearers()-startIssued)
+	// Policy changes do not replace the routing bearer. Authorization happens
+	// at the destination on each request, including requests using a reused bearer.
+	if issuedBearers() != startIssued {
+		t.Fatalf("issued %d new bearers on policy change", issuedBearers()-startIssued)
 	}
+	must([]string{envRef, "GW_RUN_TEST_CHILD=approved", "GW_RUN_TEST_ORIGIN=" + f.gateway.agentOrigin}, "run", executable, childTest)
 	assertNoRunCredentialsOnDisk(t, work, append(initial, replacement...)...)
 
 }
@@ -366,6 +364,12 @@ func checkLocalRequest(t *testing.T, name, token, base, ca, path, body string) {
 	}
 	defer resp.Body.Close()
 	got, err := io.ReadAll(resp.Body)
+	if os.Getenv("GW_RUN_TEST_CHILD") == "denied" {
+		if err != nil || resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("denied forwarding returned %d, %v", resp.StatusCode, err)
+		}
+		return
+	}
 	if err != nil || resp.StatusCode != 200 || body != "" && string(got) != body {
 		t.Fatalf("forwarding %s returned status %d and read error %v", name, resp.StatusCode, err)
 	}

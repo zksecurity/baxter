@@ -607,22 +607,15 @@ func runIntegrationGitHub(t *testing.T, bin string, pki *e2ePKI, issuer string) 
 	f := newLifecycle(t, pki)
 	gh, origin := startTypedGitHub(t, pki)
 	f.githubOrigin = origin
-	plain := f.yaml(issuer, "gateway-enrollment", "groups", "idp:ops", "owner: owner\n", enrolled.Namespace(t, time.Now()), enrolled.Token, "")
+	plain := f.yaml(issuer, "gateway-enrollment", "groups", "owner", `approval() :- request(_).`, enrolled.Namespace(t, time.Now()), enrolled.Token, "")
 	plain = strings.Replace(plain, "  token: ghp_enrollment_fixture", fmt.Sprintf("  token: %q", githubToken), 1)
-	plain = strings.Replace(plain, "credential-groups:\n", "credential-groups:\n  fixture-github: [\"github:* acme/widgets\", \"github:contents:write acme/widgets@main\", \"github:projects:write acme/1\"]\n", 1)
-	// Approved grants, not standing access: the test covers refusals before
-	// each grant exists.
-	plain = strings.Replace(plain, "access:\n", "access:\n  fixture-github: [\"idp:ops\"]\n", 1)
 	if _, err := config.ParseStrict([]byte(plain)); err != nil {
 		t.Fatal(err)
 	}
-	// Verify unknown GitHub permission names fail normal config validation.
-	for _, unknownRule := range []string{"github:write acme/widgets", "github:workflows:write acme/widgets"} {
-		badYAML := strings.Replace(plain, `fixture-github: ["github:* acme/widgets", "github:contents:write acme/widgets@main", "github:projects:write acme/1"]`,
-			fmt.Sprintf(`fixture-github: [%q]`, unknownRule), 1)
-		if _, err := config.ParseStrict([]byte(badYAML)); err == nil {
-			t.Fatalf("ParseStrict(%q) unexpectedly succeeded, want validation error", unknownRule)
-		}
+
+	badYAML := f.yaml(issuer, "gateway-enrollment", "groups", "owner", `allow() :- request("gh.unknown").`, enrolled.Namespace(t, time.Now()), enrolled.Token, "")
+	if _, err := config.ParseStrict([]byte(badYAML)); err == nil {
+		t.Fatal("unknown GitHub operation accepted")
 	}
 	path := filepath.Join(t.TempDir(), "github.sops.yaml")
 	cipher := encryptSOPSConfig(t, []byte(plain), []string{testSymRecipient}, map[string]string{testSymRecipient: lifecyclePassphrase})
@@ -643,24 +636,24 @@ func runIntegrationGitHub(t *testing.T, bin string, pki *e2ePKI, issuer string) 
 		t.Helper()
 		f.expect(t, client, api.Prefix+op, "", in, status, out)
 	}
-	grant := func(t *testing.T, pairs ...map[string]string) {
+
+	grant := func(t *testing.T, policy string) string {
 		t.Helper()
 		var added struct {
 			RequestID string `json:"request_id"`
 			Status    string `json:"status"`
+			IntentID  string `json:"intent_id"`
 		}
-		f.expect(t, client, "/gw/v1/requests", "", map[string]any{"pairs": pairs}, http.StatusOK, &added)
-		if added.Status != "pending" {
-			return
+		f.expect(t, client, "/gw/v1/intents", "", map[string]string{"policy": policy}, http.StatusOK, &added)
+		if added.Status != "pending" || added.IntentID == "" {
+			t.Fatalf("expected a pending policy, got %+v", added)
 		}
 		path := "/approve/" + added.RequestID
 		form := loadForm(t, ui, f.uiOrigin+path, path+"/continue")
 		if body := submitForm(t, ui, f.uiOrigin, form, http.StatusOK); !strings.Contains(body, "Access Approved") {
 			t.Fatal("approval page did not confirm approval")
 		}
-	}
-	pair := func(perm, target string) map[string]string {
-		return map[string]string{"permission": perm, "target": target}
+		return added.IntentID
 	}
 	body := ""
 	prEdit := api.PREditInput{Repo: githubRepo, Number: 42, Body: &body}
@@ -672,29 +665,11 @@ func runIntegrationGitHub(t *testing.T, bin string, pki *e2ePKI, issuer string) 
 	}
 	call(t, api.PREdit, prEdit, http.StatusForbidden, &denial)
 	if gh.calls.Load() != 0 || denial.Error.Code != "grant_missing" || len(denial.Error.Need) != 1 ||
-		denial.Error.Need[0]["permission"] != "github:pull-requests:write" || denial.Error.Need[0]["target"] != githubRepo {
+		denial.Error.Need[0]["permission"] != "github:pull-requests:write" || denial.Error.Need[0]["target"] != githubRepo || denial.Error.Need[0]["ask"] != "policy" {
 		t.Fatalf("unexpected no-grant result: %+v, %d upstream calls", denial, gh.calls.Load())
 	}
 
-	// Unknown GitHub permission names in agent requests fail with 400 and invalid_pair.
-	for _, unknownPerm := range []string{"github:write", "github:pr", "github:workflows:write"} {
-		var rej struct {
-			Error struct {
-				Code  string `json:"code"`
-				Pairs []struct {
-					Code string `json:"code"`
-				} `json:"pairs"`
-			} `json:"error"`
-		}
-		f.expect(t, client, "/gw/v1/requests", "", map[string]any{
-			"pairs": []map[string]string{pair(unknownPerm, githubRepo)},
-		}, http.StatusBadRequest, &rej)
-		if len(rej.Error.Pairs) != 1 || rej.Error.Pairs[0].Code != "invalid_pair" {
-			t.Fatalf("unknown permission %q rejection = %+v, want invalid_pair", unknownPerm, rej)
-		}
-	}
-
-	prWritePair := pair("github:pull-requests:write", githubRepo)
+	f.expect(t, client, "/gw/v1/intents", "", map[string]string{"policy": `allow() :- request("gh.not_real").`}, http.StatusBadRequest, nil)
 	t.Run("per-category read isolation", func(t *testing.T) {
 		list := api.PRListInput{Repo: githubRepo, Head: githubHead, Limit: 1}
 		scopeDenial := denial
@@ -704,7 +679,8 @@ func runIntegrationGitHub(t *testing.T, bin string, pki *e2ePKI, issuer string) 
 			scopeDenial.Error.Need[0]["target"] != githubRepo || gh.calls.Load() != 0 {
 			t.Fatalf("unexpected pr-list need: %+v", scopeDenial)
 		}
-		grant(t, pair("github:pull-requests:read", githubRepo))
+		narrowID := grant(t, `allow() :- request("gh.read","acme/widgets"), operation("gh.pr.list").`)
+		defer revokeApproved(t, f, client, narrowID)
 		var prs api.PRListResult
 		call(t, api.PRList, list, http.StatusOK, &prs)
 		if len(prs.PullRequests) != 1 || prs.PullRequests[0].Number != 44 {
@@ -736,14 +712,25 @@ func runIntegrationGitHub(t *testing.T, bin string, pki *e2ePKI, issuer string) 
 		}
 	})
 
-	grant(t,
-		prWritePair,
-		pair("github:contents:read", githubRepo),
-		pair("github:contents:write", githubRepo+"@main"),
-		pair("github:issues:write", githubRepo),
-		pair("github:actions:write", githubRepo),
-		pair("github:projects:write", "acme/1"),
-	)
+	typedID := grant(t, `allow() :- request("gh.read","acme/widgets").
+allow() :- request("gh.pr.create","acme/widgets").
+allow() :- request("gh.pr.comment","acme/widgets").
+allow() :- request("gh.pr.edit","acme/widgets").
+allow() :- request("gh.pr.approve","acme/widgets").
+allow() :- request("gh.pr.request_changes","acme/widgets").
+allow() :- request("gh.pr.review","acme/widgets").
+allow() :- request("gh.pr.merge","acme/widgets").
+allow() :- request("gh.pr.state","acme/widgets").
+allow() :- request("gh.issue.edit","acme/widgets").
+allow() :- request("gh.issue.state","acme/widgets").
+allow() :- request("gh.issue.create","acme/widgets").
+allow() :- request("gh.issue.comment","acme/widgets").
+allow() :- request("gh.run.rerun","acme/widgets").
+allow() :- request("git.push","github.com/acme/widgets","main").
+allow() :- request("gh.project.list","acme").
+allow() :- request("gh.project.resolve").
+allow() :- request("gh.project.read","acme/1").
+allow() :- request("gh.project.write","acme/1").`)
 
 	runIntegrationGitHubProjects(t, gh, call)
 
@@ -949,16 +936,19 @@ func runIntegrationGitHub(t *testing.T, bin string, pki *e2ePKI, issuer string) 
 	// Human approvals survive a restart with the same configuration. Release
 	// them before checking that a new PR-only grant leaves issues inaccessible.
 	call(t, api.PREdit, prEdit, http.StatusOK, nil)
-	f.expect(t, client, "/gw/v1/release", "", map[string]any{"all": true}, http.StatusOK, nil)
+
+	revokeApproved(t, f, client, typedID)
 	before := gh.calls.Load()
 	call(t, api.PREdit, prEdit, http.StatusForbidden, nil)
 	if gh.calls.Load() != before {
 		t.Fatal("GitHub contacted after releasing the restored grants")
 	}
-	grant(t, prWritePair)
+
+	editID := grant(t, `allow() :- request("gh.pr.edit","acme/widgets").`)
 	call(t, api.PREdit, prEdit, http.StatusOK, nil)
-	// Write implies read: pull-requests:write covers pr-view, but not issue-view.
-	call(t, api.PRView, api.ViewInput{Repo: githubRepo, Number: 42}, http.StatusOK, nil)
+
+	// Editing a pull request does not confer any read authority.
+	call(t, api.PRView, api.ViewInput{Repo: githubRepo, Number: 42}, http.StatusForbidden, nil)
 	call(t, api.IssueView, api.ViewInput{Repo: githubRepo, Number: 7}, http.StatusForbidden, nil)
 	before = gh.writes.Load()
 	gate := &githubLookupGate{arrived: make(chan struct{}), resume: make(chan struct{})}
@@ -983,7 +973,8 @@ func runIntegrationGitHub(t *testing.T, bin string, pki *e2ePKI, issuer string) 
 	}
 	func() {
 		defer close(gate.resume)
-		f.expect(t, client, "/gw/v1/release", "", map[string]any{"pairs": []map[string]string{prWritePair}}, http.StatusOK, nil)
+
+		revokeApproved(t, f, client, editID)
 	}()
 	result := <-done
 	if result.err != nil || result.response.StatusCode != http.StatusForbidden || gh.writes.Load() != before {

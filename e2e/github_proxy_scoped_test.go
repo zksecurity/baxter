@@ -3,6 +3,7 @@
 package e2e_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -564,10 +565,10 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 		}
 		return
 	}
-	if got := run("issue", "view", "7", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx add github:issues:read=acme/widgets") || calls.Load() != 0 {
+	if got := run("issue", "view", "7", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx request --policy") || calls.Load() != 0 {
 		t.Fatalf("missing root grant: %+v", got)
 	}
-	issueGrant := fixture.grant(t, githubpolicy.PermIssuesRead, slug)
+	issueGrant := fixture.approveGitHub(t, githubpolicy.PermIssuesRead, slug)
 	if got := run("issue", "view", "7", "-R", slug); got.code != 0 || !strings.Contains(got.out, "Fixture issue") || strings.Contains(got.out, "Fixture project") {
 		t.Fatalf("default issue with Issues read: %+v", got)
 	}
@@ -583,10 +584,10 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 		}
 	}
 	transferredIssue.Store(false)
-	if got := run("pr", "view", "42", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx add github:pull-requests:read=acme/widgets") {
+	if got := run("pr", "view", "42", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx request --policy") {
 		t.Fatalf("PR access was implied by Issues read: %+v", got)
 	}
-	prGrant := fixture.grant(t, githubpolicy.PermPullRequestsWrite, slug)
+	prGrant := fixture.approveGitHub(t, githubpolicy.PermPullRequestsWrite, slug)
 	if got := run("pr", "view", "42", "-R", slug); got.code != 0 || !strings.Contains(got.out, "Review Team") && !strings.Contains(got.out, "acme/review-team") {
 		t.Fatalf("default PR with PR read authority: %+v", got)
 	}
@@ -596,19 +597,19 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 	scopedFields(t, run)
 	issueGrant = scopedLinkedItems(t, run, fixture, "pullRequest(number:42)", "closingIssuesReferences", githubpolicy.PermIssuesRead, issueGrant, parent, 7)
 	fixture.revoke(t, scopedLinkedItems(t, run, fixture, "issue(number:7)", "closedByPullRequestsReferences", githubpolicy.PermPullRequestsRead, prGrant, parent, 42))
-	fixture.grant(t, githubpolicy.PermPullRequestsWrite, slug)
+	fixture.approveGitHub(t, githubpolicy.PermPullRequestsWrite, slug)
 	for _, args := range [][]string{{"release", "view"}, {"release", "view", slashTag}, {"release", "view", punctuatedTag}} {
-		if got := run(append(args, "-R", slug)...); got.code == 0 || !strings.Contains(got.err, "bx add github:contents:read=acme/widgets") {
+		if got := run(append(args, "-R", slug)...); got.code == 0 || !strings.Contains(got.err, "bx request --policy") {
 			t.Fatalf("%v without Contents read: %+v", args, got)
 		}
 	}
-	if got := run("run", "list", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx add github:actions:read=acme/widgets") {
+	if got := run("run", "list", "-R", slug); got.code == 0 || !strings.Contains(got.err, "bx request --policy") {
 		t.Fatalf("run list without Actions read: %+v", got)
 	}
-	fixture.grant(t, githubpolicy.PermContentsRead, slug)
+	fixture.approveGitHub(t, githubpolicy.PermContentsRead, slug)
 	beforeGit := calls.Load()
 	if got := runCommand(t, work, env, gw, "run", "git", "ls-remote", "https://github.com/"+slug+".git"); got.code == 0 ||
-		!strings.Contains(got.err, "bx add github:api") || calls.Load() != beforeGit {
+		!strings.Contains(got.err, "bx request --policy") || calls.Load() != beforeGit {
 		t.Fatalf("repository grant admitted a blanket Git request: %+v", got)
 	}
 	// Run the live smoke test's reads through the installed gh symlink.
@@ -705,7 +706,7 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 			t.Errorf("release view %q resolved to another tag: %+v", tag, got)
 		}
 	}
-	fixture.grant(t, githubpolicy.PermActionsRead, slug)
+	fixture.approveGitHub(t, githubpolicy.PermActionsRead, slug)
 	if got := run("run", "list", "-R", slug, "--limit", "2"); got.code != 0 || !strings.Contains(got.out, "Second fixture run") ||
 		!strings.Contains(got.out, "Fixture workflow") || strings.Contains(got.out, "source-branch") {
 		t.Fatalf("scoped run list pagination: %+v", got)
@@ -740,10 +741,10 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 		t.Fatalf("default scoped run view: %+v", got)
 	}
 	scopedCommandMatrix(t, run, &trace)
-	scopedRefusals(t, run, &trace, &writes, []string{"issue create -t Hello -b Text", "issue comment 7 -b Text"}, "github:issues:write=acme/widgets")
-	scopedRefusals(t, run, &trace, &writes, []string{"run rerun 43", "workflow run checks.yml --ref dev -f suite=smoke"}, "github:actions:write=acme/widgets")
-	iw := fixture.grant(t, githubpolicy.PermIssuesWrite, slug)
-	aw := fixture.grant(t, githubpolicy.PermActionsWrite, slug)
+	scopedRefusals(t, run, &trace, &writes, []string{"issue create -t Hello -b Text", "issue comment 7 -b Text"}, "github:issues:write acme/widgets")
+	scopedRefusals(t, run, &trace, &writes, []string{"run rerun 43", "workflow run checks.yml --ref dev -f suite=smoke"}, "github:actions:write acme/widgets")
+	iw := fixture.approveGitHub(t, githubpolicy.PermIssuesWrite, slug)
+	aw := fixture.approveGitHub(t, githubpolicy.PermActionsWrite, slug)
 	t.Run("shared", func(t *testing.T) {
 		scopedGitHubScenario{
 			run: run, repo: slug, readmeRef: "dev", readmeMarker: "dev", releaseTag: "draft",
@@ -801,11 +802,32 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 	}
 	noTeamScope.Store(false)
 	scopedRefusals(t, run, &trace, &writes, []string{
-		"issue close 7", "issue reopen 9", "pr review 42 --approve", "pr review 42 --comment -b Text", "pr review 42 --request-changes -b Text",
-		"pr edit 42 --base dev", "pr edit 42 -t Hello --base dev", "pr edit 42 --add-label bug", "pr edit 42 --add-reviewer octo", "pr close 42", "pr reopen 44", "pr diff 42", "pr checks 42", "pr create --base dev --head topic -t Hello -b Text",
-		"workflow run checks.yml --ref main -f suite=smoke", "workflow run checks.yml --ref dev -f suite=other", "workflow run 45 --ref dev -f suite=smoke -f extra=true",
-		"run rerun 43 --debug", "run rerun --job 46", "run cancel 43", "run delete 43", "workflow disable checks.yml", "workflow enable checks.yml",
+		"pr edit 42 --base dev",
+		"pr edit 42 -t Hello --base dev",
+		"pr edit 42 --add-reviewer octo",
+		"pr create --base dev --head topic -t Hello -b Text",
+		"workflow run checks.yml --ref main -f suite=smoke",
+		"workflow run checks.yml --ref dev -f suite=other",
+		"workflow run 45 --ref dev -f suite=smoke -f extra=true",
 	}, "not supported with scoped grants")
+	scopedRefusals(t, run, &trace, &writes, []string{
+		"issue close 7",
+		"issue reopen 9",
+		"pr review 42 --approve",
+		"pr review 42 --comment -b Text",
+		"pr review 42 --request-changes -b Text",
+		"pr edit 42 --add-label bug",
+		"pr close 42",
+		"pr reopen 44",
+		"pr diff 42",
+		"pr checks 42",
+		"run rerun 43 --debug",
+		"run rerun --job 46",
+		"run cancel 43",
+		"run delete 43",
+		"workflow disable checks.yml",
+		"workflow enable checks.yml",
+	}, "bx request --policy")
 	scopedReasons(t, run)
 	rejectWrites.Store(true)
 	scopedRejections(t, run, &writes)
@@ -816,8 +838,8 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 	mismatch.Store(false)
 	fixture.revoke(t, iw)
 	fixture.revoke(t, aw)
-	scopedRefusals(t, run, &trace, &writes, []string{"run rerun 43 --failed"}, "github:actions:write=acme/widgets")
-	sourceGrant := fixture.grant(t, githubpolicy.PermContentsRead, source)
+	scopedRefusals(t, run, &trace, &writes, []string{"run rerun 43 --failed"}, "github:actions:write acme/widgets")
+	sourceGrant := fixture.approveGitHub(t, githubpolicy.PermContentsRead, source)
 	if got := viewRun(); got.code != 0 || !strings.Contains(got.out, "source-branch") || strings.Contains(got.out, "Unrelated") {
 		t.Fatalf("scoped run view with source repository grant: %+v", got)
 	}
@@ -826,7 +848,7 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 	if got := fork(); got.code != 0 || !strings.Contains(got.out, `"parent":null`) {
 		t.Fatalf("ungranted fork parent: %+v", got)
 	}
-	parentGrant := fixture.grant(t, githubpolicy.PermContentsRead, parent)
+	parentGrant := fixture.approveGitHub(t, githubpolicy.PermContentsRead, parent)
 	if got := fork(); got.code != 0 || !strings.Contains(got.out, `"name":"upstream"`) {
 		t.Fatalf("authorized fork parent: %+v", got)
 	}
@@ -866,7 +888,7 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 		{"api", "repos/" + slug + "/actions/runs?advanced_search=private"},
 	} {
 		got := run(command...)
-		if got.code == 0 || !strings.Contains(got.err, "not supported with scoped grants") || calls.Load() != before {
+		if got.code == 0 || (!strings.Contains(got.err, "bx request --policy") && !strings.Contains(got.err, "not supported with scoped grants")) || calls.Load() != before {
 			t.Fatalf("unmapped scoped operation contacted GitHub: %+v", got)
 		}
 	}
@@ -1102,7 +1124,11 @@ func TestNativeGitHubAgentIsolation(t *testing.T) {
 		if got := runCommand(t, work, append(env, "BX_CLIENT_TOKEN="+enrolled.Token), gw, "init"); got.code != 0 {
 			t.Fatal("agent enrollment failed")
 		}
-		fixture.approveAdd(t, runCommand(t, work, env, gw, "add", "github:contents:read="+slug))
+		policy := filepath.Join(work, "read.dl")
+		if err := os.WriteFile(policy, []byte(fmt.Sprintf(`gh_read_repo(%q).`, slug)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		fixture.approveSubmission(t, runCommand(t, work, env, gw, "request", "--policy", policy))
 		got := runCommand(t, work, env, gw, "gh", "auth", "token", "--hostname", "github.com")
 		if got.code != 0 || strings.TrimSpace(got.out) != ghproxy.PlaceholderToken {
 			t.Fatal("expected the shared gh placeholder")
@@ -1116,7 +1142,7 @@ func TestNativeGitHubAgentIsolation(t *testing.T) {
 				t.Fatalf("own repository read failed: %s", got.err)
 			}
 			other := repos[1-i]
-			if got := read(other); got.code == 0 || !strings.Contains(got.err, "github:contents:read="+other) {
+			if got := read(other); got.code == 0 || !strings.Contains(got.err, "github:contents:read "+other) {
 				t.Fatalf("expected a missing grant for %s: %s", other, got.err)
 			}
 		})
@@ -1158,17 +1184,12 @@ func TestNativeGitHubIntent(t *testing.T) {
 		decisions.Add(1)
 		await(r, atGateway, "Baxter")
 		body, _ := io.ReadAll(r.Body)
-		req, err := parseDecisionRequest(body)
-		if err != nil {
-			t.Error(err)
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
+		for _, want := range []string{intent, "gh.read", slug} {
+			if !bytes.Contains(body, []byte(want)) {
+				t.Errorf("missing GitHub policy input %q", want)
+			}
 		}
-		if req.Intent != intent || req.Operation != "gh.repo.view" || req.Details["permission"] != githubpolicy.PermContentsRead || req.Details["repository"] != slug {
-			t.Errorf("unexpected intent decision: %+v", req)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, decisionsApproveJSON(0.95))
+		writePolicyResponse(t, w, r, "# @quote user: "+intent+"\n"+fmt.Sprintf(`allow() :- request("gh.read", %q).`, slug))
 	}))
 	t.Cleanup(deciderSrv.Close)
 	fake := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1211,9 +1232,6 @@ func TestNativeGitHubIntent(t *testing.T) {
 	if got := run("wait"); got.code != 0 {
 		t.Fatalf("wait for approval: %+v", got)
 	}
-	if got := run("add", githubpolicy.PermContentsRead+"="+slug); got.code == 0 || got.code == 10 {
-		t.Errorf("explicit request for an auto-only permission: %+v", got)
-	}
 	if decisions.Load() != 0 || reads.Load() != 0 {
 		t.Fatal("unexpected decision or GitHub read before tool use")
 	}
@@ -1236,4 +1254,39 @@ func TestNativeGitHubIntent(t *testing.T) {
 	if decisions.Load() != 1 || reads.Load() != workers+1 {
 		t.Fatalf("got %d decisions, %d reads", decisions.Load(), reads.Load())
 	}
+}
+
+// Give the native CLI just the operations needed for this part of the test.
+// Each proposal goes through the same review endpoint as a hand-written policy.
+func (f *bearerFixture) approveGitHub(t *testing.T, permission, repo string) string {
+	t.Helper()
+	var reads string
+	var writes []string
+	switch permission {
+	case githubpolicy.PermIssuesRead, githubpolicy.PermIssuesWrite:
+		reads = "issue"
+		if permission == githubpolicy.PermIssuesWrite {
+			writes = []string{"gh.issue.create", "gh.issue.comment"}
+		}
+	case githubpolicy.PermPullRequestsRead, githubpolicy.PermPullRequestsWrite:
+		reads = "pr"
+		if permission == githubpolicy.PermPullRequestsWrite {
+			writes = []string{"gh.pr.create", "gh.pr.edit", "gh.pr.comment"}
+		}
+	case githubpolicy.PermActionsRead, githubpolicy.PermActionsWrite:
+		reads = "(run|workflow)"
+		if permission == githubpolicy.PermActionsWrite {
+			writes = []string{"gh.workflow.dispatch", "gh.run.rerun"}
+		}
+	case githubpolicy.PermContentsRead:
+		reads = "(repo|release|contents|commit|branch|tag|ref)"
+	default:
+		t.Fatalf("no policy for %s", permission)
+	}
+	repo = strings.ToLower(repo)
+	policy := fmt.Sprintf(`allow() :- request("gh.read", %q), operation(Op), matches(Op, "gh[.]%s[.].*").`, repo, reads)
+	for _, op := range writes {
+		policy += "\n" + fmt.Sprintf(`allow() :- request(%q, %q).`, op, repo)
+	}
+	return f.approvePolicy(t, policy, "")
 }

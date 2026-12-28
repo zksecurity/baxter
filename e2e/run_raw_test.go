@@ -33,7 +33,6 @@ func TestIntegrationRunRaw(t *testing.T) {
 		secret     = marker + " with =, 'quotes', a newline\nand unicode λ\n"
 		shortValue = "could not execute"
 		ref        = "bxref:raw/deploy-key"
-		maxUses    = 5
 	)
 	root := t.TempDir()
 	gw := buildRunGW(t, root)
@@ -65,13 +64,12 @@ func TestIntegrationRunRaw(t *testing.T) {
 	f := newConfiguredBearerFixture(t, 3*time.Second, func(cfg *config.Config) {
 		cfg.Secrets["deploy-key"] = secretpolicy.SecretConfig{Raw: true, Value: secretpkg.New(secret)}
 		cfg.Secrets["short"] = secretpolicy.SecretConfig{Raw: true, Value: secretpkg.New(shortValue)}
-		cfg.CredentialGroups["raw"] = []string{"token:raw deploy-key", "token:raw short"}
-		cfg.Access["raw"] = &config.AccessEntry{None: true, MaxRedemptions: new(int32(maxUses))}
-		// Standing access to both projects; bx add with a lifetime grants
-		// a pair on "other" instead.
-		cfg.CredentialGroups["hetzner"] = []string{"hcloud:read fixture", "hcloud:* other"}
-		cfg.Access["hetzner"] = &config.AccessEntry{None: true}
-		cfg.Access["forwarding"] = &config.AccessEntry{None: true}
+		setFixturePolicy(cfg, `allow() :- request("secret.raw", "deploy-key").
+allow() :- request("secret.raw","short").
+allow() :- request("secret.use","fixture").
+allow() :- request("hcloud","fixture","GET").
+allow() :- request("baxter.catalog").
+allow() :- request("hcloud","other").`)
 	}, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
@@ -185,82 +183,44 @@ func TestIntegrationRunRaw(t *testing.T) {
 	requireEvents()
 
 	must([]string{"BX_CLIENT_TOKEN=" + enrolled.Token}, "init")
-	for _, invalid := range []string{"0", "-1", "2147483648"} {
-		result := run(nil, "add", "token:raw=deploy-key", "--max-redemptions="+invalid)
-		if result.code != 2 || result.out != "" || !strings.Contains(result.err, "1 to 2147483647") {
-			t.Fatal("expected invalid redemption limit to fail at the CLI")
+
+	// Authorization is per use. Once the first successful call gives us a
+	// grant ID we can also test explicitly pinned references.
+	must([]string{"RAW_PRIMARY=" + ref}, "run", "/bin/true")
+	requireEvents("raw 1")
+	var caps gwclient.CapabilitiesResponse
+	if err := json.Unmarshal([]byte(must(nil, "caps", "--full", "--json")), &caps); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(caps.Secrets, func(sec gwclient.SecretCapability) bool { return sec.Name == "deploy-key" && sec.Raw }) {
+		t.Fatal("caps omitted the raw secret")
+	}
+	var id string
+	for _, g := range caps.LiveGrants {
+		if g.Permission == "token:raw" && g.Target == "deploy-key" {
+			id = g.GrantID
 		}
 	}
-	output := must(nil, "add", "token:raw=deploy-key", "--max-redemptions", "5")
-	if !strings.Contains(output, "max_redemptions=5 remaining_redemptions=5") {
-		t.Fatal("raw grant submission did not render its budget")
+	if id == "" {
+		t.Fatal("raw pin not available after use")
 	}
-	requireBudget := func(want int) string {
-		t.Helper()
-		var caps gwclient.CapabilitiesResponse
-		if err := json.Unmarshal([]byte(must(nil, "caps", "--full", "--json")), &caps); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.ContainsFunc(caps.Secrets, func(sec gwclient.SecretCapability) bool {
-			return sec.Name == "deploy-key" && sec.Raw
-		}) {
-			t.Fatal("caps --json did not identify a raw secret")
-		}
-		for _, grant := range caps.LiveGrants {
-			if grant.Permission != "token:raw" || grant.Target != "deploy-key" {
-				continue
-			}
-			if grant.MaxRedemptions != maxUses || grant.RemainingRedemptions == nil || *grant.RemainingRedemptions != want || grant.GrantID == "" {
-				t.Fatalf("caps --json did not show budget %d/%d", want, maxUses)
-			}
-			terms := fmt.Sprintf("max_redemptions=%d remaining_redemptions=%d", maxUses, want)
-			if status := must(nil, "status"); !strings.Contains(status, terms) {
-				t.Fatal("status omitted the live budget")
-			}
-			if text := must(nil, "caps", "--full"); !strings.Contains(text, terms) || !strings.Contains(text, "deploy-key raw=true") {
-				t.Fatal("caps omitted the live budget or raw capability")
-			}
-			return grant.GrantID
-		}
-		if want != 0 {
-			t.Fatal("caps --json omitted the live grant")
-		}
-		return ""
-	}
-	id := requireBudget(maxUses)
 	expectedPin.Store(&id)
 	pinned := ref + "#" + id
-	requestJSON := filepath.Join(root, "request.json")
-	writeHCloudOracleFile(t, requestJSON, `{"pairs":[{"permission":"token:raw","target":"short","max_redemptions":2147483648}]}`, 0o600)
-	if got := run(nil, "add", "--json", requestJSON); got.code != 2 || !strings.Contains(got.err, "1 to 2147483647") {
-		t.Fatal("expected invalid JSON redemption limit to fail at the CLI")
-	}
-	writeHCloudOracleFile(t, requestJSON, `{"defaults":{"max_redemptions":1},"pairs":[{"permission":"token:raw","target":"short"}]}`, 0o600)
-	if text := must(nil, "add", "--json", requestJSON); !strings.Contains(text, "max_redemptions=1 remaining_redemptions=1") {
-		t.Fatal("JSON defaults did not request a finite budget")
-	}
 	peer := []string{"BX_DIR=" + filepath.Join(root, "peer", ".bx")}
 	if err := os.Mkdir(filepath.Join(root, "peer"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	must(append(slices.Clone(peer), "BX_CLIENT_TOKEN="+enrolled.Token), "init")
-	writeHCloudOracleFile(t, requestJSON, `{"pairs":[{"permission":"token:raw","target":"deploy-key","max_redemptions":2}]}`, 0o600)
-	if text := must(peer, "add", "--json", requestJSON); !strings.Contains(text, "max_redemptions=2 remaining_redemptions=2") {
-		t.Fatal("JSON pair did not request a finite budget")
-	}
-	// The hint carries the budget the approval-free rule configures.
-	fail(4, fmt.Sprintf(`raw grant is missing or exhausted for "RAW_PRIMARY"; run: bx add 'token:raw=deploy-key' --max-redemptions %d`, maxUses), append(slices.Clone(peer), "RAW_PRIMARY="+pinned), target...)
-	requireEvents("raw 1")
-	if text := must(peer, "status"); !strings.Contains(text, "remaining_redemptions=2") {
-		t.Fatal("a foreign pin spent the peer's own grant")
-	}
 
+	// A grant ID from another enrollment must never authorize this agent.
+	fail(4, "raw access denied", append(slices.Clone(peer), "RAW_PRIMARY="+pinned), target...)
+	requireEvents("raw 1")
 	fail(2, `malformed reference in "RAW_PRIMARY"`, []string{"RAW_PRIMARY=bxref:raw/invalid#pin"}, target...)
 	fail(2, "empty variable name", []string{"=" + ref}, target...)
 	fail(2, "BX_ALLOW_MISSING must be 0 or 1", []string{"RAW_PRIMARY=" + ref, "BX_ALLOW_MISSING=true"}, target...)
 	fail(127, "program not found", []string{"RAW_PRIMARY=" + ref}, "./missing")
 	requireEvents()
-	fail(4, `raw grant is missing or exhausted for "RAW_MISSING"; Baxter policy does not allow token:raw=missing: ask the human`,
+	fail(4, `raw access denied for "RAW_MISSING"`,
 		[]string{"RAW_PRIMARY=" + ref, "RAW_MISSING=bxref:raw/missing"}, target...)
 	requireEvents("raw 2")
 	longName := strings.Repeat("X", 32*os.Getpagesize()-len(ref)-2)
@@ -273,7 +233,6 @@ func TestIntegrationRunRaw(t *testing.T) {
 	replyStatus.Store(http.StatusInternalServerError)
 	fail(1, "raw secret cannot be delivered as an environment value", []string{"RAW_PRIMARY=" + pinned}, target...)
 	requireEvents("raw 1")
-	requireBudget(maxUses)
 
 	const nativeCommand = `
 test "$(printf %s "$RAW_PRIMARY" | sha256sum)" = "$RAW_DIGEST  -" &&
@@ -309,23 +268,18 @@ exit 42
 	}
 	requireCommandResult(t, got, want)
 	requireEvents("raw 3")
-	requireBudget(maxUses - 1)
 
-	// A loss after debit spends one use. The single request is never replayed.
+	// A lost response must not trigger an automatic replay.
 	loseReply.Store(true)
-	fail(1, `Check remaining redemptions with "bx status"`, []string{"RAW_PRIMARY=" + pinned}, target...)
+	fail(1, "could not confirm raw redemption", []string{"RAW_PRIMARY=" + pinned}, target...)
 	requireEvents("raw 1")
-	requireBudget(maxUses - 2)
-
 	forwardTarget := "fixture@" + f.upstream.URL
-	must(nil, "add", "hcloud:read=fixture", "token:use="+forwardTarget)
 	providers := []string{"BX_HCLOUD_PROJECT=fixture"}
 	mixed := append(slices.Clone(providers), "RAW_PRIMARY="+pinned, "FWD=bxref:token/"+forwardTarget)
 	fail(4, "no matching Hetzner grant", []string{"RAW_PRIMARY=" + pinned, "BX_HCLOUD_PROJECT=missing"}, target...)
-	requireEvents()
+	requireEvents("mint")
 	fakeHCloud := filepath.Join(work, "hcloud")
 	writeHCloudOracleFile(t, fakeHCloud, "#!/bin/sh\necho unexpected-hcloud-exec\nexit 99\n", 0o700)
-	must(nil, "add", "hcloud:read=other", "--lifetime", "1h")
 	for _, helpArg := range []string{"--help", "--help=false"} {
 		got := run([]string{"RAW_PRIMARY=" + pinned}, "run", fakeHCloud, "server", "ssh", helpArg)
 		if got.code != 2 || got.out != "" || !strings.Contains(got.err, "fixture, other") ||
@@ -334,27 +288,22 @@ exit 42
 		}
 	}
 	requireEvents()
-	requireBudget(maxUses - 2)
-	must(nil, "rm", "hcloud:read=other")
 	fail(4, "no matching forwarding grant", []string{"RAW_PRIMARY=" + pinned, "FWD=bxref:token/fixture@https://other.invalid"}, target...)
 	requireEvents("mint")
 	fail(2, `service wiring also sets or clears "AWS_CONFIG_FILE"`, append(slices.Clone(providers), "AWS_CONFIG_FILE="+pinned), target...)
 	requireEvents()
-	fail(4, "raw grant is missing or exhausted", append(slices.Clone(mixed), "RAW_MISSING=bxref:raw/missing"), target...)
+	fail(4, "raw access denied", append(slices.Clone(mixed), "RAW_MISSING=bxref:raw/missing"), target...)
 	requireEvents("mint", "mint", "raw 2")
-	requireBudget(maxUses - 2)
 
 	delayReply.Store(true)
 	fail(1, "could not confirm raw redemption", []string{"RAW_PRIMARY=" + pinned, "FWD=bxref:token/" + forwardTarget}, target...)
 	requireEvents("mint", "raw 1")
-	requireBudget(maxUses - 3)
 
 	badProgram := filepath.Join(work, "not-an-executable-format")
 	writeHCloudOracleFile(t, badProgram, "no executable header\n", 0o700)
-	postDebit := append(slices.Clone(mixed), "RAW_SHORT=bxref:raw/short")
-	fail(126, "could not execute program", postDebit, badProgram)
+	withShort := append(slices.Clone(mixed), "RAW_SHORT=bxref:raw/short")
+	fail(126, "could not execute program", withShort, badProgram)
 	requireEvents("mint", "mint", "raw 2")
-	requireBudget(maxUses - 4)
 
 	const mixedCommand = `
 test "$(printf %s "$RAW_PRIMARY" | sha256sum)" = "$RAW_DIGEST  -" &&
@@ -374,9 +323,9 @@ printf 'mixed launch\n'
 	requireCommandResult(t, got, commandResult{out: "mixed launch\n"})
 	requireEvents("mint", "mint", "raw 1")
 
-	fail(4, "raw grant is missing or exhausted", []string{"RAW_PRIMARY=" + pinned}, target...)
+	// No use count applies. Reusing the same authorized reference still works.
+	must([]string{"RAW_PRIMARY=" + pinned}, "run", "/bin/true")
 	requireEvents("raw 1")
-	requireBudget(0)
 	if strings.Contains(f.log.String(), marker) {
 		t.Fatal("Baxter logs exposed the raw credential")
 	}

@@ -129,18 +129,8 @@ func TestHetznerProxyPaginationRateLimitAndDNSCase(t *testing.T) {
 				"fixture": {Token: secret.New(testProjectSecret), ScopeLabelKeys: []string{"env"}},
 			},
 		},
-		CredentialGroups: map[string][]string{
-			"hetzner": {
-				"hcloud:read fixture",
-				"hcloud:write fixture[env=dev]",
-				"hcloud:dns fixture/target.example.com",
-			},
-		},
-		Access: map[string]*config.AccessEntry{
-			"hetzner":                {Principals: []string{"user:approver"}},
-			config.BuiltinPermRevoke: {Principals: []string{"user:approver"}},
-		},
 	}, now)
+	setFixturePolicy(cfg, `approval() :- request("hcloud").`)
 	logBuf := &syncBuffer{}
 	log := auditlog.New(logBuf, 50)
 	svc, err := credservice.NewUnlocked(cfg, log)
@@ -170,21 +160,7 @@ func TestHetznerProxyPaginationRateLimitAndDNSCase(t *testing.T) {
 	_, leaf := gw.enroll(t, plainClient, enrolled.Token)
 	agentClient := gw.agent(t, leaf)
 
-	grantPairs := func(pairs ...credservice.PairInput) {
-		t.Helper()
-		var sub struct {
-			RequestID string `json:"request_id"`
-		}
-		gw.expect(t, agentClient, "/gw/v1/requests", "", map[string]any{"pairs": pairs}, http.StatusOK, &sub)
-		view, err := svc.ApprovePageView(t.Context(), sub.RequestID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx := credservice.WithApprovalTerms(credservice.WithRequestNonce(t.Context(), view.RequestNonce), view.Terms)
-		if _, err := svc.ApproveRequest(ctx, sub.RequestID, "approver", nil); err != nil {
-			t.Fatal(err)
-		}
-	}
+	fixture := &bearerFixture{gateway: gw, owner: agentClient, service: svc}
 	issueBearer := func() string {
 		t.Helper()
 		var out struct {
@@ -194,7 +170,7 @@ func TestHetznerProxyPaginationRateLimitAndDNSCase(t *testing.T) {
 		return out.Token
 	}
 
-	grantPairs(credservice.PairInput{Permission: "hcloud:dns", Target: "fixture/target.example.com"})
+	fixture.approveRules(t, `allow() :- request("hcloud","fixture",_,Path), matches(Path,"/v1/zones.*").`)
 	tok := issueBearer()
 
 	doHCloud := func(method, path, body string) (*http.Response, []byte) {
@@ -223,11 +199,11 @@ func TestHetznerProxyPaginationRateLimitAndDNSCase(t *testing.T) {
 		return resp, raw
 	}
 
-	// 1. Mixed-case DNS zone under DNS-only grant is rejected cleanly as 400
-	// invalid_request rather than hitting Hetzner and turning 404 into 403.
+	// Authorized GETs preserve the provider response. A mixed-case
+	// RRSet in a write must be rejected during Baxter's body validation.
 	resp, raw := doHCloud(http.MethodGet, "/zones/Target.Example.COM", "")
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("mixed-case GET /zones/Target.Example.COM = %d (%s), want 400", resp.StatusCode, raw)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("mixed-case GET /zones/Target.Example.COM = %d (%s), want 404", resp.StatusCode, raw)
 	}
 	resp, raw = doHCloud(http.MethodPost, "/zones/target.example.com/rrsets", `{"name":"WWW","type":"A","records":[{"value":"198.51.100.1"}]}`)
 	if resp.StatusCode != http.StatusBadRequest {
@@ -240,7 +216,7 @@ func TestHetznerProxyPaginationRateLimitAndDNSCase(t *testing.T) {
 	}
 
 	// 2. Preflight pagination across 2 pages (>50 zones): finds target.example.com on page 2.
-	grantPairs(credservice.PairInput{Permission: "hcloud:write", Target: "fixture[env=dev]"})
+	fixture.approveRules(t, `allow() :- request("hcloud","fixture","POST","/v1/certificates").`)
 	resp, raw = doHCloud(http.MethodPost, "/certificates", `{"name":"cert-1","type":"managed","domain_names":["app.target.example.com"]}`)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("paginated preflight create certificate = %d (%s), want 201", resp.StatusCode, raw)
@@ -266,7 +242,7 @@ func TestHetznerProxyPaginationRateLimitAndDNSCase(t *testing.T) {
 	}
 
 	// 4. Forwarded paginated list reads across 3 pages at per_page=25 under hcloud:read.
-	grantPairs(credservice.PairInput{Permission: "hcloud:read", Target: "fixture"})
+	fixture.approveRules(t, `allow() :- request("hcloud","fixture","GET").`)
 	var seen int
 	for page := 1; page <= 3; page++ {
 		resp, raw = doHCloud(http.MethodGet, fmt.Sprintf("/zones?page=%d&per_page=25", page), "")
@@ -297,11 +273,11 @@ func TestHetznerProxyPaginationRateLimitAndDNSCase(t *testing.T) {
 	}
 }
 
-// TestHetznerSkillProdExampleWithStandingStaging verifies the Hetzner skill's
-// production workflow when staging has standing read access: bare bx hcloud
+// TestHetznerSkillProdExampleWithConfiguredStaging verifies the Hetzner skill's
+// production workflow with a read policy for staging: bare bx hcloud
 // refuses because prod and staging compete, whereas setting BX_HCLOUD_PROJECT
 // launches hcloud targeting the selected project.
-func TestHetznerSkillProdExampleWithStandingStaging(t *testing.T) {
+func TestHetznerSkillProdExampleWithConfiguredStaging(t *testing.T) {
 	root := t.TempDir()
 	gwBin := buildRunGW(t, root)
 	now := time.Now()
@@ -315,16 +291,10 @@ func TestHetznerSkillProdExampleWithStandingStaging(t *testing.T) {
 				"prod":    {Token: secret.New("prod-token")},
 			},
 		},
-		CredentialGroups: map[string][]string{
-			"staging-read": {"hcloud:read staging"},
-			"prod-read":    {"hcloud:read prod"},
-		},
-		Access: map[string]*config.AccessEntry{
-			"staging-read":           {None: true},
-			"prod-read":              {Principals: []string{"user:approver"}},
-			config.BuiltinPermRevoke: {Principals: []string{"user:approver"}},
-		},
 	}, now)
+	setFixturePolicy(cfg, `allow() :- request("hcloud","staging","GET").
+approval() :- request("hcloud","prod","GET").
+allow() :- request("baxter.catalog").`)
 	log := auditlog.New(&syncBuffer{}, 50)
 	svc, err := credservice.NewUnlocked(cfg, log)
 	if err != nil {
@@ -369,9 +339,9 @@ func TestHetznerSkillProdExampleWithStandingStaging(t *testing.T) {
 	if initRes.code != 0 {
 		t.Fatalf("bx init failed: %d %q %q", initRes.code, initRes.out, initRes.err)
 	}
-	addRes := runCommand(t, work, baseEnv, gwBin, "add", "hcloud:read=prod")
+	addRes := runCommand(t, work, baseEnv, gwBin, "request", "--policy", policyPath(t, `allow() :- request("hcloud","prod","GET").`))
 	if addRes.code != 10 {
-		t.Fatalf("bx add failed: %d %q %q", addRes.code, addRes.out, addRes.err)
+		t.Fatalf("bx request failed: %d %q %q", addRes.code, addRes.out, addRes.err)
 	}
 	var reqID string
 	for line := range strings.SplitSeq(addRes.out, "\n") {
@@ -380,7 +350,7 @@ func TestHetznerSkillProdExampleWithStandingStaging(t *testing.T) {
 		}
 	}
 	if reqID == "" {
-		t.Fatalf("bx add output missing request_id: %q", addRes.out)
+		t.Fatalf("bx request output missing request_id: %q", addRes.out)
 	}
 	view, err := svc.ApprovePageView(t.Context(), reqID)
 	if err != nil {
@@ -395,7 +365,7 @@ func TestHetznerSkillProdExampleWithStandingStaging(t *testing.T) {
 		t.Fatalf("bx wait failed: %d %q %q", waitRes.code, waitRes.out, waitRes.err)
 	}
 
-	// Without BX_HCLOUD_PROJECT, staging (standing) and prod (approved) compete.
+	// Without BX_HCLOUD_PROJECT, two configured projects need an explicit selection.
 	bare := runCommand(t, work, baseEnv, gwBin, "hcloud", "server", "list")
 	if bare.code != 2 || !strings.Contains(bare.err, "BX_HCLOUD_PROJECT") || !strings.Contains(bare.err, "prod, staging") || strings.Contains(bare.out, "launched:") {
 		t.Fatalf("expected exit 2 naming BX_HCLOUD_PROJECT (prod, staging), got code=%d out=%q err=%q", bare.code, bare.out, bare.err)

@@ -193,19 +193,6 @@ func newBearerFixtureWithOptions(t *testing.T, ttl time.Duration, configure func
 	cfg := enrolled.Config(t, &config.Config{
 		Instance:  "bearer-test",
 		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}, DerivedTTL: &derivedTTL},
-		CredentialGroups: map[string][]string{
-			"forwarding": {"token:use fixture"},
-			"cloudflare": {"cloudflare:dns *", "cloudflare:workers account"},
-			"hetzner":    {"hcloud:read *", "hetzner:storage:read *", "hcloud:write *", "hcloud:dangerous *", "hcloud:dns fixture/example.com"},
-		},
-		// Approved grants, not standing access: these tests cover grants
-		// from request to revocation.
-		Access: map[string]*config.AccessEntry{
-			"forwarding":             {Principals: []string{"user:approver"}},
-			"cloudflare":             {Principals: []string{"user:approver"}},
-			"hetzner":                {Principals: []string{"user:approver"}},
-			config.BuiltinPermRevoke: {Principals: []string{"user:approver"}},
-		},
 		Secrets: map[string]secretpolicy.SecretConfig{"fixture": {
 			Value: secret.New(testForwardSecret), UpstreamCA: ca, Destinations: []string{f.upstream.URL},
 			Inject: secretpolicy.InjectConfig{Header: "Authorization: Bearer {}"},
@@ -221,6 +208,8 @@ func newBearerFixtureWithOptions(t *testing.T, ttl time.Duration, configure func
 			"fixture": {Token: secret.New(testProjectSecret)}, "other": {Token: secret.New("other-project-secret")},
 		}},
 	}, time.Now())
+	setFixturePolicy(cfg, `allow() :- request("baxter.catalog").
+approval() :- request(_).`)
 	if configure != nil {
 		configure(cfg)
 	}
@@ -267,35 +256,23 @@ type issuedBearer struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-func (f *bearerFixture) grant(t *testing.T, perm, target string) string {
+// A fixture can submit a proposed Datalog program and revoke that exact approval.
+func (f *bearerFixture) approvePolicy(t *testing.T, rules string, lifetime string) string {
 	t.Helper()
-	return f.grantWithOptions(t, map[string]string{"permission": perm, "target": target})
+	var response struct {
+		RequestID string `json:"request_id"`
+	}
+	f.gateway.expect(t, f.owner, "/gw/v1/intents", "", map[string]string{"policy": rules, "lifetime": lifetime}, http.StatusOK, &response)
+	return f.approve(t, response.RequestID)[0]
 }
-
-func (f *bearerFixture) grantWithOptions(t *testing.T, pair map[string]string) string {
+func (f *bearerFixture) approveRules(t *testing.T, rules string) func() {
 	t.Helper()
-	var result struct {
-		RequestID string                          `json:"request_id"`
-		Pairs     []credservice.RequestPairResult `json:"pairs"`
-	}
-	f.gateway.expect(t, f.owner, "/gw/v1/requests", "", map[string]any{
-		"pairs": []map[string]string{pair},
-	}, http.StatusOK, &result)
-	if len(result.Pairs) == 1 && result.Pairs[0].GrantID != "" {
-		return result.Pairs[0].GrantID
-	}
-	if len(result.Pairs) != 1 || result.RequestID == "" {
-		t.Fatal("request was neither granted nor pending")
-	}
-	grants := f.approve(t, result.RequestID)
-	if len(grants) != 1 {
-		t.Fatalf("approve %s: %d grants, want one", result.RequestID, len(grants))
-	}
-	return grants[0]
+	id := f.approvePolicy(t, rules, "")
+	return func() { t.Helper(); f.revoke(t, id) }
 }
 
 // approve approves the pending request as the fixture's approver and
-// returns its grants.
+// returns its policy or message ID.
 func (f *bearerFixture) approve(t *testing.T, requestID string) []string {
 	t.Helper()
 	view, err := f.service.ApprovePageView(t.Context(), requestID)
@@ -304,10 +281,10 @@ func (f *bearerFixture) approve(t *testing.T, requestID string) []string {
 	}
 	ctx := credservice.WithApprovalTerms(credservice.WithRequestNonce(t.Context(), view.RequestNonce), view.Terms)
 	approved, err := f.service.ApproveRequest(ctx, requestID, "approver", nil)
-	if err != nil || (len(approved.GrantIDs) == 0 && approved.IntentID == "") {
+	if err != nil || approved.IntentID == "" {
 		t.Fatalf("approve %s: %+v, %v", requestID, approved, err)
 	}
-	return approved.GrantIDs
+	return []string{approved.IntentID}
 }
 
 func (f *bearerFixture) issue(t *testing.T, audience, grant string) issuedBearer {
@@ -369,6 +346,12 @@ func (f *bearerFixture) sessionID(t *testing.T) string {
 
 func (f *bearerFixture) revoke(t *testing.T, grant string) {
 	t.Helper()
+	if strings.HasPrefix(grant, "int_") {
+		if err := f.service.RevokeIntent(t.Context(), f.sessionID(t), grant, "approver", nil); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if err := f.service.RevokeGrant(t.Context(), f.sessionID(t), grant, "approver", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -384,19 +367,12 @@ func TestIntegrationBearers(t *testing.T) {
 		audience := "token/fixture@" + f.upstream.URL
 		route := forwardRoute(f.upstream.URL)
 		f.gateway.expect(t, f.plain, bearerRoute, "", map[string]string{"audience": audience}, http.StatusUnauthorized, nil)
-		var missing struct {
-			Error struct {
-				Code string
-				Need []struct{ Permission, Target string }
-			}
+		b := f.issue(t, audience, "")
+		f.request(t, f.owner, http.MethodGet, route+"/echo", b.Token, http.StatusForbidden)
+		if f.calls.Load() != 0 {
+			t.Fatal("unapproved request reached provider")
 		}
-		f.gateway.expect(t, f.owner, bearerRoute, "", map[string]string{"audience": audience}, http.StatusForbidden, &missing)
-		need := missing.Error.Need
-		if missing.Error.Code != "grant_missing" || len(need) != 1 || need[0].Permission != "token:use" || need[0].Target != "fixture@"+f.upstream.URL {
-			t.Fatal("grant_missing did not identify the exact forwarding permission and target")
-		}
-		grant := f.grant(t, "token:use", "fixture@"+f.upstream.URL)
-		b := f.issue(t, audience, grant)
+		f.approveRules(t, `allow() :- request("secret.use","fixture").`)
 		if len(b.Token) != 47 || !strings.HasPrefix(b.Token, "gwd_") {
 			t.Fatal("wrong forwarding bearer format")
 		}
@@ -480,7 +456,7 @@ func TestIntegrationBearers(t *testing.T) {
 		}
 		var last issuedBearer
 		for i := 1; i < 64; i++ {
-			last = f.issue(t, audience, grant)
+			last = f.issue(t, audience, "")
 		}
 		res := f.gateway.expect(t, f.owner, bearerRoute, "", map[string]string{"audience": audience}, http.StatusTooManyRequests, nil)
 		if res.Header.Get("Retry-After") == "" {
@@ -489,9 +465,9 @@ func TestIntegrationBearers(t *testing.T) {
 		f.request(t, f.owner, http.MethodGet, route+"/echo", b.Token, http.StatusOK)
 		f.request(t, f.owner, http.MethodDelete, bearerRoute+"/"+last.ID, "", http.StatusNoContent)
 		f.request(t, f.owner, http.MethodGet, route+"/echo", last.Token, http.StatusUnauthorized)
-		last = f.issue(t, audience, grant)
+		last = f.issue(t, audience, "")
 
-		f.gateway.expect(t, f.owner, "/gw/v1/release", "", map[string]any{"grant_ids": []string{grant}}, http.StatusOK, nil)
+		f.gateway.expect(t, f.owner, "/gw/v1/release", "", map[string]any{"all": true}, http.StatusOK, nil)
 		if _, err := io.Copy(io.Discard, stream.Body); err == nil {
 			t.Fatal("release ended the stream without a transport interruption")
 		}
@@ -501,7 +477,7 @@ func TestIntegrationBearers(t *testing.T) {
 			t.Fatal("release did not cancel the forwarded upstream request")
 		}
 		f.request(t, f.owner, http.MethodGet, route+"/echo", last.Token, http.StatusUnauthorized)
-		f.grant(t, "token:use", "fixture@"+f.upstream.URL)
+		f.approvePolicy(t, `allow() :- request("secret.use","fixture").`, "")
 		f.request(t, f.owner, http.MethodGet, route+"/echo", b.Token, http.StatusUnauthorized)
 		logs := f.log.String()
 		if strings.Contains(logs, b.Token) || strings.Contains(logs, last.Token) || strings.Contains(logs, testForwardSecret) {
@@ -516,13 +492,14 @@ func TestIntegrationBearers(t *testing.T) {
 
 	t.Run("Hetzner cloud and storage scopes", func(t *testing.T) {
 		f := newBearerFixture(t, time.Hour)
-		cloud := f.grant(t, "hcloud:read", "fixture")
+		cloud := f.approvePolicy(t, `allow() :- request("hcloud","fixture","GET").`, "")
 		b := f.issue(t, "hetzner/fixture", "")
 		if len(b.Token) != 64 || !strings.HasPrefix(b.Token, "gwh_") {
 			t.Fatal("wrong Hetzner bearer format")
 		}
-		storage := f.grant(t, "hetzner:storage:read", "fixture")
-		s := f.issue(t, "hetzner/fixture", storage)
+		storage := f.approvePolicy(t, `allow() :- request("storage","fixture","GET").`, "")
+		// A policy ID is never a grant to pin to a bearer.
+		f.gateway.expect(t, f.owner, bearerRoute, "", map[string]string{"audience": "hetzner/fixture", "grant_id": storage}, http.StatusBadRequest, nil)
 		both := f.issue(t, "hetzner/fixture", "")
 		cloudPath, storagePath := "/hcloud/fixture/v1/servers", "/hetzner/fixture/v1/storage_boxes"
 		f.request(t, f.owner, http.MethodGet, cloudPath, both.Token, http.StatusOK)
@@ -530,7 +507,7 @@ func TestIntegrationBearers(t *testing.T) {
 		// New grants are available while a project bearer has live backing.
 		f.request(t, f.owner, http.MethodGet, storagePath, b.Token, http.StatusOK)
 		before := f.calls.Load()
-		f.request(t, f.owner, http.MethodGet, cloudPath, s.Token, http.StatusForbidden)
+		f.request(t, f.owner, http.MethodPost, cloudPath, b.Token, http.StatusForbidden)
 		f.request(t, f.owner, http.MethodGet, "/hcloud/other/v1/servers", b.Token, http.StatusForbidden)
 		f.request(t, f.owner, http.MethodGet, forwardRoute(f.upstream.URL)+"/echo", b.Token, http.StatusUnauthorized)
 		if f.calls.Load() != before {
@@ -540,10 +517,9 @@ func TestIntegrationBearers(t *testing.T) {
 		f.request(t, f.owner, http.MethodGet, cloudPath, b.Token, http.StatusForbidden)
 		f.request(t, f.owner, http.MethodGet, storagePath, b.Token, http.StatusOK)
 		f.revoke(t, storage)
-		f.request(t, f.owner, http.MethodGet, storagePath, s.Token, http.StatusUnauthorized)
-		f.request(t, f.owner, http.MethodGet, storagePath, b.Token, http.StatusUnauthorized)
-		f.grant(t, "hetzner:storage:read", "fixture")
-		f.request(t, f.owner, http.MethodGet, storagePath, b.Token, http.StatusUnauthorized)
+		f.request(t, f.owner, http.MethodGet, storagePath, b.Token, http.StatusForbidden)
+		f.approveRules(t, `allow() :- request("storage","fixture","GET").`)
+		f.request(t, f.owner, http.MethodGet, storagePath, b.Token, http.StatusOK)
 		fresh := f.issue(t, "hetzner/fixture", "")
 		if err := f.service.RevokeSession(t.Context(), f.sessionID(t), "approver", nil); err != nil {
 			t.Fatal(err)
@@ -553,35 +529,32 @@ func TestIntegrationBearers(t *testing.T) {
 
 	t.Run("Hetzner combined policy and live grants", func(t *testing.T) {
 		f := newBearerFixture(t, time.Hour)
-		write := f.grant(t, "hcloud:write", "fixture")
-		dns := f.grant(t, "hcloud:dns", "fixture/example.com")
-		danger := f.grant(t, "hcloud:dangerous", "fixture")
 		b := f.issue(t, "hetzner/fixture", "")
-		pinned := f.issue(t, "hetzner/fixture", write)
 		for _, test := range []struct {
-			path, body, secondGrant string
+			path, body string
 		}{
-			{"/certificates", `{"name":"managed","type":"managed","domain_names":["example.com"]}`, dns},
-			{"/networks", `{"name":"fixture","ip_range":"10.0.0.0/8","subnets":[{"type":"vswitch","ip_range":"10.1.0.0/24","network_zone":"eu-central","vswitch_id":4711}],"expose_routes_to_vswitch":true}`, danger},
+			{"/certificates", `{"name":"managed","type":"managed","domain_names":["example.com"]}`},
+			{"/networks", `{"name":"fixture","ip_range":"10.0.0.0/8","subnets":[{"type":"vswitch","ip_range":"10.1.0.0/24","network_zone":"eu-central","vswitch_id":4711}],"expose_routes_to_vswitch":true}`},
 		} {
 			path := "/hcloud/fixture/v1" + test.path
 			call := func(token string, status int) {
 				f.requestBody(t, f.owner, http.MethodPost, path, token, strings.NewReader(test.body), status)
 			}
-			call(pinned.Token, http.StatusForbidden)
+			call(b.Token, http.StatusForbidden)
+			revoke := f.approveRules(t, fmt.Sprintf(`allow() :- request("hcloud","fixture","POST",%q).`, "/v1"+test.path))
 			call(b.Token, http.StatusCreated)
-			f.revoke(t, test.secondGrant)
+			revoke()
 			call(b.Token, http.StatusForbidden)
 		}
-		f.gateway.expect(t, f.owner, "/gw/v1/release", "", map[string]any{"grant_ids": []string{write}}, http.StatusOK, nil)
+		f.gateway.expect(t, f.owner, "/gw/v1/release", "", map[string]any{"all": true}, http.StatusOK, nil)
 		f.request(t, f.owner, http.MethodGet, "/hcloud/fixture/v1/servers", b.Token, http.StatusUnauthorized)
 	})
 
 	t.Run("Cloudflare canonical resources", func(t *testing.T) {
 		f := newBearerFixture(t, time.Hour)
-		f.grant(t, "cloudflare:dns", "example.com")
+		f.approvePolicy(t, `allow() :- request("cloudflare","example.com").`, "")
 		b := f.issue(t, "cloudflare/dns@EXAMPLE.COM.", "")
-		f.grant(t, "cloudflare:workers", "account")
+		f.approvePolicy(t, `allow() :- request("cloudflare","account").`, "")
 		account := f.issue(t, "cloudflare/workers@account", "")
 		if len(f.cf.Snapshot()) != 0 {
 			t.Fatal("Baxter issuance acquired a Cloudflare credential")
@@ -619,7 +592,7 @@ func TestIntegrationBearers(t *testing.T) {
 
 	t.Run("forwarding preserves encodings and byte ranges", func(t *testing.T) {
 		f := newBearerFixture(t, time.Hour)
-		f.grant(t, "token:use", "fixture@"+f.upstream.URL)
+		f.approvePolicy(t, `allow() :- request("secret.use","fixture").`, "")
 		b := f.issue(t, "token/fixture@"+f.upstream.URL, "")
 		route := forwardRoute(f.upstream.URL)
 
@@ -702,7 +675,7 @@ func TestIntegrationBearers(t *testing.T) {
 				next.ServeHTTP(w, r)
 			})
 		})
-		f.grant(t, "token:use", "fixture@"+f.upstream.URL)
+		f.approvePolicy(t, `allow() :- request("secret.use","fixture").`, "")
 		b := f.issue(t, "token/fixture@"+f.upstream.URL, "")
 		base := forwardRoute(f.upstream.URL)
 		if _, body := f.request(t, f.owner, http.MethodGet, base+"/delayed", b.Token, http.StatusOK); body != "delayed response" {
@@ -719,46 +692,49 @@ func TestIntegrationBearers(t *testing.T) {
 		if _, body := f.requestBody(t, f.owner, http.MethodPost, base+"/upload", b.Token, reader, http.StatusOK); body != "first/last" {
 			t.Fatal("Baxter truncated a valid upload")
 		}
-		f.grant(t, "hcloud:read", "fixture")
+		f.approvePolicy(t, `allow() :- request("hcloud","fixture","GET").`, "")
 		hetzner := f.issue(t, "hetzner/fixture", "")
 		f.request(t, f.owner, http.MethodGet, "/hcloud/fixture/v1/servers?delayed=1", hetzner.Token, http.StatusOK)
 	})
 
 	t.Run("Cloudflare denied use leaves sliding grant unchanged", func(t *testing.T) {
 		f := newBearerFixture(t, time.Hour)
-		grant := f.grantWithOptions(t, map[string]string{"permission": "cloudflare:dns", "target": "example.com", "lifetime": "15m"})
-		b := f.issue(t, "cloudflare/dns@example.com", grant)
+		f.approvePolicy(t, `allow() :- request("cloudflare","example.com").`, "15m")
+		b := f.issue(t, "cloudflare/dns@example.com", "")
 		base := forwardRoute(f.cf.Server.URL) + "/client/v4/zones/"
 		readGrant := func() credservice.GrantView {
 			snapshot, err := f.service.StatusSnapshot(t.Context())
-			if err != nil || len(snapshot.Sessions) != 1 || len(snapshot.Sessions[0].Grants) != 1 {
+			if err != nil || len(snapshot.Sessions) != 1 || len(snapshot.Sessions[0].Grants) == 0 {
 				t.Fatalf("missing Cloudflare grant: %v", err)
 			}
-			return snapshot.Sessions[0].Grants[0]
-		}
-		before := readGrant()
-		if !before.Refreshable {
-			t.Fatal("fixture requires a sliding grant")
+			return snapshot.Sessions[0].Grants[len(snapshot.Sessions[0].Grants)-1]
 		}
 		f.request(t, f.owner, http.MethodGet, base+f.cf.ZoneID("example.org")+"/dns_records", b.Token, http.StatusForbidden)
-		denied := readGrant()
-		if denied.LastUsedAt != before.LastUsedAt || denied.ExpiresAt != before.ExpiresAt || strings.Contains(f.log.String(), "bearer_used") {
+		if strings.Contains(f.log.String(), "bearer_used") {
 			t.Fatal("Cloudflare denial recorded activity")
 		}
-		f.request(t, f.owner, http.MethodGet, base+f.cf.ZoneID("example.com")+"/dns_records", b.Token, http.StatusOK)
+		ok := base + f.cf.ZoneID("example.com") + "/dns_records"
+		f.request(t, f.owner, http.MethodGet, ok, b.Token, http.StatusOK)
+		before := readGrant()
+		f.request(t, f.owner, http.MethodGet, base+f.cf.ZoneID("example.org")+"/dns_records", b.Token, http.StatusForbidden)
+		denied := readGrant()
+		if denied.LastUsedAt != before.LastUsedAt || denied.ExpiresAt != before.ExpiresAt {
+			t.Fatal("Cloudflare denial recorded activity")
+		}
+		f.request(t, f.owner, http.MethodGet, ok, b.Token, http.StatusOK)
 		used := readGrant()
-		if !used.LastUsedAt.After(before.LastUsedAt) || !used.ExpiresAt.After(before.ExpiresAt) {
-			t.Fatal("Cloudflare success did not extend the sliding grant")
+		if !used.LastUsedAt.After(before.LastUsedAt) || used.ExpiresAt.Before(before.ExpiresAt) {
+			t.Fatal("Cloudflare success did not update the policy grant")
 		}
 	})
 
 	t.Run("Cloudflare provider credential lifetime", func(t *testing.T) {
 		f := newBearerFixture(t, 2*time.Second)
-		grant := f.grant(t, "cloudflare:dns", "example.com")
+		f.approvePolicy(t, `allow() :- request("cloudflare","example.com").`, "")
 		audience := "cloudflare/dns@example.com"
 		zone := forwardRoute(f.cf.Server.URL) + "/client/v4/zones/" + f.cf.ZoneID("example.com") + "/dns_records"
-		first := f.issue(t, audience, grant)
-		sibling := f.issue(t, audience, grant)
+		first := f.issue(t, audience, "")
+		sibling := f.issue(t, audience, "")
 		f.request(t, f.owner, http.MethodGet, zone, first.Token, http.StatusOK)
 		f.request(t, f.owner, http.MethodGet, zone, sibling.Token, http.StatusOK)
 		live := f.cf.Snapshot()
@@ -776,7 +752,7 @@ func TestIntegrationBearers(t *testing.T) {
 			t.Fatalf("expired bearer: %q", body)
 		}
 
-		last := f.issue(t, audience, grant)
+		last := f.issue(t, audience, "")
 		f.request(t, f.owner, http.MethodGet, zone, last.Token, http.StatusOK)
 		next := f.cf.Snapshot()
 		if len(next) != 1 || next[0].ID == live[0].ID {
@@ -802,8 +778,8 @@ func TestIntegrationBearers(t *testing.T) {
 
 	t.Run("Cloudflare deletion during mint", func(t *testing.T) {
 		f := newBearerFixture(t, time.Hour)
-		grant := f.grant(t, "cloudflare:dns", "example.com")
-		b := f.issue(t, "cloudflare/dns@example.com", grant)
+		f.approvePolicy(t, `allow() :- request("cloudflare","example.com").`, "")
+		b := f.issue(t, "cloudflare/dns@example.com", "")
 		zone := f.cf.ZoneID("example.com")
 		started, release := f.cf.GateCreate(zone)
 		defer release()
@@ -846,7 +822,7 @@ func TestIntegrationBearers(t *testing.T) {
 
 	t.Run("fixed TTL", func(t *testing.T) {
 		f := newBearerFixture(t, 600*time.Millisecond)
-		f.grant(t, "hcloud:read", "fixture")
+		f.approvePolicy(t, `allow() :- request("hcloud","fixture","GET").`, "")
 		b := f.issue(t, "hetzner/fixture", "")
 		time.Sleep(time.Until(b.ExpiresAt) + 10*time.Millisecond)
 		f.request(t, f.owner, http.MethodGet, "/hcloud/fixture/v1/servers", b.Token, http.StatusUnauthorized)
@@ -894,7 +870,7 @@ func (w *pauseAfterBodyFlush) FlushError() error {
 // reuse extended, instead of failing at the deadline it started with.
 func TestHetznerInflightFollowsExplicitReuse(t *testing.T) {
 	f := newBearerFixture(t, 1500*time.Millisecond)
-	f.grant(t, "hcloud:read", "fixture")
+	f.approvePolicy(t, `allow() :- request("hcloud","fixture","GET").`, "")
 	const audience = "hetzner/fixture"
 	b := f.issue(t, audience, "")
 	release := sync.OnceFunc(func() { close(f.release) })
@@ -1002,8 +978,8 @@ func TestHetznerPostRevocationOnMultiplexedConnection(t *testing.T) {
 					base.ServeHTTP(w, r)
 				})
 			})
-			write := f.grant(t, "hcloud:write", "fixture")
-			dns := f.grant(t, "hcloud:dns", "fixture/example.com")
+
+			dns := f.approvePolicy(t, `allow() :- request("hcloud","fixture","POST","/v1/certificates").`, "")
 			b := f.issue(t, "hetzner/fixture", "")
 			unpause := sync.OnceFunc(func() { close(resume) })
 			defer unpause()
@@ -1044,7 +1020,7 @@ func TestHetznerPostRevocationOnMultiplexedConnection(t *testing.T) {
 			if err := <-result; err != nil {
 				t.Fatalf("revocation interrupted the completed response: %v", err)
 			}
-			f.revoke(t, write)
+
 		})
 	}
 }

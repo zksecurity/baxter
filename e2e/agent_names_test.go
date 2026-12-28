@@ -40,7 +40,7 @@ func TestE2EGatewayChosenNamesAndAutoEnroll(t *testing.T) {
 	enrolled.WritePrivateFile(t, keyPath, []byte(identity.String()+"\n"))
 
 	const token = enrolled.Token
-	plain := f.yaml(issuer, "gateway", "groups", "idp:ops", "", ca, token, "")
+	plain := f.yaml(issuer, "gateway", "groups", "owner", "", ca, token, "")
 	cfgPath := filepath.Join(root, "baxter.yaml")
 	recipient := identity.Recipient().String()
 	enrolled.WritePrivateFile(t, cfgPath, encryptSOPSConfig(t, []byte(plain), []string{recipient}, nil))

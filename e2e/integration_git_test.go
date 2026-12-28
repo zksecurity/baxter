@@ -346,16 +346,17 @@ func verifyIntegrationGitPolicyGrants(
 	up *integrationUpstreamGit,
 	gitEnv []string,
 	cloneDir, repoSlug string,
-	grantPairs func(pairs ...map[string]string),
+	allow func(string) string,
 ) {
 	t.Helper()
 
 	// 1. Foreign agent branch takeover succeeds once granted by a policy rule.
-	grantPairs(map[string]string{"permission": "github:contents:write", "target": repoSlug + "@agent/other/*"})
+	allow(fmt.Sprintf(`allow() :- request("git.push","github.com/%[1]s",Ref),matches(Ref,"agent/other/.*").`, repoSlug))
 	mustIntegrationGit(t, cloneDir, gitEnv, "push", "origin", "HEAD:refs/heads/agent/other/takeover")
 
 	// 2. Branch push + delete with explicit delete option.
-	grantPairs(map[string]string{"permission": "github:contents:write", "target": repoSlug + "@release/* delete"})
+	allow(fmt.Sprintf(`allow() :- request("git.push","github.com/%[1]s",Ref),matches(Ref,"release/.*").
+allow() :- request("git.delete_branch","github.com/%[1]s",Ref),matches(Ref,"release/.*").`, repoSlug))
 	mustIntegrationGit(t, cloneDir, gitEnv, "push", "origin", "HEAD:refs/heads/release/v1")
 	mustIntegrationGit(t, cloneDir, gitEnv, "push", "origin", "--delete", "release/v1")
 
@@ -363,7 +364,7 @@ func verifyIntegrationGitPolicyGrants(
 	if out, err := runIntegrationGit(cloneDir, gitEnv, "push", "origin", "HEAD:refs/tags/v1.0.0"); err == nil {
 		t.Fatalf("tag push without tag grant unexpectedly succeeded:\n%s", out)
 	}
-	grantPairs(map[string]string{"permission": "github:contents:write", "target": repoSlug + "@tag:v*"})
+	allow(fmt.Sprintf(`allow() :- request("git.create_tag","github.com/%[1]s",Ref),matches(Ref,"v.*").`, repoSlug))
 	mustIntegrationGit(t, cloneDir, gitEnv, "push", "origin", "HEAD:refs/tags/v1.0.0")
 	// Add a second commit so updating v1.0.0 moves the tag to a different OID.
 	if err := os.WriteFile(filepath.Join(cloneDir, "feature2.txt"), []byte("feature2\n"), 0o600); err != nil {
@@ -379,7 +380,8 @@ func verifyIntegrationGitPolicyGrants(
 	}
 
 	// 4. Tag create + update succeeds when update option is granted; delete still fails.
-	grantPairs(map[string]string{"permission": "github:contents:write", "target": repoSlug + "@tag:mutable-* update"})
+	allow(fmt.Sprintf(`allow() :- request("git.create_tag","github.com/%[1]s",Ref),matches(Ref,"mutable-.*").
+allow() :- request("git.move_tag","github.com/%[1]s",Ref),matches(Ref,"mutable-.*").`, repoSlug))
 	mustIntegrationGit(t, cloneDir, gitEnv, "push", "origin", "HEAD~1:refs/tags/mutable-1")
 	mustIntegrationGit(t, cloneDir, gitEnv, "push", "--force", "origin", "HEAD:refs/tags/mutable-1")
 	if out, err := runIntegrationGit(cloneDir, gitEnv, "push", "origin", ":refs/tags/mutable-1"); err == nil {

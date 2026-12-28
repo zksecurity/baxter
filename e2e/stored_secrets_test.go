@@ -4,6 +4,7 @@ package e2e_test
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -33,18 +34,13 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 	issuer := integrationIssuer(t, pki)
 
 	ca := enrolled.Namespace(t, time.Now())
-	const acl = "idp:ops"
-	plain := f.yaml(issuer, "gateway-enrollment", "groups", acl, "owner: owner\n", ca, enrolled.Token, "")
+
+	const storePolicy = `allow() :- request("secret.store").
+allow() :- request("secret.list").
+approval() :- request("secret.redeem").
+approval() :- request("secret.delete").`
+	plain := f.yaml(issuer, "gateway-enrollment", "groups", "owner", storePolicy, ca, enrolled.Token, "")
 	plain += "\ntokenize:\n  encryption-key: " + enrolled.TokenizeKey.Reveal() + "\n"
-	for _, r := range [][2]string{
-		{"credential-groups:\n", "credential-groups:\n  stored: [\"token:redeem\", \"token:delete\"]\n"},
-		{"access:\n", "access:\n  stored: [\"" + acl + "\"]\n"},
-	} {
-		if !strings.Contains(plain, r[0]) {
-			t.Fatalf("config fixture lacks %q", r[0])
-		}
-		plain = strings.Replace(plain, r[0], r[1], 1)
-	}
 	if _, err := config.ParseStrict([]byte(plain)); err != nil {
 		t.Fatal(err)
 	}
@@ -120,12 +116,24 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 		return got
 	}
 
-	// Storing gives alpha both grants at once.
+	// Storage, discovery and redemption are independent operations.
 	stored := alpha(secretValue+"\n", nil, "tokenize", "--description", description)
 	if stored.code != 0 || stored.err != "" || !strings.HasPrefix(stored.out, "bxref:stored/") {
 		t.Fatalf("bx tokenize: %+v", stored)
 	}
 	ref := strings.TrimSpace(stored.out)
+
+	review := func(ref string) string {
+		return policyPath(t, fmt.Sprintf(`allow() :- request("secret.redeem",%q).`, ref))
+	}
+	if got := redeem(alpha, ref); got.code != 4 || got.out != "" {
+		t.Fatalf("storage unexpectedly authorized redemption: %+v", got)
+	}
+	initial := alpha("", nil, "request", "--policy", review(ref))
+	if initial.code != 10 {
+		t.Fatalf("initial review: %+v", initial)
+	}
+	approve(initial.out)
 	if got := redeem(alpha, ref); got.code != 0 || got.out != secretValue {
 		t.Fatalf("alpha redeem: %+v", got)
 	}
@@ -134,9 +142,8 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 		t.Fatalf("alpha list: %+v", got)
 	}
 
-	// beta holds no grant: it is told the bx add to run, and gets the same
-	// answer for a reference that names nothing.
-	if got := redeem(beta, ref); got.code != 4 || got.out != "" || !strings.Contains(got.err, "bx add 'token:redeem="+ref+"'") {
+	// Without authorization the agent cannot tell whether a reference exists.
+	if got := redeem(beta, ref); got.code != 4 || got.out != "" || !strings.Contains(got.err, "or no stored secret has it") {
 		t.Fatalf("beta redeem without a grant: %+v", got)
 	}
 	if want := "bxref:stored/" + alphaName + "/1"; ref != want {
@@ -146,25 +153,30 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 	if a, b := redeem(beta, ref), redeem(beta, missing); b.code != a.code || b.err != strings.ReplaceAll(a.err, ref, missing) {
 		t.Fatalf("beta can tell a missing secret: %+v, %+v", a, b)
 	}
-	// The human sees that there is no such secret.
-	wrong := beta("", nil, "add", "token:redeem="+missing)
+
+	// A policy can name a future reference. Reviewing it does not fetch any value.
+	wrong := beta("", nil, "request", "--policy", review(missing))
 	if wrong.code != 10 {
-		t.Fatalf("bx add for a missing ref: %+v", wrong)
+		t.Fatalf("review for future reference: %+v", wrong)
 	}
-	if page := getPage(strings.TrimPrefix(extractCLIField(t, wrong.out, "approval_url: "), f.uiOrigin)); !strings.Contains(page, "No stored secret had this reference") || strings.Contains(page, ">Approve</button>") {
-		t.Fatal("the approval page offers a missing secret")
+	if page := getPage(strings.TrimPrefix(extractCLIField(t, wrong.out, "approval_url: "), f.uiOrigin)); !strings.Contains(page, missing) || strings.Contains(page, secretValue) {
+		t.Fatal("future reference not shown safely")
 	}
 	if got := beta("", nil, "clear"); got.code != 0 {
 		t.Fatalf("bx clear: %+v", got)
 	}
 
-	// beta asks, the human sees who stored it and its description.
-	add := beta("", nil, "add", "token:redeem="+ref)
+	// The human reviews the exact reference to be shared.
+	add := beta("", nil, "request", "--policy", review(ref))
 	if add.code != 10 {
-		t.Fatalf("beta bx add: %+v", add)
+		t.Fatalf("beta request: %+v", add)
 	}
 	page := getPage(strings.TrimPrefix(extractCLIField(t, add.out, "approval_url: "), f.uiOrigin))
-	for _, want := range []string{"Secret:Redeem", ref, "Stored by agent <code><bdi>" + alphaName + "</bdi></code>", description} {
+
+	if strings.Contains(page, secretValue) {
+		t.Fatal("approval leaked stored value")
+	}
+	for _, want := range []string{"secret.redeem", ref} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("approval page lacks %q", want)
 		}
@@ -176,13 +188,12 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 	if got := redeem(beta, ref); got.code != 0 || got.out != secretValue {
 		t.Fatalf("beta redeem: %+v", got)
 	}
-	if got := beta("", nil, "tokenize", "--delete", ref); got.code != 1 || !strings.Contains(got.err, "bx add 'token:delete="+ref+"'") {
+	if got := beta("", nil, "tokenize", "--delete", ref); got.code != 1 || !strings.Contains(got.err, "bx request --policy") {
 		t.Fatalf("beta delete without token:delete: %+v", got)
 	}
 
-	// bx rm ends beta's grant; the secret stays.
-	if got := beta("", nil, "rm", "token:redeem="+ref); got.code != 0 {
-		t.Fatalf("beta bx rm: %+v", got)
+	if got := beta("", nil, "intent", "rm", extractCLIField(t, add.out, "intent_id: ")); got.code != 0 {
+		t.Fatalf("beta revoke: %+v", got)
 	}
 	if got := redeem(beta, ref); got.code != 4 {
 		t.Fatalf("beta redeem after bx rm: %+v", got)
@@ -203,13 +214,14 @@ func TestIntegrationStoredSecrets(t *testing.T) {
 	// fields from the toggle to revoke grants while keeping alpha enrolled.
 	client := loadForm(t, ui, f.uiOrigin+"/", "/clients/block")
 	submitForm(t, ui, f.uiOrigin, uiForm{Action: "/revoke/client", Fields: client.Fields}, http.StatusOK)
-	if got := redeem(alpha, ref); got.code != 4 || !strings.Contains(got.err, "bx add 'token:redeem="+ref+"'") {
+	if got := redeem(alpha, ref); got.code != 4 || !strings.Contains(got.err, "or no stored secret has it") {
 		t.Fatalf("alpha redeem after client revocation: %+v", got)
 	}
 	if !strings.Contains(getPage("/secrets"), ref) {
 		t.Fatal("client revocation deleted the stored secret")
 	}
-	readd := alpha("", nil, "add", "token:redeem="+ref)
+
+	readd := alpha("", nil, "request", "--policy", review(ref))
 	if readd.code != 10 {
 		t.Fatalf("alpha re-request: %+v", readd)
 	}
