@@ -96,6 +96,53 @@ func attemptDisposableRefusedPushErr(
 	return nil
 }
 
+// Exercise exactly the same enrollment and policy checks in the local
+// fixture and all three live token profiles. No preauthorized grants are
+// required. The first operation exercises the configured Datalog program.
+type canaryCommands func(step string, extra []string, args ...string) commandResult
+
+func canaryCaps(t *testing.T, run canaryCommands) gwclient.CapabilitiesResponse {
+	t.Helper()
+	res := run("capabilities", nil, "caps", "--full", "--json")
+	var caps gwclient.CapabilitiesResponse
+	if err := json.Unmarshal([]byte(res.out), &caps); err != nil {
+		t.Fatalf("decode canary capabilities: %v", err)
+	}
+	if caps.Name == "" || caps.BranchPrefix != "agent/"+caps.Name+"/" {
+		t.Fatalf("name = %q, branch_prefix = %q", caps.Name, caps.BranchPrefix)
+	}
+	if caps.SigningPublicKey == "" || caps.CommitIdentity == nil {
+		t.Fatal("Baxter did not advertise signing key and commit identity")
+	}
+	if caps.Policy == "" || caps.Intents {
+		t.Fatal("expected a configured canary policy without messages")
+	}
+	return caps
+}
+
+func enrollCanary(t *testing.T, run canaryCommands) gwclient.CapabilitiesResponse {
+	t.Helper()
+	run("enroll", []string{"BX_CLIENT_TOKEN=" + enrolled.Token}, "init")
+	caps := canaryCaps(t, run)
+	if len(caps.LiveGrants) != 0 {
+		t.Fatal("unexpected grants immediately after enrollment")
+	}
+	return caps
+}
+
+func releaseCanary(t *testing.T, run canaryCommands) {
+	t.Helper()
+	before := canaryCaps(t, run)
+	if len(before.LiveGrants) == 0 {
+		t.Fatal("expected a live grant after exercising the canary policy")
+	}
+	run("release-grants", nil, "rm", "--all")
+	after := canaryCaps(t, run)
+	if len(after.LiveGrants) != 0 || before.Policy != after.Policy || before.Name != after.Name {
+		t.Fatal("release should clear grants and keep the client policy and identity")
+	}
+}
+
 func runRealGitHubTokenPass(t *testing.T, p realGitHubTokenPass) {
 	t.Helper()
 	envCfg := p.envCfg
@@ -105,7 +152,7 @@ func runRealGitHubTokenPass(t *testing.T, p realGitHubTokenPass) {
 	ns := canaryRunNamespace{runID: p.runID, tokenKind: p.kind, nonce: nonce}
 	var probe canaryProbe
 	// This token can read check annotations and provision the dispatch
-	// workflow. Run the writes once, with repository-scoped grants only.
+	// workflow. Run the writes once, with the configured repository policy.
 	if p.kind == tokenKindClassicBroad {
 		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 		id, err := prepareCanaryProbe(ctx, p.ghAPIClient, githubpolicy.DefaultGitHubAPIBaseURL, p.token, repoSlug, defaultBranch)
@@ -229,39 +276,12 @@ func runRealGitHubTokenPass(t *testing.T, p realGitHubTokenPass) {
 		return res
 	}
 
-	// Step 1: Enroll and verify Baxter-assigned branch prefix.
-	mustGW(t, "enroll", wsDir, []string{"BX_CLIENT_TOKEN=" + enrolled.Token}, "init")
-	capsRes := mustGW(t, "capabilities", wsDir, nil, "caps", "--full", "--json")
-	var caps gwclient.CapabilitiesResponse
-	if err := json.Unmarshal([]byte(capsRes.out), &caps); err != nil {
-		t.Fatalf("step capabilities: decode bx caps --json: %v\n%s", err, formatSafeOutput(capsRes.out, gatewaySecrets))
+	canary := func(step string, extra []string, args ...string) commandResult {
+		return mustGW(t, step, wsDir, extra, args...)
 	}
-	if caps.Name == "" || caps.BranchPrefix != "agent/"+caps.Name+"/" {
-		t.Fatalf("step capabilities: name = %q, branch_prefix = %q", caps.Name, caps.BranchPrefix)
-	}
-	if caps.SigningPublicKey == "" || caps.CommitIdentity == nil {
-		t.Fatalf("step capabilities: Baxter did not advertise signing key and commit identity")
-	}
+	caps := enrollCanary(t, canary)
 	heartbeatBranch := expectedCanaryHeartbeatBranch
 	t.Logf("token=%s run=%s enrolled agent=%s branch=%s", p.kind, p.runID, caps.Name, heartbeatBranch)
-
-	// Step 2: Add standing grants for canary (and collaborator repo on classic tokens).
-	grantArgs := []string{
-		"add",
-		"github:contents:read=" + repoSlug,
-		"github:contents:write=" + repoSlug + "@" + heartbeatBranch,
-		"github:contents:write=" + repoSlug + "@" + canaryWriteBranchPrefix + "* delete",
-		"github:contents:write=" + repoSlug + "@tag:" + canaryTagPrefix + "* delete",
-		"sign:commit",
-		"sign:tag",
-	}
-	if p.runCollab {
-		grantArgs = append(grantArgs,
-			"github:contents:read="+envCfg.collabRepoSlug,
-			"github:contents:write="+envCfg.collabRepoSlug+"@"+canaryWriteBranchPrefix+"* delete",
-		)
-	}
-	mustGW(t, "add-grants", wsDir, nil, grantArgs...)
 
 	// Exercise the real gh through the same scoped proxy as the agent.
 	verifyRepo := func(t *testing.T, slug string) {
@@ -426,18 +446,10 @@ func runRealGitHubTokenPass(t *testing.T, p realGitHubTokenPass) {
 			}, gatewaySecrets)
 		}
 
-		mustGW(t, "release-grants", wsDir, nil, "rm", "--all")
-		afterReleaseCaps := mustGW(t, "verify-release", wsDir, nil, "caps", "--json")
-		var releasedCaps gwclient.CapabilitiesResponse
-		if err := json.Unmarshal([]byte(afterReleaseCaps.out), &releasedCaps); err != nil {
-			t.Fatalf("step verify-release: decode caps: %v\n%s", err, formatSafeOutput(afterReleaseCaps.out, gatewaySecrets))
-		}
-		if len(releasedCaps.LiveGrants) != 0 {
-			t.Fatalf("step verify-release: expected 0 live grants after rm --all, got %d", len(releasedCaps.LiveGrants))
-		}
-		standingRead := mustGW(t, "verify-release", cloneDir, nil, "git", "ls-remote", "--heads", "origin", "refs/heads/"+heartbeatBranch)
-		if got := strings.Fields(standingRead.out); len(got) != 2 || got[0] != pushedOID {
-			t.Fatalf("step verify-release: standing read ls-remote = %q, want %s", standingRead.out, pushedOID)
+		releaseCanary(t, canary)
+		policyRead := mustGW(t, "verify-release", cloneDir, nil, "git", "ls-remote", "--heads", "origin", "refs/heads/"+heartbeatBranch)
+		if got := strings.Fields(policyRead.out); len(got) != 2 || got[0] != pushedOID {
+			t.Fatalf("step verify-release: read after release = %q, want %s", policyRead.out, pushedOID)
 		}
 		unconfigured := canaryUnconfiguredRepo(repoSlug)
 		wantReadDenied := mustRefusal(canaryRefusedPair(githubpolicy.PermContentsRead, unconfigured)).message()
@@ -613,7 +625,17 @@ func TestRealGitHubSetupDryRun(t *testing.T) {
 		return res
 	}
 
-	mustGW("enroll", []string{"BX_CLIENT_TOKEN=" + enrolled.Token}, "init")
-	mustGW("caps", nil, "caps", "--json")
+	caps := enrollCanary(t, mustGW)
+	mustGW("init local repo", nil, "git", "init", "-q")
+	sign := func() {
+		mustGW("sign", nil, "git", "-c", "gpg.format=ssh",
+			"-c", "user.signingKey="+gwclient.GitSigningKeySentinel,
+			"-c", "user.name="+caps.CommitIdentity.Name,
+			"-c", "user.email="+caps.CommitIdentity.Email,
+			"commit", "-S", "--allow-empty", "-m", "canary preflight")
+	}
+	sign()
+	releaseCanary(t, mustGW)
+	sign()
 	proc.stop()
 }
