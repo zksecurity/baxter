@@ -35,7 +35,7 @@ func TestTokenizeDescriptionValidationRejectsHiddenAndPadding(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body, _ := json.Marshal(map[string]string{"value": "canary-val", "description": tc.desc})
+			body, _ := json.Marshal(map[string]string{"name": "db-pass", "value": "canary-val", "description": tc.desc})
 			rec := control(m, t.Context(), p, http.MethodPost, routeTokenize, string(body))
 			prob := controlProblem(t, rec, http.StatusBadRequest)
 			if prob.Code != errcode.InvalidRequest {

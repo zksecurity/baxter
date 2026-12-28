@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
 	"time"
 
 	"golang.org/x/crypto/nacl/secretbox"
@@ -38,6 +37,7 @@ type savedStore struct {
 var (
 	errTokenizedRead  = errors.New("cannot read encrypted stored secrets")
 	errTokenizedWrite = errors.New("could not save encrypted tokenized secrets")
+	errStoredNameUsed = errors.New("stored credential name already reserved")
 )
 
 func (c *memoryCore) importSecrets(tx *database.Tx, data []byte) error {
@@ -89,8 +89,8 @@ func (c *memoryCore) importSecrets(tx *database.Tx, data []byte) error {
 	return c.loadSecrets(tx)
 }
 
-// Counters form one mandatory authenticated record, including after the
-// last deletion. Losing one agent's high-water mark could reuse a reference.
+// Retain the authenticated high-water marks to validate legacy numbered IDs.
+// New credentials use names and never allocate a number.
 func writeCounters(tx *database.Tx, numbers map[string]uint32) error {
 	blob, err := tx.Encode("secret_counters", numbers)
 	if err != nil {
@@ -111,19 +111,24 @@ func insertSecret(tx *database.Tx, row savedSecret) error {
 }
 
 func (c *memoryCore) loadSecrets(tx *database.Tx) error {
+	if err := tx.VerifyStoredNames(); err != nil {
+		return errTokenizedRead
+	}
 	var blob []byte
 	if err := tx.QueryRow("SELECT payload FROM secret_counters WHERE id=1").Scan(&blob); err != nil {
 		return errTokenizedRead
 	}
-	if err := tx.Decode("secret_counters", blob, &c.storedNumbers); err != nil || c.storedNumbers == nil {
+	var numbers map[string]uint32
+	if err := tx.Decode("secret_counters", blob, &numbers); err != nil || numbers == nil {
 		return errTokenizedRead
 	}
-	for agent, number := range c.storedNumbers {
+	for agent, number := range numbers {
 		if secretpolicy.ValidateStoredID(secretpolicy.StoredID(agent, number)) != nil {
 			return errTokenizedRead
 		}
 	}
-	rows, err := tx.Query("SELECT ref,payload FROM secrets")
+	rows, err := tx.Query(`SELECT s.ref, s.payload, n.ref IS NOT NULL
+		FROM secrets s LEFT JOIN stored_names n ON s.ref = n.ref`)
 	if err != nil {
 		return err
 	}
@@ -131,7 +136,8 @@ func (c *memoryCore) loadSecrets(tx *database.Tx) error {
 	for rows.Next() {
 		var row savedSecret
 		var ref []byte
-		if err := rows.Scan(&ref, &blob); err != nil {
+		var reserved bool
+		if err := rows.Scan(&ref, &blob, &reserved); err != nil {
 			return err
 		}
 		if err := tx.Decode("secrets/"+hex.EncodeToString(ref), blob, &row); err != nil ||
@@ -140,7 +146,9 @@ func (c *memoryCore) loadSecrets(tx *database.Tx) error {
 		}
 		usage := c.storedByCreator[row.CreatorID]
 		agent, number, err := secretpolicy.ParseStoredID(row.ID)
-		if err != nil || c.stored[row.ID] != nil || number > c.storedNumbers[agent] || number > 0 && agent != row.CreatorName ||
+		named := agent != "" && number == 0
+		if err != nil || c.stored[row.ID] != nil || number > numbers[agent] || agent != "" && agent != row.CreatorName ||
+			reserved != named ||
 			row.CreatorID == "" || row.CreatorName == "" || row.Client == "" || row.CreatedAt.IsZero() ||
 			secretpolicy.ValidateDescription(row.Description) != nil ||
 			len(row.Value) == 0 || len(row.Value) > secretpolicy.MaxStoredValueBytes ||
@@ -163,25 +171,26 @@ func (c *memoryCore) addStoredLocked(sec *storedSecret) {
 	c.storedByCreator[sec.creatorID] = storedUsage{count: usage.count + 1, bytes: usage.bytes + len(sec.value)}
 }
 
-// Publish in-memory changes only after the row and its sequence number
-// have committed together. Deletion never rewinds the sequence.
+// Reserve the authenticated agent's name and store the secret atomically.
+// Deletion removes the value but leaves the keyed reservation in place.
 func (c *memoryCore) updateStoredLocked(add *storedSecret, remove []*storedSecret, now time.Time) error {
 	if c.db == nil {
 		return errTokenizedWrite
 	}
-	numbers := c.storedNumbers
 	err := c.db.Do(func(tx *database.Tx) error {
 		if add != nil {
 			agent, n, err := secretpolicy.ParseStoredID(add.id)
-			if err != nil || n == 0 || n != numbers[agent]+1 {
+			if err != nil || agent == "" || agent != add.creatorName || n != 0 {
 				return errTokenizedWrite
 			}
-			if err := insertSecret(tx, add.saved()); err != nil {
+			fresh, err := tx.ReserveStoredName(tx.Index("secrets", add.id))
+			if err != nil {
 				return err
 			}
-			numbers = maps.Clone(numbers)
-			numbers[agent] = n
-			if err := writeCounters(tx, numbers); err != nil {
+			if !fresh {
+				return errStoredNameUsed
+			}
+			if err := insertSecret(tx, add.saved()); err != nil {
 				return err
 			}
 		}
@@ -196,11 +205,13 @@ func (c *memoryCore) updateStoredLocked(add *storedSecret, remove []*storedSecre
 		}
 		return nil
 	})
+	if errors.Is(err, errStoredNameUsed) {
+		return errStoredNameUsed
+	}
 	if err != nil {
 		c.queueWarnLocked("tokenized_snapshot_write_failed", "changed", false)
 		return errTokenizedWrite
 	}
-	c.storedNumbers = numbers
 	if add != nil {
 		c.addStoredLocked(add)
 	}

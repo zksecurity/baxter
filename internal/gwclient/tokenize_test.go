@@ -68,7 +68,7 @@ func TestInvalidStoredRunReferences(t *testing.T) {
 		"bxref:stored/" + hex32[:31],
 		"bxref:stored/" + strings.ToUpper(hex32),
 		"bxref:stored/" + hex32 + "#gr_" + strings.Repeat("a", 64),
-		"bxref:stored/" + hex32 + "/trailing",
+		"bxref:stored/" + hex32 + "/db-pass/trailing",
 		"bxref:stored/secret-" + hex32,
 		"bxref:stored/brisk-otter/01",
 		"bxref:stored/brisk-otter/1#gr_" + strings.Repeat("a", 64),
@@ -219,7 +219,7 @@ func TestTokenizeClientUserAgentAndUpgradeRequired(t *testing.T) {
 		}
 	}
 
-	_, err = sess.Tokenize(t.Context(), "secret-val", "")
+	_, err = sess.Tokenize(t.Context(), "db-pass", "secret-val", "")
 	check("Tokenize", err)
 
 	err = sess.DeleteTokenized(t.Context(), "bxref:stored/"+strings.Repeat("a", 32))

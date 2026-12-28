@@ -8,7 +8,7 @@ This page describes changes to the on-disk format.
 
 1. Add the next file in `internal/database/migrations/`. Use a four-digit
    sequence number and a short description, for example
-   `0004_add_policy_index.sql`. Baxter embeds the files in the binary and
+   `0005_add_policy_index.sql`. Baxter embeds the files in the binary and
    applies them in order. Never edit, rename or reorder a released file.
 2. Keep the SQL inside the transaction opened by `database.Open`. Avoid
    transaction control statements, connection settings and external side
@@ -22,7 +22,7 @@ This page describes changes to the on-disk format.
    Never write plaintext to a table, a temporary file or a log. Treat
    released converters and their input formats as immutable too.
 4. Add the file's SHA-256 digest to `TestMigrationLedger`. Use
-   `sha256sum internal/database/migrations/0004_add_policy_index.sql`
+   `sha256sum internal/database/migrations/0005_add_policy_index.sql`
    with the actual filename. The ledger records SQL bytes, including
    comments and whitespace. It cannot detect edits to Go code.
 5. Exercise a fresh database and an upgrade from the previous schema

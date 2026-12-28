@@ -11,6 +11,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/convscope"
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/resources"
 )
 
@@ -128,6 +129,7 @@ var (
 func parsePage(name, body string) *template.Template {
 	return template.Must(template.New(name).Funcs(template.FuncMap{
 		"date":      displayDate,
+		"storedID":  func(ref string) string { return strings.TrimPrefix(ref, grantval.StoredRefPrefix) },
 		"highlight": convscope.Highlight,
 		"asset":     func(path string) string { return path + "?v=" + assetVersion(staticAssets[path].body) },
 		"logValue": func(attr auditlog.Attr) string {
@@ -845,7 +847,7 @@ const storedPageHTML = `{{define "usage"}}{{if .IsZero}}Not used yet{{else}}{{da
   <table class="tokenized"><thead><tr><th>Description</th><th>Reference</th><th>Last Used</th>{{if .CanToggle}}<th><span class="sr-only">Enabled</span></th>{{end}}</tr></thead>
   <tbody>{{range .Tokenized}}
     <tr><th scope="row">{{if .Description}}<q><bdi>{{.Description}}</bdi></q>{{else}}No description{{end}}</th>
-      <td data-label="Reference"><code><bdi>{{.Ref}}</bdi></code></td><td data-label="Last Used">{{if .LastUsedAt.IsZero}}Never{{else}}{{date .LastUsedAt}}{{end}}</td>
+      <td data-label="Reference"><code title="{{.Ref}}"><bdi>{{storedID .Ref}}</bdi></code></td><td data-label="Last Used">{{template "usage" .LastUsedAt}}</td>
       {{if $.CanToggle}}<td><div class="stored-actions">
         <form method="post" action="{{if .Disabled}}/secrets/enable{{else}}/secrets/disable{{end}}">
           {{template "csrf" $}}<input type="hidden" name="creator_id" value="{{.CreatorID}}">

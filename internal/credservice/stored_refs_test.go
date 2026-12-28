@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,26 +16,26 @@ import (
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
 
-// The number in a reference counts up for each agent and never comes back:
-// an old grant, rule or message would mean another secret.
-func TestStoredNumbersAreNotReused(t *testing.T) {
+// A reference always denotes the same value. Only a failed transaction
+// releases its reservation. An unrelated agent has a separate namespace.
+func TestStoredNamesAreNotReused(t *testing.T) {
 	cfg := storedConfig()
 	m, c := reloadTestCore(t, cfg)
 	pA, idA := enrollTestPeer(t, m)
 	pB, idB := enrollTestPeer(t, m)
-	store := func(p *http.Request, owner Identity, number uint32) string {
+	store := func(p *http.Request, owner Identity, name string) string {
 		t.Helper()
-		id, out := storeSecret(t, m, p, storedCanary, "")
-		if want := fmt.Sprintf("%s/%d", owner.principal().Name(), number); id != want || out.Ref != "bxref:stored/"+want {
+		id, out := storeNamedSecret(t, m, p, name, storedCanary, "")
+		if want := owner.principal().Name() + "/" + name; id != want || out.Ref != "bxref:stored/"+want {
 			t.Fatalf("stored as %q, want %q", id, want)
 		}
 		return id
 	}
-	remove := func(id string) {
+	conflict := func() {
 		t.Helper()
-		approveStored(t, m, pA, "delete", id)
-		if rec := deleteStored(m, t.Context(), pA, id); rec.Code != http.StatusNoContent {
-			t.Fatalf("delete %s = %d %s", id, rec.Code, rec.Body)
+		r := control(m, t.Context(), pA, http.MethodPost, routeTokenize, `{"name":"pg-username","value":"replacement"}`)
+		if problem := controlProblem(t, r, http.StatusConflict); problem.Code != errcode.TokenizeNameUsed || strings.Contains(r.Body.String(), "replacement") {
+			t.Fatalf("unexpected conflict: %s", r.Body)
 		}
 	}
 	restart := func() {
@@ -46,38 +47,81 @@ func TestStoredNumbersAreNotReused(t *testing.T) {
 		c = m.core
 	}
 
-	first := store(pA, idA, 1)
-	store(pA, idA, 2)
-	store(pB, idB, 1)
-	remove(first)
-	last := store(pA, idA, 3)
-	remove(last)
+	first := store(pA, idA, "pg-username")
+	conflict()
+	store(pB, idB, "pg-username")
+	if err := m.SetStoredEnabled(t.Context(), idA.ID(), first, false, concApprover, nil); err != nil {
+		t.Fatal(err)
+	}
 	restart()
-	store(pA, idA, 4)
-
-	// Without any secret left, the numbers are still on disk.
-	for _, owner := range []Identity{idA, idB} {
-		if _, err := m.DeleteStoredSecrets(t.Context(), owner.ID(), "", concApprover, nil); err != nil {
-			t.Fatal(err)
-		}
+	conflict()
+	if len(listStored(t, m, pA)) != 0 {
+		t.Fatal("duplicate store made a disabled credential visible")
+	}
+	if err := m.SetStoredEnabled(t.Context(), idA.ID(), first, true, concApprover, nil); err != nil {
+		t.Fatal(err)
+	}
+	approveStored(t, m, pA, "redeem", first)
+	if redeemStored(t, m, pA, first) != storedCanary {
+		t.Fatal("duplicate store changed the value")
+	}
+	approveStored(t, m, pA, "delete", first)
+	if rec := deleteStored(m, t.Context(), pA, first); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete %s = %d %s", first, rec.Code, rec.Body)
+	}
+	conflict()
+	if _, err := m.DeleteStoredSecrets(t.Context(), idB.ID(), "", concApprover, nil); err != nil {
+		t.Fatal(err)
 	}
 	restart()
 	if views, err := m.StoredSecrets(t.Context()); err != nil || len(views) != 0 {
 		t.Fatalf("StoredSecrets = %+v, %v", views, err)
 	}
-	store(pA, idA, 5)
-
-	// A failed write takes no number.
+	conflict()
+	redeemStoredProblem(t, m, pA, first, http.StatusForbidden)
 	resume := blockSecretWrites(t, c)
-	tokenizePost(t, m, pA, `{"value":"x"}`, http.StatusServiceUnavailable)
+	tokenizePost(t, m, pA, `{"name":"pg-password","value":"x"}`, http.StatusServiceUnavailable)
 	resume()
-	store(pA, idA, 6)
-	store(pB, idB, 2)
+	store(pA, idA, "pg-password")
+}
 
-	c.mu.Lock()
-	c.storedNumbers[idA.principal().Name()] = secretpolicy.MaxStoredNumber
-	c.mu.Unlock()
-	tokenizePost(t, m, pA, `{"value":"x"}`, http.StatusTooManyRequests)
+func TestStoredNameConcurrentCreation(t *testing.T) {
+	m := newConcManager(t, storedConfig())
+	p, owner := enrollTestPeer(t, m)
+	const attempts = 4
+	var responses [attempts]*httptest.ResponseRecorder
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range attempts {
+		wg.Go(func() {
+			<-start
+			body := fmt.Sprintf(`{"name":"shared","value":"value-%d"}`, i)
+			responses[i] = control(m, t.Context(), p, http.MethodPost, routeTokenize, body)
+		})
+	}
+	close(start)
+	wg.Wait()
+	winner := -1
+	for i, r := range responses {
+		if r.Code == http.StatusOK {
+			if winner != -1 {
+				t.Fatal("two stores succeeded for the same name")
+			}
+			winner = i
+			continue
+		}
+		if got := controlProblem(t, r, http.StatusConflict); got.Code != errcode.TokenizeNameUsed {
+			t.Fatalf("unexpected conflict: %s", got.Code)
+		}
+	}
+	if winner == -1 || len(listStored(t, m, p)) != 1 {
+		t.Fatal("expected exactly one stored credential")
+	}
+	id := owner.principal().Name() + "/shared"
+	approveStored(t, m, p, "redeem", id)
+	if redeemStored(t, m, p, id) != fmt.Sprintf("value-%d", winner) {
+		t.Fatal("a rejected write changed the winning value")
+	}
 }
 
 // A snapshot from before v0.9.0 is a list of secrets with random ids. They
@@ -107,8 +151,8 @@ func TestOldTokenizedSnapshot(t *testing.T) {
 	}
 	approveStored(t, m, peer, "redeem", old)
 	approveStored(t, m, peer, "delete", old)
-	id, _ := storeSecret(t, m, peer, "new", "")
-	if id != owner.principal().Name()+"/1" {
+	id, _ := storeNamedSecret(t, m, peer, "backup", "new", "")
+	if id != owner.principal().Name()+"/backup" {
 		t.Fatalf("id = %q", id)
 	}
 	// Both, and the human's grant, survive a restart.
@@ -186,13 +230,13 @@ func TestPolicyForMissingStoredSecretDoesNotInstallGrant(t *testing.T) {
 	m := newConcManager(t, storedConfig())
 	pA, idA := enrollTestPeer(t, m)
 	pB, _ := enrollTestPeer(t, m)
-	future := idA.principal().Name() + "/1"
+	future := idA.principal().Name() + "/staging"
 	approveStored(t, m, pB, "redeem", future)
 	redeemStoredProblem(t, m, pB, future, http.StatusForbidden)
 	if len(storedGrantTerms(t, m, pB)) != 0 || len(listStored(t, m, pB)) != 0 {
 		t.Fatal("missing secret created metadata or a grant")
 	}
-	id, _ := storeSecret(t, m, pA, storedCanary, "")
+	id, _ := storeNamedSecret(t, m, pA, "staging", storedCanary, "")
 	if id != future || redeemStored(t, m, pB, id) != storedCanary {
 		t.Fatal("an exact rule should apply when the reference exists")
 	}

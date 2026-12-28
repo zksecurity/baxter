@@ -19,27 +19,31 @@ import (
 )
 
 func printTokenizeUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bx tokenize [--description <text>]")
+	fmt.Fprintln(w, "Usage: bx tokenize --name <name> [--description <text>]")
 	fmt.Fprintln(w, "       bx tokenize --list")
 	fmt.Fprintln(w, "       bx tokenize --delete <ref>...")
 	fmt.Fprintln(w, "       bx tokenize --delete --all")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Read a secret from stdin, store it encrypted on Baxter, and print its")
-	fmt.Fprintln(w, "bxref:stored/<id> reference for bx run. Baxter checks secret.store,")
+	fmt.Fprintln(w, "bxref:stored/<agent>/<name> reference for bx run. Baxter checks secret.store,")
 	fmt.Fprintln(w, "secret.list, secret.redeem and secret.delete separately.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  --name <name>         Required when storing. Use a public name like pg-username.")
+	fmt.Fprintln(w, "                        Start with a lowercase letter. Use lowercase letters, digits")
+	fmt.Fprintln(w, "                        and single hyphens between words, up to 32 characters.")
+	fmt.Fprintln(w, "                        Each agent can use a name only once, even after deletion.")
 	fmt.Fprintln(w, "  --description <text>  Describe the secret for the people approving access to it")
 	fmt.Fprintln(w, "                        (up to 200 bytes, printable characters and spaces)")
 	fmt.Fprintln(w, "  --list                List the stored secrets you stored or hold a grant on")
 	fmt.Fprintln(w, "  --delete <ref>        Delete stored secrets (requires secret.delete on each)")
-	fmt.Fprintln(w, "  --all                 With --delete, delete every secret you hold a token:delete grant on")
+	fmt.Fprintln(w, "  --all                 With --delete, delete your enabled secrets if authorized")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Stdin must be a pipe or file (terminals are refused). One trailing newline")
 	fmt.Fprintln(w, "(\\n or \\r\\n) is stripped; all other bytes are kept verbatim. Each value may be")
 	fmt.Fprintln(w, "up to 64 KiB of UTF-8 without NUL bytes, and an identity may have stored at")
 	fmt.Fprintln(w, "most 64 secrets not yet deleted. Values survive a lock or restart.")
-	fmt.Fprintln(w, "Your initial grants end then. Baxter keeps the values encrypted.")
+	fmt.Fprintln(w, "Storing a value does not grant permission to redeem or delete it.")
 }
 
 func trimSingleTrailingNewline(raw []byte) []byte {
@@ -56,17 +60,20 @@ const (
 	tokenizeFlagDelete      = "delete"
 	tokenizeFlagAll         = "all"
 	tokenizeFlagList        = "list"
+	tokenizeFlagName        = "name"
 	tokenizeFlagDescription = "description"
 )
 
 // tokenizeFlagNames lists the flags parseTokenizeFlags accepts.
-var tokenizeFlagNames = []string{tokenizeFlagDelete, tokenizeFlagAll, tokenizeFlagList, tokenizeFlagDescription}
+var tokenizeFlagNames = []string{tokenizeFlagDelete, tokenizeFlagAll, tokenizeFlagList, tokenizeFlagName, tokenizeFlagDescription}
 
 type tokenizeFlags struct {
 	help           bool
 	deleteOpt      bool
 	deleteAll      bool
 	list           bool
+	hasName        bool
+	name           string
 	hasDescription bool
 	description    string
 	refs           []string
@@ -116,19 +123,21 @@ func parseTokenizeFlags(args []string) (tokenizeFlags, string, bool) {
 				return tokenizeFlags{}, "invalid flags", false
 			}
 			out.list = true
-		case tokenizeFlagDescription:
-			if out.hasDescription {
-				return tokenizeFlags{}, "--description given more than once", false
+		case tokenizeFlagName, tokenizeFlagDescription:
+			if name == tokenizeFlagName && out.hasName || name == tokenizeFlagDescription && out.hasDescription {
+				return tokenizeFlags{}, "--" + name + " given more than once", false
 			}
-			out.hasDescription = true
-			if hasEq {
-				out.description = val
-			} else {
+			if !hasEq {
 				if i+1 >= len(args) {
-					return tokenizeFlags{}, "missing value for --description", false
+					return tokenizeFlags{}, "missing value for --" + name, false
 				}
 				i++
-				out.description = args[i]
+				val = args[i]
+			}
+			if name == tokenizeFlagName {
+				out.name, out.hasName = val, true
+			} else {
+				out.description, out.hasDescription = val, true
 			}
 		default:
 			return tokenizeFlags{}, "invalid flags", false
@@ -150,15 +159,15 @@ func runTokenize(ctx context.Context, args []string, opts cliOptions) exitCode {
 	}
 
 	if pf.list {
-		if pf.deleteOpt || pf.deleteAll || pf.hasDescription || len(pf.refs) > 0 {
+		if pf.deleteOpt || pf.deleteAll || pf.hasName || pf.hasDescription || len(pf.refs) > 0 {
 			fmt.Fprintf(opts.stderr, "%s: --list takes no other options or arguments\n", command)
 			return exitUsage
 		}
 		return runTokenizeList(ctx, opts)
 	}
 	if pf.deleteOpt {
-		if pf.hasDescription {
-			fmt.Fprintf(opts.stderr, "%s: --description cannot be combined with --delete\n", command)
+		if pf.hasName || pf.hasDescription {
+			fmt.Fprintf(opts.stderr, "%s: --name and --description cannot be combined with --delete\n", command)
 			return exitUsage
 		}
 		if pf.deleteAll && len(pf.refs) > 0 {
@@ -178,6 +187,14 @@ func runTokenize(ctx context.Context, args []string, opts cliOptions) exitCode {
 	}
 	if len(pf.refs) > 0 {
 		fmt.Fprintf(opts.stderr, "%s: unexpected positional argument; run \"bx tokenize --help\" for usage\n", command)
+		return exitUsage
+	}
+	if !pf.hasName {
+		fmt.Fprintf(opts.stderr, "%s: --name is required when storing a credential\n", command)
+		return exitUsage
+	}
+	if err := secretpolicy.ValidateStoredName(pf.name); err != nil {
+		fmt.Fprintf(opts.stderr, "%s: %s\n", command, err)
 		return exitUsage
 	}
 	if err := secretpolicy.ValidateDescription(pf.description); err != nil {
@@ -239,7 +256,7 @@ func runTokenize(ctx context.Context, args []string, opts cliOptions) exitCode {
 	}
 	defer sess.Close()
 
-	res, err := sess.Tokenize(ctx, secretValue, pf.description)
+	res, err := sess.Tokenize(ctx, pf.name, secretValue, pf.description)
 	if err != nil {
 		printTokenizeError(opts.stderr, err)
 		return exitError

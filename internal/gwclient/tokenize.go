@@ -63,9 +63,12 @@ func ParseStoredReference(input string) (string, error) {
 // Tokenize stores value encrypted on Baxter with an optional display-only
 // description and returns its bxref:stored/<id> reference. The request uses
 // a single-use HTTP/3 connection without retries.
-func (s *GatewaySession) Tokenize(ctx context.Context, value, description string) (TokenizeResult, error) {
+func (s *GatewaySession) Tokenize(ctx context.Context, name, value, description string) (TokenizeResult, error) {
 	if err := s.requireInitialized(); err != nil {
 		return TokenizeResult{}, err
+	}
+	if err := secretpolicy.ValidateStoredName(name); err != nil {
+		return TokenizeResult{}, safeError(err.Error())
 	}
 	if len(value) == 0 {
 		return TokenizeResult{}, safeError("secret must not be empty")
@@ -81,9 +84,11 @@ func (s *GatewaySession) Tokenize(ctx context.Context, value, description string
 	}
 
 	payload, err := strictjson.Marshal(struct {
+		Name        string `json:"name"`
 		Value       string `json:"value"`
 		Description string `json:"description,omitempty"`
 	}{
+		Name:        name,
 		Value:       value,
 		Description: description,
 	})
@@ -133,7 +138,7 @@ func (s *GatewaySession) Tokenize(ctx context.Context, value, description string
 	if err := strictjson.Unmarshal(body, &out); err != nil {
 		return TokenizeResult{}, errors.New("invalid tokenize response from Baxter")
 	}
-	if _, err := secretpolicy.ParseStoredRef(out.Ref); err != nil {
+	if id, err := secretpolicy.ParseStoredRef(out.Ref); err != nil || id != s.generation().Record.Name+"/"+name {
 		return TokenizeResult{}, errors.New("invalid secret reference returned by Baxter")
 	}
 	return out, nil

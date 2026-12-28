@@ -33,7 +33,9 @@ For an **existing gateway**, follow these steps.
    approvals, keep every other decrypted byte and all policy helpers
    unchanged, including whitespace. If `tokenized.v1` exists, retain its
    original `tokenize.encryption-key`. Use a fresh database key.
-3. Upgrade the gateway and `bx`. At unlock, Baxter verifies and imports
+3. Upgrade the gateway and `bx`. Update scripts that create credentials
+   to supply a public name, for example `bx tokenize --name pg-username`.
+   Existing references keep working. At unlock, Baxter verifies and imports
    the old namespace, stored secrets, reference counters and compatible
    approvals. An unrelated configuration change or an unreadable rc.3
    approval invalidates the old approval set. Review
@@ -589,7 +591,9 @@ counters. Policy rules for `secret.store`, `secret.list`, `secret.redeem` and
 the counter so that a later value gets a new reference. Ordinary policy
 changes leave stored values intact.
 
-Secrets agents store with `bx tokenize` are bounded to 64 MiB globally, with a per-client cap of `64 MiB / configured_clients` and a per-identity cap of 1 MiB and 64 secrets, counted over the secrets an identity stored that are not yet deleted. Like namespace enrollment shares, per-client shares are admission caps rather than reservations: if a new client is added while existing clients hold more than their new share, the new client may be refused until existing secrets are deleted. Stored secrets survive lock, restart and agent revocation. Delete unused ones on the Credentials page (`/secrets`).
+Secrets agents store with `bx tokenize` are bounded to 64 MiB globally, with a per-client cap of `64 MiB / configured_clients` and a per-identity cap of 1 MiB and 64 secrets, counted over the secrets an identity stored that are not yet deleted. Like namespace enrollment shares, per-client shares are admission caps rather than reservations: if a new client is added while existing clients hold more than their new share, the new client may be refused until existing secrets are deleted. Stored secrets survive lock, restart and agent revocation. Agents must supply a short public name when storing a new credential. Baxter prefixes it with the authenticated agent ID. Each agent can use a name only once, even after deletion.
+
+Use the switch under **Credentials → Tokenized** (`/secrets`) to disable or re-enable a credential. Disabled credentials still count toward the storage limits and disappear from all agent operations. Only the administrator can re-enable them. An agent with `secret.delete` can remove an enabled value with `bx tokenize --delete <ref>`.
 
 Per-client active session limits (`clients.<name>.max-sessions`, default 128) reserve at least half of each client's slots for identities with approved grants (capping pending-only identities at `max-sessions / 2`) and give zero-grant SSH-only identities a separate bounded pool of `max-sessions`. Once a session enters `max-sessions`, it keeps counting against `max-sessions` until it ends rather than moving into the SSH-only pool.
 

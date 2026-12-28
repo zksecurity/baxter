@@ -93,6 +93,7 @@ var (
 	TokenizeCapacity          = define("tokenize_capacity")
 	TokenizeDisabled          = define("tokenize_disabled")
 	TokenizeLimit             = define("tokenize_limit")
+	TokenizeNameUsed          = define("tokenize_name_used")
 	TokenizeUnavailable       = define("tokenize_unavailable")
 	TooManyJobLogs            = define("too_many_job_logs")
 	TooManyPairs              = define("too_many_pairs")

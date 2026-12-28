@@ -347,6 +347,7 @@ var remoteErrors = []remoteErrorInfo{
 	{http.StatusUnprocessableEntity, errcode.TooManyJobLogs, "more than 25 jobs need their logs downloaded one by one; select one job with --job", true},
 	{http.StatusRequestEntityTooLarge, errcode.BodyTooLarge, "request body exceeds size limit", false},
 	{http.StatusRequestEntityTooLarge, errcode.ValueTooLarge, "secret exceeds 64 KiB limit", false},
+	{http.StatusConflict, errcode.TokenizeNameUsed, "this agent has already used that name, choose another", false},
 	{http.StatusTooManyRequests, errcode.TokenizeLimit, "this identity already has 64 stored secrets; delete unused secrets with \"bx tokenize --delete\" and try again", true},
 	{http.StatusTooManyRequests, errcode.TokenizeCapacity, "Baxter stored secret memory limit reached; delete unused secrets with \"bx tokenize --delete\" and try again", true},
 	{http.StatusTooManyRequests, errcode.RateLimited, "rate limit exceeded; retry later", true},

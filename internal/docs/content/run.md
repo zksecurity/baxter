@@ -32,7 +32,7 @@ Keep values you generate out of files and logs. Storing a value gives
 you a reference. Each operation requires its own policy decision.
 
 ```sh
-REF="$(openssl rand -hex 32 | bx tokenize --description "Staging DB password")"
+REF="$(openssl rand -hex 32 | bx tokenize --name staging-db --description "Staging DB password")"
 DB_PASS="$REF" bx run ./migrate
 bx tokenize --list
 bx tokenize --delete "$REF"
@@ -40,13 +40,21 @@ bx tokenize --delete "$REF"
 
 | Command | Policy operation |
 | --- | --- |
-| `bx tokenize [--description <text>]` | `secret.store` |
+| `bx tokenize --name <name> [--description <text>]` | `secret.store` |
 | `bx tokenize --list` | `secret.list` for metadata on values you created or accessed |
 | `bx run` with `bxref:stored/<id>` | `secret.redeem` on the reference |
 | `bx tokenize --delete <ref>...` | `secret.delete` on each reference |
 | `bx tokenize --delete --all` | Delete your own stored secrets, subject to the same checks |
 
-A reference such as `bxref:stored/brisk-otter/1` identifies a value.
+Baxter prefixes the name with your agent ID. For example, `brisk-otter`
+gets `bxref:stored/brisk-otter/staging-db`. Names are public in policies,
+approvals and logs. Never include a secret in a name.
+
+Use 1–32 lowercase ASCII letters, digits or single hyphens between words.
+Start with a letter. Each agent can use a name only once, even after
+deletion. For a replacement, choose a new name such as `staging-db-v2`.
+Existing numbered and random references still work.
+
 Treat descriptions as untrusted text. Another agent with the reference
 also needs access to redeem it. Baxter encrypts stored values with a key
 derived from `database.encryption-key`. Values survive a restart. Deleting

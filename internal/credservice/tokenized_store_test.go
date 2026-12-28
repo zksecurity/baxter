@@ -58,7 +58,7 @@ func TestTokenizedSnapshot(t *testing.T) {
 		return data
 	}
 	initial := read()
-	before := dbBytes(t, c.db, "SELECT payload FROM secret_counters")
+	before := dbBytes(t, c.db, "SELECT payload FROM secrets")
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0600 {
 		t.Fatal("secret file must be private")
 	}
@@ -71,8 +71,15 @@ func TestTokenizedSnapshot(t *testing.T) {
 	if rec := deleteStored(m, t.Context(), peer, other); rec.Code != http.StatusNoContent {
 		t.Fatal("delete failed")
 	}
-	if bytes.Equal(before[:24], dbBytes(t, c.db, "SELECT payload FROM secret_counters")[:24]) {
+	// A metadata update reseals the encrypted row with a new nonce.
+	if err := m.SetStoredEnabled(t.Context(), owner.ID(), id, false, concApprover, nil); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(before[:24], dbBytes(t, c.db, "SELECT payload FROM secrets")[:24]) {
 		t.Fatal("reused nonce on rewrite")
+	}
+	if err := m.SetStoredEnabled(t.Context(), owner.ID(), id, true, concApprover, nil); err != nil {
+		t.Fatal(err)
 	}
 
 	next := *cfg
@@ -117,6 +124,14 @@ func TestTokenizedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	refuse("corrupt ciphertext", cfg)
+	setFile(saved)
+	damaged = reopenStore(t, cfg)
+	// Drop only the reservation of a deleted credential, leaving every active row intact.
+	dbExec(t, damaged.core.db, "DELETE FROM stored_names WHERE ref NOT IN (SELECT ref FROM secrets)")
+	if err := damaged.Close(); err != nil {
+		t.Fatal(err)
+	}
+	refuse("missing reservation for a deleted credential", cfg)
 	setFile(saved[:20])
 	refuse("truncated file", cfg)
 	setFile(saved)
@@ -143,7 +158,7 @@ func TestTokenizedStoreWriteFailures(t *testing.T) {
 	if err := m.SetStoredEnabled(t.Context(), owner.ID(), id, false, concApprover, nil); err == nil {
 		t.Fatal("disabled credential without persisting the change")
 	}
-	create := control(m, t.Context(), peer, http.MethodPost, routeTokenize, `{"value":"failed creation"}`)
+	create := control(m, t.Context(), peer, http.MethodPost, routeTokenize, `{"name":"failed","value":"failed creation"}`)
 	all := control(m, t.Context(), peer, http.MethodDelete, routeTokenize, "")
 	for _, r := range []*httptest.ResponseRecorder{create, deleteStored(m, t.Context(), peer, id), all} {
 		if p := controlProblem(t, r, http.StatusServiceUnavailable); p.Code != errcode.TokenizeUnavailable || strings.Contains(p.Message, path) {

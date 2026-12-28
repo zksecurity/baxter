@@ -198,7 +198,7 @@ policy-agent:
 	}
 
 	// A refused operation can be reconsidered once another user message arrives.
-	out := runCommandInput(t, work, env, hidden, gwBin, "tokenize")
+	out := runCommandInput(t, work, env, hidden, gwBin, "tokenize", "--name", "fixture")
 	if out.code != 0 {
 		t.Fatalf("store: %d %q", out.code, out.err)
 	}

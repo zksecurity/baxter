@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -56,10 +57,17 @@ func tokenizePost(t *testing.T, m *Manager, p *http.Request, body string, status
 	return controlResult[tokenizeOutput](t, r, status)
 }
 
+var testSecretID atomic.Uint64
+
 // storeSecret stores value with description and returns its id.
 func storeSecret(t *testing.T, m *Manager, p *http.Request, value, description string) (string, tokenizeOutput) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]string{"value": value, "description": description})
+	return storeNamedSecret(t, m, p, fmt.Sprintf("item-%d", testSecretID.Add(1)), value, description)
+}
+
+func storeNamedSecret(t *testing.T, m *Manager, p *http.Request, name, value, description string) (string, tokenizeOutput) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"name": name, "value": value, "description": description})
 	out := tokenizePost(t, m, p, string(body), http.StatusOK)
 	id, err := secretpolicy.ParseStoredRef(out.Ref)
 	if err != nil {
@@ -130,7 +138,7 @@ func TestTokenizeRoundTripCrossIdentityAndDelete(t *testing.T) {
 	pB, _ := enrollTestPeer(t, m)
 
 	// Unauthenticated requests are rejected.
-	tokenizePost(t, m, nil, `{"value":"abc"}`, http.StatusUnauthorized)
+	tokenizePost(t, m, nil, `{"name":"example","value":"abc"}`, http.StatusUnauthorized)
 
 	defID, _ := storeSecret(t, m, pA, "first-secret", "")
 	id, _ := storeSecret(t, m, pA, storedCanary, "")
@@ -238,7 +246,7 @@ func TestTokenizeDescription(t *testing.T) {
 		"bidi \u202e CanaryBidi",
 		"escape \x1b[31mCanaryEsc",
 	} {
-		body, _ := json.Marshal(map[string]string{"value": "x", "description": bad})
+		body, _ := json.Marshal(map[string]string{"name": "example", "value": "x", "description": bad})
 		r := control(m, t.Context(), p, http.MethodPost, routeTokenize, string(body))
 		prob := controlProblem(t, r, http.StatusBadRequest)
 		if prob.Code != errcode.InvalidRequest || strings.Contains(r.Body.String(), "Canary") {
@@ -272,20 +280,25 @@ func TestTokenizeSizeLimitsValidationAndMixedRawBatch(t *testing.T) {
 	}
 
 	// 64 KiB + 1 byte is rejected with 413.
-	over64K, _ := json.Marshal(map[string]string{"value": strings.Repeat("a", secretpolicy.MaxStoredValueBytes+1)})
+	over64K, _ := json.Marshal(map[string]string{"name": "example", "value": strings.Repeat("a", secretpolicy.MaxStoredValueBytes+1)})
 	tokenizePost(t, m, p, string(over64K), http.StatusRequestEntityTooLarge)
 	tokenizePost(t, m, p, strings.Repeat(" ", maxTokenizeRequestBytes+1), http.StatusRequestEntityTooLarge)
 
-	// Validation errors; "name" is an unknown field.
+	// Bad values, malformed names and supplied owner IDs are refused.
 	for _, bad := range []string{
 		`{}`,
-		`{"value":""}`,
-		`{"value":null}`,
-		`{"value":123}`,
-		`{"name":"db-pass","value":"x"}`,
-		`{"value":"x","description":7}`,
-		`{"value":"has\u0000nul"}`,
-		`{"value":"ok","extra":"nope"}`,
+		`{"name":"example","value":""}`,
+		`{"name":"example","value":null}`,
+		`{"name":"example","value":123}`,
+		`{"value":"no name"}`,
+		`{"name":"","value":"x"}`,
+		`{"name":"1","value":"x"}`,
+		`{"name":"db-pass","name":"alias","value":"x"}`,
+		`{"name":"other-agent/db-pass","value":"x"}`,
+		`{"name":"db-pass","agent":"other-agent","value":"x"}`,
+		`{"name":"example","value":"x","description":7}`,
+		`{"name":"example","value":"has\u0000nul"}`,
+		`{"name":"example","value":"ok","extra":"nope"}`,
 	} {
 		tokenizePost(t, m, p, bad, http.StatusBadRequest)
 	}
@@ -323,7 +336,7 @@ func TestTokenizeRetainedAllocationExactSize(t *testing.T) {
 	p, _ := enrollTestPeer(t, m)
 
 	escapedVal := strings.Repeat("\x01", secretpolicy.MaxStoredValueBytes)
-	encEscaped, _ := json.Marshal(map[string]string{"value": escapedVal})
+	encEscaped, _ := json.Marshal(map[string]string{"name": "example", "value": escapedVal})
 	if len(encEscaped) < 5*len(escapedVal) {
 		t.Fatalf("expected multi-x JSON expansion for escaped value, got %d bytes", len(encEscaped))
 	}
@@ -359,7 +372,7 @@ func TestTokenizeGlobalByteBudget(t *testing.T) {
 		id2, _ := storeSecret(t, m, pA, strings.Repeat("b", 40), "")
 
 		// Budget full: another identity is refused without evicting A's values.
-		if prob := controlProblem(t, control(m, t.Context(), pB, http.MethodPost, routeTokenize, `{"value":"x"}`), http.StatusTooManyRequests); prob.Code != errcode.TokenizeCapacity {
+		if prob := controlProblem(t, control(m, t.Context(), pB, http.MethodPost, routeTokenize, `{"name":"example","value":"x"}`), http.StatusTooManyRequests); prob.Code != errcode.TokenizeCapacity {
 			t.Fatalf("global budget problem = %+v", prob)
 		}
 		if redeemStored(t, m, pA, id1) != strings.Repeat("a", 60) {
@@ -377,7 +390,7 @@ func TestTokenizeGlobalByteBudget(t *testing.T) {
 		if err := m.RevokeIdentity(t.Context(), ownerA.ID(), concApprover, nil); err != nil {
 			t.Fatal(err)
 		}
-		controlProblem(t, control(m, t.Context(), pB, http.MethodPost, routeTokenize, `{"value":"x"}`), http.StatusTooManyRequests)
+		controlProblem(t, control(m, t.Context(), pB, http.MethodPost, routeTokenize, `{"name":"example","value":"x"}`), http.StatusTooManyRequests)
 		if n, err := m.DeleteStoredSecrets(t.Context(), ownerA.ID(), "", concApprover, nil); err != nil || n != 1 {
 			t.Fatalf("DeleteStoredSecrets = %d, %v", n, err)
 		}
@@ -400,7 +413,7 @@ func TestStorageOperationsNeedIndependentRules(t *testing.T) {
 	testPolicy(cfg, `approval() :- request(_).`)
 	m := newConcManager(t, cfg)
 	p, id := enrollTestPeer(t, m)
-	tokenizePost(t, m, p, `{"value":"blocked"}`, http.StatusForbidden)
+	tokenizePost(t, m, p, `{"name":"example","value":"blocked"}`, http.StatusForbidden)
 	controlProblem(t, control(m, t.Context(), p, http.MethodGet, routeTokenize, ""), http.StatusForbidden)
 	approveRules(t, m, id, `allow() :- request("secret.store").`)
 	ref, _ := storeSecret(t, m, p, storedCanary, "")
@@ -751,7 +764,7 @@ func TestTokenizeCapPerIdentity(t *testing.T) {
 		id, _ := storeSecret(t, m, p, fmt.Sprintf("val-%d", i), "")
 		ids = append(ids, id)
 	}
-	if prob := controlProblem(t, control(m, t.Context(), p, http.MethodPost, routeTokenize, `{"value":"overflow"}`), http.StatusTooManyRequests); prob.Code != errcode.TokenizeLimit {
+	if prob := controlProblem(t, control(m, t.Context(), p, http.MethodPost, routeTokenize, `{"name":"example","value":"overflow"}`), http.StatusTooManyRequests); prob.Code != errcode.TokenizeLimit {
 		t.Fatalf("65th tokenize problem = %+v", prob)
 	}
 	approveStored(t, m, p, "delete", ids[0])
@@ -779,7 +792,7 @@ func (b *blockingBodyReader) Read(p []byte) (int, error) {
 func TestTokenizeFencedByRevoke(t *testing.T) {
 	m, c := reloadTestCore(t, enrolled.Config(t, storedConfig(), time.Now()))
 	p, owner := enrollTestPeer(t, m)
-	body := &blockingBodyReader{entered: make(chan struct{}), release: make(chan struct{}), r: strings.NewReader(`{"value":"must-not-install"}`)}
+	body := &blockingBodyReader{entered: make(chan struct{}), release: make(chan struct{}), r: strings.NewReader(`{"name":"example","value":"must-not-install"}`)}
 	rec := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
@@ -839,13 +852,13 @@ func TestTokenizeGWVersionCheck(t *testing.T) {
 	}
 
 	// Unauthenticated and invalid requests keep their normal denials.
-	wantDenial(send(http.MethodPost, routeTokenize, `{"value":"x"}`, false, "gw/v0.1.0"), http.StatusUnauthorized, "unauth POST")
+	wantDenial(send(http.MethodPost, routeTokenize, `{"name":"example","value":"x"}`, false, "gw/v0.1.0"), http.StatusUnauthorized, "unauth POST")
 	wantDenial(send(http.MethodDelete, routeTokenize, "", false, "gw/v0.1.0"), http.StatusUnauthorized, "unauth DELETE all")
-	wantDenial(send(http.MethodPost, routeTokenize, `{"value":""}`, true, "gw/v0.1.0"), http.StatusBadRequest, "invalid POST")
+	wantDenial(send(http.MethodPost, routeTokenize, `{"name":"example","value":""}`, true, "gw/v0.1.0"), http.StatusBadRequest, "invalid POST")
 	wantDenial(send(http.MethodDelete, routeTokenize+"/not-an-id", "", true, "gw/v0.1.0"), http.StatusBadRequest, "malformed DELETE ref")
 
 	// Outdated authenticated POST /gw/v1/tokenize returns 426 and stores nothing.
-	want426(send(http.MethodPost, routeTokenize, `{"value":"must-not-store"}`, true, "gw/v0.1.0"), "outdated POST")
+	want426(send(http.MethodPost, routeTokenize, `{"name":"example","value":"must-not-store"}`, true, "gw/v0.1.0"), "outdated POST")
 	c.mu.Lock()
 	storedBytes := c.storedBytes
 	c.mu.Unlock()
@@ -898,7 +911,7 @@ func TestTokenizePerClientShareAndPerIdentityByteCap(t *testing.T) {
 		for range perIdentity {
 			storeSecret(t, m, pA1, maxValue, "")
 		}
-		if prob := controlProblem(t, control(m, t.Context(), pA1, http.MethodPost, routeTokenize, `{"value":"x"}`), http.StatusTooManyRequests); prob.Code != errcode.TokenizeCapacity {
+		if prob := controlProblem(t, control(m, t.Context(), pA1, http.MethodPost, routeTokenize, `{"name":"example","value":"x"}`), http.StatusTooManyRequests); prob.Code != errcode.TokenizeCapacity {
 			t.Fatalf("per-identity byte cap problem = %+v", prob)
 		}
 		pA2, idA2 := enrollFor(enrolled.Token, "a2")
@@ -906,7 +919,7 @@ func TestTokenizePerClientShareAndPerIdentityByteCap(t *testing.T) {
 			storeSecret(t, m, pA2, maxValue, "")
 		}
 		pA3, _ := enrollFor(enrolled.Token, "a3")
-		if prob := controlProblem(t, control(m, t.Context(), pA3, http.MethodPost, routeTokenize, `{"value":"x"}`), http.StatusTooManyRequests); prob.Code != errcode.TokenizeCapacity {
+		if prob := controlProblem(t, control(m, t.Context(), pA3, http.MethodPost, routeTokenize, `{"name":"example","value":"x"}`), http.StatusTooManyRequests); prob.Code != errcode.TokenizeCapacity {
 			t.Fatalf("per-client share problem = %+v", prob)
 		}
 
@@ -927,7 +940,7 @@ func TestTokenizePerClientShareAndPerIdentityByteCap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		controlProblem(t, control(m, t.Context(), pA3, http.MethodPost, routeTokenize, `{"value":"x"}`), http.StatusTooManyRequests)
+		controlProblem(t, control(m, t.Context(), pA3, http.MethodPost, routeTokenize, `{"name":"example","value":"x"}`), http.StatusTooManyRequests)
 		for _, id := range []Identity{idA1, idA2} {
 			if _, err := m.DeleteStoredSecrets(t.Context(), id.ID(), "", concApprover, nil); err != nil {
 				t.Fatal(err)

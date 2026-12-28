@@ -21,6 +21,7 @@ func TestMigrationLedger(t *testing.T) {
 		"0001_initial.sql":          "7eba22ef880a86e97839b409a04fff0df454b75e32f6633965545f11905efa77",
 		"0002_policy_history.sql":   "93d2d792de1ee0affb9139184e056fa269d894333d9081f22d1f0c6e003bc75e",
 		"0003_credential_usage.sql": "7c0f337ee9a85757bce768289e67dbc7f939d7760ce48af9d0110610e8a0bb97",
+		"0004_stored_names.sql":     "8490c6c2359e20b3a5f5fbd39993e4e4e2f29560184384933c989851032a419e",
 	}
 	if len(pinned) != len(steps) {
 		t.Fatal("pin each new migration's digest")
@@ -73,17 +74,17 @@ func TestMigrationRollbackAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := migration{name: "0004_conversion.sql", sql: "CREATE TABLE copy_of_private (payload BLOB);"}
+	next := migration{name: "0005_conversion.sql", sql: "CREATE TABLE copy_of_private (payload BLOB);"}
 	next.digest = sha256.Sum256([]byte(next.sql))
 	next.convert = func(tx *Tx) error {
 		_, err := tx.Exec("INSERT INTO copy_of_private VALUES(?)", tx.Seal("copy", []byte("converted")))
 		return err
 	}
-	broken := migration{name: "0005_bad.sql", sql: "INVALID SQL"}
+	broken := migration{name: "0006_bad.sql", sql: "INVALID SQL"}
 	for _, fail := range []migration{
 		broken,
-		{name: "0005_convert.sql", sql: "SELECT 1", convert: func(*Tx) error { return errors.New("bad payload") }},
-		{name: "0005_fk.sql", sql: "PRAGMA defer_foreign_keys=ON; INSERT INTO policy_cursors VALUES('absent',x'ff')"},
+		{name: "0006_convert.sql", sql: "SELECT 1", convert: func(*Tx) error { return errors.New("bad payload") }},
+		{name: "0006_fk.sql", sql: "PRAGMA defer_foreign_keys=ON; INSERT INTO policy_cursors VALUES('absent',x'ff')"},
 	} {
 		if err := s.Do(func(tx *Tx) error { return migrate(tx, append(steps, next, fail), false) }); err == nil {
 			t.Fatal("bad upgrade succeeded")

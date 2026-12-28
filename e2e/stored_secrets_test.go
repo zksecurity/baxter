@@ -116,7 +116,7 @@ approval() :- request("secret.delete").`
 	}
 
 	// Storage, discovery and redemption are independent operations.
-	stored := alpha(secretValue+"\n", nil, "tokenize", "--description", description)
+	stored := alpha(secretValue+"\n", nil, "tokenize", "--name", "pg-username", "--description", description)
 	if stored.code != 0 || stored.err != "" || !strings.HasPrefix(stored.out, "bxref:stored/") {
 		t.Fatalf("bx tokenize: %+v", stored)
 	}
@@ -145,10 +145,10 @@ approval() :- request("secret.delete").`
 	if got := redeem(beta, ref); got.code != 4 || got.out != "" || !strings.Contains(got.err, "or no stored secret has it") {
 		t.Fatalf("beta redeem without a grant: %+v", got)
 	}
-	if want := "bxref:stored/" + alphaName + "/1"; ref != want {
+	if want := "bxref:stored/" + alphaName + "/pg-username"; ref != want {
 		t.Fatalf("reference = %q, want %q", ref, want)
 	}
-	missing := "bxref:stored/" + alphaName + "/2"
+	missing := "bxref:stored/" + alphaName + "/missing"
 	if a, b := redeem(beta, ref), redeem(beta, missing); b.code != a.code || b.err != strings.ReplaceAll(a.err, ref, missing) {
 		t.Fatalf("beta can tell a missing secret: %+v, %+v", a, b)
 	}
@@ -289,8 +289,11 @@ approval() :- request("secret.delete").`
 	}
 
 	restart()
-	// Its number is not given out again.
-	if got := alpha("next", nil, "tokenize"); got.out != "bxref:stored/"+alphaName+"/2\n" {
+	// Old approvals can never authorize a replacement value.
+	if got := alpha("replacement", nil, "tokenize", "--name", "pg-username"); got.code == 0 || got.out != "" || !strings.Contains(got.err, "already used") {
+		t.Fatalf("reused a deleted name or lost conflict diagnostic: %+v", got)
+	}
+	if got := alpha("next", nil, "tokenize", "--name=pg-password"); got.code != 0 || got.out != "bxref:stored/"+alphaName+"/pg-password\n" {
 		t.Fatalf("next reference: %+v", got)
 	}
 	if got := redeem(alpha, ref); got.code != 4 || !strings.Contains(got.err, "or no stored secret has it") {

@@ -52,9 +52,9 @@ func agentCall(t *testing.T, svc *credservice.Manager, peer *http.Request, metho
 	return rec
 }
 
-func storeForPage(t *testing.T, svc *credservice.Manager, peer *http.Request, description string) string {
+func storeForPage(t *testing.T, svc *credservice.Manager, peer *http.Request, name, description string) string {
 	t.Helper()
-	body, _ := json.Marshal(map[string]string{"value": storedPageValue, "description": description})
+	body, _ := json.Marshal(map[string]string{"name": name, "value": storedPageValue, "description": description})
 	rec := agentCall(t, svc, peer, http.MethodPost, "/gw/v1/tokenize", string(body))
 	var out struct {
 		Ref string `json:"ref"`
@@ -73,12 +73,12 @@ func TestStoredSecretsPageListsWithoutValues(t *testing.T) {
 		[]string{"Credentials", "example-service", "Proxy", "Tokenized", "bx tokenize"},
 		[]string{"No stored secrets.", "ConfiguredPageCanary", "/secrets/delete"})
 
-	ref := storeForPage(t, svc, peer, storedPageDescription)
-	plain := storeForPage(t, svc, peer, "")
+	ref := storeForPage(t, svc, peer, "pg-username", storedPageDescription)
+	plain := storeForPage(t, svc, peer, "pg-password", "")
 
 	page := request(http.MethodGet, "/secrets", nil)
 	expectPage(t, page, http.StatusOK, []string{
-		`aria-current="page">Credentials</a>`, "Tokenized", ref, plain, "<q><bdi>" + html.EscapeString(storedPageDescription) + "</bdi></q>", "No description", "Never", `action="/secrets/disable"`, `name="ref" value="` + ref + `"`,
+		`aria-current="page">Credentials</a>`, "Tokenized", ref, plain, "<bdi>" + storer + "/pg-username</bdi>", "<q><bdi>" + html.EscapeString(storedPageDescription) + "</bdi></q>", "No description", "Not used yet", `action="/secrets/disable"`, `name="ref" value="` + ref + `"`,
 		"example-service",
 	}, []string{storedPageValue, "ConfiguredPageCanary", "bx tokenize", "<script>", ">" + storer + "<", "Delete", "/secrets/delete", ">Action<", `data-label="Action"`, "26 bytes", "can redeem"})
 }
@@ -99,7 +99,7 @@ func TestStoredSecretsPagePermissions(t *testing.T) {
 	viewer := &storedViewerService{mockLockableService{stored: stored}}
 	request := renderTestUI(t, viewer, auditlog.New(io.Discard, 10))
 	expectPage(t, request(http.MethodGet, "/secrets", nil), http.StatusOK,
-		[]string{stored[0].Ref, "Never"}, []string{"Delete", `role="switch"`, "/secrets/disable", "/secrets/enable"})
+		[]string{stored[0].Ref, "Not used yet"}, []string{"Delete", `role="switch"`, "/secrets/disable", "/secrets/enable"})
 	for _, path := range []string{"/secrets/disable", "/secrets/enable"} {
 		if got := request(http.MethodPost, path, url.Values{"creator_id": {"sha256:x"}}); got.Code != http.StatusForbidden {
 			t.Fatalf("%s without gateway:revoke = %d", path, got.Code)
@@ -114,7 +114,7 @@ func TestStoredSecretsPagePermissions(t *testing.T) {
 
 func TestTokenizedCredentialToggle(t *testing.T) {
 	svc, peer, _ := storedPageService(t)
-	ref := storeForPage(t, svc, peer, "switch")
+	ref := storeForPage(t, svc, peer, "sample", "switch")
 	request := renderTestUI(t, svc, auditlog.New(io.Discard, 10))
 	views, err := svc.StoredSecrets(t.Context())
 	if err != nil || len(views) != 1 {

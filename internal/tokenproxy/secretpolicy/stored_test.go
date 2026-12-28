@@ -17,6 +17,10 @@ func TestValidateStoredID(t *testing.T) {
 		"brisk-otter/1",
 		"brisk-otter-2/10",
 		"brisk-otter/999999999",
+		"brisk-otter/a",
+		"great-prism/pg-username",
+		"brisk-otter-2/v2-db",
+		"brisk-otter/" + strings.Repeat("x", MaxStoredNameBytes),
 	}
 	for _, id := range valid {
 		if err := ValidateStoredID(id); err != nil {
@@ -33,7 +37,7 @@ func TestValidateStoredID(t *testing.T) {
 		"-" + hex32,
 		"a-" + hex32,
 		hex32 + "#gr_" + strings.Repeat("a", 64),
-		hex32 + "/extra",
+		hex32 + "/name/extra",
 		"bxref:stored/" + hex32,
 		"brisk-otter",
 		"brisk-otter/",
@@ -49,7 +53,17 @@ func TestValidateStoredID(t *testing.T) {
 		"brisk-otter/1/",
 		"brisk-otter/1/2",
 		"brisk-otter//1",
-		"brisk-otter/a",
+		"brisk-otter/a-",
+		"brisk-otter/-a",
+		"brisk-otter/ab--cd",
+		"brisk-otter/a/b",
+		"brisk-otter/../name",
+		"brisk-otter/1a",
+		"brisk-otter/x_y",
+		"brisk-otter/a\n",
+		"brisk-otter/db-Pass",
+		"brisk-otter/café",
+		"brisk-otter/" + strings.Repeat("x", MaxStoredNameBytes+1),
 		"brisk-otter/1000000000",
 		"brisk-otter/4294967297",
 		"brisk-otter/99999999999999999999999",
@@ -73,6 +87,7 @@ func TestStoredIDParts(t *testing.T) {
 		agent  string
 		number uint32
 	}{
+		"great-prism/pg-username":          {"great-prism", 0},
 		"brisk-otter-2/17":                 {"brisk-otter-2", 17},
 		"0123456789abcdef0123456789abcdef": {},
 	} {

@@ -272,8 +272,24 @@ func TestImportLegacyApprovalsAndStoredSecrets(t *testing.T) {
 		cfg.Tokenize.EncryptionKey = secret.String{}
 	}
 	m = reopenStore(t, cfg)
-	if next, _ := storeSecret(t, m, peer, "new value", ""); next != name+"/8" {
-		t.Fatalf("old counter not preserved: %q", next)
+	if next, _ := storeNamedSecret(t, m, peer, "next", "new value", ""); next != name+"/next" {
+		t.Fatalf("new reference after import: %q", next)
+	}
+	if err := m.core.db.Do(func(tx *database.Tx) error {
+		var blob []byte
+		if err := tx.QueryRow("SELECT payload FROM secret_counters").Scan(&blob); err != nil {
+			return err
+		}
+		var numbers map[string]uint32
+		if err := tx.Decode("secret_counters", blob, &numbers); err != nil {
+			return err
+		}
+		if numbers[name] != 7 {
+			t.Error("legacy counter changed during named creation")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	dbExec(t, m.core.db, "DELETE FROM secret_counters")
 	if err := m.Close(); err != nil {

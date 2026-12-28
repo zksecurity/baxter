@@ -54,7 +54,7 @@ func TestTokenizeOfflineUsageAndValidation(t *testing.T) {
 		if code != exitOK || out.Len() == 0 || errOut.Len() != 0 {
 			t.Fatalf("gw %v: code=%d stdout=%q stderr=%q", argv, code, out.String(), errOut.String())
 		}
-		if strings.Contains(out.String(), "--name") || !strings.Contains(out.String(), "bxref:stored/<id>") ||
+		if !strings.Contains(out.String(), "--name <name>") || !strings.Contains(out.String(), "bxref:stored/<agent>/<name>") ||
 			!strings.Contains(out.String(), "--description <text>") || !strings.Contains(out.String(), "--list") {
 			t.Fatalf("gw %v usage output = %q", argv, out.String())
 		}
@@ -68,8 +68,12 @@ func TestTokenizeOfflineUsageAndValidation(t *testing.T) {
 		{[]string{"tokenize", "--unknown-RAW_SENTINEL"}, "ok"},
 		{[]string{"tokenize", "--name"}, "ok"},
 		{[]string{"tokenize", "--name="}, "ok"},
-		{[]string{"tokenize", "--name=db-pass"}, "ok"},
-		{[]string{"tokenize", "--name", "db-pass"}, "ok"},
+		{[]string{"tokenize"}, "ok"},
+		{[]string{"tokenize", "--description", "no name"}, "ok"},
+		{[]string{"tokenize", "--name=db-pass", "--name", "other"}, "ok"},
+		{[]string{"tokenize", "--list", "--name=db-pass"}, "ok"},
+		{[]string{"tokenize", "--name", "123"}, "ok"},
+		{[]string{"tokenize", "--name", "other-agent/db-pass"}, "ok"},
 		{[]string{"tokenize", "--name", "INVALID_RAW_SENTINEL"}, "ok"},
 		{[]string{"tokenize", "positional-RAW_SENTINEL"}, "ok"},
 		{[]string{"tokenize", "--all"}, "ok"},
@@ -88,18 +92,18 @@ func TestTokenizeOfflineUsageAndValidation(t *testing.T) {
 		{[]string{"tokenize", "--list", "--description", "x"}, ""},
 		{[]string{"tokenize", "--description"}, "ok"},
 		{[]string{"tokenize", "--description", "a", "--description", "b"}, "ok"},
-		{[]string{"tokenize", "--description", "line\nRAW_SENTINEL"}, "ok"},
-		{[]string{"tokenize", "--description", "bidi \u202e RAW_SENTINEL"}, "ok"},
-		{[]string{"tokenize", "--description", strings.Repeat("RAW_SENTINEL", 20)}, "ok"},
+		{[]string{"tokenize", "--name", "test", "--description", "line\nRAW_SENTINEL"}, "ok"},
+		{[]string{"tokenize", "--name", "test", "--description", "bidi \u202e RAW_SENTINEL"}, "ok"},
+		{[]string{"tokenize", "--name", "test", "--description", strings.Repeat("RAW_SENTINEL", 20)}, "ok"},
 		{[]string{"tokenize", "--delete", "not-a-ref-RAW_SENTINEL"}, ""},
-		{[]string{"tokenize"}, ""},
-		{[]string{"tokenize"}, "\n"},
-		{[]string{"tokenize"}, "\r\n"},
-		{[]string{"tokenize"}, strings.Repeat("a", secretpolicy.MaxStoredValueBytes+1)},
-		{[]string{"tokenize"}, strings.Repeat("a", secretpolicy.MaxStoredValueBytes+1) + "\n"},
-		{[]string{"tokenize"}, strings.Repeat("a", secretpolicy.MaxStoredValueBytes) + "\n\n"},
-		{[]string{"tokenize"}, "bad\xffutf8"},
-		{[]string{"tokenize"}, "has\x00nul"},
+		{[]string{"tokenize", "--name", "db-pass"}, ""},
+		{[]string{"tokenize", "--name", "db-pass"}, "\n"},
+		{[]string{"tokenize", "--name", "db-pass"}, "\r\n"},
+		{[]string{"tokenize", "--name", "db-pass"}, strings.Repeat("a", secretpolicy.MaxStoredValueBytes+1)},
+		{[]string{"tokenize", "--name", "db-pass"}, strings.Repeat("a", secretpolicy.MaxStoredValueBytes+1) + "\n"},
+		{[]string{"tokenize", "--name", "db-pass"}, strings.Repeat("a", secretpolicy.MaxStoredValueBytes) + "\n\n"},
+		{[]string{"tokenize", "--name", "db-pass"}, "bad\xffutf8"},
+		{[]string{"tokenize", "--name", "db-pass"}, "has\x00nul"},
 	}
 	for _, tc := range usageCases {
 		var out, errOut bytes.Buffer
@@ -119,6 +123,19 @@ func TestTokenizeOfflineUsageAndValidation(t *testing.T) {
 	}
 }
 
+func TestTokenizeValidatesNameBeforeReading(t *testing.T) {
+	for _, args := range [][]string{{"tokenize"}, {"tokenize", "--name", "agent/db"}, {"tokenize", "--name=1"}} {
+		stdin := strings.NewReader("unread")
+		var stdout, stderr bytes.Buffer
+		code := runWithOptions(t.Context(), args, cliOptions{
+			getenv: func(string) string { return "" }, stdin: stdin, stdout: &stdout, stderr: &stderr, nowFn: time.Now,
+		})
+		if code != exitUsage || stdin.Len() != len("unread") || stdout.Len() != 0 || !strings.Contains(stderr.String(), "name") {
+			t.Fatalf("%v: expected name error before reading stdin, got %d %q", args, code, stderr.String())
+		}
+	}
+}
+
 func TestTokenizeRefusesTTYStdin(t *testing.T) {
 	master, slave, err := sshtest.OpenPTY()
 	if err != nil {
@@ -128,7 +145,7 @@ func TestTokenizeRefusesTTYStdin(t *testing.T) {
 	defer slave.Close()
 
 	var out, errOut bytes.Buffer
-	code := runWithOptions(t.Context(), []string{"tokenize"}, cliOptions{
+	code := runWithOptions(t.Context(), []string{"tokenize", "--name", "db-pass"}, cliOptions{
 		getenv: func(string) string { return "" },
 		stdin:  slave,
 		stdout: &out,
@@ -280,28 +297,28 @@ approval() :- request("secret.delete").`, TokenHash: config.HashClientToken(boot
 		}
 	}
 
-	// Identity A tokenizes a secret with a single trailing newline (like `echo $X | bx tokenize`):
+	// Identity A tokenizes a secret with a single trailing newline (like `echo $X | bx tokenize --name db-pass`):
 	// exactly one trailing \n is stripped; internal newline and Unicode are preserved.
-	tokOut, tokErr, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--description", descriptionCanary}, secretCanary+"\n")
+	tokOut, tokErr, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--description", descriptionCanary, "--name", "db-pass"}, secretCanary+"\n")
 	if code != 0 || tokErr != "" {
 		t.Fatalf("bx tokenize failed: code=%d stdout=%q stderr=%q", code, tokOut, tokErr)
 	}
 	ref := strings.TrimSuffix(tokOut, "\n")
 	storedID, err := secretpolicy.ParseStoredRef(ref)
-	if err != nil {
+	if err != nil || storedID != ownerName+"/db-pass" {
 		t.Fatalf("unexpected tokenize ref: %q", ref)
 	}
 	if strings.Contains(tokOut, secretCanary) {
 		t.Fatal("bx tokenize printed the secret value")
 	}
 
-	// The --name flag and references with a name of one's own are unknown.
-	if _, _, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--name", "db-pass"}, "rejected"); code != exitUsage {
-		t.Fatalf("bx tokenize --name: code=%d, want %d", code, exitUsage)
+	// The same name cannot overwrite the stored value.
+	if out, diagnostic, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--name", "db-pass"}, "rejected"); code != exitError || out != "" || !strings.Contains(diagnostic, "already used") || strings.Contains(diagnostic, "rejected") {
+		t.Fatalf("duplicate name: code=%d, stderr=%q", code, diagnostic)
 	}
 	if _, _, code := runGW(workA, baseEnv(workA, "MY_SECRET=bxref:stored/db-pass/"+storedID),
 		[]string{"run", "/bin/sh", "-c", "exit 0"}, ""); code != exitUsage {
-		t.Fatalf("bx run with a named ref: code=%d, want %d", code, exitUsage)
+		t.Fatalf("bx run with an extra path segment: code=%d, want %d", code, exitUsage)
 	}
 
 	// Creating a reference confers no extra access.
@@ -340,7 +357,7 @@ approval() :- request("secret.delete").`, TokenHash: config.HashClientToken(boot
 		{"double-nl", "keep-one-nl\n\n", "keep-one-nl\n"},
 		{"exact-64k-crlf", strings.Repeat("Z", secretpolicy.MaxStoredValueBytes) + "\r\n", strings.Repeat("Z", secretpolicy.MaxStoredValueBytes)},
 	} {
-		out, errOut, code := runGW(workA, baseEnv(workA), []string{"tokenize"}, tc.stdin)
+		out, errOut, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--name=" + tc.name}, tc.stdin)
 		if code != 0 || errOut != "" {
 			t.Fatalf("tokenize %s failed: code=%d stderr=%q", tc.name, code, errOut)
 		}
@@ -431,7 +448,7 @@ approval() :- request("secret.delete").`, TokenHash: config.HashClientToken(boot
 	}
 
 	// Multi-ref delete continues deleting remaining refs even when an earlier ref is missing.
-	refStayOut, _, code := runGW(workA, baseEnv(workA), []string{"tokenize"}, "second-val")
+	refStayOut, _, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--name", "example-0"}, "second-val")
 	if code != 0 {
 		t.Fatalf("tokenize second failed: %d", code)
 	}
@@ -446,11 +463,11 @@ approval() :- request("secret.delete").`, TokenHash: config.HashClientToken(boot
 	}
 
 	// Store two secrets and remove both with --delete --all.
-	ref1Out, _, code := runGW(workA, baseEnv(workA), []string{"tokenize"}, "first-ephemeral")
+	ref1Out, _, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--name", "example-1"}, "first-ephemeral")
 	if code != 0 {
 		t.Fatalf("tokenize first failed: %d", code)
 	}
-	ref2Out, _, code := runGW(workA, baseEnv(workA), []string{"tokenize"}, "second-ephemeral")
+	ref2Out, _, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--name", "example-2"}, "second-ephemeral")
 	if code != 0 {
 		t.Fatalf("tokenize second failed: %d", code)
 	}
@@ -465,7 +482,7 @@ approval() :- request("secret.delete").`, TokenHash: config.HashClientToken(boot
 
 	// bx tokenize emits a safe diagnostic and never echoes the stdin secret value on failure.
 	var scrubErr bytes.Buffer
-	scrubCode := runWithOptions(t.Context(), []string{"tokenize"}, cliOptions{
+	scrubCode := runWithOptions(t.Context(), []string{"tokenize", "--name", "db-pass"}, cliOptions{
 		cwd:    workA,
 		getenv: func(string) string { return "" },
 		stdin:  strings.NewReader(secretCanary + "\n"),

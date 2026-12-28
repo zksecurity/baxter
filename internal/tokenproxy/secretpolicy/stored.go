@@ -3,6 +3,7 @@ package secretpolicy
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -33,8 +34,10 @@ func IsStoredPermission(permission string) bool {
 const (
 	// StoredIDHexLen is the width of a random id, as given out before v0.9.0.
 	StoredIDHexLen = 32
-	// MaxStoredNumber is the highest number in the id of a stored secret.
+	// MaxStoredNumber is the highest number issued in legacy references.
 	MaxStoredNumber = 999_999_999
+	// MaxStoredNameBytes caps the public part chosen by the agent.
+	MaxStoredNameBytes = 32
 	// MaxStoredPerIdentity caps the stored secrets one identity has stored
 	// and not yet deleted.
 	MaxStoredPerIdentity = 64
@@ -48,24 +51,37 @@ const (
 // does not give out.
 var ErrInvalidStoredRef = errors.New("invalid stored secret reference")
 
-// StoredID returns the id of the secret that agent stored as its number-th.
+var storedName = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+
+// ValidateStoredName validates the public, agent-local name for a new
+// credential. A leading letter keeps legacy numbered references disjoint.
+func ValidateStoredName(name string) error {
+	if len(name) > MaxStoredNameBytes || !storedName.MatchString(name) {
+		return fmt.Errorf("name must start with a lowercase letter and contain at most %d characters (lowercase letters, digits and single hyphens between words)", MaxStoredNameBytes)
+	}
+	return nil
+}
+
+// StoredID returns a legacy numbered ID.
 func StoredID(agent string, number uint32) string {
 	return agent + "/" + strconv.FormatUint(uint64(number), 10)
 }
 
-// ParseStoredID reads the part of a reference after bxref:stored/. It is
-// <agent>/<number>, or 32 lowercase hex characters for secrets stored before
-// v0.9.0, for which agent and number are zero. There is one way to write each.
+// ParseStoredID reads <agent>/<name> after bxref:stored/. Number is nonzero
+// only for legacy numbered IDs. Older random IDs have no agent or number.
 func ParseStoredID(id string) (agent string, number uint32, err error) {
-	agent, digits, ok := strings.Cut(id, "/")
+	agent, part, ok := strings.Cut(id, "/")
 	if !ok {
 		return "", 0, validateRandomID(id)
 	}
-	n, err := strconv.ParseUint(digits, 10, 32)
-	if err != nil || n == 0 || n > MaxStoredNumber || StoredID(agent, uint32(n)) != id {
+	if _, _, err := agentpki.ValidateName(agent); err != nil {
 		return "", 0, ErrInvalidStoredRef
 	}
-	if _, _, err := agentpki.ValidateName(agent); err != nil {
+	if ValidateStoredName(part) == nil {
+		return agent, 0, nil
+	}
+	n, err := strconv.ParseUint(part, 10, 32)
+	if err != nil || n == 0 || n > MaxStoredNumber || StoredID(agent, uint32(n)) != id {
 		return "", 0, ErrInvalidStoredRef
 	}
 	return agent, uint32(n), nil

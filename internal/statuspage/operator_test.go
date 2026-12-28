@@ -21,7 +21,7 @@ import (
 
 func TestOperatorActions(t *testing.T) {
 	svc, peer, id := storedPageService(t)
-	storeForPage(t, svc, peer, "release")
+	storeForPage(t, svc, peer, "release-key", "release")
 	request := renderTestUI(t, svc, auditlog.New(io.Discard, 10))
 	get := func() string { return request("GET", "/", nil).Body.String() }
 	post := func(path, label string) {
@@ -139,7 +139,7 @@ func TestRenameDuringApproval(t *testing.T) {
 
 func TestOperatorOriginAndViewerRestrictions(t *testing.T) {
 	svc, peer, id := storedPageService(t)
-	storeForPage(t, svc, peer, "release")
+	storeForPage(t, svc, peer, "release-key", "release")
 	h := NewHandler(svc, &stubUIAuth{}, nil, "", WithBaseURL("https://ui.example"))
 	w := httptest.NewRecorder()
 	if err := h.createSession(w, "https://idp.example", idp.User{Sub: "approver-1"}); err != nil {
@@ -174,7 +174,7 @@ func TestOperatorOriginAndViewerRestrictions(t *testing.T) {
 
 func TestDeleteAgentRetiresIdentity(t *testing.T) {
 	svc, peer, id := storedPageService(t)
-	ref := storeForPage(t, svc, peer, "release")
+	ref := storeForPage(t, svc, peer, "release-key", "release")
 	request := renderTestUI(t, svc, auditlog.New(io.Discard, 10))
 	page := request("GET", "/", nil)
 	token := extractCSRF(t, page.Body.String())

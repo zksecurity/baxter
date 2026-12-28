@@ -33,7 +33,7 @@ func TestTokenizeDisablesCoreDumpsBeforeReadingStdin(t *testing.T) {
 	}
 	reader := &dumpableCheckReader{data: strings.NewReader("")}
 	var out, errOut bytes.Buffer
-	code := runWithOptions(t.Context(), []string{"tokenize"}, cliOptions{
+	code := runWithOptions(t.Context(), []string{"tokenize", "--name", "db-pass"}, cliOptions{
 		getenv: func(string) string { return "" },
 		stdin:  reader,
 		stdout: &out,

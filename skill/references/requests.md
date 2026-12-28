@@ -97,7 +97,7 @@ end access. Check `bx intent list` for the active instructions and deadlines.
 | `bx rm` | `--grant <id>`, `--all` | End a grant or session. A policy can authorize the next operation again. To withdraw a policy, use its approval ID. |
 | `bx docs policy` | | Read the language reference. |
 | `bx skill` | `--intent-first` | Print the bundled guide. Use `bx skill install <dir>` to install it. |
-| `bx tokenize` | `--description <text>`, `--list`, `--delete`, `--all` | See [secrets](secrets.md). |
+| `bx tokenize` | `--name <name>` (required to store), `--description <text>`, `--list`, `--delete`, `--all` | See [secrets](secrets.md). |
 | `bx run PROG [ARGS...]` | | See [secrets](secrets.md). |
 | `bx git`, `bx gh` | native | See [GitHub and git](github.md). |
 | `bx ssh` | `-4`, `-6`, `-T`, `-p`, `-o SendEnv=GIT_PROTOCOL` | See [SSH](ssh.md). |
@@ -208,6 +208,7 @@ GitHub operation errors below describe the direct API. Native `gh` prints its ow
 | `topic_not_found` | Unknown `bx docs` topic. |
 | `stored_missing` | Only from a Baxter before v0.9: no stored secret has this reference. Newer ones answer `grant_missing` as for a secret you have no access to. Check with whoever stored it. |
 | `tokenize_disabled` | Encrypted storage is unavailable. Ask the operator to check the gateway. |
+| `tokenize_name_used` | This agent already used that name. Check `bx tokenize --list` if a prior write was interrupted. Choose a new name for a new value. |
 | `tokenize_unavailable` | Baxter could not confirm the write. Check `bx tokenize --list` before retrying and tell the operator. |
 | `tokenize_limit`, `tokenize_capacity` | Too many stored secrets. `bx tokenize --delete` unused ones. |
 | `value_too_large` | Secret over 64 KiB. |
@@ -218,8 +219,8 @@ GitHub operation errors below describe the direct API. Native `gh` prints its ow
 | `upstream_error` | `bx hcloud` DNS call that Hetzner failed without an error code of its own. Retry. |
 | `shutting_down`, `store_fenced`, `store_unavailable`, `issuer_unavailable`, `clock_not_advanced`, `internal_error` | Baxter could not complete the request. Retry later; tell the human if it persists. |
 
-Baxter v0.9 requires `bx` v0.9 or later, which knows references such as
-`bxref:stored/brisk-otter/1`. A v0.5 client cannot connect to the UDP listener
+Use `bx` v0.9.0-rc.4 or later to create named references such as
+`bxref:stored/brisk-otter/staging-db`. A v0.5 client cannot connect to the UDP listener
 at all. If Baxter returns HTTP 426, `bx` exits with status 1
 and reports the minimum version. Ask the human to upgrade `bx`.
 

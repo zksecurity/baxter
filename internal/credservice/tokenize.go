@@ -75,6 +75,7 @@ func (b *secretBytes) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 }
 
 type tokenizeInput struct {
+	Name        string      `json:"name"`
 	Value       secretBytes `json:"value"`
 	Description string      `json:"description,omitzero"`
 }
@@ -193,7 +194,6 @@ func (c *memoryCore) clearAllStoredLocked() {
 	c.storedBytes = 0
 	clear(c.storedBytesByClient)
 	clear(c.storedByCreator)
-	clear(c.storedNumbers)
 }
 
 // No stored value or free-form description becomes input to the policy agent.
@@ -243,6 +243,9 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 		in.Value = nil
 	}()
 
+	if err := secretpolicy.ValidateStoredName(in.Name); err != nil {
+		return writeControlError(w, http.StatusBadRequest, errcode.InvalidRequest, err.Error(), nil)
+	}
 	if len(in.Value) == 0 {
 		return writeControlError(w, http.StatusBadRequest, errcode.InvalidRequest, "Secret value must not be empty.", nil)
 	}
@@ -303,7 +306,7 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 	if c.storedBytes+len(storedValue) > c.maxStoredBytes ||
 		c.storedBytesByClient[client]+len(storedValue) > c.maxStoredBytesForClientLocked() {
 		c.unlock()
-		return writeControlError(w, http.StatusTooManyRequests, errcode.TokenizeCapacity, "The stored secret memory cap for this client or Baxter has been reached. Delete unused secrets with \"bx tokenize --delete\", or ask the human to delete them on the Stored secrets page, and try again.", nil)
+		return writeControlError(w, http.StatusTooManyRequests, errcode.TokenizeCapacity, "The stored secret memory cap for this client or Baxter has been reached. Delete unused secrets with \"bx tokenize --delete\" and try again.", nil)
 	}
 	owner := identity.ID()
 	usage := c.storedByCreator[owner]
@@ -315,19 +318,16 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 		c.unlock()
 		return writeControlError(w, http.StatusTooManyRequests, errcode.TokenizeCapacity, "This identity's stored secret memory limit has been reached. Delete unused secrets with \"bx tokenize --delete\" and try again.", nil)
 	}
-	number := c.storedNumbers[p.Name()] + 1
-	if number > secretpolicy.MaxStoredNumber {
-		c.unlock()
-		return writeControlError(w, http.StatusTooManyRequests, errcode.TokenizeCapacity, "This agent has used all numbers for its references. Enroll again to store more secrets.", nil)
-	}
-	id := secretpolicy.StoredID(p.Name(), number)
+	id := p.Name() + "/" + in.Name
 	sec := &storedSecret{
 		id: id, creatorName: p.Name(), creatorID: owner, client: client,
 		description: in.Description, value: storedValue, createdAt: now,
 	}
 	if err := c.updateStoredLocked(sec, nil, now); err != nil {
-		stored = c.stored[id] != nil
 		c.unlock()
+		if errors.Is(err, errStoredNameUsed) {
+			return writeControlError(w, http.StatusConflict, errcode.TokenizeNameUsed, "This agent has already used that name. Choose another.", nil)
+		}
 		return writeControlError(w, http.StatusServiceUnavailable, errcode.TokenizeUnavailable, err.Error(), nil)
 	}
 	stored = true
