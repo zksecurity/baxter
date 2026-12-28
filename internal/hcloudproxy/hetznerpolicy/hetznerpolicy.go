@@ -1,16 +1,4 @@
-// Package hetznerpolicy is the Hetzner backend's policy surface that the
-// core calls by name: the hcloud:* and hetzner:storage:* permissions, the
-// project, label selector and DNS target grammar with its covering and
-// wide-index rules, the project, label and DNS name validators the Hetzner
-// API proxy runtime shares, the `hetzner` configuration with its
-// validation and credential rows, and the parsing and matching of the
-// hcloud:* and hetzner:storage:* credential group rules. It also holds the
-// pure credential logic credservice calls (CatalogProjects, WidePair,
-// AuthorizeProject, AppendProjectPairs), the HetznerAuthResult the proxy
-// runtime receives, and the capability descriptions of the configured
-// projects. The hooks that run under the credservice core lock must stay
-// pure: no locks, no I/O. It imports only the stdlib and the shared grantval
-// and cfgval leaves, never grants, config, credservice, statuspage, docs,
-// idp or a backend runtime package, so the core can call it by name; the
-// policy proxy runtime lives in package hcloudproxy.
+// Package hetznerpolicy validates Hetzner configuration, projects and DNS
+// targets. These types describe provider requests for the policy evaluator
+// and the Hetzner relay.
 package hetznerpolicy

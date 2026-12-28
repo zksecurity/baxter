@@ -867,7 +867,7 @@ func sanitizePairResult(p RequestPairResult) RequestPairResult {
 
 // SanitizeCapabilities returns a copy of caps with prose and metadata string
 // fields passed through SanitizeDisplayText while preserving exact identifier
-// names (allowed_bases, grant targets, and standing and instant rule targets) verbatim.
+// names (allowed_bases and grant targets) verbatim.
 func SanitizeCapabilities(caps CapabilitiesResponse) CapabilitiesResponse {
 	caps.GatewayVersion = SanitizeDisplayText(caps.GatewayVersion)
 	caps.MinGWVersion = SanitizeDisplayText(caps.MinGWVersion)

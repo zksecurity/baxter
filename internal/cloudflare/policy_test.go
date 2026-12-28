@@ -26,14 +26,6 @@ func TestGrantCatalogAndPair(t *testing.T) {
 		if err != nil || pair.String() != "cloudflare:dns example.com" {
 			t.Fatalf("ParsePair = %v, %v", pair, err)
 		}
-		rule, err := ParseRule("cloudflare:*", "*")
-		if err != nil || !rule.MatchesPair(pair) {
-			t.Fatalf("rule %v did not match %v: %v", rule, pair, err)
-		}
-		pair.Target.Kind = grantval.TargetRepo
-		if rule.MatchesPair(pair) {
-			t.Fatal("rule matched a different target kind")
-		}
 	}
 	for _, catalog := range []*grantval.Catalog{{}, cat} {
 		if _, err := ParsePair("cloudflare:other", "bad", catalog); err == nil || err.Error() != `unknown cloudflare scope "other"` {

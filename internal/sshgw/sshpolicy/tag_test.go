@@ -337,12 +337,6 @@ func TestSignTagPermissionGrammarAndCapabilities(t *testing.T) {
 	if _, err := ParseSignPair(PermSignTag, "v1"); err == nil {
 		t.Fatal("ParseSignPair(sign:tag, non-empty) unexpectedly succeeded")
 	}
-	if err := ValidateSignRule(PermSignTag, ""); err != nil {
-		t.Fatalf("ValidateSignRule(sign:tag, empty): %v", err)
-	}
-	if err := ValidateSignRule(PermSignTag, "v1"); err == nil || !strings.Contains(err.Error(), "sign:tag") {
-		t.Fatalf("ValidateSignRule(sign:tag, v1) = %v, want error naming sign:tag", err)
-	}
 	caps := SigningPermissionCapabilities()
 	var perms []string
 	for _, c := range caps {

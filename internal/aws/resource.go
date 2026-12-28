@@ -36,16 +36,12 @@ func (t Target) MappingDescription() string {
 	return fmt.Sprintf("Source %s %q. Destination Lambda function %q.", service, source, strings.TrimPrefix(dest, "function:"))
 }
 
-func (t Target) valid(kind resourceKind, rule bool) bool {
+func (t Target) valid(kind resourceKind) bool {
 	switch kind {
 	case account:
 		return t.Resource == ""
 	case bucket, object:
-		arn := t.Resource
-		if rule && kind == object && strings.HasSuffix(arn, "/*") {
-			arn = strings.TrimSuffix(arn, "*") + "key"
-		}
-		return validS3Resource(kind, arn)
+		return validS3Resource(kind, t.Resource)
 	case role:
 		return roleARN.MatchString(t.Resource)
 	}

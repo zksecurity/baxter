@@ -358,9 +358,8 @@ func (r *projectReader) authorize(key string, pair grants.Pair) (bool, error) {
 	return r.readable[key], nil
 }
 
-// checkLive refuses the result when auth, or a grant or standing rule behind
-// anything r let through, has ended. An agent operation checks the same ones
-// again before it answers.
+// checkLive checks every authorization used to assemble a project result.
+// The HTTP handler checks them again before returning the response.
 func (r *projectReader) checkLive(tool string, auth *credservice.AuthorizationResult) error {
 	auths := append([]*credservice.AuthorizationResult{auth}, r.auths...)
 	if companion, ok := r.ctx.Value(companionAuthKey{}).(*credservice.AuthorizationResult); ok {

@@ -38,9 +38,8 @@ var ErrCertificateExpired = fmt.Errorf("%w: certificate outside its validity per
 
 var errCertificateValidity = ErrCertificateExpired
 
-// errNoAuthoritySlot reports that a current identity holds no authority slot
-// yet. Only this error, never another ErrInvalidSession, lets standing access
-// start a slot: the identity itself has passed checkIdentityLocked.
+// errNoAuthoritySlot is the only ErrInvalidSession that permits starting
+// a policy session. The identity has already passed checkIdentityLocked.
 var errNoAuthoritySlot = fmt.Errorf("%w: no authority slot", ErrInvalidSession)
 
 type identityReset struct {

@@ -46,42 +46,6 @@ func TestParsePermission(t *testing.T) {
 	}
 }
 
-func TestRuleMatching(t *testing.T) {
-	cases := []struct {
-		perm, target string
-		reqPerm, req string
-		want         bool
-	}{
-		{"cloudflare:dns-edit", "example.com", "cloudflare:dns-edit", "example.com", true},
-		{"cloudflare:dns-edit", "Example.Com", "cloudflare:dns-edit", "example.com", true},
-		{"cloudflare:dns-edit", "example.com", "cloudflare:dns-edit", "sub.example.com", false},
-		{"cloudflare:dns-edit", "example.com", "cloudflare:dns-edit", "example.org", false},
-		{"cloudflare:dns-edit", "example.com", "cloudflare:dns-edit", "account", false},
-		{"cloudflare:dns-edit", "example.com", "cloudflare:cache-purge", "example.com", false},
-		{"cloudflare:dns-edit", "*", "cloudflare:dns-edit", "example.org", true},
-		{"cloudflare:dns-edit", "*", "cloudflare:dns-edit", "account", false},
-		{"cloudflare:workers", "account", "cloudflare:workers", "account", true},
-		{"cloudflare:*", "example.com", "cloudflare:cache-purge", "example.com", true},
-		{"cloudflare:*", "account", "cloudflare:workers", "account", true},
-		{"cloudflare:*", "account", "cloudflare:workers", "example.com", false},
-		{"cloudflare:dns-edit", "example.com", "token:use", "example.com", false},
-	}
-	for _, c := range cases {
-		r, err := cloudflare.ParseRule(c.perm, c.target)
-		if err != nil {
-			t.Fatalf("ParseRule(%q, %q): %v", c.perm, c.target, err)
-		}
-		if got := r.Matches(c.reqPerm, c.req); got != c.want {
-			t.Errorf("rule %s %s vs %s %s = %v, want %v", c.perm, c.target, c.reqPerm, c.req, got, c.want)
-		}
-	}
-	for _, bad := range [][2]string{{"cloudflare:dns-edit", ""}, {"cloudflare:dns-edit", "*.example.com"}, {"cloudflare:", "example.com"}, {"cloudflare:a*", "example.com"}} {
-		if _, err := cloudflare.ParseRule(bad[0], bad[1]); err == nil {
-			t.Errorf("ParseRule(%q, %q) accepted", bad[0], bad[1])
-		}
-	}
-}
-
 func TestConfigValidate(t *testing.T) {
 	valid := func() *cloudflare.Config {
 		return &cloudflare.Config{

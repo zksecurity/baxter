@@ -102,12 +102,8 @@ func invalidCloudflareSelection(grant cloudflareGrant, reason string) error {
 	return safeSentinel(ErrCloudflareUsage, msg)
 }
 
-// selectCloudflareGrant picks the grant to use: the explicit selection if a
-// live grant or a standing rule covers it, or else the only candidate among
-// the live Cloudflare grants and the standing rules that name one scope and
-
-// Selection chooses a destination for a scoped bearer. Each use is authorized
-// by the server, including when the client supplies an explicit selection.
+// selectCloudflareGrant takes an explicit destination or the one unambiguous
+// live route. The server authorizes each operation through the bearer.
 func selectCloudflareGrant(selected string, live []RequestPairResult, now time.Time) (grant cloudflareGrant, ok bool, err error) {
 	if selected != "" {
 		g, err := parseCloudflareGrant(selected)
@@ -154,9 +150,8 @@ func CloudflareNoRoute() CloudflareWiring {
 	return CloudflareWiring{baseURL: cloudflareNoRouteURL, token: secret.New(CloudflareNoGrantToken)}
 }
 
-// PrepareCloudflare returns the cf environment for every cf invocation: the
-// Baxter's forwarding URL as the API base and, when a Cloudflare grant or
-// standing access is selectable, its forwarding bearer as the API token. Without one the token
+// PrepareCloudflare sets up the forwarding URL and bearer for cf.
+// Without a selected destination the token
 // is CloudflareNoGrantToken. Without a Baxter route for cf it fails with
 // ErrCloudflareOffline or ErrCloudflareNotConfigured, and when Baxter
 // cannot be reached or used with a *CloudflareGatewayError. A malformed
@@ -234,9 +229,7 @@ func (relay *ToolRelay) PrepareCloudflare(ctx context.Context, opts SessionOptio
 		return noGrant()
 	case selected != "" && errors.As(err, &remote):
 		if reason, ok := remote.invalidTarget(); ok {
-			// A wildcard standing rule covers the selection, but the
-			// Baxter cannot use it (no such zone, or the scope does
-			// not fit the target): the agent's selection is wrong.
+			// The named zone cannot be resolved or the scope does not fit.
 			return CloudflareWiring{}, invalidCloudflareSelection(grant, reason)
 		}
 		return CloudflareWiring{}, cloudflareGatewayFailure(ctx, err)

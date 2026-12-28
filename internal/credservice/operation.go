@@ -5,11 +5,8 @@ import (
 	"sync"
 )
 
-// An operation holds every grant it is authorized under until it ends, so
-// the standing access limit never replaces a record that work in flight
-// depends on (§5.1a). Revocation, expiry and reload still end held grants;
-// a hold only keeps a record from being chosen to make room.
-
+// An operation holds its grants so they cannot be evicted to make room
+// while work is in flight. Expiry, revocation and reload still apply.
 type operationKey struct{}
 
 type operation struct {

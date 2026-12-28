@@ -78,10 +78,8 @@ func TestAWSJSONTargets(t *testing.T) {
 			}
 		}
 		if tc.qualifier != "" {
-			rule, err := ParseRule(call.Permission, call.Target.String())
-			other := call.Target
-			other.FunctionARN += "-new"
-			if err != nil || !rule.Matches(call.Target) || rule.Matches(other) {
+			target, err := ParseTarget(call.Permission, call.Target.String())
+			if err != nil || target != call.Target || target.FunctionARN == "" {
 				t.Errorf("%s lost destination scope", tc.path)
 			}
 		}

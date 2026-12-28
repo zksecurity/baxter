@@ -19,22 +19,4 @@ func TestWidePair(t *testing.T) {
 	if base, ok := WidePair(sftp); !ok || base != wide {
 		t.Fatalf("WidePair(sftp) = %v, %v", base, ok)
 	}
-	if !MatchesBox("ssh:dev:agent:sftp", "", sftp) || MatchesBox("ssh:dev:agent:exec", "", sftp) {
-		t.Fatal("SFTP must match only the transfer or wider rules")
-	}
-}
-
-func TestSSHModeRules(t *testing.T) {
-	for _, mode := range []string{"exec", "sftp", "unknown"} {
-		valid := mode != "unknown"
-		perm := "ssh:box1:agent:" + mode
-		if _, _, _, err := ParsePermission(perm, nil); (err == nil) != valid {
-			t.Errorf("parse %s: %v", perm, err)
-		}
-		for _, rule := range []string{perm, "ssh:*:*:" + mode} {
-			if err := ValidateRule(rule); (err == nil) != valid {
-				t.Errorf("validate %s: %v", rule, err)
-			}
-		}
-	}
 }

@@ -5,10 +5,6 @@ import (
 	"strings"
 )
 
-// AgentPlaceholder is the template token in GitHub credential group rules that
-// expands to the requesting agent's bare allocated name.
-const AgentPlaceholder = "{agent}"
-
 func validateRefName(kind RefKind, name string) error {
 	if kind == RefKindTag {
 		return ValidateUTF8TagName(name)
@@ -52,50 +48,6 @@ func ValidateBranchPattern(pattern string) error {
 // in a single trailing '*'.
 func ValidateTagPattern(pattern string) error {
 	return validateRefPattern(RefKindTag, pattern)
-}
-
-func validateRuleRefPattern(kind RefKind, pattern string) error {
-	if pattern == "" {
-		return &RefNameError{Kind: kind, Reason: RefNameEmpty, Value: pattern}
-	}
-	// Substitute valid placeholder occurrences with a valid agent name, then
-	// reject any leftover '{' or '}' so typos like {agents} fail validation.
-	expanded := strings.ReplaceAll(pattern, AgentPlaceholder, "agent")
-	if strings.ContainsAny(expanded, "{}") {
-		return &RefNameError{Kind: kind, Reason: RefNameInvalidPlaceholder, Value: pattern}
-	}
-	if err := validateRefPattern(kind, expanded); err != nil {
-		var refErr *RefNameError
-		if errors.As(err, &refErr) {
-			return &RefNameError{Kind: kind, Reason: refErr.Reason, Value: pattern}
-		}
-		return err
-	}
-	return nil
-}
-
-// ValidateRuleBranchPattern validates a credential-group rule branch pattern,
-// allowing the {agent} placeholder and an optional trailing '*'.
-func ValidateRuleBranchPattern(pattern string) error {
-	return validateRuleRefPattern(RefKindBranch, pattern)
-}
-
-// ValidateRuleTagPattern validates a credential-group rule tag pattern,
-// allowing the {agent} placeholder and an optional trailing '*'.
-func ValidateRuleTagPattern(pattern string) error {
-	return validateRuleRefPattern(RefKindTag, pattern)
-}
-
-// ExpandAgentPattern substitutes {agent} with agentName in pattern.
-// If pattern contains {agent} and agentName is empty, ok is false.
-func ExpandAgentPattern(pattern, agentName string) (string, bool) {
-	if !strings.Contains(pattern, AgentPlaceholder) {
-		return pattern, true
-	}
-	if agentName == "" {
-		return "", false
-	}
-	return strings.ReplaceAll(pattern, AgentPlaceholder, agentName), true
 }
 
 // MatchRefPattern reports whether a concrete ref name (branch or tag without

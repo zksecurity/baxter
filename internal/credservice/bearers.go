@@ -242,8 +242,7 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 	if s, err = c.slotForPolicyLocked(s, identity, now); err != nil {
 		return nil, 0, false, err
 	}
-	// Check that the audience can be served before standing access records
-	// anything for it.
+	// Resolve the audience before recording a route for it.
 	var origin string
 	switch {
 	case aud.project != "":
@@ -442,7 +441,7 @@ func (c *memoryCore) serveIssueBearer(w http.ResponseWriter, r *http.Request, id
 	return status
 }
 
-// cloudflareLookupError reports that standing Cloudflare access could not be
+// cloudflareLookupError reports that a Cloudflare route could not be
 // used because the target could not be resolved: a scope that does not fit
 // it (cloudflare.ErrScope) or a failed Cloudflare API lookup. err is a
 // *cloudflare.Error, whose message is written by Baxter.

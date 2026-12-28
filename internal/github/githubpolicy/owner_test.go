@@ -43,12 +43,4 @@ func TestEnterpriseManagedUserOwners(t *testing.T) {
 			t.Errorf("ParseRepoTarget(%q/widgets) owner = %q", tc.owner, target.Owner)
 		}
 	}
-	for _, pattern := range []string{"mona-cat_octo/*", "*_octo/widgets", "mona-cat_octo/widgets"} {
-		if _, err := ValidateRuleRepoPattern(pattern); err != nil {
-			t.Errorf("rule pattern %q: %v", pattern, err)
-		}
-	}
-	if _, err := ValidateRuleRepoPattern("mona_ab/widgets"); err == nil {
-		t.Error("rule pattern with a two-character shortcode accepted")
-	}
 }

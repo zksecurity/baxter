@@ -1,15 +1,6 @@
-// Package secretpolicy is the tokenized-secret backend's policy surface that
-// the core calls by name: the token:use and token:raw target grammar, the
-// `secrets` configuration, credential group rules, and the capability, status
-// and approve-page descriptions of registered secrets. It also holds the
-// hooks credservice calls (Resolve for /fwd authorization,
-// CatalogSecrets)
-// and the helpers the forward proxy runtime imports (ParseInjectHeader,
-// CanonicalHTTPSOrigin). Resolve runs under the credservice core lock, so
-// these hooks must stay pure: no locks, no I/O. It imports only the shared
-// grantval and cfgval leaves, never grants, config, credservice,
-// statuspage, docs, idp or a backend runtime package, so the core can call it
-// by name; the forward proxy runtime lives in package tokenproxy.
+// Package secretpolicy validates configured secrets, destination URLs and
+// stored-secret references. It describes the credential a proxy operation
+// needs without resolving or disclosing the value.
 package secretpolicy
 
 import "github.com/zksecurity/baxter/internal/grants/grantval"

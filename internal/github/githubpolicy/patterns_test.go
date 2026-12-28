@@ -233,21 +233,14 @@ func TestValidateBranchAndTagPatterns(t *testing.T) {
 		}
 	}
 
-	// Specifically verify acme/app@@* works through ParseContentsWriteTarget and ParseRule.
 	if tgt, err := ParseContentsWriteTarget("acme/app@@*"); err != nil || tgt.Branch != "@*" {
 		t.Fatalf("ParseContentsWriteTarget(acme/app@@*) = (%+v, %v), want branch @*", tgt, err)
-	}
-	if _, rr, err := ParseRule(PermContentsWrite, "acme/app@@*", nil); err != nil || rr.BranchPattern != "@*" {
-		t.Fatalf("ParseRule(acme/app@@*) = (%+v, %v), want branch @*", rr, err)
 	}
 	if tgt, err := ParseContentsWriteTarget("acme/app@tag:HEAD"); err != nil || tgt.Tag != "HEAD" {
 		t.Fatalf("ParseContentsWriteTarget(acme/app@tag:HEAD) = (%+v, %v), want tag HEAD", tgt, err)
 	}
 	if tgt, err := ParseContentsWriteTarget("acme/app@tag:-v*"); err != nil || tgt.Tag != "-v*" {
 		t.Fatalf("ParseContentsWriteTarget(acme/app@tag:-v*) = (%+v, %v), want tag -v*", tgt, err)
-	}
-	if _, rr, err := ParseRule(PermContentsWrite, "acme/app@tag:HEAD", nil); err != nil || rr.TagPattern != "HEAD" {
-		t.Fatalf("ParseRule(acme/app@tag:HEAD) = (%+v, %v), want tag HEAD", rr, err)
 	}
 
 	invalidBranches := []struct {
@@ -288,45 +281,6 @@ func TestValidateBranchAndTagPatterns(t *testing.T) {
 		}
 	}
 }
-
-func TestValidateRuleRefPattern(t *testing.T) {
-	valid := []string{
-		"agent/{agent}/*",
-		"{agent}/*",
-		"release/{agent}-*",
-		"v*",
-		"*",
-		"main",
-		"@*",
-	}
-	for _, p := range valid {
-		if err := ValidateRuleBranchPattern(p); err != nil {
-			t.Errorf("ValidateRuleBranchPattern(%q) unexpected error: %v", p, err)
-		}
-		if err := ValidateRuleTagPattern(p); err != nil {
-			t.Errorf("ValidateRuleTagPattern(%q) unexpected error: %v", p, err)
-		}
-	}
-
-	invalid := []struct {
-		pattern    string
-		wantReason RefNameReason
-	}{
-		{"", RefNameEmpty},
-		{"agent/{other}/*", RefNameInvalidPlaceholder},
-		{"agent/{agent/*", RefNameInvalidPlaceholder},
-		{"agent/agent}/*", RefNameInvalidPlaceholder},
-		{"agent/{agent}*foo", RefNameForbiddenChar},
-	}
-	for _, tc := range invalid {
-		err := ValidateRuleBranchPattern(tc.pattern)
-		var refErr *RefNameError
-		if !errors.As(err, &refErr) || refErr.Reason != tc.wantReason {
-			t.Errorf("ValidateRuleBranchPattern(%q) = %v, want *RefNameError{%s}", tc.pattern, err, tc.wantReason)
-		}
-	}
-}
-
 func TestPatternCoversAndMatch(t *testing.T) {
 	tests := []struct {
 		held, req string
@@ -418,7 +372,7 @@ func TestValidateUTF8RefNames(t *testing.T) {
 	}
 }
 
-func TestContentsGrantsAndRulesAcceptGitValidRefs(t *testing.T) {
+func TestContentsTargetsAcceptGitValidRefs(t *testing.T) {
 	nested601 := strings.Repeat(strings.Repeat("a", 100)+"/", 5) + strings.Repeat("b", 96)
 	if len(nested601) != 601 {
 		t.Fatalf("nested601 len = %d, want 601", len(nested601))
@@ -451,22 +405,11 @@ func TestContentsGrantsAndRulesAcceptGitValidRefs(t *testing.T) {
 			if err != nil || tagTgt.Tag != tc.ref {
 				t.Fatalf("ParseContentsWriteTarget(tag %q) = (%+v, %v)", tc.ref, tagTgt, err)
 			}
-			_, rr, err := ParseRule(PermContentsWrite, "acme/app@"+tc.ref, nil)
-			if err != nil || rr.BranchPattern != tc.ref {
-				t.Fatalf("ParseRule(branch %q) = (%+v, %v)", tc.ref, rr, err)
-			}
-			_, tagRR, err := ParseRule(PermContentsWrite, "acme/app@tag:"+tc.ref, []string{"update"})
-			if err != nil || tagRR.TagPattern != tc.ref || !tagRR.AllowUpdate {
-				t.Fatalf("ParseRule(tag %q) = (%+v, %v)", tc.ref, tagRR, err)
-			}
 		})
 	}
 
 	// Non-UTF-8 branch/tag targets are rejected with a typed invalid_utf8 error.
 	if _, err := ParseContentsWriteTarget("acme/app@work-\xff"); !errors.Is(err, ErrInvalidRefName) {
 		t.Fatalf("ParseContentsWriteTarget(invalid UTF-8) = %v, want ErrInvalidRefName", err)
-	}
-	if _, _, err := ParseRule(PermContentsWrite, "acme/app@work-\xff", nil); !errors.Is(err, ErrInvalidRefName) {
-		t.Fatalf("ParseRule(invalid UTF-8) = %v, want ErrInvalidRefName", err)
 	}
 }

@@ -218,11 +218,6 @@ type Catalog struct {
 	HetznerProjects map[string][]string
 }
 
-// MatchGlobNoSep matches pattern against s with '*' never crossing '@' or '#'.
-func MatchGlobNoSep(pattern, s string) bool {
-	return MatchGlobWithDeny(pattern, s, "@#")
-}
-
 // MatchExactOrGlob compares s to pattern exactly unless pattern contains '*'.
 func MatchExactOrGlob(pattern, s string) bool {
 	if !strings.Contains(pattern, "*") {

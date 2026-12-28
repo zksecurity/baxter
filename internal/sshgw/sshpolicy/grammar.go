@@ -23,8 +23,7 @@ func IsSignPermission(perm string) bool {
 }
 
 // PermissionPrefix starts every SSH box permission name
-// (`ssh:<box>:<account>[:exec|:sftp]`), including the credential group rule
-// wildcard ssh:*.
+// (`ssh:<box>:<account>[:exec|:sftp]`).
 const PermissionPrefix = "ssh:"
 
 var (

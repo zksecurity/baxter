@@ -38,11 +38,8 @@ func (c *memoryCore) acquireLogsRead(identity Identity) (func(), error) {
 	}, nil
 }
 
-// serveLogs answers GET /gw/v1/logs: Baxter's log lines of the last 24
-// hours, or of the time that since names, for all agents, to an identity holding gateway:logs. There is no
-// standing access to it, not even to an agent's own entries. The lines are
-// exactly what Baxter wrote to its output stream; they are safe to show
-// because Baxter logs no secrets, so nothing is filtered here.
+// serveLogs checks the log operation before serving entries for all agents
+// over the requested period. The default window is 24 hours.
 func (c *memoryCore) serveLogs(w http.ResponseWriter, r *http.Request, identity Identity, since string) int {
 	ctx := r.Context()
 	if gwcompat.Check(ctx) != nil {

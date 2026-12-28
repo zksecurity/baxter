@@ -65,16 +65,6 @@ func IsConcretePermission(perm string) bool {
 	return slices.Contains(concretePermissions, perm)
 }
 
-// RulePermissions returns the permissions a credential group rule with
-// permission rulePerm names: every concrete permission for the github:*
-// wildcard, rulePerm itself otherwise.
-func RulePermissions(rulePerm string) []string {
-	if rulePerm == ruleWildcard {
-		return slices.Clone(concretePermissions)
-	}
-	return []string{rulePerm}
-}
-
 // IsPermission reports whether perm is a valid GitHub permission.
 func IsPermission(perm string) bool {
 	return IsConcretePermission(perm)
@@ -169,8 +159,7 @@ const (
 // ErrInvalidWriteOption is unwrapped by all *WriteOptionError failures.
 var ErrInvalidWriteOption = errors.New("invalid contents:write option")
 
-// WriteOptionError reports an invalid option on a github:contents:write target
-// or credential group rule.
+// WriteOptionError reports an invalid option on a github:contents:write target.
 type WriteOptionError struct {
 	Reason WriteOptionReason
 	Option string

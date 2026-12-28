@@ -155,15 +155,6 @@ func validS3Resource(kind resourceKind, arn string) bool {
 
 // Specific grants name one region and the exact affected resource.
 func ParseTarget(permission, raw string) (Target, error) {
-	return parseTarget(permission, raw, false)
-}
-
-// Only an operator rule may match all regions, all resources or an S3 key prefix.
-func ParseRule(permission, raw string) (Target, error) {
-	return parseTarget(permission, raw, true)
-}
-
-func parseTarget(permission, raw string, rule bool) (Target, error) {
 	action, ok := actions[permission]
 	region, resource, scoped := strings.Cut(raw, "@")
 	t := Target{Region: region, Resource: resource}
@@ -171,19 +162,8 @@ func parseTarget(permission, raw string, rule bool) (Target, error) {
 		t.Resource, t.FunctionARN, _ = strings.Cut(resource, "@")
 	}
 	if !ok || len(raw) > maxTargetLength || t.String() != raw || scoped && t.Resource == "" ||
-		!commercialRegion.MatchString(region) && !(rule && region == "*") ||
-		!(rule && !scoped) && !t.valid(action.resource, rule) {
+		!commercialRegion.MatchString(region) || !t.valid(action.resource) {
 		return Target{}, fmt.Errorf("aws: expected %s for %s", TargetFormat(permission), permission)
 	}
 	return t, nil
-}
-
-func (rule Target) Matches(request Target) bool {
-	if request.Region == "" || rule.Region != "*" && rule.Region != request.Region {
-		return false
-	}
-	if prefix, ok := strings.CutSuffix(rule.Resource, "*"); ok {
-		return strings.HasPrefix(request.Resource, prefix)
-	}
-	return rule.Resource == "" || rule.Resource == request.Resource && rule.FunctionARN == request.FunctionARN
 }

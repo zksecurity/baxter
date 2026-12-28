@@ -256,7 +256,7 @@ func (c *memoryCore) findGitPushGrantLocked(s *sessionState, pair grants.Pair, n
 }
 
 // authoritySource finds the authority slot an authorization runs under.
-// identity is set for mTLS callers, whose slot standing access may start;
+// A policy check can start a slot for an mTLS caller.
 // SSH callers present a session that already exists.
 type authoritySource struct {
 	find     func(time.Time) (*sessionState, error)
@@ -292,8 +292,7 @@ func WithKnownRepo(ctx context.Context, slug string, id int64) context.Context {
 // The name index is just a prefilter. Do not query GitHub on behalf of
 // an unauthorized call, or hold the core lock during the query. Multiple
 // pairs are used only for one Git push and all name the same repository.
-// A pair no grant covers is authorized by standing access when an
-// approval-free rule covers it (§5.1a).
+// Each operation must pass the applicable client policy.
 func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair, src authoritySource, admitPush bool) (*AuthorizationResult, error) {
 	slug := repoSlug(pairs[0])
 	checkRepo := githubpolicy.IsPermission(pairs[0].Permission)
