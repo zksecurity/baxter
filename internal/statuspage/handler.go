@@ -386,12 +386,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.renderStored(w, r, sess)
-	case "/secrets/delete":
+	case "/secrets/enable", "/secrets/disable":
 		if !h.svc.CanRevokeAll(sess.sub, groups) {
 			h.renderError(w, r, sess, http.StatusForbidden, messageForbidden)
 			return
 		}
-		h.handleDeleteStored(w, r, sess)
+		h.handleStoredToggle(w, r, sess)
 	case "/agents/delete", "/agents/name", "/clients/block", "/clients/unblock", "/revoke/client":
 		h.handleOperator(w, r, sess)
 	case "/revoke/grant":
@@ -1358,10 +1358,10 @@ func (h *Handler) handleRevoke(w http.ResponseWriter, r *http.Request, sess *uiS
 				return
 			}
 			if errors.Is(err, credservice.ErrNotAuthorized) {
-				h.renderError(w, r, sess, http.StatusForbidden, "Your account cannot revoke this intent.")
+				h.renderError(w, r, sess, http.StatusForbidden, "Your account cannot revoke this approval.")
 				return
 			}
-			h.renderError(w, r, sess, http.StatusInternalServerError, "Baxter could not revoke this intent. Try again.")
+			h.renderError(w, r, sess, http.StatusInternalServerError, "Baxter could not revoke this approval. Try again.")
 			return
 		}
 	case "identity":
@@ -1400,7 +1400,7 @@ func (h *Handler) handleRevoke(w http.ResponseWriter, r *http.Request, sess *uiS
 	title, message := "Grant Revoked", "The agent can no longer use this grant."
 	switch kind {
 	case "intent":
-		title, message = "Intent Revoked", "The agent can no longer receive automatic decisions under this intent."
+		title, message = "Approval Revoked", "This approval no longer applies to the agent."
 	case "identity":
 		title, message = "Agent Access Revoked", "The agent’s current access has ended."
 	case "all":

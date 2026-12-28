@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/strictjson"
 	"github.com/zksecurity/baxter/internal/tlsutil"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -95,7 +96,7 @@ func (s *GatewaySession) Tokenize(ctx context.Context, value, description string
 		&s.generation().ClientTLSCert,
 		s.nowFn,
 		tlsutil.PinnedHTTPClientOptions{
-			RequestTimeout: defaultControlTimeout,
+			RequestTimeout: enrollproto.PolicyResponseTimeout,
 		},
 	)
 	if err != nil {
@@ -149,7 +150,7 @@ func (s *GatewaySession) ListTokenized(ctx context.Context) ([]StoredSecret, err
 		return nil, errors.New("could not build list request")
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := s.doRequest(s.HTTPClient, req)
+	resp, err := s.doRequest(s.policyHTTPClient(), req)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +215,7 @@ func (s *GatewaySession) deleteTokenizedURL(ctx context.Context, targetURL strin
 		return errors.New("could not build delete request")
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := s.doRequest(s.HTTPClient, req)
+	resp, err := s.doRequest(s.policyHTTPClient(), req)
 	if err != nil {
 		return err
 	}

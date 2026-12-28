@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -21,6 +19,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/buildinfo"
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/database"
 	"github.com/zksecurity/baxter/internal/enroll"
 	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/gwcompat"
@@ -152,7 +151,7 @@ func TestAgentGWVersionPreservesDenials(t *testing.T) {
 	// Rejected enrollments must not consume the bootstrap rate budget or reserve a name.
 	allocated := func() uint64 {
 		t.Helper()
-		raw, err := os.ReadFile(filepath.Join(cfg.AgentIdentity.NameStateDir, namestore.SnapshotFilename))
+		raw, err := database.Namespace(cfg.AgentIdentity.NameStateDir, namestore.DefaultMaxSnapshotBytes)
 		if err != nil {
 			t.Fatal(err)
 		}

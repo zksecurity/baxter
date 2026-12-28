@@ -1142,6 +1142,18 @@ func TestEveryEmittedAuditEventIsAllowlistedOrExcluded(t *testing.T) {
 		"code":                  {},
 		"confidence":            {},
 		"injection_probability": {},
+		// Elapsed times, call counts and outcome flags only. No T3 content.
+		"duration_ms":          {},
+		"conversation_reads":   {},
+		"conversation_pages":   {},
+		"conversation_page_ms": {},
+		"conversation_ms":      {},
+		"summary_calls":        {},
+		"summary_ms":           {},
+		"judge_calls":          {},
+		"judge_ms":             {},
+		"conversation_failed":  {},
+		"caller_gone":          {},
 
 		"deadline":         {},
 		"decided_by":       {},
@@ -1163,6 +1175,9 @@ func TestEveryEmittedAuditEventIsAllowlistedOrExcluded(t *testing.T) {
 		"permission":       {},
 		"principal_id":     {},
 		"agent_id":         {},
+		"old_name":         {},
+		"new_name":         {},
+		"enabled":          {},
 		"reason":           {},
 		"ref":              {},
 		"refresh":          {},
@@ -1413,43 +1428,44 @@ func TestUILogAutoDecisionExplanation(t *testing.T) {
 func TestUILogBackendFieldAllowlists(t *testing.T) {
 	log := auditlog.New(io.Discard, 50)
 
-	log.Info("github_tool_call", "session", "sess-gh", "grant", "gr-gh", "tool", "pr_view", "status", 200, "repo", "private-org/secret-repo")
-	log.Info("git_op", "session", "sess-git", "grant", "gr-git", "repo", "private-org/secret-repo", "direction", "push", "refs", "refs/heads/agent/a/secret", "result", "ok", "exit_status", 0)
-	log.Warn("git_relay_failed", "session", "sess-git", "grant", "gr-git", "repo", "private-org/failed-repo", "direction", "fetch", "exit_status", 255, "reason", "output_incomplete", "log_id", "private-log-id")
-	log.Info("ssh_box_channel", "session", "sess-ssh", "grant", "gr-ssh", "box", "secret-box", "account", "root", "operation", "exec", "command_bytes", 42, "exit_status", 0)
-	log.Info("token_proxy_request", "session", "sess-tok", "grant", "gr-tok", "secret_name", "secret-api-key", "destination", "https://private.internal", "method", "POST", "status", 200)
-	log.Info("aws_request", "principal_id", "pid-aws", "grant", "gr-aws", "permission", "aws:s3:GetObject", "target", "us-east-1@arn:aws:s3:::bucket/key", "status", 200, "source_identity", "private-src")
-	log.Info("hcloud_proxy_request", "session", "sess-hc", "grant", "gr-hc", "project", "private-hcloud-proj", "route", "/servers", "resource_id", "9999", "status", 200)
-	log.Error("hcloud_project_mismatch", "alert", true, "session", "sess-hc", "grant", "gr-hc", "project", "wrong-proj", "approved_project", "private-hcloud-proj", "status", 403)
+	log.Info("github_tool_call", "session", "sess-gh", "agent_id", "agent-gh", "grant", "gr-gh", "tool", "pr_view", "status", 200, "repo", "private-org/secret-repo")
+	log.Info("git_op", "session", "sess-git", "agent_id", "bright-fern", "grant", "gr-git", "repo", "private-org/secret-repo", "direction", "push", "refs", "refs/heads/agent/a/secret", "result", "ok", "exit_status", 0)
+	log.Warn("git_relay_failed", "session", "sess-git", "agent_id", "bright-fern", "grant", "gr-git", "repo", "private-org/failed-repo", "direction", "fetch", "exit_status", 255, "reason", "output_incomplete", "log_id", "private-log-id")
+	log.Info("ssh_box_channel", "session", "sess-ssh", "agent_id", "agent-ssh", "grant", "gr-ssh", "box", "secret-box", "account", "root", "operation", "exec", "command_bytes", 42, "exit_status", 0)
+	log.Info("token_proxy_request", "session", "sess-tok", "agent_id", "agent-tok", "grant", "gr-tok", "secret_name", "secret-api-key", "destination", "https://private.internal", "method", "POST", "status", 200)
+	log.Info("aws_request", "principal_id", "pid-aws", "agent_id", "agent-aws", "grant", "gr-aws", "permission", "aws:s3:GetObject", "target", "us-east-1@arn:aws:s3:::bucket/key", "status", 200, "source_identity", "private-src")
+	log.Info("hcloud_proxy_request", "session", "sess-hc", "agent_id", "agent-hc", "grant", "gr-hc", "project", "private-hcloud-proj", "route", "/servers", "resource_id", "9999", "status", 200)
+	log.Error("hcloud_project_mismatch", "alert", true, "session", "sess-hc", "agent_id", "agent-hc", "grant", "gr-hc", "project", "wrong-proj", "approved_project", "private-hcloud-proj", "status", 403)
 	log.Info("cloudflare_token_minted", "grant", "gr-cf", "scope", "dns", "target", "secret-zone.example", "cloudflare_id", "cf-id-1", "expires_on", "2026-12-08T02:00:00Z")
-	log.Warn("cloudflare_resource_mismatch", "alert", true, "session", "sess-cf", "principal_id", "pid-cf", "grant", "gr-cf", "bearer_id", "br-cf")
-	log.Info("bearer_issued", "principal_id", "pid-br", "grant", "gr-br", "bearer_id", "br-1", "expires_at", "2026-12-08T04:00:00Z", "project", "private-hcloud-proj")
-	log.Info("bearer_reused", "principal_id", "pid-br", "grant", "gr-br", "bearer_id", "br-1", "expires_at", "2026-12-08T05:00:00Z", "project", "private-hcloud-proj")
-	log.Warn("bearer_peer_mismatch", "principal_id", "pid-br", "bearer_id", "br-1")
-	log.Info("grant_released", "principal_id", "pid-rel", "grant", "gr-rel")
+	log.Warn("cloudflare_resource_mismatch", "alert", true, "session", "sess-cf", "agent_id", "agent-cf", "principal_id", "pid-cf", "grant", "gr-cf", "bearer_id", "br-cf")
+	log.Info("bearer_issued", "principal_id", "pid-br", "agent_id", "agent-br", "grant", "gr-br", "bearer_id", "br-1", "expires_at", "2026-12-08T04:00:00Z", "project", "private-hcloud-proj")
+	log.Info("bearer_reused", "principal_id", "pid-br", "agent_id", "agent-br", "grant", "gr-br", "bearer_id", "br-1", "expires_at", "2026-12-08T05:00:00Z", "project", "private-hcloud-proj")
+	log.Warn("bearer_peer_mismatch", "principal_id", "pid-br", "agent_id", "agent-br", "bearer_id", "br-1")
+	log.Info("grant_released", "principal_id", "pid-rel", "agent_id", "agent-rel", "grant", "gr-rel")
 
 	request := renderTestUI(t, &reviewRenderService{}, log)
 	page := request(http.MethodGet, "/log", nil)
 	expectPage(t, page, http.StatusOK,
 		[]string{
-			"GitHub Tool Call", "sess-gh", "gr-gh", "pr_view",
-			"Git Operation", "sess-git", "gr-git", "push",
+			"GitHub Tool Call", "agent-gh", "gr-gh", "pr_view",
+			"Git Operation", "bright-fern", "gr-git", "push",
 			"Git Relay Failed", "fetch", "255", "output_incomplete",
-			"SSH Box Channel", "sess-ssh", "gr-ssh", "exec",
-			"Token Proxy Request", "sess-tok", "gr-tok",
-			"AWS Request", "pid-aws", "gr-aws", "aws:s3:GetObject", "us-east-1@arn:aws:s3:::bucket/key",
-			"Hetzner Proxy Request", "sess-hc", "gr-hc",
+			"SSH Box Channel", "agent-ssh", "gr-ssh", "exec",
+			"Token Proxy Request", "agent-tok", "gr-tok",
+			"AWS Request", "agent-aws", "gr-aws", "aws:s3:GetObject", "us-east-1@arn:aws:s3:::bucket/key",
+			"Hetzner Proxy Request", "agent-hc", "gr-hc",
 			"Hetzner Project Mismatch",
 			"Cloudflare Token Minted", "gr-cf",
-			"Cloudflare Resource Mismatch", "sess-cf", "pid-cf", "br-cf",
-			"Bearer Issued", "pid-br", "gr-br", "br-1", "2026-12-08 04:00 UTC",
+			"Cloudflare Resource Mismatch", "agent-cf", "br-cf",
+			"Bearer Issued", "agent-br", "gr-br", "br-1", "2026-12-08 04:00 UTC",
 			"Bearer Reused", "2026-12-08 05:00 UTC",
 			"Bearer Peer Mismatch",
-			"Grant Released", "pid-rel", "gr-rel",
+			"Grant Released", "agent-rel", "gr-rel",
 		},
 		[]string{
 			"private-org/secret-repo",
 			"private-org/failed-repo",
+			"sess-git", "sess-gh", "sess-ssh", "sess-tok", "pid-aws", "sess-hc", "sess-cf", "pid-cf", "pid-br", "pid-rel",
 			"private-log-id",
 			"refs/heads/agent/a/secret",
 			"secret-box",
@@ -2278,8 +2294,7 @@ approval() :- request("gh.read").`
 	page := request(http.MethodGet, "/log", nil)
 	expectPage(t, page, http.StatusOK,
 		[]string{
-			clientEast,
-			eastRes.SessionID,
+			idEast.AgentID(),
 			eastRes.GrantID,
 			"Raw Secret Redeemed",
 			eastRawRes.GrantID,
@@ -2292,7 +2307,7 @@ approval() :- request("gh.read").`
 			eastBearer.ID,
 		},
 		[]string{
-			eastBearer.Token,
+			eastBearer.Token, eastRes.SessionID, idEast.ID(),
 			"raw-secret-payload-not-for-log",
 		},
 	)

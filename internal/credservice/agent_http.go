@@ -168,7 +168,15 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 			if !identity.enrollmentExpiresAt.IsZero() {
 				w.Header().Set(enrollproto.EnrollmentExpiresHeader, identity.enrollmentExpiresAt.UTC().Format(time.RFC3339Nano))
 			}
+			// Only authenticated operations that may consult the policy agent
+			// need more time before the first byte. Keep the ordinary request
+			// body deadline and the shorter limits on other control routes.
+			switch route {
+			case routeLogs, routeRawRedeem, routeTokenize, routeTokenize + "/{ref}", sshpolicy.RouteSignCommit, sshpolicy.RouteSignTag:
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(enrollproto.PolicyResponseTimeout))
+			}
 			if op := providers[route]; op != nil && (r.URL.RawQuery == "" || route == aws.ProxyRoute) {
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(enrollproto.PolicyResponseTimeout))
 				status = op(w, r, identity)
 			} else if op != nil {
 				status = writeControlError(w, http.StatusBadRequest, errcode.InvalidQuery, "Do not send query parameters to this route.", nil)
@@ -181,7 +189,7 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 		if route == wire.Route && err == nil && r.URL.RawQuery == "" {
 			return
 		}
-		args := []any{"method", r.Method, "route", route, "principal_id", identity.ID(),
+		args := []any{"method", r.Method, "route", route, "agent_id", identity.AgentID(), "principal_id", identity.ID(),
 			"status", status, "duration_ms", time.Since(start).Milliseconds()}
 		if !hasVerifiedClientCert(r) {
 			args = append(args, auditlog.Unauthenticated())
@@ -484,6 +492,8 @@ func writeOperationError(w http.ResponseWriter, err error) int {
 		return writeControlError(w, http.StatusServiceUnavailable, errcode.Locked, "Baxter is locked.", nil)
 	case errors.Is(err, ErrStoreFenced):
 		return writeControlError(w, http.StatusServiceUnavailable, errcode.StoreFenced, "The namespace store is fenced pending operator verification.", nil)
+	case errors.Is(err, ErrPolicyUnavailable):
+		return writeControlError(w, http.StatusBadGateway, errcode.UpstreamUnavailable, PolicyUnavailableMessage, nil)
 	case errors.Is(err, ErrClosed):
 		return writeControlError(w, http.StatusServiceUnavailable, errcode.ShuttingDown, "Baxter is shutting down.", nil)
 	case errors.Is(err, errCertificateValidity):

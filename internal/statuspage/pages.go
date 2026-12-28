@@ -196,6 +196,7 @@ type grantTerm struct {
 }
 
 type grantAction struct {
+	Risk         *grantRisk
 	IntentAnchor string
 	IntentLabel  string
 	AuthorityID  string
@@ -325,6 +326,20 @@ type githubRequestRow struct {
 	Grant          *grantAction
 }
 
+// Prefer wrapping between path segments or GraphQL fields. The template
+// inserts break opportunities without changing the text copied by the user.
+func (r githubRequestRow) TargetParts() []string {
+	var parts []string
+	start := 0
+	for i, ch := range r.Target {
+		if i > 0 && (ch == '/' || ch == '.') {
+			parts = append(parts, r.Target[start:i])
+			start = i
+		}
+	}
+	return append(parts, r.Target[start:])
+}
+
 type permissionInput struct {
 	PairView credservice.ApprovePairView
 	Row      permissionRow
@@ -340,7 +355,7 @@ type asideContext struct {
 }
 
 func (a asideContext) HasContent() bool {
-	return a.ShowMeta || a.ShowTerm || (a.Grant != nil && a.Grant.CanRevoke)
+	return a.ShowMeta || a.ShowTerm || (a.Grant != nil && (a.Grant.CanRevoke || a.Grant.Risk != nil))
 }
 
 type grantMetaContext struct {
@@ -376,6 +391,89 @@ type permissionListView struct {
 
 const apiRequests = "API Requests"
 
+// grantRisk is a presentation hint. It never changes authorization. Only
+// label known operations. A custom scope's name says nothing about its power.
+type grantRisk struct {
+	Level  convscope.RiskLevel
+	Reason string
+}
+
+func highRisk(reason string) *grantRisk { return &grantRisk{Level: convscope.RiskHigh, Reason: reason} }
+func changeRisk(reason string) *grantRisk {
+	return &grantRisk{Level: convscope.RiskMedium, Reason: reason}
+}
+
+func (risk *grantRisk) highest(other *grantRisk) *grantRisk {
+	if risk == nil || other != nil && other.Level.Higher(risk.Level) {
+		return other
+	}
+	return risk
+}
+
+func (risk *grantRisk) withRating(r convscope.Rating) *grantRisk {
+	if r.Level == "" || r.Automatic && risk != nil && risk.Level.Higher(r.Level) {
+		return risk
+	}
+	reason := "Rated by " + r.Helper + "."
+	if risk != nil {
+		reason += " " + risk.Reason
+	}
+	return &grantRisk{Level: r.Level, Reason: reason}
+}
+
+func (in permissionInput) risk(call string) *grantRisk {
+	row, perm := in.Row, in.PairView.Pair.Permission
+	method, target, _ := strings.Cut(call, " ")
+	switch {
+	case row.Raw || row.StoredRedeem:
+		return highRisk("The agent can receive a secret directly and keep a copy.")
+	case perm == secretpolicy.PermTokenDelete:
+		return highRisk("The agent can delete a stored secret.")
+	case row.AllowDelete || row.AllowUpdate:
+		return highRisk("The agent can delete references or overwrite existing tags.")
+	case row.DefaultBranch.IsDefault():
+		return highRisk("The agent can change the default branch.")
+	case row.RequestGroup == apiRequests:
+		if target != "" {
+			switch method {
+			case http.MethodGet, http.MethodHead:
+				return nil
+			case http.MethodPost, http.MethodPut, http.MethodPatch:
+				return changeRisk("This request can change GitHub data. " + row.FullAccessWarning)
+			case http.MethodDelete:
+				return highRisk("This request can delete GitHub data. " + row.FullAccessWarning)
+			}
+		}
+		return highRisk(row.FullAccessWarning)
+	case row.RequestGroup == "GraphQL":
+		if target != "" && method == "query" {
+			return nil
+		}
+		if target != "" && method == "mutation" {
+			return changeRisk("This mutation can change GitHub data.")
+		}
+		return highRisk("The grant may include GitHub mutations.")
+	case row.FullAccessWarning != "":
+		return highRisk(row.FullAccessWarning)
+	case perm == sshpolicy.PermSignTag:
+		return highRisk("The agent can sign a Git tag with your identity.")
+	case row.Dangerous || row.CanApprovePR:
+		return highRisk("This grant allows high-impact changes, including to other people’s work.")
+	case row.WriteLabel != "":
+		return changeRisk("The agent can change GitHub data with this operation.")
+	case sshpolicy.IsSignPermission(perm):
+		return changeRisk("The agent can sign Git objects with your identity.")
+	}
+	switch perm {
+	case githubpolicy.PermContentsWrite:
+		return changeRisk("The agent can push changes to this target.")
+	case githubpolicy.PermPullRequestsWrite, githubpolicy.PermIssuesWrite, githubpolicy.PermProjectsWrite, githubpolicy.PermActionsWrite,
+		"hcloud:write", "hcloud:dns", "hetzner:storage:write":
+		return changeRisk("The agent can change this resource.")
+	}
+	return nil
+}
+
 // Keep API calls separate from verified repositories. Two paths can
 // look alike without referring to the same repository or even host.
 func (v *permissionListView) groupGitHub() {
@@ -405,10 +503,7 @@ func (v *permissionListView) groupGitHub() {
 			if !ok {
 				idx = len(gh.Entries)
 				groups[key] = idx
-				header := &permissionRow{
-					Action: key.title, RequestHost: key.host,
-					FullAccessWarning: row.FullAccessWarning, WarningTipID: row.WarningTipID,
-				}
+				header := &permissionRow{Action: key.title, RequestHost: key.host}
 				gh.Entries = append(gh.Entries, permissionEntry{Row: header})
 			}
 			gh.Entries[idx].Requests = append(gh.Entries[idx].Requests, githubRequestRow{
@@ -873,7 +968,7 @@ func buildPermissionEntriesWith(inputs []permissionInput, colliding map[string]b
 			}
 			showApprover := hasGrantApprover(item.Grant) && (sharedApprover == nil || !sameGrantApprover(item.Grant, sharedApprover))
 			if (sharedTerm == nil || item.Term != *sharedTerm) || item.EscapedTarget != "" || item.Extension || item.Dangerous || item.CanApprovePR ||
-				showApprover || (item.Grant != nil && (item.Grant.LastUsedAt != "" || item.Grant.Only != "")) {
+				showApprover || (item.Grant != nil && (item.Grant.LastUsedAt != "" || item.Grant.Only != "" || item.Grant.Risk != nil)) {
 				group.DetailedRepoRights = true
 			}
 			group.RepoRights = append(group.RepoRights, item)
@@ -926,6 +1021,9 @@ func appendRepoSubtarget(list []repoSubtargetRow, target string, badge rightBadg
 				existing.HasWrite = true
 			} else if !slices.Contains(existing.Rights, badge) {
 				existing.Rights = append(existing.Rights, badge)
+			}
+			if existing.Grant != nil && row.Grant != nil {
+				existing.Grant.Risk = existing.Grant.Risk.highest(row.Grant.Risk)
 			}
 			existing.Dangerous = existing.Dangerous || row.Dangerous
 			existing.OutsideAgentPrefix = existing.OutsideAgentPrefix || row.OutsideAgentPrefix
@@ -1171,7 +1269,7 @@ func (h *Handler) writeReview(w http.ResponseWriter, r *http.Request, sess *uiSe
 	}
 }
 
-type activeIntentView struct {
+type activeApprovalView struct {
 	PolicyVersion int
 	Anchor        string
 	RequestID     string
@@ -1186,14 +1284,16 @@ type activeIntentView struct {
 }
 
 type activeAgent struct {
+	Past     bool
 	Children []*activeAgent
 	Label    agentLabel
 	credservice.SessionView
 	Summary string
 
-	RiskMarkers   []string
-	ActiveIntents []activeIntentView
-	Permissions   permissionListView
+	Risk        *grantRisk
+	Unknown     bool
+	Approvals   []activeApprovalView
+	Permissions permissionListView
 }
 
 func (a activeAgent) HasDetails() bool {
@@ -1220,37 +1320,21 @@ func countText(n int, singular, plural string) string {
 	return fmt.Sprintf("%d %s", n, plural)
 }
 
-func agentRiskMarkers(inputs []permissionInput) []string {
-	var hasDangerous, hasUnsafe, hasUnknown bool
+func agentRisk(inputs []permissionInput) *grantRisk {
+	var highest *grantRisk
 	for _, in := range inputs {
-		if in.Row.Unavailable || in.Row.Unverified {
-			hasUnknown = true
-		}
-		if in.Row.Dangerous && !in.Row.DefaultBranch.IsDefault() {
-			hasDangerous = true
-		}
-		if in.Row.Raw {
-			hasUnsafe = true
+		if grant := in.Row.Grant; grant != nil {
+			highest = highest.highest(grant.Risk)
 		}
 	}
-	var markers []string
-	if hasDangerous {
-		markers = append(markers, "Dangerous")
+	if highest == nil {
+		return nil
 	}
-	if hasUnsafe {
-		markers = append(markers, "Unsafe")
-	}
-	if hasUnknown {
-		markers = append(markers, "Unknown")
-	}
-	return markers
+	return &grantRisk{Level: highest.Level, Reason: "Highest rating among this agent’s active grants. Expand the list to see details."}
 }
 
 func agentSummary(identity credservice.SessionView) string {
 	parts := []string{countText(len(identity.Grants), "grant", "grants")}
-	if len(identity.Intents) > 0 {
-		parts = append(parts, countText(len(identity.Intents), "intent", "intents"))
-	}
 	if identity.PendingRequests > 0 {
 		parts = append(parts, countText(identity.PendingRequests, "pending request", "pending requests"))
 	}
@@ -1330,7 +1414,10 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 		}
 	}
 	colliding := collidingRepoNames(allPairs)
-	for agentIdx, identity := range slices.Concat(snap.Sessions, snap.IdleParents) {
+	// Use one budget for all explanations on the page, outside the gateway lock.
+	riskCtx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+	defer cancel()
+	for agentIdx, identity := range slices.Concat(snap.Sessions, snap.IdleParents, snap.PastAgents) {
 		label := h.label(identity.Identity.Name, page, data.CanRevokeAll)
 		display := label.Name
 		if display == "" {
@@ -1370,9 +1457,9 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			for intentIdx, it := range identity.Intents {
 				if it.ID == grant.AutoIntentID {
 					baseAction.IntentAnchor = fmt.Sprintf("intent-%d-%d", agentIdx, intentIdx)
-					baseAction.IntentLabel = "Approved Message"
+					baseAction.IntentLabel = "Auto"
 					if grant.ManualPolicy {
-						baseAction.IntentLabel = "Manual Policy"
+						baseAction.IntentLabel = "Manual"
 					}
 					break
 				}
@@ -1416,8 +1503,6 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				}
 				if row.Raw {
 					row.WarningTipID = fmt.Sprintf("unsafe-tip-%d-%d", agentIdx, itemIdx)
-				} else if row.FullAccessWarning != "" {
-					row.WarningTipID = fmt.Sprintf("full-access-tip-%d-%d", agentIdx, itemIdx)
 				}
 				row.Term = term
 				_, repoName := repoGroupKeyAndName(pv)
@@ -1430,11 +1515,13 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				grantInputs = append(grantInputs, permissionInput{PairView: pv, Row: row})
 				itemIdx++
 			}
+			rating := snap.Library.DisplayRating(riskCtx, grant.Display)
 			revokeLabel := grantRevokeLabel(display, itemLabels)
 			for i := range grantInputs {
 				action := baseAction
 				action.RevokeLabel = revokeLabel
 				action.RevokeText = grantRevokeText(len(itemLabels))
+				action.Risk = grantInputs[i].risk(grant.Only).withRating(rating)
 				grantInputs[i].Row.Grant = &action
 			}
 			inputs = append(inputs, grantInputs...)
@@ -1445,7 +1532,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			entries = plainEntries(inputs)
 		}
 		summary := agentSummary(identity)
-		activeIntents := make([]activeIntentView, 0, len(identity.Intents))
+		approvals := make([]activeApprovalView, 0, len(identity.Intents))
 		for intentIdx, it := range identity.Intents {
 			term := grantTerm{
 				Lifetime:  grantLifetime(it.Lifetime, it.AccessDuration, it.Refreshable, it.MaxDuration),
@@ -1458,7 +1545,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			if op, ok := h.svc.(operatorService); ok && op.CanReviewIntent(sess.sub, sess.groups, it) {
 				requestID = it.RequestID
 			}
-			activeIntents = append(activeIntents, activeIntentView{
+			approvals = append(approvals, activeApprovalView{
 				Anchor:        fmt.Sprintf("intent-%d-%d", agentIdx, intentIdx),
 				RequestID:     requestID,
 				AuthorityID:   identity.ID,
@@ -1473,11 +1560,13 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			})
 		}
 		agent := activeAgent{Label: label,
+			Past:        agentIdx >= len(snap.Sessions)+len(snap.IdleParents),
 			SessionView: identity,
 			Summary:     summary,
 
-			RiskMarkers:   agentRiskMarkers(inputs),
-			ActiveIntents: activeIntents,
+			Risk:      agentRisk(inputs),
+			Unknown:   slices.ContainsFunc(inputs, func(in permissionInput) bool { return in.Row.Unavailable || in.Row.Unverified }),
+			Approvals: approvals,
 			Permissions: permissionListView{
 				Entries:        entries,
 				SharedTerm:     sharedTerm,
@@ -1510,9 +1599,8 @@ type logEntryView struct {
 	Attrs []logAttrView
 }
 
-// logAttrView is one /log attribute. Person marks attributes naming a UI
-// user; Name then holds their display name when known and Value stays the
-// principal.
+// logAttrView keeps the stored ID in Value. Name is the current display
+// name for an agent or a UI user. Person marks UI users without a name.
 type logAttrView struct {
 	auditlog.Attr
 	Person bool
@@ -1529,13 +1617,35 @@ func (s *uiSession) displayNameFor(principal string) string {
 	return ""
 }
 
-func logViews(sess *uiSession, entries []auditlog.Entry) []logEntryView {
+func (h *Handler) logViews(sess *uiSession, entries []auditlog.Entry) []logEntryView {
+	// Resolve once per agent on each render. A rename should update even
+	// the oldest visible entry without changing the audit record.
+	labels := map[string]string{}
+	op, _ := h.svc.(operatorService)
 	views := make([]logEntryView, 0, len(entries))
 	for _, e := range entries {
 		v := logEntryView{Entry: e, Attrs: make([]logAttrView, 0, len(e.Attrs))}
 		for _, a := range e.Attrs {
+			// A refused push can exit zero because Git delivered the
+			// rejection via report-status. Keep that wire detail in the raw log.
+			if e.Message == "git_op" && a.Key == "exit_status" && a.Value == "0" && entryAttr(e, "result") == "denied" {
+				continue
+			}
+			if (a.Key == "grant" || a.Key == "agent_id") && a.Value == "" {
+				continue
+			}
 			av := logAttrView{Attr: a}
-			if personLogAttrs[a.Key] {
+			switch {
+			case a.Key == "agent_id" && op != nil && e.Message != "agent_named" && e.Message != "agent_name_removed":
+				if _, found := labels[a.Value]; !found {
+					labels[a.Value] = op.OperatorInfo(a.Value, "").Label
+				}
+				if label := labels[a.Value]; label != "" {
+					av.Key, av.Name = "agent", label
+				}
+			case (a.Key == "old_name" || a.Key == "new_name") && a.Value == "":
+				av.Value = "—"
+			case personLogAttrs[a.Key]:
 				av.Person = true
 				av.Name = sess.displayNameFor(a.Value)
 			}
@@ -1564,5 +1674,5 @@ func (h *Handler) renderLog(w http.ResponseWriter, r *http.Request, sess *uiSess
 		logs = filterLogForUI(h.log.Tail())
 		slices.Reverse(logs)
 	}
-	renderPage(w, http.StatusOK, h.logTmpl, logViewData{pageData: page, Logs: logViews(sess, logs)})
+	renderPage(w, http.StatusOK, h.logTmpl, logViewData{pageData: page, Logs: h.logViews(sess, logs)})
 }

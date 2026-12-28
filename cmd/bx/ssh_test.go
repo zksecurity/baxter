@@ -46,6 +46,7 @@ import (
 	"github.com/zksecurity/baxter/internal/sshgw"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/sshwire"
+	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/oracletools"
 	"github.com/zksecurity/baxter/internal/testfixture/quictest"
 	"github.com/zksecurity/baxter/internal/testfixture/sshtest"
@@ -1901,6 +1902,7 @@ func TestGWSSHBinaryEndToEndWithGateway(t *testing.T) {
 	token := "gwc_bin_e2e_ssh_token_0123456789abcdef________A"
 
 	cfg := &config.Config{
+		Database: enrolled.Database(),
 		Instance: "bin-ssh-e2e",
 		Agent: config.AgentConfig{
 			HTTPSOrigin: origin,

@@ -12,6 +12,9 @@ import (
 	"github.com/zksecurity/baxter/internal/credservice"
 )
 
+// Zero selects the history and positive numbers select immutable revisions.
+const currentPolicy = -1
+
 // historyPath accepts only canonical agent and revision URLs, including
 // when these are used as the return destination after signing in.
 func historyPath(path string) (string, int) {
@@ -25,6 +28,9 @@ func historyPath(path string) (string, int) {
 	}
 	if !hasVersion {
 		return id, 0
+	}
+	if version == "current" {
+		return id, currentPolicy
 	}
 	n, err := strconv.Atoi(version)
 	if err != nil || n <= 0 || strconv.Itoa(n) != version {
@@ -94,6 +100,15 @@ func (h *Handler) renderPolicyHistory(w http.ResponseWriter, r *http.Request, se
 	case err != nil:
 		h.renderError(w, r, sess, http.StatusServiceUnavailable, "The policy history is unavailable.")
 		return
+	}
+	// Resolve the link when the owner opens it. A policy may have been
+	// amended or withdrawn since the Agents page was rendered.
+	if revision == currentPolicy {
+		revision = history.Current
+		if revision == 0 {
+			h.renderError(w, r, sess, http.StatusNotFound, "This agent has no active policy.")
+			return
+		}
 	}
 	if revision != 0 {
 		for _, event := range history.Events {

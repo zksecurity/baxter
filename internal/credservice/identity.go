@@ -59,6 +59,10 @@ func (i Identity) principal() agentpki.SealedPrincipal {
 
 func (i Identity) ID() string { return i.principal().ID() }
 
+// AgentID is the stable enrollment name used by the operator. ID is the
+// internal principal hash used for authorization and ownership checks.
+func (i Identity) AgentID() string { return i.principal().Name() }
+
 func (i Identity) Client() string { return i.principal().Client() }
 
 func (i Identity) BranchPrefix() agentpki.BranchPrefix { return i.principal().BranchPrefix() }
@@ -375,10 +379,14 @@ func (c *memoryCore) startSlotLocked(i Identity, now time.Time, purpose slotPurp
 		ctx:      ctx, cancel: cancel, grants: make(map[string]*grantState),
 		pending: make(map[string]*pendingRequest),
 	}
+	if err := c.loadTimelineLocked(s); err != nil {
+		cancel()
+		return nil, err
+	}
 	s.lastUsedAt.record(now)
 	c.active[p.ID()] = s
 	c.sessionsByID[generation] = s
-	c.queueInfoLocked("identity_authority_started", "session", s.id, "principal_id", p.ID(), "client", s.client)
+	c.queueInfoLocked("identity_authority_started", "agent_id", p.Name(), "session", s.id, "principal_id", p.ID(), "client", s.client)
 	c.scheduleSlotExpiryLocked(s, now)
 	return s, nil
 }
@@ -400,7 +408,18 @@ func (c *memoryCore) scheduleSlotExpiryLocked(s *sessionState, now time.Time) {
 	})
 }
 
+func (c *memoryCore) closeConversationLocked(s *sessionState) {
+	if s.t3 != nil {
+		// Best-effort MCP DELETE must never block the authority lock.
+		c.wg.Go(s.t3.Close)
+		s.t3 = nil
+	}
+}
+
 func (c *memoryCore) endSlotLocked(s *sessionState, reason terminalReason, now time.Time) {
+	c.closeConversationLocked(s)
+	s.history.finish(now, "Update Canceled")
+	s.history.pending = nil
 	if s.expiryTimer != nil {
 		s.expiryTimer.Stop()
 	}
@@ -412,7 +431,7 @@ func (c *memoryCore) endSlotLocked(s *sessionState, reason terminalReason, now t
 	s.cancel()
 	delete(c.sessionsByID, s.id)
 	delete(c.active, s.principal.ID())
-	c.queueInfoLocked("identity_authority_ended", "session", s.id, "principal_id", s.principal.ID(), "client", s.client, "reason", reason.String())
+	c.queueInfoLocked("identity_authority_ended", "agent_id", s.principal.Name(), "session", s.id, "principal_id", s.principal.ID(), "client", s.client, "reason", reason.String())
 }
 
 func (c *memoryCore) resetPrincipalAdmissionsLocked(id string, peer enroll.Peer) {
@@ -475,8 +494,12 @@ func (c *memoryCore) revokeEveryoneLocked(reason terminalReason, now time.Time) 
 func (c *memoryCore) retireAllLocked(reason terminalReason, now time.Time) {
 	// Retiring live sessions is not an operator revocation. Keep the last
 	// saved human decisions for the next unlock, including on an enrollment lock.
-	c.approvals = nil
+	// The namespace owns the shared database and closes it with its lock.
+	c.db = nil
+	c.names = nil
+	c.restored = nil
 	c.revokeEveryoneLocked(reason, now)
+	clear(c.pendingHistory)
 	c.clearAllStoredLocked()
 }
 
@@ -716,5 +739,5 @@ func (c *memoryCore) ReleaseAccess(_ context.Context, identity Identity) error {
 		return err
 	}
 	c.resetSlotLocked(s, reasonReleasedByIdentity, now)
-	return nil
+	return c.flushStateLocked()
 }

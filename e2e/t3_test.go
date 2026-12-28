@@ -74,8 +74,6 @@ func TestIntegrationT3Enrollment(t *testing.T) {
 	plain := f.yaml(integrationIssuer(t, pki), "gateway-enrollment", "groups", "owner",
 		policy, enrolled.Namespace(t, time.Now()), enrolled.Token, "")
 	plain += fmt.Sprintf(`
-tokenize:
-  encryption-key: %q
 policy-agent:
   endpoint: %q
   api-key: fixture-model-key
@@ -83,7 +81,7 @@ policy-agent:
     client: test-agent
     endpoint: %q
     token: %q
-`, enrolled.TokenizeKey.Reveal(), proxy(model.URL)+"/v1/responses", proxy(strings.TrimSuffix(chat, "/mcp"))+"/mcp", t3mcp.Token)
+`, proxy(model.URL)+"/v1/responses", proxy(strings.TrimSuffix(chat, "/mcp"))+"/mcp", t3mcp.Token)
 	leaf, err := x509.ParseCertificate(pki.leafCert.Certificate[0])
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +110,7 @@ policy-agent:
 	list := func(id string, want int) {
 		t.Helper()
 		result := runCommand(t, work, env(work, id), bx, "tokenize", "--list")
-		if result.code != want || want != 0 && !strings.Contains(result.err, "403 permission_denied") {
+		if result.code != want || want != 0 && !strings.Contains(result.err, "502 upstream_unavailable") {
 			t.Fatalf("list exited %d, want %d after %d reads and %d model calls: %s", result.code, want, reads.Load(), policies.Load(), result.err)
 		}
 	}

@@ -35,6 +35,7 @@ import (
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
+	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/tlsutil"
 )
 
@@ -179,6 +180,7 @@ func TestGitScenarioEndToEnd(t *testing.T) {
 	token := "gwc_scenario_e2e_token_0123456789abcdef_______A"
 
 	cfg := &config.Config{
+		Database: enrolled.Database(),
 		Instance: "scenario-e2e",
 		Agent: config.AgentConfig{
 			HTTPSOrigin: origin,

@@ -193,7 +193,12 @@ func (c *memoryCore) approvePageView(ctx context.Context, requestID, actor strin
 		}
 	}
 
-	return &ApprovePageView{Library: c.cfg.Library,
+	var history string
+	if c.db != nil {
+		history = historyID(c.cfg.AgentIdentity.NamespaceID, identity.Name)
+	}
+	return &ApprovePageView{Library: c.displayConfig.Library,
+		HistoryID:            history,
 		Identity:             identity,
 		ApprovedGrantsActive: approvedGrantsActive,
 		Terms:                c.reviewTermsLocked(pr, identity.EnrollmentExpires, intentCeiling, previous),
@@ -265,7 +270,7 @@ func (c *memoryCore) ApproveRequest(ctx context.Context, requestID, actorUsernam
 	}
 
 	if pr.intent == nil || !canApproveIntent(c.cfg, pr.intent, pr.identity.Client, actorUsername, actorGroups) {
-		c.queueWarnLocked("approval_denied", "session", pr.sessionID, "request", pr.id, "actor", actorUsername)
+		c.queueWarnLocked("approval_denied", "agent_id", pr.identity.Name, "session", pr.sessionID, "request", pr.id, "actor", actorUsername)
 		res := &ApproveRequestResult{
 			RequestID: pr.id,
 			Status:    pr.state,
@@ -290,8 +295,10 @@ func (c *memoryCore) ApproveRequest(ctx context.Context, requestID, actorUsernam
 	if submitted != c.reviewTermsLocked(pr, c.identityDeadlineLocked(s.principal, now), intentCeiling, previous) {
 		return nil, ErrApprovalTermsChanged
 	}
-	c.approvalsDirty.Store(true)
-	it := c.installApprovedIntentLocked(s, pr, intentCeiling, actorUsername, actorGroups, actorIssuer, actorSub, now)
+	it, err := c.installApprovedIntentLocked(s, pr, intentCeiling, actorUsername, actorGroups, actorIssuer, actorSub, now)
+	if err != nil {
+		return nil, err
+	}
 	s.lastUsedAt.record(now)
 	c.markPendingTerminalLocked(pr, RequestApproved, terminalReason{}, now)
 
@@ -349,6 +356,6 @@ func (c *memoryCore) DeclineRequest(ctx context.Context, requestID, actorUsernam
 		return ErrRequestNotPending
 	}
 
-	c.queueInfoLocked("request_declined", "session", pr.sessionID, "request", pr.id, "actor", actorUsername)
+	c.queueInfoLocked("request_declined", "agent_id", pr.identity.Name, "session", pr.sessionID, "request", pr.id, "actor", actorUsername)
 	return nil
 }

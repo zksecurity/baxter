@@ -19,6 +19,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/decider"
+	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/ghproxy/policy"
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
@@ -57,10 +58,12 @@ type scopedRelatedAudit struct {
 }
 
 func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, identity credservice.Identity, host, method string, target *url.URL, audit *scopedAudit, forward func(*credservice.AuthorizationResult) int) int {
-	ctx, cancel := context.WithTimeout(r.Context(), defaultHTTPTimeout)
-	defer cancel()
-	ctx, end := credservice.WithOperation(ctx)
+	opCtx, end := credservice.WithOperation(r.Context())
 	defer end()
+	// Policy checks can involve reading T3 and updating a policy. Give
+	// GitHub its own shorter deadline once the request is authorized.
+	ctx, cancel := context.WithTimeout(opCtx, enrollproto.PolicyResponseTimeout)
+	defer cancel()
 	if gwcompat.Check(ctx) != nil {
 		return gwcompat.Reject(w)
 	}
@@ -260,9 +263,9 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 	}
 	audit.session, audit.grant = root.SessionID, root.GrantID
 	audit.repoID = root.RepoID
-	ctx, unbindRoot := root.BindContext(ctx)
+	ctx, unbindRoot := root.BindContext(opCtx)
 	defer unbindRoot()
-	ctx, cancelDelivery := context.WithCancel(ctx)
+	ctx, cancelDelivery := context.WithTimeout(ctx, defaultHTTPTimeout)
 	defer cancelDelivery()
 	var companionUnbinds []func()
 	var companionGrants []*credservice.AuthorizationResult

@@ -145,7 +145,7 @@ func (c *memoryCore) release(ctx context.Context, identity Identity, in releaseI
 			}
 			c.revokeGrantLocked(g)
 			res.ReleasedGrantIDs = append(res.ReleasedGrantIDs, gid)
-			c.queueInfoLocked("grant_released", "principal_id", owner, "grant", gid, "client", s.client)
+			c.queueInfoLocked("grant_released", "agent_id", s.principal.Name(), "principal_id", owner, "grant", gid, "client", s.client)
 		}
 	}
 	if c.pruneSessionLocked(s, now) && !in.All {

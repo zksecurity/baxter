@@ -41,7 +41,7 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 			if err != nil || calls.callCount() != 1 {
 				t.Fatalf("automatic grant: %v", err)
 			}
-			path := m.core.approvals.path
+			path := dbPath(cfg)
 			data, err := os.ReadFile(path)
 			if err != nil || bytes.Contains(data, []byte(text)) || bytes.Contains(data, []byte(automatic.GrantID)) {
 				t.Fatalf("snapshot: %v", err)
@@ -64,6 +64,9 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if mode == "damaged" {
+				dbExec(t, m.core.db, "UPDATE approvals SET payload=zeroblob(length(payload))")
+			}
 			if err := m.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -74,10 +77,11 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 				cfg.PolicyAgent = nil
 				testPolicy(cfg, `approval() :- request("gh.read",R), matches(R,"acme/.*").`)
 			case "damaged":
-				data[len(data)-1] ^= 1
-				if err := os.WriteFile(path, data, 0600); err != nil {
-					t.Fatal(err)
+				if opened, err := NewUnlocked(cfg, nil, WithClock(now)); err == nil {
+					_ = opened.Close()
+					t.Fatal("restored a damaged approval set")
 				}
+				return
 			}
 			m = open()
 			if mode == "live" {

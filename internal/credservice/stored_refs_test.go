@@ -1,11 +1,9 @@
 package credservice
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -70,14 +68,9 @@ func TestStoredNumbersAreNotReused(t *testing.T) {
 	store(pA, idA, 5)
 
 	// A failed write takes no number.
-	c.mu.Lock()
-	path := c.tokenized.path
-	c.tokenized.path = filepath.Join(t.TempDir(), "missing", "tokenized.v1")
-	c.mu.Unlock()
+	resume := blockSecretWrites(t, c)
 	tokenizePost(t, m, pA, `{"value":"x"}`, http.StatusServiceUnavailable)
-	c.mu.Lock()
-	c.tokenized.path = path
-	c.mu.Unlock()
+	resume()
 	store(pA, idA, 6)
 	store(pB, idB, 2)
 
@@ -91,20 +84,13 @@ func TestStoredNumbersAreNotReused(t *testing.T) {
 // keep working, next to new ones.
 func TestOldTokenizedSnapshot(t *testing.T) {
 	cfg := storedConfig()
-	m, c := reloadTestCore(t, cfg)
+	m, _ := reloadTestCore(t, cfg)
 	peer, owner := enrollTestPeer(t, m)
-	store := *c.tokenized // its key is cleared on Close
-	const old = "0123456789abcdef0123456789abcdef"
-	write := func(content any) {
-		t.Helper()
-		plain, err := json.Marshal(content)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := replaceSnapshot(store.path, store.seal(plain)); err != nil {
-			t.Fatal(err)
-		}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
 	}
+	cfg = legacyFixture(t, cfg)
+	const old = "0123456789abcdef0123456789abcdef"
 	row := savedSecret{ID: old, CreatorID: owner.ID(), CreatorName: owner.principal().Name(), Client: enrolled.Client,
 		CreatedAt: time.Now().UTC(), Value: []byte(storedCanary)}
 	restart := func() {
@@ -114,8 +100,8 @@ func TestOldTokenizedSnapshot(t *testing.T) {
 		}
 		m = reopenStore(t, cfg)
 	}
-	write([]savedSecret{row})
-	restart()
+	legacySecrets(t, cfg, []savedSecret{row})
+	m = reopenStore(t, cfg)
 	if list := listStored(t, m, peer); len(list) != 1 || list[0].Ref != "bxref:stored/"+old {
 		t.Fatalf("list = %+v", list)
 	}
@@ -146,8 +132,9 @@ func TestOldTokenizedSnapshot(t *testing.T) {
 		"a bad number":                    {Numbers: map[string]uint32{name: 0}},
 		"a bad name":                      {Numbers: map[string]uint32{"Not a name": 1}},
 	} {
-		write(content)
-		if opened, err := NewUnlocked(cfg, nil); err == nil {
+		invalid := legacyFixture(t, cfg)
+		legacySecrets(t, invalid, content)
+		if opened, err := NewUnlocked(invalid, nil); err == nil {
 			_ = opened.Close()
 			t.Errorf("opened with %s", reason)
 		}

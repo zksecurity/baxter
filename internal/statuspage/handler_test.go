@@ -211,6 +211,7 @@ func signIn(t *testing.T, client *http.Client, baseURL string, auth *stubUIAuth)
 
 func testStatusConfig() *config.Config {
 	return &config.Config{
+		Database: enrolled.Database(),
 		Instance: "gw1",
 		Tokenize: config.TokenizeConfig{EncryptionKey: enrolled.TokenizeKey},
 		StatusPage: config.StatusPageConfig{
@@ -454,24 +455,13 @@ type mockLockableService struct {
 	plan                *config.UnlockPlan
 	statusSnapshotCalls int
 	stored              []credservice.StoredSecretView
-	storedDeletes       []storedDeleteCall
 }
-
-type storedDeleteCall struct{ creatorID, id, actor string }
 
 func (m *mockLockableService) StoredSecrets(context.Context) ([]credservice.StoredSecretView, error) {
 	if m.locked {
 		return nil, credservice.ErrLocked
 	}
 	return m.stored, nil
-}
-
-func (m *mockLockableService) DeleteStoredSecrets(_ context.Context, creatorID, id, actor string, _ []string) (int, error) {
-	if !m.CanRevokeAll(actor, nil) {
-		return 0, credservice.ErrNotAuthorized
-	}
-	m.storedDeletes = append(m.storedDeletes, storedDeleteCall{creatorID, id, actor})
-	return 1, nil
 }
 
 func (m *mockLockableService) IsLocked() bool                          { return m.locked }
@@ -1569,12 +1559,12 @@ func newUIIdentity(t *testing.T, svc *credservice.Manager) credservice.Identity 
 
 func TestRawRedemptionAuditPageShowsOnlyIDs(t *testing.T) {
 	log := auditlog.New(io.Discard, 10)
-	log.Info("raw_redeemed", "principal_id", "identity-raw", "grant", "gr_raw",
+	log.Info("raw_redeemed", "agent_id", "bright-fern", "principal_id", "identity-raw", "grant", "gr_raw",
 		"value", "private-raw-canary", "secret_name", "private-secret-name")
 	request := renderTestUI(t, &reviewRenderService{}, log)
 	expectPage(t, request(http.MethodGet, "/log", nil), http.StatusOK,
-		[]string{"Raw Secret Redeemed", "identity-raw", "gr_raw"},
-		[]string{"private-raw-canary", "private-secret-name", "secret_name"})
+		[]string{"Raw Secret Redeemed", "bright-fern", "gr_raw"},
+		[]string{"identity-raw", "private-raw-canary", "private-secret-name", "secret_name"})
 }
 
 func TestRevokeIdentityTransitionsThroughStatusPage(t *testing.T) {
@@ -1967,3 +1957,16 @@ func TestLoginHandlersEnforceSharedAuthDeadline(t *testing.T) {
 
 // UI session tests need no agent enrollment or client credentials.
 func uiOnlyConfig(cfg *config.Config) *config.Config { cfg.Clients = nil; return cfg }
+
+func (m *mockLockableService) SetStoredEnabled(_ context.Context, creatorID, id string, enabled bool, actor string, groups []string) error {
+	if !m.CanRevokeAll(actor, groups) {
+		return credservice.ErrNotAuthorized
+	}
+	for i := range m.stored {
+		if m.stored[i].CreatorID == creatorID && m.stored[i].Ref == "bxref:stored/"+id {
+			m.stored[i].Disabled = !enabled
+			return nil
+		}
+	}
+	return credservice.ErrStoredSecretGone
+}

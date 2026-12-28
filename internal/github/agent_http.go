@@ -389,6 +389,8 @@ func githubProblem(err error, perm, target, invalid string) credservice.AgentPro
 		return problem(http.StatusNotFound, errcode.GithubNotConfigured, "GitHub is not configured on this Baxter.")
 	case errors.As(err, &repoErr):
 		return repositoryProblem(repoErr)
+	case errors.Is(err, credservice.ErrPolicyUnavailable):
+		return problem(http.StatusBadGateway, errcode.UpstreamUnavailable, credservice.PolicyUnavailableMessage)
 	case errors.Is(err, errIssueTransferred):
 		return problem(http.StatusNotFound, errcode.IssueTransferred, "GitHub reports that the issue was transferred to another repository.")
 	case errors.As(err, &missing):

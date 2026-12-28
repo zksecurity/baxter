@@ -174,7 +174,7 @@ func TestReviewRendersIdentityTermsAndDecisionStates(t *testing.T) {
 		"<h1>Access Request</h1>", `<span hidden data-remaining-seconds`, `>1 min</time>`, `data-remaining-seconds="60"`, "<bdi title=\"approver-1\">approver-1",
 		identity.Name,
 		"Requested Permissions", "<strong>GitHub</strong> <code><bdi>Example/Changes</bdi></code>", `<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>` + branch + `</bdi></code>`,
-		"12h Idle", "Extends existing grant", `Hetzner Cloud:Dangerous</strong> <span class="pill danger">Dangerous</span>`, "prod[env=staging]",
+		"12h Idle", "Extends existing grant", `Hetzner Cloud:Dangerous</strong> <button class="pill-tip risk-tip"`, "prod[env=staging]",
 		"No Expiry", "Ends on revocation, restart, or loss of enrollment access.", "Dangerous",
 		`type="submit">Approve</button>`, "Decline", "approval_terms",
 	}, []string{
@@ -302,7 +302,7 @@ func TestAgentListAndLogRenderOnlyRelevantState(t *testing.T) {
 		identity.Name, identity.Fingerprint, identity.Client,
 		"<dt>Current Access Ends</dt><dd>2026-12-07 09:12 UTC</dd>",
 		"/clients/block",
-		"Approved by <code><bdi>alice</bdi></code>", "Auto-Approved", "Last used 2026-12-06 10:12 UTC", "AWS:ec2:DescribeInstances",
+		"Approved by <code><bdi>alice</bdi></code>", "Auto", "Last used 2026-12-06 10:12 UTC", "AWS:ec2:DescribeInstances",
 		`Revoke AWS:ec2:DescribeInstances us-east-1 for ` + identity.Name,
 		`name="grant_id" value="manual"`, `name="grant_id" value="automatic"`,
 		"1h Idle", "Expires 2026-12-06 11:12 UTC",
@@ -312,7 +312,7 @@ func TestAgentListAndLogRenderOnlyRelevantState(t *testing.T) {
 		t.Fatalf("grant expiry or revocation controls are wrong\n%s", page.Body)
 	}
 	log.Info("ui_logout", "sub", "<reviewer>", "reason", "private-reason")
-	log.Info("identity_authority_started", "session", "safe-authority")
+	log.Info("identity_authority_started", "agent_id", "bright-fern", "session", "safe-authority")
 	log.Info("github_tool_call", "target", "private-repository")
 	log.Info("auto_decision", "decision", "approve", "permission", "aws:s3:GetObject")
 	log.Info("config_reloaded")
@@ -320,8 +320,8 @@ func TestAgentListAndLogRenderOnlyRelevantState(t *testing.T) {
 	log.Warn("config_reload_failed", "reason", "could not read configuration")
 	expectPage(t, request(http.MethodGet, "/log", nil), http.StatusOK,
 		[]string{"Config Reloaded", `Agent Access Revoked</strong>`, `class="warning-text"><svg class="event-icon"`, "Config Reload Failed",
-			"UI Logout", "<dt>User</dt><dd><code><bdi>&lt;reviewer&gt;</bdi></code>", "Identity Authority Started", "GitHub Tool Call", `data-icon="github"`, `data-icon="aws"`, "<dt>Authority</dt>"},
-		[]string{"private-reason", "private-repository", `class="">`, "<dt>Sub</dt>", "<dt>Session</dt>"})
+			"UI Logout", "<dt>User</dt><dd><code><bdi>&lt;reviewer&gt;</bdi></code>", "Agent Access Started", "GitHub Tool Call", `data-icon="github"`, `data-icon="aws"`, "<dt>Agent ID</dt>", "bright-fern"},
+		[]string{"<dt>Authority</dt>", "safe-authority", "private-reason", "private-repository", `class="">`, "<dt>Sub</dt>", "<dt>Session</dt>"})
 }
 
 func TestLoginPromptsAndMultiKeyUnlock(t *testing.T) {
@@ -370,7 +370,7 @@ func TestInventoryAndRevokeConfirmations(t *testing.T) {
 	}}
 	request := renderTestUI(t, svc, nil)
 	page := request(http.MethodGet, "/secrets", nil)
-	expectPage(t, page, http.StatusOK, []string{"<caption>Clients</caption>", "<caption>Credentials</caption>", "<caption>Configured Secrets</caption>", "<caption>SSH</caption>", "deployment-key", "build.example.net", "Latest Enrollment"}, []string{"sha256:", "Configured Resources"})
+	expectPage(t, page, http.StatusOK, []string{"<caption>Clients</caption>", "<caption>Credentials</caption>", "Proxy only", "<caption>SSH</caption>", "deployment-key", "build.example.net", "Latest Enrollment"}, []string{"sha256:", "Configured Resources"})
 	svc.hideSessions = true
 	for _, tc := range []struct{ kind, title string }{
 		{"grant", "Grant Revoked"}, {"identity", "Agent Access Revoked"}, {"all", "All Access Revoked"},
@@ -505,7 +505,7 @@ func TestRawSecretInventoryAndLiveGrant(t *testing.T) {
 		`<span class="pill danger" tabindex="0" aria-describedby="unsafe-tip-0-0">Unsafe</span>`,
 		`<span class="tip-body" role="tooltip" id="unsafe-tip-0-0">When the agent redeems this grant`,
 	}, []string{"never-render-raw-value", "0 stored secret", "Key Type", identity.KeyType})
-	expectPage(t, request(http.MethodGet, "/secrets", nil), http.StatusOK, []string{"<caption>Configured Secrets</caption>", ">Direct to agent<", ">Direct to agent or via proxy<", "Last Used"}, []string{"never-render-raw-value", "https://api.example.net", "https://forward.example.net"})
+	expectPage(t, request(http.MethodGet, "/secrets", nil), http.StatusOK, []string{"<caption>Credentials</caption>", ">Direct to agent<", ">Direct to agent or via proxy<", "Last Used"}, []string{"never-render-raw-value", "https://api.example.net", "https://forward.example.net"})
 }
 
 func TestStoredSecretsCountRendered(t *testing.T) {
@@ -1015,7 +1015,7 @@ func TestReviewWriteAndBranchScopedPermissionsLayout(t *testing.T) {
 	expectPage(t, page, http.StatusOK, []string{
 		`<h3 class="repo-sublist-heading">Contents:Write</h3>`,
 		`<code class="branch-name"><bdi>main</bdi></code>`,
-		`<span class="pill danger">Dangerous: Default Branch</span>`,
+		`<span class="pill danger">Default Branch</span>`,
 		`<code class="branch-name warning-text" title="Outside agent prefix"><bdi>release/* delete</bdi></code>`,
 		`<code class="branch-name warning-text" title="Outside agent prefix"><bdi>tag:v* update</bdi></code>`,
 	}, []string{`class="right-badge right-write"`})
@@ -1378,7 +1378,7 @@ func TestSessionsPageCollapsedGroupedAndRevokeForms(t *testing.T) {
 		`title="Revoke Signing:Commit for worker-01"`,
 		`<h3 class="repo-sublist-heading">Contents:Write</h3>`,
 		// Safety signals
-		`<span class="pill danger">Dangerous: Default Branch</span>`,
+		`<span class="pill danger">Default Branch</span>`,
 		`tabindex="0" aria-describedby="unsafe-tip-1-4">Unsafe</span>`,
 		`<span class="tip-body" role="tooltip" id="unsafe-tip-1-4">`,
 		// Identity metadata nested inside collapsed <details><summary>Details</summary>
@@ -1472,7 +1472,7 @@ func TestSessionsHoistingDifferingRows(t *testing.T) {
 		},
 	}
 
-	// Agent C: shared expiry (2h Fixed, 11:00), differing approvers (bob vs Auto-Approved).
+	// Agent C: shared expiry (2h Fixed, 11:00), differing approvers (bob vs Auto).
 	agentC := credservice.SessionView{
 		ID: "auth-c", PrincipalID: "pid-c",
 		Identity: credservice.IdentityView{Name: "agent-mixed-approver", Client: "cli"},
@@ -1517,7 +1517,7 @@ func TestSessionsHoistingDifferingRows(t *testing.T) {
 		t.Errorf("agent A body missing shared terms or showing shared approver:\n%s", bodyA)
 	}
 	if !strings.Contains(bodyA, `<code class="branch-name"><bdi>main</bdi></code>`) ||
-		!strings.Contains(bodyA, `<span class="pill danger">Dangerous: Default Branch</span>`) ||
+		!strings.Contains(bodyA, `<span class="pill danger">Default Branch</span>`) ||
 		strings.Count(bodyA, `value="gr-a-main"`) != 1 {
 		t.Errorf("agent A branch row missing pattern/Dangerous/revoke-x:\n%s", bodyA)
 	}
@@ -1544,7 +1544,7 @@ func TestSessionsHoistingDifferingRows(t *testing.T) {
 		t.Errorf("agent C body missing shared expiry:\n%s", bodyC)
 	}
 	if !strings.Contains(bodyC, `<span class="row-meta">Approved by <code><bdi>bob</bdi></code></span>`) ||
-		!strings.Contains(bodyC, `<span class="auto-approved">Auto-Approved</span>`) {
+		!strings.Contains(bodyC, `<span class="auto-approved">Auto</span>`) {
 		t.Errorf("agent C differing approvers missing inline:\n%s", bodyC)
 	}
 
@@ -1559,7 +1559,7 @@ func TestCollapsedAgentSummaryRiskMarkersAndMixedExpiry(t *testing.T) {
 	mainBranch := grants.Target{Kind: grants.TargetRepoBranch, Owner: "acme", Repo: "app", Branch: "main"}
 	hetznerDanger := grants.Pair{Permission: "hcloud:dangerous", Target: grants.Target{Kind: grants.TargetHetznerProject, Project: "prod"}}
 	rawSecret := grants.Pair{Permission: "token:raw", Target: grants.Target{Kind: grants.TargetRawSecret, Secret: "deploy-key"}}
-	signPair := grants.Pair{Permission: "sign:commit"}
+	readPair := grants.Pair{Permission: "gateway:logs"}
 
 	sessions := []credservice.SessionView{
 		{
@@ -1568,7 +1568,7 @@ func TestCollapsedAgentSummaryRiskMarkersAndMixedExpiry(t *testing.T) {
 			Grants: []credservice.GrantView{{
 				ID: "gr-safe", ApprovedBy: "alice", ApprovedAt: base, ExpiresAt: base.Add(time.Hour),
 				AccessDuration: time.Hour, OwnedByActor: true,
-				ReviewPairs: []credservice.ApprovePairView{{Pair: signPair, AccessDuration: time.Hour}},
+				ReviewPairs: []credservice.ApprovePairView{{Pair: readPair, AccessDuration: time.Hour}},
 			}},
 		},
 		{
@@ -1626,18 +1626,13 @@ func TestCollapsedAgentSummaryRiskMarkersAndMixedExpiry(t *testing.T) {
 	sumDU, _, _ := strings.Cut(sections[3], `<div class="agent-body">`)
 	sumAll, _, _ := strings.Cut(sections[2], `<div class="agent-body">`)
 
-	if strings.Contains(sumSafe, `pill danger`) {
+	if strings.Contains(sumSafe, `pill danger`) || strings.Contains(sumSafe, `risk-tip`) {
 		t.Errorf("safe agent summary unexpectedly showed danger pills:\n%s", sumSafe)
 	}
-	if !strings.Contains(sumDU, "Unsafe") || strings.Contains(sumDU, "Default Branch") || strings.Contains(sumDU, "Dangerous") {
-		t.Errorf("unexpected release-worker summary: %s", sumDU)
-	}
-	for _, want := range []string{
-		`<span class="pill danger">Dangerous</span>`,
-		`<span class="pill danger">Unsafe</span>`,
-	} {
-		if !strings.Contains(sumAll, want) {
-			t.Errorf("ops-worker summary missing %q:\n%s", want, sumAll)
+	for _, summary := range []string{sumDU, sumAll} {
+		if strings.Count(summary, `class="pill-tip risk-tip"`) != 1 || !strings.Contains(summary, `data-risk="high"`) ||
+			strings.Contains(summary, "Default Branch") || strings.Contains(summary, "Dangerous") {
+			t.Errorf("expected a single high-risk marker: %s", summary)
 		}
 	}
 }
@@ -1743,5 +1738,31 @@ func TestPRApprovalWarningPerGrant(t *testing.T) {
 	}
 	if got := strings.Count(out.String(), "PR:Write"); got != 4 {
 		t.Fatalf("got %d visible grants, want 4", got)
+	}
+}
+
+func TestCredentialsGroupUsageByPurpose(t *testing.T) {
+	svc := &reviewRenderService{snapshot: credservice.StatusSnapshot{
+		Credentials: []cfgval.CredentialSummary{
+			{Name: "github_token", Type: "github-access-token"},
+			{Name: "secret:internal-build"}, {Name: "box:build:remote"},
+			{Name: "agent_identity_ca"}, {Name: config.DeciderCredentialName}, {Name: "idp_client_secret"},
+		},
+		Secrets:         []secretpolicy.SecretSummary{{Name: "internal-build", Raw: true}},
+		DatabaseKeyID:   "0123456789abcdef",
+		CredentialUsage: map[string]time.Time{"secret:internal-build": time.Date(2026, 12, 8, 7, 48, 29, 0, time.UTC)},
+	}}
+	request := renderTestUI(t, svc, nil)
+	rec := request(http.MethodGet, "/secrets", nil)
+	expectPage(t, rec, 200, []string{"<caption>Credentials</caption>", "<caption>Baxter</caption>", "GitHub API", "Direct to agent", "2026-12-08 07:48 UTC", "Not used yet", "<h2>Tokenized</h2>"}, []string{"Tokenized by Agents", "Not recorded", "Configured Secrets", "box:build:remote", "secret:internal-build"})
+	_, inventory, _ := strings.Cut(rec.Body.String(), "<caption>Credentials</caption>")
+	apps, system, _ := strings.Cut(inventory, "<caption>Baxter</caption>")
+	for _, text := range []string{"agent_identity_ca", "Agent certificates", config.DeciderCredentialName, "Policy agent", "Dashboard login", "database.encryption-key", "SHA-256", "0123456789abcdef"} {
+		if strings.Contains(apps, text) || !strings.Contains(system, text) {
+			t.Errorf("%q must appear only under Baxter", text)
+		}
+	}
+	if strings.Count(apps, "internal-build") != 1 || !strings.Contains(apps, "github_token") {
+		t.Error("missing or duplicate application credentials")
 	}
 }

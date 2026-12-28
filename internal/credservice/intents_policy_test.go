@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
@@ -86,7 +87,10 @@ func TestOnePolicyForManyFiles(t *testing.T) {
 	defer srv.Close()
 	cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
 	testPolicy(cfg, `auto() :- request("aws","s3","PutObject","us-east-1").`)
-	m, _, id := newIntentTestManager(t, cfg, srv.Client(), nil)
+	// All requests must land in the same rate-limit window, including on
+	// slow filesystems and under the race detector.
+	now, advance := reviewTestClock()
+	m, _, id := newIntentTestManager(t, cfg, srv.Client(), now)
 	created, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text})
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +123,10 @@ func TestOnePolicyForManyFiles(t *testing.T) {
 	}
 	if err := put("reports/new.csv"); err != nil {
 		t.Errorf("the limit also stopped what the policy allows: %v", err)
+	}
+	advance(time.Minute)
+	if err := put("other/retry.csv"); err == nil || errors.As(err, &limited) || calls.Load() != config.DefaultDeciderMaxCallsPerMinute+1 {
+		t.Errorf("limit did not reset after one minute: %v after %d calls", err, calls.Load())
 	}
 }
 

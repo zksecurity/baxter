@@ -85,7 +85,7 @@ func (c *memoryCore) projectHetznerLocked(ctx context.Context, s *sessionState, 
 	}
 	if best == nil {
 		if b != nil {
-			res := &hetznerpolicy.HetznerAuthResult{Client: s.client, SessionID: s.id, Project: project}
+			res := &hetznerpolicy.HetznerAuthResult{AgentID: s.principal.Name(), Client: s.client, SessionID: s.id, Project: project}
 			if b.grant != nil {
 				res.GrantID = b.grant.id
 			}
@@ -94,7 +94,7 @@ func (c *memoryCore) projectHetznerLocked(ctx context.Context, s *sessionState, 
 		return nil, ErrAccessDenied
 	}
 	meta := &hetznerpolicy.HetznerAuthResult{
-		Client: s.client, SessionID: s.id, GrantID: best.id, Project: project,
+		AgentID: s.principal.Name(), Client: s.client, SessionID: s.id, GrantID: best.id, Project: project,
 		Ctx: s.ctx, Done: s.ctx.Done(),
 	}
 	pairs := make([]grants.Pair, 0, len(backing))
@@ -278,7 +278,7 @@ func (m *Manager) AuthorizeHetznerToken(ctx context.Context, raw, project string
 		return nil, ErrInvalidToken
 	}
 	if b.audience.project != project {
-		res := &hetznerpolicy.HetznerAuthResult{Client: b.slot.client, SessionID: b.slot.id, Project: b.audience.project}
+		res := &hetznerpolicy.HetznerAuthResult{AgentID: b.slot.principal.Name(), Client: b.slot.client, SessionID: b.slot.id, Project: b.audience.project}
 		if b.grant != nil {
 			res.GrantID = b.grant.id
 		}

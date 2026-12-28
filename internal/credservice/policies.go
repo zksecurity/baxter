@@ -86,9 +86,9 @@ func canApproveIntent(cfg *config.Config, it *pendingIntent, client, username st
 // it. denied says that nothing else can allow it. Otherwise an intent still can.
 // It may release and take c.mu.
 func (c *memoryCore) decideByPoliciesLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, cloudflareResource string) (g *grantState, denied bool, err error) {
-	stored := c.stored[pair.Target.Secret]
+	stored := c.availableStoredLocked(pair.Target.Secret)
 	v, err := c.judgeLocked(ctx, s, pair, cloudflareResource)
-	if err == nil && pair.Target.Kind == grants.TargetStoredSecret && (stored == nil || c.stored[pair.Target.Secret] != stored) {
+	if err == nil && pair.Target.Kind == grants.TargetStoredSecret && (stored == nil || c.availableStoredLocked(pair.Target.Secret) != stored) {
 		return nil, true, nil
 	}
 	if err != nil || v.denied {
@@ -99,6 +99,7 @@ func (c *memoryCore) decideByPoliciesLocked(ctx context.Context, s *sessionState
 	}
 	now, op := c.now().UTC(), operationFrom(ctx)
 	if existing := c.findImplicitLiveGrantLocked(op, s, pair, binding.id, cloudflareResource, now); existing != nil {
+		existing.display = v.display
 		return existing, false, nil
 	}
 	if v.allowed {
@@ -108,7 +109,8 @@ func (c *memoryCore) decideByPoliciesLocked(ctx context.Context, s *sessionState
 		branchPrefix: s.principal.BranchPrefix(), agentName: s.principal.Name(), client: s.client}
 	g, err = c.grantByPolicyLocked(s, v.by, ps, binding, now)
 	if g != nil {
-		c.auditAutoDecisionLocked(s.id, s.client, g.autoIntentID, pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionApprove, decisionDetails{}, "")
+		g.display = v.display
+		c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionApprove, decisionDetails{}, "")
 	}
 	return g, false, err
 }

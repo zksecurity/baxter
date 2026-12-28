@@ -1,12 +1,99 @@
 package credservice
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zksecurity/baxter/internal/grants"
 )
+
+func TestPolicyUpdateOutlivesDisconnectedRequest(t *testing.T) {
+	for _, amend := range []bool{false, true} {
+		t.Run(map[bool]string{false: "complete", true: "supersede"}[amend], func(t *testing.T) {
+			var calls atomic.Int32
+			started, finish := make(chan struct{}), make(chan struct{})
+			m, id := messageFixture(t, nil, func([]string) string {
+				if calls.Add(1) == 1 {
+					close(started)
+					<-finish
+					return firstPolicy
+				}
+				return nextPolicy
+			})
+			released := false
+			defer func() {
+				if !released {
+					close(finish)
+				}
+			}()
+			askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
+			pair, err := grants.ParsePair("github:contents:write", "acme/widgets@dev", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(WithGitHubOperation(t.Context(), "git.push", nil))
+			defer cancel()
+			reply := make(chan error, 1)
+			go func() { _, err := m.Authorize(ctx, id, pair); reply <- err }()
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("model never started")
+			case err := <-reply:
+				t.Fatalf("returned before writing: %v", err)
+			}
+			cancel()
+			select {
+			case err := <-reply:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("caller: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("canceled caller waited for model")
+			}
+			c := m.core
+			c.mu.Lock()
+			s := c.active[id.ID()]
+			done := s.deciding
+			c.mu.Unlock()
+			if done == nil {
+				t.Fatal("disconnect canceled the in-progress policy")
+			}
+			if amend {
+				askPolicy(t, m, id, CreateIntentInput{Text: followUp})
+			}
+			close(finish)
+			released = true
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("policy update never settled")
+			}
+			c.mu.Lock()
+			granted := len(s.grants)
+			c.mu.Unlock()
+			if granted != 0 {
+				t.Fatal("disconnected operation acquired a grant")
+			}
+			h := historyFor(t, m, id)
+			if amend {
+				if h.Current != 0 {
+					t.Fatal("superseded policy was activated")
+				}
+			} else if h.Current != 1 || len(h.Events) != 3 || h.Events[2].Policy == "" {
+				t.Fatal("completed work was lost when the caller disconnected")
+			}
+			tryAccess{t, m, id}.want(!amend, "github:contents:write", "acme/widgets@dev")
+			if !amend && calls.Load() != 1 {
+				t.Fatal("retry repeated the same policy write")
+			}
+		})
+	}
+}
 
 func historyFor(t *testing.T, m *Manager, id Identity) PolicyHistory {
 	t.Helper()
@@ -20,7 +107,7 @@ func historyFor(t *testing.T, m *Manager, id Identity) PolicyHistory {
 	if s == nil {
 		t.Fatal("no live history")
 	}
-	h, err := m.PolicyHistory(t.Context(), s.id, "alice")
+	h, err := m.PolicyHistory(t.Context(), s.id, m.Config().Owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +243,34 @@ func TestPolicyHistoryWhileWriting(t *testing.T) {
 	next := historyFor(t, m, id)
 	if next.Sequence <= h.Sequence || len(next.Events) != 3 || next.Events[2].Pending || next.Current != 1 {
 		t.Fatalf("after writing: %+v", next)
+	}
+}
+
+func TestHistoryKeepsLivePolicyLinks(t *testing.T) {
+	var h policyTimeline
+	at := time.Now()
+	policy := strings.Repeat("x", 32<<10)
+	for range maxPoliciesPerIdentity {
+		h.write(at, policy, true)
+	}
+	current := h.write(at, policy, false)
+	for range maxHistoryEvents + 1 {
+		h.record(PolicyEvent{At: at, Text: strings.Repeat("a", MaxIntentBytes)})
+	}
+	if h.bytes > maxHistoryBytes || len(h.Events) > maxHistoryEvents || len(h.Events) < current {
+		t.Fatal("policy links exceeded history limits or were lost")
+	}
+	for i := range current {
+		if h.Events[i].Revision != i+1 {
+			t.Errorf("missing active revision %d", i+1)
+		}
+	}
+	h.record(PolicyEvent{At: at, Source: "Manual Policy Revoked", RelatedRevision: 1})
+	for range maxHistoryEvents {
+		h.record(PolicyEvent{At: at, Text: "new"})
+	}
+	if h.Events[0].Revision != 2 || len(h.Events) != maxHistoryEvents {
+		t.Fatal("retained a revoked policy at the expense of newer events")
 	}
 }
 

@@ -29,6 +29,13 @@ const (
 // 450 kbit/s.
 const LogsTransferTimeout = 10 * time.Minute
 
+// PolicyDecisionTimeout bounds one session's policy update, including
+// reading the conversation, compacting and checking the resulting policy.
+const PolicyDecisionTimeout = 3 * time.Minute
+
+// Allow time for the gateway to return the decision or a timeout response.
+const PolicyResponseTimeout = PolicyDecisionTimeout + 10*time.Second
+
 // EnrollRequest is the JSON body for POST /gw/v1/enroll. Baxter chooses
 // the agent name. An interrupted first claim may be completed with its
 // original key. Resume reissues a certificate for a known bound name.

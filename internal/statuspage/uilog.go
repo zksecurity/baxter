@@ -48,7 +48,7 @@ var operatorUILogEvents = map[string]struct{}{
 	"config_reloaded":                {},
 
 	"tokenized_snapshot_write_failed":  {},
-	"approval_snapshot_write_failed":   {},
+	"policy_state_write_failed":        {},
 	"approval_snapshot_removal_failed": {},
 	"approval_snapshot_rejected":       {},
 
@@ -65,6 +65,8 @@ var operatorUILogEvents = map[string]struct{}{
 	"status_cert_reloaded":           {},
 	"status_listener_started":        {},
 	"stored_secret_deleted_by_owner": {},
+	"stored_secret_toggled":          {},
+	"credential_usage_write_failed":  {},
 }
 
 // unattributedUILogEvents are allowlisted /log events that occur without an
@@ -82,6 +84,7 @@ var unattributedUILogEvents = map[string]struct{}{
 	"session_revoke_denied":       {},
 	"ssh_auth_rejected":           {},
 	"stored_secret_delete_denied": {},
+	"stored_secret_toggle_denied": {},
 	"token_proxy_panic":           {},
 	"ui_login_failed":             {},
 	"ui_login_not_authorized":     {},

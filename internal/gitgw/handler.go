@@ -357,7 +357,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 	req.Client = h.resolveClient(req)
 	if !h.beginOp() {
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"result", "rejected",
 			"reason", auditlog.DenialShuttingDown,
 		)
@@ -414,7 +414,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 	parsed, err := ParseExecCommand(req.Command)
 	if errors.Is(err, ErrLFSUnsupported) {
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"result", "rejected",
 			"reason", auditlog.DenialLFSUnsupported,
 		)
@@ -423,7 +423,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 	}
 	if err != nil {
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"result", "rejected",
 			"reason", auditlog.DenialInvalidCommand,
 		)
@@ -433,7 +433,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 
 	if req.GitProtocol != "" && !ValidGitProtocol(req.GitProtocol) {
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"direction", parsed.Direction,
 			"result", "rejected",
 			"reason", auditlog.DenialInvalidGitProtocol,
@@ -447,7 +447,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 	sessDone, live := h.auth.SessionLive(req.SessionID)
 	if !live {
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"direction", parsed.Direction,
 			"result", "denied",
 			"reason", auditlog.DenialSessionNotLive,
@@ -487,12 +487,12 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 			reason, message = authFailure(err)
 		}
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"direction", parsed.Direction,
 			"result", "denied",
 			"reason", reason,
 		)
-		h.logAction(req.Client, req.SessionID, "", parsed, "git."+string(parsed.Direction), "denied", reason)
+		h.logAction(req, "", parsed, "git."+string(parsed.Direction), "denied", reason)
 		failExec(req, message+"\n")
 		return
 	}
@@ -501,7 +501,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 	op, err := h.forOperation(parsed.Host)
 	if err != nil {
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"grant", authRes.GrantID,
 			"repo", parsed.RepoSlug(),
 			"direction", parsed.Direction,
@@ -516,7 +516,7 @@ func (h *Handler) HandleExec(ctx context.Context, req sshgw.GitExecRequest) {
 	select {
 	case <-authRes.Done:
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"grant", authRes.GrantID,
 			"repo", parsed.RepoSlug(),
 			"direction", parsed.Direction,
@@ -641,7 +641,7 @@ func (h *Handler) watchAuthorization(
 func (h *Handler) verifyRepoIdentity(ctx context.Context, req sshgw.GitExecRequest, parsed ParsedCommand, auth *credservice.AuthorizationResult) bool {
 	if !h.configStillCurrent() {
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"grant", auth.GrantID,
 			"repo", parsed.RepoSlug(),
 			"direction", parsed.Direction,
@@ -678,7 +678,7 @@ func (h *Handler) verifyRepoIdentity(ctx context.Context, req sshgw.GitExecReque
 		reason, message = authFailure(err)
 	}
 	h.logWarn(req.Client, "git_op",
-		"session", req.SessionID,
+		"agent_id", req.AgentID, "session", req.SessionID,
 		"grant", auth.GrantID,
 		"direction", parsed.Direction,
 		"result", "denied",
@@ -691,7 +691,7 @@ func (h *Handler) verifyRepoIdentity(ctx context.Context, req sshgw.GitExecReque
 func (h *Handler) handleUpstreamConnectFailure(req sshgw.GitExecRequest, parsed ParsedCommand, auth *credservice.AuthorizationResult, err error) {
 	connectErr := sshgw.AsUpstreamConnectError(err)
 	h.logWarn(req.Client, "git_op", append([]any{
-		"session", req.SessionID,
+		"agent_id", req.AgentID, "session", req.SessionID,
 		"grant", auth.GrantID,
 		"repo", parsed.RepoSlug(),
 		"direction", parsed.Direction,
@@ -730,14 +730,14 @@ func (h *Handler) handleFetch(ctx context.Context, req sshgw.GitExecRequest, par
 		result = "error"
 	}
 	h.logInfo(req.Client, "git_op",
-		"session", req.SessionID,
+		"agent_id", req.AgentID, "session", req.SessionID,
 		"grant", auth.GrantID,
 		"repo", repoSlug,
 		"direction", DirectionFetch,
 		"result", result,
 		"exit_status", int(completion.status),
 	)
-	h.logAction(req.Client, req.SessionID, auth.GrantID, parsed, "git.fetch", result, auditlog.DenialCode{})
+	h.logAction(req, auth.GrantID, parsed, "git.fetch", result, auditlog.DenialCode{})
 	h.finishRelay(ctx, agentDropped, req, parsed, auth.GrantID, completion)
 }
 
@@ -779,7 +779,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 			result = "error"
 		}
 		h.logWarn(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"grant", auth.GrantID,
 			"repo", repoSlug,
 			"direction", DirectionPush,
@@ -823,6 +823,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 		// draining the agent's stream so no client behaviour can delay refusal
 		// logging.
 		h.logPushAudit(pushAuditEntry{
+			AgentID:    req.AgentID,
 			Client:     req.Client,
 			SessionID:  req.SessionID,
 			GrantID:    auth.GrantID,
@@ -834,7 +835,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 			ExitStatus: int(exitCode),
 			Warn:       true,
 		})
-		h.logPushActions(req.Client, req.SessionID, auth.GrantID, parsed, parsedPush, decisions, outcome, reason)
+		h.logPushActions(req, auth.GrantID, parsed, parsedPush, decisions, outcome, reason)
 
 		// End upstream receive-pack cleanly with zero updates before replying to the agent.
 		_, _ = io.WriteString(up.ch, "0000")
@@ -920,7 +921,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 			result = "error"
 		}
 		h.logInfo(req.Client, "git_op",
-			"session", req.SessionID,
+			"agent_id", req.AgentID, "session", req.SessionID,
 			"grant", auth.GrantID,
 			"repo", repoSlug,
 			"direction", DirectionPush,
@@ -1032,6 +1033,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 	// Emit the audit entry as soon as the upstream outcome is known, before
 	// waiting for the agent to drain stdout/stderr or close the channel.
 	h.logPushAudit(pushAuditEntry{
+		AgentID:          req.AgentID,
 		Client:           req.Client,
 		SessionID:        req.SessionID,
 		GrantID:          pushAuth.GrantID,
@@ -1045,7 +1047,7 @@ func (h *Handler) handlePush(ctx context.Context, req sshgw.GitExecRequest, pars
 		RefStatus:        outcome.RefStatus,
 		Warn:             outcome.Result != "ok",
 	})
-	h.logPushActions(req.Client, req.SessionID, pushAuth.GrantID, parsed, parsedPush, nil, outcome.Result, outcome.Reason)
+	h.logPushActions(req, pushAuth.GrantID, parsed, parsedPush, nil, outcome.Result, outcome.Reason)
 
 	completion = deliveredResult(completion, stdoutRelay, stderrRelay)
 	h.finishRelay(pushCtx, agentDropped, req, parsed, pushAuth.GrantID, completion)
@@ -1080,7 +1082,7 @@ func (h *Handler) finishRelay(ctx context.Context, agentDropped *atomic.Bool, re
 func (h *Handler) reportRelayFailure(req sshgw.GitExecRequest, direction, verifiedRepo, grantID string, res relayResult) {
 	logID := newOpID()
 	fields := []any{
-		"session", req.SessionID,
+		"agent_id", req.AgentID, "session", req.SessionID,
 		"grant", grantID,
 		"direction", direction,
 		"exit_status", int(res.status),
@@ -1341,6 +1343,8 @@ func authFailure(err error) (auditlog.DenialCode, string) {
 		return auditlog.DenialLimitReached, "Baxter: this client has too many active identities; release unused access and retry"
 	case errors.Is(err, credservice.ErrConfigChanged):
 		return auditlog.DenialConfigChanged, "Baxter: Git configuration changed; retry"
+	case errors.Is(err, credservice.ErrPolicyUnavailable):
+		return auditlog.DenialAccessCheckFailed, credservice.PolicyUnavailableMessage
 	case errors.Is(err, credservice.ErrInvalidSession), errors.Is(err, credservice.ErrClosed):
 		return auditlog.DenialSessionNotLive, "Baxter: session ended"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

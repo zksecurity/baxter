@@ -111,9 +111,7 @@ policy-agent:
   intents: true
   endpoint: %q
   api-key: fixture-model-key
-tokenize:
-  encryption-key: %q
-`, endpoint, enrolled.TokenizeKey.Reveal())
+`, endpoint)
 	if _, err := config.ParseStrict([]byte(plain)); err != nil {
 		t.Fatalf("ParseStrict e2e intent config: %v", err)
 	}

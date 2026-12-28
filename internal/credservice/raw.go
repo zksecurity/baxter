@@ -127,7 +127,7 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 		result := &results[i]
 		result.Index = i
 		if item.Stored != "" {
-			sec := c.stored[item.Stored]
+			sec := c.availableStoredLocked(item.Stored)
 			g := c.storedGrantLocked(s, secretpolicy.PermTokenRedeem, item.Stored, now)
 			if g == nil && s != nil {
 				if err := gwcompat.Check(ctx); err != nil {
@@ -139,7 +139,7 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 					return nil, nil, apiProblem{}, 0, err
 				}
 				now = c.now().UTC()
-				sec = c.stored[item.Stored]
+				sec = c.availableStoredLocked(item.Stored)
 				if g != nil && !c.isGrantLiveLocked(g, now) {
 					g = nil
 				}
@@ -230,7 +230,7 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 		}
 	}
 	for g, sec := range storedChosen {
-		if !c.isGrantLiveLocked(g, now) || c.stored[sec.id] != sec {
+		if !c.isGrantLiveLocked(g, now) || c.availableStoredLocked(sec.id) != sec {
 			return nil, nil, apiProblem{}, 0, errOperationFenced
 		}
 	}
@@ -313,21 +313,24 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 		}
 	}
 	for g, sec := range storedChosen {
-		if !c.isGrantLiveLocked(g, now) || c.stored[sec.id] != sec {
+		if !c.isGrantLiveLocked(g, now) || c.availableStoredLocked(sec.id) != sec {
 			return nil, nil, apiProblem{}, 0, errOperationFenced
 		}
 	}
 	for g := range chosen {
 		g.use(s, now)
 		backing = append(backing, g.ctx)
-		c.queueInfoLocked("raw_redeemed", "principal_id", identity.ID(), "grant", g.id, "client", identity.principal().Client())
+		c.queueInfoLocked("raw_redeemed", "agent_id", identity.AgentID(), "principal_id", identity.ID(), "grant", g.id, "client", identity.principal().Client())
 	}
 	for g, sec := range storedChosen {
 		// A redemption is a use: it restarts the grant's idle timeout.
 		g.use(s, now)
 		backing = append(backing, g.ctx)
 		sec.lastUsedAt = now
-		c.queueInfoLocked("stored_secret_redeemed", "principal_id", identity.ID(), "grant", g.id, "ref", sec.id, "owner", sec.creatorID, "client", identity.principal().Client())
+		if err := c.saveStoredLocked(sec); err != nil {
+			c.queueWarnLocked("tokenized_snapshot_write_failed", "changed", false)
+		}
+		c.queueInfoLocked("stored_secret_redeemed", "agent_id", identity.AgentID(), "principal_id", identity.ID(), "grant", g.id, "ref", sec.id, "owner", sec.creatorID, "client", identity.principal().Client())
 	}
 	if len(chosen) > 0 || len(storedChosen) > 0 {
 		c.pruneSessionLocked(s, now)

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/aws"
@@ -180,7 +181,7 @@ func (c *memoryCore) credentialDescriptionLocked(ps pairWithSpec) string {
 	var resDesc string
 	switch ps.pair.Target.Kind {
 	case grants.TargetStoredSecret:
-		if sec := c.stored[ps.pair.Target.Secret]; sec != nil {
+		if sec := c.availableStoredLocked(ps.pair.Target.Secret); sec != nil {
 			resDesc = sec.description
 		}
 	case grants.TargetRawSecret, grants.TargetDestination:
@@ -234,6 +235,7 @@ func clampAutoGrantSpec(spec pairGrantSpec, intentExpiry, now time.Time) (pairGr
 }
 
 type decisionDetails struct {
+	timing               *decider.PolicyTiming
 	id                   string // of the decision, also when it is used again
 	injectionProbability float64
 	model                string
@@ -371,8 +373,11 @@ func (it *intentState) use(s *sessionState, now time.Time) {
 	if s != nil {
 		s.lastUsedAt.record(now)
 	}
+	// A repeated use at the same instant, or after the hard deadline
+	// already limits the approval, has no durable authority change.
+	previous := it.expiry()
 	it.lastUsedAt.record(now)
-	if s != nil && s.approvalsDirty != nil && it.refreshable {
+	if s != nil && s.approvalsDirty != nil && it.refreshable && it.expiry().After(previous) {
 		s.approvalsDirty.Store(true)
 	}
 }
@@ -634,7 +639,10 @@ func (c *memoryCore) DeleteIntent(ctx context.Context, identity Identity, intent
 		// Otherwise nobody could end them together with the intent any more.
 		c.revokeIntentGrantsLocked(s, it)
 		c.pruneSessionLocked(s, now)
-		c.queueInfoLocked("intent_released", "principal_id", s.principal.ID(), "intent", intentID, "client", s.client)
+		c.queueInfoLocked("intent_released", "agent_id", s.principal.Name(), "principal_id", s.principal.ID(), "intent", intentID, "client", s.client)
+		if err := c.flushStateLocked(); err != nil {
+			return nil, err
+		}
 		return &DeleteIntentResult{ID: intentID, Status: IntentDeleteRevoked}, nil
 	}
 	for _, pr := range s.pending {
@@ -642,10 +650,10 @@ func (c *memoryCore) DeleteIntent(ctx context.Context, identity Identity, intent
 			if len(pr.pairSpecs) == 0 {
 				c.markPendingTerminalLocked(pr, RequestCanceled, reasonClearedByIdentity, now)
 				c.pruneSessionLocked(s, now)
-				c.queueInfoLocked("request_cancelled", "session", s.id, "request", pr.id, "reason", reasonClearedByIdentity.String())
+				c.queueInfoLocked("request_cancelled", "agent_id", s.principal.Name(), "session", s.id, "request", pr.id, "reason", reasonClearedByIdentity.String())
 			} else {
 				pr.intent = nil
-				c.queueInfoLocked("request_updated", "session", s.id, "request", pr.id)
+				c.queueInfoLocked("request_updated", "agent_id", s.principal.Name(), "session", s.id, "request", pr.id)
 			}
 			return &DeleteIntentResult{ID: intentID, Status: IntentDeleteCanceled}, nil
 		}
@@ -728,7 +736,7 @@ func (c *memoryCore) pruneIntentsLocked(s *sessionState, now time.Time) {
 		delete(s.intents, id)
 		s.history.record(PolicyEvent{At: it.expiry(), Source: it.historyLabel() + " Expired", RelatedRevision: it.policyVersion})
 		c.messagesChangedLocked(s, it, true)
-		c.queueInfoLocked("intent_expired", "session", s.id, "intent", id, "client", s.client)
+		c.queueInfoLocked("intent_expired", "agent_id", s.principal.Name(), "session", s.id, "intent", id, "client", s.client)
 	}
 	s.intentOrder = kept
 }
@@ -785,17 +793,20 @@ func (c *memoryCore) RevokeIntent(ctx context.Context, sessionID, intentID, acto
 	}
 	allowed := c.canRevokeAll(actorUsername, actorGroups) || it.ownedBy(issuer, subject)
 	if !allowed {
-		c.queueWarnLocked("intent_revoke_denied", "session", sessionID, "intent", intentID, "actor", actorUsername)
+		c.queueWarnLocked("intent_revoke_denied", "agent_id", s.principal.Name(), "session", sessionID, "intent", intentID, "actor", actorUsername)
 		return ErrNotAuthorized
 	}
 	c.revokeIntentLocked(s, it)
 	c.revokeIntentGrantsLocked(s, it)
 	c.pruneSessionLocked(s, c.now().UTC())
-	c.queueInfoLocked("intent_revoked", "session", sessionID, "intent", intentID, "actor", actorUsername)
-	return nil
+	c.queueInfoLocked("intent_revoked", "agent_id", s.principal.Name(), "session", sessionID, "intent", intentID, "actor", actorUsername)
+	return c.flushStateLocked()
 }
 
-func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingRequest, ceiling []config.RuleSummary, actorUsername string, actorGroups []string, actorIssuer, actorSub string, now time.Time) *intentState {
+func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingRequest, ceiling []config.RuleSummary, actorUsername string, actorGroups []string, actorIssuer, actorSub string, now time.Time) (*intentState, error) {
+	if c.db == nil {
+		return nil, errSaveState
+	}
 	itCtx, itCancel := newGrantContext(s.ctx)
 	it := &intentState{
 		id:              pr.intent.intentID,
@@ -829,12 +840,33 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 	}
 	s.intents[it.id] = it
 	s.intentOrder = append(s.intentOrder, it.id)
+	// Stage both records under c.mu. Until they commit, no timer, audit
+	// event, waiter or active policy can observe a successful approval.
+	before := s.history
+	alreadyPending := c.pendingHistory[before.id] != nil
+	s.history.Events = slices.Clone(before.Events)
+	s.history.evicted = slices.Clone(before.evicted)
+	s.history.activeManual = maps.Clone(before.activeManual)
+	if it.text != "" {
+		s.history.selectPolicy(0)
+	}
+	s.history.approved(it)
+	if err := c.writeStateLocked(true); err != nil {
+		delete(s.intents, it.id)
+		s.intentOrder = s.intentOrder[:len(s.intentOrder)-1]
+		s.history = before
+		if !alreadyPending {
+			delete(c.pendingHistory, before.id)
+		}
+		itCancel()
+		return nil, err
+	}
 	c.scheduleIntentExpiryLocked(s, it, now)
 	c.dropPolicyGrantsLocked(s, it)
 	pr.intent.ceiling = slices.Clone(ceiling)
 	c.messagesChangedLocked(s, it, false)
-	s.history.approved(it)
 	auditArgs := []any{
+		"agent_id", s.principal.Name(),
 		"session", s.id,
 		"intent", it.id,
 		"request", pr.id,
@@ -851,8 +883,18 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 		)
 	}
 	c.queueInfoLocked("intent_approved", auditArgs...)
-	return it
+	return it, nil
 }
+
+// The built-in descriptions are independent of clients and credentials.
+// Avoid rebuilding and sorting the catalog for every policy check.
+var permissionDescriptions = sync.OnceValue(func() map[string]string {
+	descriptions := make(map[string]string)
+	for _, cap := range PermissionCapabilities(true, nil) {
+		descriptions[cap.Permission] = cap.Description
+	}
+	return descriptions
+})
 
 // buildDeciderInputLocked constructs the minimal structured decider input:
 // only the approved intent text, the permission and canonical target, the
@@ -877,12 +919,9 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 	if operation == "" {
 		operation = ps.pair.Permission
 	}
-	authority := ps.pair.Permission
-	for _, cap := range PermissionCapabilities(true, nil) {
-		if cap.Permission == ps.pair.Permission {
-			authority = cap.Description
-			break
-		}
+	authority, ok := permissionDescriptions()[ps.pair.Permission]
+	if !ok {
+		authority = ps.pair.Permission
 	}
 	if t.Kind == grants.TargetAWS && t.AWS.FunctionARN != "" {
 		authority += " " + t.AWS.MappingDescription()
@@ -1030,17 +1069,25 @@ func (c *memoryCore) knownNamesLocked(ps pairWithSpec) decider.Known {
 	return known
 }
 
-func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, intentID, permission, target string, decidedBy DecidedBy, decision AutoDecisionLabel, details decisionDetails, fallback config.AutoFallback) {
+func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, agentID, permission, target string, decidedBy DecidedBy, decision AutoDecisionLabel, details decisionDetails, fallback config.AutoFallback) {
 	args := []any{
+		"agent_id", agentID,
 		"session", sessionID,
 		"client", client,
-		"intent", intentID,
 		"permission", permission,
 		"decided_by", string(decidedBy),
 		"decision", string(decision),
 	}
 	if details.id != "" {
 		args = append(args, "decision_id", details.id)
+	}
+	if t := details.timing; t != nil {
+		args = append(args, "duration_ms", t.Elapsed.Milliseconds(),
+			"conversation_page_ms", t.PageTime.Milliseconds(),
+			"conversation_reads", t.Reads, "conversation_pages", t.Pages, "conversation_ms", t.Conversation.Milliseconds(),
+			"summary_calls", t.Summaries, "summary_ms", t.Summary.Milliseconds(),
+			"judge_calls", t.Judgments, "judge_ms", t.Judge.Milliseconds(),
+			"conversation_failed", t.ConversationFailed, "caller_gone", t.Detached)
 	}
 	if details.explanation == decider.ReasonPossibleInjection {
 		args = append(args, "injection_probability", details.injectionProbability)
@@ -1074,7 +1121,7 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, intentID, permis
 // level: with the intent text, which was logged at submission, all that is
 // needed to decide it again. Workflow inputs and agent-supplied stored
 // secret descriptions stay out of logs, and "omitted" then says so.
-func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, intentID, decisionID string, label AutoDecisionLabel, in decider.Input, method config.AutoMethod, res decider.Result, calls []decider.Call, took time.Duration) {
+func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, agentID, decisionID string, label AutoDecisionLabel, in decider.Input, method config.AutoMethod, res decider.Result, calls []decider.Call, took time.Duration) {
 	if !c.audit.debugEnabled() {
 		return
 	}
@@ -1113,7 +1160,7 @@ func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, intentID, deci
 	args := []any{
 		"session", sessionID,
 		"client", client,
-		"intent", intentID,
+		"agent_id", agentID,
 		"decision_id", decisionID,
 		"decision", string(label),
 		"decider_request", requestJSON,
@@ -1257,7 +1304,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		"session", s.id,
 		"grant", grantID,
 		"client", s.client,
-		"intent", meta.intentID,
+		"agent_id", s.principal.Name(),
 		"decision_id", meta.decisionID,
 		"model", meta.model,
 	}
@@ -1269,11 +1316,11 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 	}
 	args = append(args, g.termLogArgs()...)
 	c.queueInfoLocked("grant_auto_approved", args...)
-	c.auditGrantDetailLocked(s.id, g)
+	c.auditGrantDetailLocked(s, g)
 
 	if t := ps.pair.Target; t.Kind == grants.TargetStoredSecret {
 		owner := ""
-		if stored := c.stored[t.Secret]; stored != nil {
+		if stored := c.availableStoredLocked(t.Secret); stored != nil {
 			owner = stored.creatorID
 		}
 		shareArgs := []any{
@@ -1283,9 +1330,8 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 			"ref", t.Secret,
 			"owner", owner,
 			"principal_id", s.principal.ID(),
-			"actor", "auto:" + meta.intentID,
+			"agent_id", s.principal.Name(),
 			"client", s.client,
-			"intent", meta.intentID,
 			"model", meta.model,
 		}
 		if confCopy != nil {
@@ -1334,6 +1380,10 @@ func (c *memoryCore) reconcileIntentsLocked(old, next *config.Config, now time.T
 		if s.autoPolicy != "" {
 			c.clearAutoPolicyLocked(s)
 		}
+		if s.cancelDecision != nil {
+			s.cancelDecision()
+		}
+		c.closeConversationLocked(s)
 		s.history.finish(now, "Update Canceled")
 		for _, id := range slices.Clone(s.intentOrder) {
 			it := s.intents[id]
@@ -1345,7 +1395,7 @@ func (c *memoryCore) reconcileIntentsLocked(old, next *config.Config, now time.T
 			if len(effective) == 0 || old.ClientPolicy(s.client) != next.ClientPolicy(s.client) || old.Owner != next.Owner {
 				c.revokeIntentLocked(s, it)
 				c.revokeIntentGrantsLocked(s, it)
-				c.queueWarnLocked("intent_revoked_policy_change", "session", s.id, "intent", id, "client", s.client, "reason", reasonConfigChanged.String())
+				c.queueWarnLocked("intent_revoked_policy_change", "agent_id", s.principal.Name(), "session", s.id, "intent", id, "client", s.client, "reason", reasonConfigChanged.String())
 				continue
 			}
 
@@ -1403,7 +1453,7 @@ func (c *memoryCore) makeRoomForPolicyGrantLocked(s *sessionState) {
 		}
 	}
 	if victim != nil {
-		c.queueInfoLocked("policy_grant_dropped", "session", s.id, "grant", victim.id, "client", s.client)
+		c.queueInfoLocked("policy_grant_dropped", "agent_id", s.principal.Name(), "session", s.id, "grant", victim.id, "client", s.client)
 		c.revokeGrantLocked(victim)
 	}
 }

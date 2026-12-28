@@ -939,7 +939,7 @@ func (s *GatewaySession) runSignCommand(ctx context.Context, command string, pay
 		return 1, err
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := s.doRequest(s.HTTPClient, req)
+	resp, err := s.doRequest(s.policyHTTPClient(), req)
 	if err != nil {
 		return 1, err
 	}

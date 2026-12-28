@@ -105,6 +105,7 @@ func approveRules(t testing.TB, mgr *Manager, id Identity, policy string) string
 func testConfig() *config.Config {
 	return &config.Config{
 		Instance: "gw1",
+		Database: config.DatabaseConfig{EncryptionKey: secret.New(enrolled.DatabaseKey)},
 		StatusPage: config.StatusPageConfig{
 			Addr:    "127.0.0.1:8444",
 			Cert:    "/tmp/status.crt",

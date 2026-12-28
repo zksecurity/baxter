@@ -174,9 +174,37 @@ shows the source of each message, the operations considered and policy
 updates, newest first. An update links to the resulting policy and
 includes a collapsed, highlighted diff. The policy page separates
 descriptions from Datalog and lets the owner inspect imported rules.
-History is live session state, bounded to 512 events and 1 MiB per
-session. It is separate from the operational log and from the encrypted
-approval snapshot.
+History belongs to the enrollment. Its owner link is available beside
+the grant count, from Review and in `bx caps`. It remains valid through
+certificate rotation, a display name change, idle periods and restarts.
+Reading history cannot create a session or extend a deadline. The display
+retains up to 512 events and 1 MiB of message, request and policy text per
+enrollment. An omitted prefix is indicated. Deleting or compacting the
+enrollment removes the history and its conversation checkpoint.
+
+**Policy** beside a grant count opens the active generated policy. Its
+link follows updates and stops resolving when that policy ends. **View
+Policy** in History always opens the recorded revision. **Auto** covers
+decisions made from messages or a connected conversation. **Manual**
+identifies Datalog approved directly. An approval for a message updates
+the same policy agent. A manual policy is a separate source of access.
+
+### Credentials and activity
+
+The owner page groups application keys and named secrets under
+**Credentials**. **Baxter** lists gateway credentials and the first 16
+hex digits of the SHA-256 digest of the decoded database key. The
+database stores the latest use of each configured credential. A visible
+change of minute is saved immediately, and shutdown flushes the latest
+timestamps. The log stays separate. Agent operations record the stable
+enrollment ID in `agent_id`. The dashboard resolves the current display
+name at render time. Rename events record the old and new names.
+
+Under **Tokenized**, the administrator can switch off an individual
+stored credential. Baxter ends its grants and hides the reference from
+all agents, including its creator. Only the administrator can turn it
+back on. The same reference returns, subject to the current policy.
+Disabling a value cannot recall copies that an agent already received.
 
 ### Provider requests
 
@@ -329,25 +357,38 @@ Because `gh` can launch a browser via `GH_BROWSER`, its configured `browser` set
 
 ## Restart behavior
 
-Baxter stores agent-supplied secrets separately in `tokenized.v1` under the
-enrollment namespace lock. At unlock, HKDF-SHA-256 derives a 32-byte key
-from the trimmed `tokenize.encryption-key` string. Its context is
-`baxter/tokenized/v1`, the instance name and the namespace ID, separated
-by zero bytes. Supply a high-entropy key. HKDF does no password stretching.
+The enrollment writer lock covers a single SQLite database, `baxter.db`.
+The namespace keeps its canonical encoding and independent checkpoint.
+An offline verifier reads the public certificate and enrollment metadata
+without a key. At unlock Baxter also checks a keyed authenticator over
+the namespace snapshot. A namespace write holds the database lock across
+the existing filesystem fence. A failed write after creating the fence
+prevents further changes until checkpoint recovery.
 
-Each create or delete writes a new 24-byte random nonce followed by a NaCl
-secretbox containing the full set of values, references, descriptions,
-creator metadata and creation times, and the last number used for each agent. Baxter syncs the encrypted file (mode
-`0600`), renames it and syncs the directory. A number is used up by the same
-write that stores its secret. The file stays when the last secret is deleted,
-as it still has the numbers. Reads leave it unchanged. The last-use display covers the current
-process. Authentication detects damage but cannot detect rollback to an older
-valid file. Lock and shutdown clear the decrypted values and working key.
+Baxter derives separate encryption and index keys from the configured
+32-byte database key using HKDF-SHA-256, with the instance and namespace
+in the derivation context. It seals private values using XChaCha20-Poly1305
+with independent random nonces before passing them to SQLite. The table
+and record identifiers are authenticated. An HMAC index identifies
+stored secret references without revealing them in SQL. This is record
+encryption. Public enrollment metadata, record counts, sizes and ordering
+are visible to someone with the file. Protect the whole directory.
 
-Baxter saves owner-approved messages and policies in `approvals.v1`
-in the enrollment namespace directory. The encrypted snapshot is bound
-to the instance, namespace and configuration. Configuration changes
-can invalidate it. Startup checks the enrollment and original deadlines.
-Generated policy state, bearer tokens, live grants and history do not
-survive restart. Exclude the approval snapshot from backups. Restoring
-an older snapshot can restore revoked approvals.
+An approval and its history entry commit together. At restart, Baxter
+checks the current enrollment, original deadlines and configuration
+before restoring human approvals. The timeline is for the owner. Its
+policy revisions cannot authorize anything. The policy agent must
+decide again before a generated policy can take effect. Live grants,
+pending requests, provider leases and bearer tokens remain process-local.
+The encrypted T3 cursor and rolling summary can save work on that first
+decision. The source must still answer. See [long conversations](setup.md#long-conversations).
+
+Stored values, descriptions and references survive ordinary policy edits.
+Insertion and advancement of the per-agent reference counter commit
+together. The last deletion leaves the authenticated counters in place.
+A lock closes the database and clears the working keys and decrypted
+stored values. Restoring an older, internally consistent copy can still
+roll back revocations and counters. See [upgrade and recovery](deploy.md#database-setup-and-upgrade-from-v090-rc3).
+
+Audit logs are independent of SQLite. The gateway never reads log entries
+to rebuild state. For schema changes, see [database migrations](database.md).

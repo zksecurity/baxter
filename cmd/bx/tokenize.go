@@ -39,7 +39,7 @@ func printTokenizeUsage(w io.Writer) {
 	fmt.Fprintln(w, "(\\n or \\r\\n) is stripped; all other bytes are kept verbatim. Each value may be")
 	fmt.Fprintln(w, "up to 64 KiB of UTF-8 without NUL bytes, and an identity may have stored at")
 	fmt.Fprintln(w, "most 64 secrets not yet deleted. Values survive a lock or restart.")
-	fmt.Fprintln(w, "Your initial grants end then. Storage requires tokenize.encryption-key.")
+	fmt.Fprintln(w, "Your initial grants end then. Baxter keeps the values encrypted.")
 }
 
 func trimSingleTrailingNewline(raw []byte) []byte {

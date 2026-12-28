@@ -78,7 +78,7 @@ allow() :- request("git.push", "github.com/acme/widgets", "agent/golden-thistle/
 		h.ServeHTTP(rec, r)
 		return rec
 	}
-	for _, url := range []string{path, path + "/2"} {
+	for _, url := range []string{path, path + "/2", path + "/current"} {
 		if sanitizeNextPath(url, false) != url {
 			t.Fatal("lost return path", url)
 		}
@@ -139,6 +139,15 @@ allow() :- request("git.push", "github.com/acme/widgets", "agent/golden-thistle/
 			t.Errorf("missing policy image %s: %d", icon, r.Code)
 		}
 	}
+	expect(path+"/current", []string{"<h1>Policy</h1>", "@goal: Update &lt;widgets&gt;"}, []string{"acme/old"})
+	svc.history.Current = 1
+	expect(path+"/current", []string{"acme/old"}, []string{"@goal: Update"})
+	svc.history.Current = 0
+	if r := get(path+"/current", "", true); r.Code != http.StatusNotFound || strings.Contains(r.Body.String(), "acme/old") {
+		t.Fatal("withdrawing a policy must disable the live link")
+	}
+	// The permanent link still identifies the same historical policy.
+	expect(path+"/1", []string{"acme/old"}, []string{"@goal: Update"})
 	if r := get(path+"/3", "", true); r.Code != 404 {
 		t.Errorf("missing version: %d", r.Code)
 	}

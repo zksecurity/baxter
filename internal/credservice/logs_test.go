@@ -25,6 +25,7 @@ import (
 	"github.com/zksecurity/baxter/internal/enroll"
 	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/errcode"
+	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
@@ -397,6 +398,43 @@ func (r *deadlineRecorder) SetWriteDeadline(d time.Time) error {
 	return nil
 }
 
+func TestPolicyResponseDeadlineOnlyForAdmittedOperations(t *testing.T) {
+	m := newConcManager(t, logsConfig(t))
+	const provider = "/gw/v1/github/test"
+	handler := m.AgentHandler(map[string]AgentOperation{
+		provider: func(http.ResponseWriter, *http.Request, Identity) int { return http.StatusOK },
+	})
+	reader, _ := enrolled.Request(t, handler, enrolled.Origin, enrolled.Token)
+	for _, tc := range []struct {
+		method, route string
+		policy        bool
+	}{
+		{http.MethodGet, routeCapabilities, false},
+		{http.MethodGet, routeIntents, false},
+		{http.MethodGet, routeTokenize, true},
+		{http.MethodPost, routeTokenize, true},
+		{http.MethodDelete, routeTokenize + "/invalid", true},
+		{http.MethodPost, routeRawRedeem, true},
+		{http.MethodPost, sshpolicy.RouteSignCommit, true},
+		{http.MethodPost, sshpolicy.RouteSignTag, true},
+		{http.MethodPost, provider, true},
+	} {
+		for _, admitted := range []bool{false, true} {
+			req := httptest.NewRequestWithContext(t.Context(), tc.method, enrolled.Origin+tc.route, nil)
+			if admitted {
+				req.TLS = reader.TLS
+			}
+			rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+			start := time.Now()
+			handler.ServeHTTP(rec, req)
+			extended := len(rec.deadlines) > 0 && !rec.deadlines[0].Before(start.Add(enrollproto.PolicyResponseTimeout))
+			if extended != (tc.policy && admitted) {
+				t.Errorf("%s %s admitted=%t got deadlines %v", tc.method, tc.route, admitted, rec.deadlines)
+			}
+		}
+	}
+}
+
 // The logs response may be 32 MiB: it gets its own write deadline instead of
 // the listener's 30 seconds, which a link below about 9 Mbit/s cannot meet.
 func TestAgentLogsExtendsWriteDeadline(t *testing.T) {
@@ -412,12 +450,13 @@ func TestAgentLogsExtendsWriteDeadline(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("logs = %d: %s", rec.Code, rec.Body)
 	}
-	if len(rec.deadlines) == 0 {
-		t.Fatal("the logs route kept the listener's write deadline")
+	if len(rec.deadlines) != 2 {
+		t.Fatal("logs need separate authorization and body write deadlines")
 	}
-	d := rec.deadlines[0]
-	if d.Before(start.Add(enrollproto.LogsTransferTimeout)) || d.After(time.Now().Add(enrollproto.LogsTransferTimeout)) {
-		t.Fatalf("logs write deadline = %v after the request, want %v", d.Sub(start), enrollproto.LogsTransferTimeout)
+	for i, want := range []time.Duration{enrollproto.PolicyResponseTimeout, enrollproto.LogsTransferTimeout} {
+		if d := rec.deadlines[i]; d.Before(start.Add(want)) || d.After(time.Now().Add(want)) {
+			t.Fatalf("logs deadline %d = %v after request, want %v", i, d.Sub(start), want)
+		}
 	}
 }
 

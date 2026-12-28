@@ -145,7 +145,7 @@ func (s *Service) PRMerge(ctx context.Context, in PRMergeInput) (*api.PRMergeRes
 		return nil, credservice.ErrAccessDenied
 	}
 	if fresh.BaseRef != initial.BaseRef {
-		s.logWarn(contentsAuth.Client, "github_tool_denied", "session", contentsAuth.SessionID, "grant", contentsAuth.GrantID, "tool", "pr_merge", "reason", auditlog.DenialBaseChanged)
+		s.logWarn(contentsAuth.Client, "github_tool_denied", "agent_id", contentsAuth.AgentID, "session", contentsAuth.SessionID, "grant", contentsAuth.GrantID, "tool", "pr_merge", "reason", auditlog.DenialBaseChanged)
 		return nil, errBaseChanged
 	}
 	if err := s.checkPRBaseAllowed(contentsAuth, "pr_merge", canonRepo, fresh.BaseRef); err != nil {

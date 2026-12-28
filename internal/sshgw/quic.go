@@ -95,7 +95,7 @@ func (s *Server) ServeQUIC(conn *quic.Conn) {
 	}
 	defer session.Close()
 	if !s.acquire(session.SessionID) {
-		s.log.Warn("ssh_conn_limit_reached", "client", session.Client, "session", session.SessionID)
+		s.log.Warn("ssh_conn_limit_reached", "agent_id", session.AgentID, "client", session.Client, "session", session.SessionID)
 		fail("SSH connection limit reached")
 		return
 	}
@@ -103,7 +103,7 @@ func (s *Server) ServeQUIC(conn *quic.Conn) {
 	ctx, cancel := context.WithCancel(session.Context)
 	bc := &boxConn{
 		srv: s, transport: transport,
-		sessionID: session.SessionID, client: session.Client,
+		sessionID: session.SessionID, client: session.Client, agentID: session.AgentID,
 		box: open.Box, account: open.Account, pty: open.PTY, command: open.Command,
 		ctx: ctx, cancel: cancel,
 	}
@@ -120,7 +120,7 @@ func (s *Server) ServeQUIC(conn *quic.Conn) {
 			return
 		}
 		s.gitHandler.HandleExec(ctx, GitExecRequest{
-			SessionID: session.SessionID, Client: session.Client,
+			SessionID: session.SessionID, Client: session.Client, AgentID: session.AgentID,
 			Command: open.Command, GitProtocol: open.GitProtocol,
 			Channel: ch, Transport: transport, ConnectionWorkers: &bc.wg,
 		})
@@ -201,6 +201,8 @@ func authFailureStderr(err error, pair grants.Pair) string {
 		return "Baxter: this client has too many active identities; release unused access and retry\n"
 	case errors.Is(err, credservice.ErrConfigChanged):
 		return "Baxter: configuration changed; retry\n"
+	case errors.Is(err, credservice.ErrPolicyUnavailable):
+		return credservice.PolicyUnavailableMessage + "\n"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "Baxter: access check interrupted; retry\n"
 	case errors.As(err, &missing), errors.Is(err, credservice.ErrAccessDenied):

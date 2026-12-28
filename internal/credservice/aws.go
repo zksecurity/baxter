@@ -60,7 +60,7 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 				if use.auth != nil {
 					grantID = use.auth.GrantID
 				}
-				c.queueInfoLocked("aws_request", "client", identity.Client(), "principal_id", identity.ID(), "grant", grantID, "permission", use.pair.Permission, "target", use.pair.Target.String(), "status", status)
+				c.queueInfoLocked("aws_request", "client", identity.Client(), "agent_id", identity.AgentID(), "principal_id", identity.ID(), "grant", grantID, "permission", use.pair.Permission, "target", use.pair.Target.String(), "status", status)
 			}
 		}()
 		for _, s := range append([]aws.Scope{call.Scope}, call.Additional...) {
@@ -75,6 +75,9 @@ func (m *Manager) AWSOperation(transport http.RoundTripper) AgentOperation {
 			uses = append(uses, awsUse{pair, auth})
 			if limited, ok := errors.AsType[*AutoDecideRateLimitError](err); ok {
 				return aws.WriteThrottled(w, service, limited.RetryAfterSeconds(), limited.Error())
+			}
+			if errors.Is(err, ErrPolicyUnavailable) {
+				return aws.WriteProxyError(w, service, http.StatusBadGateway, PolicyUnavailableMessage)
 			}
 			if err != nil {
 				msg := "Baxter denied this AWS operation."

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
@@ -245,4 +246,59 @@ func TestApprovedPolicyBindsDestination(t *testing.T) {
 	after := reload("another.example", "different")
 	after.command(false, "reboot")
 	after.command(true, "uptime") // The configured client rule still applies.
+}
+
+func TestHelperRiskChangesOnlyTheGrantDisplay(t *testing.T) {
+	library := func(level string) *convscope.Library {
+		t.Helper()
+		l, err := convscope.NewLibrary(map[string]string{
+			"read_notes.dl": "# read_notes()\n# @risk: " + level + "\n" + `allow() :- read_notes(), request("gh.read", "example/test-repo").`,
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	cfg := testConfig()
+	cfg.Library = library("high")
+	code, err := cfg.Library.Expand("read_notes().")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testPolicy(cfg, code)
+	m := newConcManager(t, cfg)
+	id := newTestIdentity(t, m)
+	auth, err := m.Authorize(t.Context(), id, timingPair(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if auth.AgentID != id.AgentID() || id.AgentID() == "" || id.AgentID() == id.ID() {
+		t.Fatal("authorization lost the enrolled agent ID")
+	}
+	check := func(want convscope.RiskLevel) {
+		t.Helper()
+		snap, err := m.StatusSnapshot(t.Context())
+		if err != nil || len(snap.Sessions) != 1 || len(snap.Sessions[0].Grants) != 1 || isClosed(auth.Done) {
+			t.Fatalf("display change affected the live grant: %v", err)
+		}
+		r := snap.Library.DisplayRating(t.Context(), snap.Sessions[0].Grants[0].Display)
+		if r.Level != want || r.Automatic {
+			t.Errorf("rating = %+v, want %s", r, want)
+		}
+	}
+	check(convscope.RiskHigh)
+	core, err := m.getCore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := *core.cfg
+	before := core.cfg
+	next.Library = library("low")
+	if err := m.applyConfig(core, &next, nil); err != nil {
+		t.Fatal(err)
+	}
+	check(convscope.RiskLow)
+	if core.cfg != before || m.Config().Generation != before.Generation {
+		t.Fatal("presentation change replaced the active authority")
+	}
 }

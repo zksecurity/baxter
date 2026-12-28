@@ -357,7 +357,7 @@ var remoteErrors = []remoteErrorInfo{
 	{http.StatusBadGateway, errcode.ChecksForbidden, "GitHub does not let Baxter's credential read checks; it needs Checks and Commit statuses read access", false},
 	{http.StatusBadGateway, errcode.ResultTooLarge, "complete GitHub result exceeds Baxter limit", false},
 	{http.StatusServiceUnavailable, errcode.ShuttingDown, "Baxter is shutting down", false},
-	{http.StatusServiceUnavailable, errcode.TokenizeDisabled, "ask the operator to configure tokenize.encryption-key before storing secrets", false},
+	{http.StatusServiceUnavailable, errcode.TokenizeDisabled, "encrypted storage is unavailable, ask the operator to check the gateway", false},
 	{http.StatusServiceUnavailable, errcode.TokenizeUnavailable, "Baxter could not save encrypted secrets", false},
 	{http.StatusServiceUnavailable, errcode.StoreFenced, "Baxter namespace store is fenced pending operator verification", false},
 	{http.StatusServiceUnavailable, errcode.StoreUnavailable, "Baxter namespace store is unavailable", false},
@@ -369,7 +369,7 @@ var remoteErrors = []remoteErrorInfo{
 }
 
 // gatewayReasonCodes are the codes Baxter sends for several causes,
-// each with its own message: upstream_unavailable for an unavailable GitHub,
+// each with its own message: upstream_unavailable for a failed policy check, an unavailable GitHub,
 // a failed repository lookup, GitHub's log storage, AWS or a Cloudflare
 // lookup; upstream_forbidden for a refused request, a refused repository
 // lookup or a token without a scope; upstream_gone and result_too_large
@@ -571,10 +571,21 @@ func (s *GatewaySession) longPollHTTPClient(waitDur time.Duration) (*http.Client
 	return c, nil
 }
 
+// policyHTTPClient reuses the authenticated transport. A control request
+// that may initiate a policy update needs the matching response budget.
+// Concurrent status and enrollment calls retain their shorter timeouts.
+func (s *GatewaySession) policyHTTPClient() *http.Client {
+	client := *s.HTTPClient
+	if client.Timeout == defaultControlTimeout {
+		client.Timeout = enrollproto.PolicyResponseTimeout
+	}
+	return &client
+}
+
 // logsHTTPClient returns a client for GET /gw/v1/logs. The response can be
 // 32 MiB, so the whole exchange may take up to Baxter's
 // enrollproto.LogsTransferTimeout rather than the usual control timeout;
-// the response headers must still arrive within the control timeout.
+// the headers may have to wait for the policy agent first.
 func (s *GatewaySession) logsHTTPClient() (*http.Client, error) {
 	gen := s.generation()
 	if gen == nil {
@@ -582,8 +593,8 @@ func (s *GatewaySession) logsHTTPClient() (*http.Client, error) {
 	}
 	certCopy := gen.ClientTLSCert
 	c, err := newSessionMTLSClient(s.Endpoint, &certCopy, s.nowFn, tlsutil.PinnedHTTPClientOptions{
-		ResponseHeaderTimeout: defaultControlTimeout,
-		RequestTimeout:        enrollproto.LogsTransferTimeout + defaultControlTimeout,
+		ResponseHeaderTimeout: enrollproto.PolicyResponseTimeout,
+		RequestTimeout:        enrollproto.LogsTransferTimeout + enrollproto.PolicyResponseTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create pinned logs mTLS client: %w", err)

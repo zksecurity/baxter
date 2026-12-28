@@ -82,6 +82,7 @@ func auditChunkSlice(items []string, chunkIdx int) []string {
 }
 
 type pushAuditEntry struct {
+	AgentID          string
 	Client           string
 	SessionID        string
 	GrantID          string
@@ -109,7 +110,7 @@ func (h *Handler) logPushAudit(entry pushAuditEntry) {
 
 	commonFields := func() []any {
 		fields := []any{
-			"session", entry.SessionID,
+			"agent_id", entry.AgentID, "session", entry.SessionID,
 			"grant", entry.GrantID,
 			"direction", DirectionPush,
 		}

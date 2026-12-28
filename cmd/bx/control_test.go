@@ -43,6 +43,7 @@ import (
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/enroll"
 	"github.com/zksecurity/baxter/internal/enrollproto"
+	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/gwclient"
@@ -387,6 +388,7 @@ func startCLIRealGateway(t *testing.T, baseNow time.Time, maxIdentityAge time.Du
 	}
 
 	cfg := &config.Config{
+		Database: enrolled.Database(),
 		Instance: "cli-gw",
 		StatusPage: config.StatusPageConfig{
 			Addr:    "127.0.0.1:8444",
@@ -1491,6 +1493,28 @@ func TestCLIDisplayNamesAndLabelsStayDistinct(t *testing.T) {
 		seenTargets[out] = name
 	}
 }
+func TestCapabilitiesHistoryLink(t *testing.T) {
+	url := "https://gateway.test/policy/" + strings.Repeat("a", 64)
+	caps := gwclient.CapabilitiesResponse{HistoryURL: url, PrincipalID: "private-marker"}
+	for _, print := range []func(io.Writer, gwclient.CapabilitiesResponse){printCapabilitySummary, printCapabilities} {
+		var output strings.Builder
+		print(&output, caps)
+		if strings.Count(output.String(), "history_url: "+url+"\n") != 1 {
+			t.Error("missing history URL in human-readable capabilities")
+		}
+	}
+	for _, v := range []any{summarizeCapabilities(caps), caps} {
+		b, err := json.Marshal(v)
+		if err != nil || !strings.Contains(string(b), `"history_url":"`+url+`"`) {
+			t.Error("missing history URL in JSON capabilities")
+		}
+	}
+	b, err := json.Marshal(summarizeCapabilities(gwclient.CapabilitiesResponse{PrincipalID: "private-marker"}))
+	if err != nil || strings.Contains(string(b), "history_url") || strings.Contains(string(b), "private-marker") {
+		t.Error("unexpected summary fields when the gateway has no history URL")
+	}
+}
+
 func TestCLICapsJSONPreservesRawValues(t *testing.T) {
 	baseNow := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
 	cg := startCLIRealGateway(t, baseNow, 30*24*time.Hour)

@@ -77,7 +77,7 @@ func (c *memoryCore) serveLogs(w http.ResponseWriter, r *http.Request, identity 
 		size += len(line)
 	}
 	if c.audit.enqueue(deferredAudit{level: auditInfo, event: "gateway_logs_read", args: []any{
-		"principal_id", identity.ID(), "client", auth.Client, "grant", auth.GrantID,
+		"agent_id", identity.AgentID(), "principal_id", identity.ID(), "client", auth.Client, "grant", auth.GrantID,
 		"lines", len(window.Lines), "bytes", size, "truncated", window.Truncated,
 	}}) {
 		c.audit.drain()
@@ -92,10 +92,9 @@ func (c *memoryCore) serveLogs(w http.ResponseWriter, r *http.Request, identity 
 	}
 	live, cancel := auth.BindContext(r.Context())
 	defer cancel()
-	rc := http.NewResponseController(w)
 	// The window can hold more than the listener's ordinary write deadline
 	// lets a slow link receive.
-	_ = rc.SetWriteDeadline(time.Now().Add(enrollproto.LogsTransferTimeout))
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(enrollproto.LogsTransferTimeout))
 	defer watchDelivery(live, w)()
 
 	w.Header().Set("Content-Type", "application/x-ndjson")

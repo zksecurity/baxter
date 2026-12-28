@@ -161,15 +161,9 @@ func (s *Service) writeOutcome(args []any) {
 
 // logOutcomeLocked enqueues a state-changing outcome at publication while s.mu
 // is held and defers any sink drain until after s.mu is released.
-func (s *Service) logOutcomeLocked(method, route, client, principalID, outcome string, start time.Time) {
-	args := []any{
-		"method", method,
-		"route", route,
-		"client", client,
-		"principal_id", principalID,
-		"outcome", outcome,
-		"duration_ms", time.Since(start).Milliseconds(),
-	}
+func (s *Service) logOutcomeLocked(method, route string, principal agentpki.SealedPrincipal, outcome string, start time.Time) {
+	args := append(outcomeArgs(method, route, principal.Client(), principal.ID(), outcome, start),
+		"agent_id", principal.Name())
 	if s.auditEnqueue != nil {
 		s.auditEnqueue(slog.LevelInfo, "gw_control_request", args...)
 		if s.auditDrain != nil {
@@ -508,7 +502,7 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 			NotAfter:            principal.NotAfter().Format(time.RFC3339Nano),
 			EnrollmentExpiresAt: enrollmentExpiresAt.Format(time.RFC3339Nano),
 		}
-		s.logOutcomeLocked(r.Method, RouteEnroll, client, principalID, "ok", start)
+		s.logOutcomeLocked(r.Method, RouteEnroll, principal, "ok", start)
 	}()
 
 	if apiErr != nil {
@@ -769,7 +763,7 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 				NotAfter:            principal.NotAfter().Format(time.RFC3339Nano),
 				EnrollmentExpiresAt: enrollmentExpiresAt.Format(time.RFC3339Nano),
 			}
-			s.logOutcomeLocked(r.Method, RouteRenew, client, principalID, outcome, start)
+			s.logOutcomeLocked(r.Method, RouteRenew, principal, outcome, start)
 			return
 		}
 
@@ -850,7 +844,7 @@ func (s *Service) ServeRenew(w http.ResponseWriter, r *http.Request) {
 				NotAfter:            newLeafCert.NotAfter.UTC().Format(time.RFC3339Nano),
 				EnrollmentExpiresAt: enrollmentExpiresAt.Format(time.RFC3339Nano),
 			}
-			s.logOutcomeLocked(r.Method, RouteRenew, client, principalID, outcome, start)
+			s.logOutcomeLocked(r.Method, RouteRenew, principal, outcome, start)
 			return pubNow, nil
 		}
 		apiErr = s.publishRotationLocked(principal, commit)

@@ -266,6 +266,10 @@ func writePolicyError(w http.ResponseWriter, pErr *policyError, need *credservic
 
 // writeRefusal answers a request that no policy allows.
 func writeRefusal(w http.ResponseWriter, err error) {
+	if errors.Is(err, credservice.ErrPolicyUnavailable) {
+		writeUpstreamErrorBody(w, http.StatusBadGateway, "service_error", credservice.PolicyUnavailableMessage)
+		return
+	}
 	if limited, ok := errors.AsType[*credservice.AutoDecideRateLimitError](err); ok {
 		w.Header().Set("Retry-After", strconv.Itoa(limited.RetryAfterSeconds()))
 		writeUpstreamErrorBody(w, http.StatusTooManyRequests, "rate_limit_exceeded", limited.Error())
@@ -445,7 +449,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, credservice.ErrDestinationMismatch):
 			h.logAlert(authRes.Client, "hcloud_project_mismatch",
 				"alert", true,
-				"session", authRes.SessionID,
+				"agent_id", authRes.AgentID, "session", authRes.SessionID,
 				"grant", authRes.GrantID,
 				"reason", auditlog.DenialProjectMismatch,
 				"approved_project", authRes.Project,
@@ -459,13 +463,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.logUnauthenticatedDenial(logMethod, auditlog.DenialInvalidToken, http.StatusUnauthorized)
 			http.Error(w, "invalid token", http.StatusUnauthorized)
 		default:
-			clientID, sessID, grantID := "", "", ""
-			if authRes != nil {
-				clientID = authRes.Client
-				sessID = authRes.SessionID
-				grantID = authRes.GrantID
-			}
-			h.logDecision(clientID, sessID, grantID, "", logMethod, "unknown", "deny", auditlog.DenialAccessDenied, http.StatusForbidden)
+			h.logDecision(authRes, "", logMethod, "unknown", "deny", auditlog.DenialAccessDenied, http.StatusForbidden)
 			writeGrantEnded(w)
 		}
 		return
@@ -474,7 +472,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Deny-by-default route classification before any upstream work.
 	matched, ok := h.matcher.Match(apiGroup, r.Method, escapedSubpath)
 	if !ok {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, logMethod, "unknown", "deny", auditlog.DenialUnknownRoute, http.StatusForbidden)
+		h.logDecision(authRes, authRes.Project, logMethod, "unknown", "deny", auditlog.DenialUnknownRoute, http.StatusForbidden)
 		writeErrorBody(w, http.StatusForbidden, errcode.PermissionDenied, "route not allowed: Baxter does not support this Hetzner API operation", nil)
 		return
 	}
@@ -667,13 +665,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if readErr != nil {
 			if grantRevoked.Load() || deadlineExpired.Load() || isGrantCanceled(authRes) {
-				h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
+				h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 				writeGrantEnded(w)
 				return
 			}
 			if errors.Is(readErr, membudget.ErrBusy) {
 				_ = rc.SetReadDeadline(time.Now())
-				h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialLimitReached, http.StatusServiceUnavailable)
+				h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialLimitReached, http.StatusServiceUnavailable)
 				http.Error(w, "too many large requests at once; try again later", http.StatusServiceUnavailable)
 				return
 			}
@@ -683,11 +681,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if r.ProtoMajor == 1 {
 					w.Header().Set("Connection", "close")
 				}
-				h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", DecisionReasonBodyTooLarge, http.StatusRequestEntityTooLarge)
+				h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", DecisionReasonBodyTooLarge, http.StatusRequestEntityTooLarge)
 				http.Error(w, ErrRequestBodyTooLarge.Error(), http.StatusRequestEntityTooLarge)
 				return
 			}
-			h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialBodyReadError, http.StatusBadRequest)
+			h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialBodyReadError, http.StatusBadRequest)
 			http.Error(w, "failed to read request body", http.StatusBadRequest)
 			return
 		}
@@ -697,7 +695,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		preflightWatch.update(buildPreflightRequirements(project, matched, rawBody))
 	}
 	if grantRevoked.Load() || deadlineExpired.Load() || isGrantCanceled(authRes) {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 		writeGrantEnded(w)
 		return
 	}
@@ -713,7 +711,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		request := credservice.WithRequest(preflightCtx, r.Method, "/v1"+matched.CanonicalPath)
 		checked, err := authRes.BeforeLookup(request, kind.permission(matched.Route.API))
 		if err != nil {
-			h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantMissing, http.StatusForbidden)
+			h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantMissing, http.StatusForbidden)
 			writeRefusal(w, err)
 			return
 		}
@@ -726,14 +724,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	tr, err := h.getTransport()
 	if err != nil {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialInvalidUpstreamCA, http.StatusInternalServerError)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialInvalidUpstreamCA, http.StatusInternalServerError)
 		http.Error(w, "upstream configuration error", http.StatusInternalServerError)
 		return
 	}
 
 	baseURL, err := h.baseURLForAPI(apiGroup)
 	if err != nil {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialInvalidUpstreamURL, http.StatusInternalServerError)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialInvalidUpstreamURL, http.StatusInternalServerError)
 		http.Error(w, "upstream configuration error", http.StatusInternalServerError)
 		return
 	}
@@ -769,7 +767,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		unlock, lockErr := h.lockProject(upstreamCtx, project)
 		if lockErr != nil {
-			h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
+			h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 			writeGrantEnded(w)
 			return
 		}
@@ -795,11 +793,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if pErr != nil {
 		if grantRevoked.Load() || deadlineExpired.Load() || isGrantCanceled(authRes) ||
 			errors.Is(context.Cause(preflightCtx), credservice.ErrAccessDenied) {
-			h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
+			h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 			writeGrantEnded(w)
 			return
 		}
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", pErr.reason, pErr.status)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", pErr.reason, pErr.status)
 		var need *credservice.GrantNeed
 		if pair, ok := pErr.missingPair(matched.Route.API, project); ok {
 			n := credservice.NeedFor(pair, h.auth.AdviseSession(authRes.SessionID, pair))
@@ -817,7 +815,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	outURL, err := buildUpstreamURL(baseURL, matched.CanonicalPath, matched.EscapedPath, outQuery)
 	if err != nil {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialInvalidRequest, http.StatusBadRequest)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialInvalidRequest, http.StatusBadRequest)
 		http.Error(w, "invalid upstream request", http.StatusBadRequest)
 		return
 	}
@@ -828,7 +826,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	outReq, err := http.NewRequestWithContext(upstreamCtx, r.Method, outURL.String(), outBodyReader)
 	if err != nil {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialInvalidRequest, http.StatusBadRequest)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialInvalidRequest, http.StatusBadRequest)
 		http.Error(w, "invalid upstream request", http.StatusBadRequest)
 		return
 	}
@@ -913,12 +911,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	client.onZonesPage = nil
 	rawBody = nil
 	if !confirmed && authRes.Refusal != nil && !ended() {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantMissing, http.StatusForbidden)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantMissing, http.StatusForbidden)
 		writeRefusal(w, authRes.Refusal)
 		return
 	}
 	if !confirmed || ended() {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 		writeGrantEnded(w)
 		return
 	}
@@ -951,16 +949,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		forwardBody = nil
 		if errors.Is(err, tokenproxy.ErrPrivateAddress) {
-			h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialPrivateAddress, http.StatusForbidden)
+			h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialPrivateAddress, http.StatusForbidden)
 			http.Error(w, "destination address is not public", http.StatusForbidden)
 			return
 		}
 		if ended() {
-			h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
+			h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 			writeGrantEnded(w)
 			return
 		}
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialUpstreamError, http.StatusBadGateway)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialUpstreamError, http.StatusBadGateway)
 		http.Error(w, "upstream request failed", http.StatusBadGateway)
 		return
 	}
@@ -971,14 +969,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if ended() {
 		forwardBody = nil
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 		writeGrantEnded(w)
 		return
 	}
 
 	if r.Method != http.MethodGet && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
 		len(postDispatchScope(confirmedPairs, project, matched.Route)) > 0 {
-		pairs, clientID, sessionID, grantID := confirmedPairs, authRes.Client, authRes.SessionID, authRes.GrantID
+		pairs, clientID, agentID, sessionID, grantID := confirmedPairs, authRes.Client, authRes.AgentID, authRes.SessionID, authRes.GrantID
 		postBody := forwardBody
 		forwardBody = nil
 		postClient := &handlerUpstreamClient{
@@ -989,7 +987,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			budget:       budget,
 		}
 		defer func() {
-			h.verifyAfterDispatch(r.Context(), postClient, pairs, clientID, sessionID, grantID, project, matched, postBody)
+			h.verifyAfterDispatch(r.Context(), postClient, pairs, clientID, agentID, sessionID, grantID, project, matched, postBody)
 			postBody = nil
 		}()
 	} else {
@@ -997,7 +995,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if resp.StatusCode == http.StatusSwitchingProtocols {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialUnexpectedUpgrade, http.StatusBadGateway)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialUnexpectedUpgrade, http.StatusBadGateway)
 		http.Error(w, "unexpected protocol upgrade from upstream", http.StatusBadGateway)
 		return
 	}
@@ -1028,7 +1026,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// scope checks re-read affected resources via fresh GETs and do not inspect
 	// the response body.
 	if projectZoneRead {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "allow", auditlog.DenialCode{}, resp.StatusCode)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "allow", auditlog.DenialCode{}, resp.StatusCode)
 		h.serveProjectedZoneResponse(w, resp, resp.Body, budget, matched, authRes, ended, beginDisclosure)
 		return
 	}
@@ -1037,11 +1035,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !beginDisclosure() {
 		clear(w.Header())
 		w.Header().Set("Cache-Control", "no-store")
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
+		h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 		writeGrantEnded(w)
 		return
 	}
-	h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, r.Method, matched.Route.Template, "allow", auditlog.DenialCode{}, resp.StatusCode)
+	h.logDecision(authRes, authRes.Project, r.Method, matched.Route.Template, "allow", auditlog.DenialCode{}, resp.StatusCode)
 	h.streamResponse(w, rc, r.Method, resp, authRes, matched, ended)
 }
 
@@ -1049,7 +1047,7 @@ func (h *Handler) logStreamAborted(authRes *hetznerpolicy.HetznerAuthResult, met
 	h.logWarn("hcloud_proxy_stream_aborted",
 		appendClientAttr(authRes.Client, []any{
 			"reason", "grant_ended",
-			"session", authRes.SessionID,
+			"agent_id", authRes.AgentID, "session", authRes.SessionID,
 			"grant", authRes.GrantID,
 			"project", authRes.Project,
 			"method", auditlog.HTTPMethod(method),
@@ -1316,12 +1314,12 @@ func (h *Handler) serveProjectedZoneResponse(
 	root, empty, readErr := budget.decodeJSONObject(body)
 	if ended() {
 		root = nil
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, matched.Route.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
+		h.logDecision(authRes, authRes.Project, matched.Route.Method, matched.Route.Template, "deny", auditlog.DenialGrantEnded, http.StatusForbidden)
 		writeGrantEnded(w)
 		return
 	}
 	if errors.Is(readErr, ErrResponseBodyTooLarge) {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, matched.Route.Method, matched.Route.Template, "deny", DecisionReasonResponseTooLarge, http.StatusBadGateway)
+		h.logDecision(authRes, authRes.Project, matched.Route.Method, matched.Route.Template, "deny", DecisionReasonResponseTooLarge, http.StatusBadGateway)
 		http.Error(w, ErrResponseBodyTooLarge.Error(), http.StatusBadGateway)
 		return
 	}
@@ -1332,7 +1330,7 @@ func (h *Handler) serveProjectedZoneResponse(
 		root = nil
 	}
 	if err != nil {
-		h.logDecision(authRes.Client, authRes.SessionID, authRes.GrantID, authRes.Project, matched.Route.Method, matched.Route.Template, "deny", auditlog.DenialInvalidZoneResponse, http.StatusBadGateway)
+		h.logDecision(authRes, authRes.Project, matched.Route.Method, matched.Route.Template, "deny", auditlog.DenialInvalidZoneResponse, http.StatusBadGateway)
 		http.Error(w, "upstream returned an invalid zone response", http.StatusBadGateway)
 		return
 	}
@@ -2168,11 +2166,11 @@ func appendClientAttr(client string, args []any) []any {
 	return append(out, "client", client)
 }
 
-func (h *Handler) logDecision(client, sessionID, grantID, project, method, route, decision string, reason auditlog.DenialCode, status int) {
+func (h *Handler) logDecision(auth *hetznerpolicy.HetznerAuthResult, project, method, route, decision string, reason auditlog.DenialCode, status int) {
 	if h.log == nil {
 		return
 	}
-	args := decisionArgs(client, sessionID, grantID, project, method, route, decision, reason, status)
+	args := decisionArgs(auth, project, method, route, decision, reason, status)
 	if decision == "allow" {
 		h.log.Info("hcloud_proxy_request", args...)
 	} else {
@@ -2187,14 +2185,12 @@ func (h *Handler) logUnauthenticatedDenial(method string, reason auditlog.Denial
 	if h.log == nil {
 		return
 	}
-	args := decisionArgs("", "", "", "", method, "unknown", "deny", reason, status)
+	args := decisionArgs(nil, "", method, "unknown", "deny", reason, status)
 	h.log.Warn("hcloud_proxy_denied", append(args, auditlog.Unauthenticated())...)
 }
 
-func decisionArgs(client, sessionID, grantID, project, method, route, decision string, reason auditlog.DenialCode, status int) []any {
+func decisionArgs(auth *hetznerpolicy.HetznerAuthResult, project, method, route, decision string, reason auditlog.DenialCode, status int) []any {
 	args := []any{
-		"session", sessionID,
-		"grant", grantID,
 		"method", auditlog.HTTPMethod(method),
 		"route", route,
 		"decision", decision,
@@ -2206,7 +2202,11 @@ func decisionArgs(client, sessionID, grantID, project, method, route, decision s
 	if !reason.IsZero() {
 		args = append(args, "reason", reason)
 	}
-	return appendClientAttr(client, args)
+	if auth == nil {
+		return args
+	}
+	args = append(args, "agent_id", auth.AgentID, "session", auth.SessionID, "grant", auth.GrantID)
+	return appendClientAttr(auth.Client, args)
 }
 
 func (h *Handler) logWarn(msg string, args ...any) {

@@ -185,13 +185,28 @@ func (m *Manager) applyConfigQueued(c *memoryCore, cfg *config.Config, checkBoot
 		}
 	}
 
-	previous, candidate := *old, *cfg
+	previous, candidate := old.WithHelperDisplay(cfg), *cfg
 	previous.LoadedAt, candidate.LoadedAt = time.Time{}, time.Time{}
 	previous.Generation, candidate.Generation = 0, 0
 	if reflect.DeepEqual(previous, candidate) {
 		// A failed namespace write can lock enrollment without changing c.cfg.
 		if m.enrollment.IsLocked() {
 			return enroll.ErrLocked
+		}
+		// Changing a rating must not cancel an in-flight decision, close a
+		// conversation or withdraw the policy. Keep the authority pointer.
+		previous.LoadedAt, previous.Generation = old.LoadedAt, old.Generation
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.isClosedLocked() {
+			return ErrClosed
+		}
+		if c.cfg != old {
+			return ErrConfigChanged
+		}
+		if !reflect.DeepEqual(c.displayConfig.Library, previous.Library) ||
+			c.displayConfig.HelperDigest() != previous.HelperDigest() {
+			c.displayConfig = &previous
 		}
 		return nil
 	}
@@ -240,6 +255,7 @@ func (m *Manager) applyConfigQueued(c *memoryCore, cfg *config.Config, checkBoot
 		cfgCopy.Generation = old.Generation + 1
 		cfg = &cfgCopy
 		c.cfg, c.catalog, c.repoResolver = cfg, catalog, resolver
+		c.displayConfig = cfg
 		c.usage.configure(usageRows)
 		c.issuer = issuer
 		c.resetAdmissionsLocked()
@@ -289,8 +305,8 @@ func checkRestartFields(old, next *config.Config) error {
 	switch {
 	case old.Instance != next.Instance:
 		return errors.New("instance change requires restart")
-	case !old.Tokenize.StorageKey().Equal(next.Tokenize.StorageKey()):
-		return errors.New("tokenize.encryption-key change requires restart")
+	case !old.Database.EncryptionKey.Equal(next.Database.EncryptionKey):
+		return errors.New("database.encryption-key change requires restart")
 	case !reflect.DeepEqual(old.Listen, next.Listen):
 		return errors.New("listen address or TLS configuration change requires restart")
 	case !reflect.DeepEqual(statusPageListener(old.StatusPage), statusPageListener(next.StatusPage)):
@@ -459,6 +475,9 @@ func grantStillAllowed(next *config.Config, g *grantState) bool {
 func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
 	scopeChanged := reviewScopeChanged(old, next)
 	for _, s := range c.sessionsByID {
+		if old.SourceDigest() != next.SourceDigest() {
+			s.history.resetConversation()
+		}
 		deadline := c.identityDeadlineLocked(s.principal, now)
 		if !now.Before(deadline) {
 			c.endSlotLocked(s, reasonIdentityRetired, now)
@@ -469,7 +488,7 @@ func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
 
 			if old.ClientPolicy(s.client) != next.ClientPolicy(s.client) || old.Owner != next.Owner || !grantStillAllowed(next, g) || pairBackingChanged(g.pairs[0], old, next) {
 				c.revokeGrantLocked(g)
-				c.queueWarnLocked("grant_revoked_policy_change", "session", s.id, "grant", g.id, "client", s.client, "reason", reasonConfigChanged.String())
+				c.queueWarnLocked("grant_revoked_policy_change", "agent_id", s.principal.Name(), "session", s.id, "grant", g.id, "client", s.client, "reason", reasonConfigChanged.String())
 			}
 		}
 		for _, pr := range s.pending {
@@ -482,7 +501,7 @@ func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
 				len(ceilingOf(next, pr.intent.text, pr.intent.policy, s.client, "", nil)) == 0 ||
 				pr.intent.spec.lifetimeLabel != "default" && lt.HasMax() && !lt.Admits(pr.intent.spec.accessDur) {
 				c.markPendingTerminalLocked(pr, RequestExpired, reasonConfigChanged, now)
-				c.queueInfoLocked("request_cancelled", "session", s.id, "request", pr.id, "reason", reasonConfigChanged.String())
+				c.queueInfoLocked("request_cancelled", "agent_id", s.principal.Name(), "session", s.id, "request", pr.id, "reason", reasonConfigChanged.String())
 				continue
 			}
 

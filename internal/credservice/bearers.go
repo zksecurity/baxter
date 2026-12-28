@@ -397,14 +397,14 @@ func (c *memoryCore) serveIssueBearer(w http.ResponseWriter, r *http.Request, id
 	var lookup *cloudflareLookupError
 	switch {
 	case errors.Is(err, ErrAccessDenied):
-		c.queueWarnLocked("bearer_issue_denied", "reason", auditlog.DenialGrantMissing, "principal_id", identity.ID(), "client", identity.principal().Client())
+		c.queueWarnLocked("bearer_issue_denied", "reason", auditlog.DenialGrantMissing, "agent_id", identity.AgentID(), "principal_id", identity.ID(), "client", identity.principal().Client())
 	case errors.As(err, &lookup):
-		c.queueWarnLocked("bearer_issue_denied", "reason", lookup.reason(), "principal_id", identity.ID(), "client", identity.principal().Client())
+		c.queueWarnLocked("bearer_issue_denied", "reason", lookup.reason(), "agent_id", identity.AgentID(), "principal_id", identity.ID(), "client", identity.principal().Client())
 	case err == nil && retry == 0:
 		out = bearerOutput{ID: b.id, Token: b.token.Reveal(), ExpiresAt: b.expiresAt}
 		fields := []any{
 			"bearer_id", b.id,
-			"principal_id", identity.ID(),
+			"agent_id", identity.AgentID(), "principal_id", identity.ID(),
 			"client", identity.principal().Client(),
 			"expires_at", b.expiresAt.UTC().Format(time.RFC3339Nano),
 		}
@@ -564,7 +564,7 @@ func (c *memoryCore) deleteBearer(ctx context.Context, identity Identity, id str
 		return err
 	}
 	c.removeBearerLocked(b)
-	c.queueInfoLocked("bearer_deleted", "bearer_id", id, "principal_id", identity.ID(), "client", identity.principal().Client())
+	c.queueInfoLocked("bearer_deleted", "bearer_id", id, "agent_id", identity.AgentID(), "principal_id", identity.ID(), "client", identity.principal().Client())
 	return nil
 }
 
@@ -633,7 +633,7 @@ func (c *memoryCore) lookupBearerLocked(ctx context.Context, raw string) (*deriv
 		return nil, ErrInvalidToken
 	}
 	if b.peer != bearer.PeerIP(ctx) {
-		c.queueWarnLocked("bearer_peer_mismatch", "bearer_id", b.id, "principal_id", b.slot.principal.ID(), "client", b.slot.client)
+		c.queueWarnLocked("bearer_peer_mismatch", "bearer_id", b.id, "agent_id", b.slot.principal.Name(), "principal_id", b.slot.principal.ID(), "client", b.slot.client)
 		return nil, ErrInvalidToken
 	}
 	return b, nil
@@ -645,5 +645,5 @@ func (c *memoryCore) canUseBearerLocked(ctx context.Context, b *derivedBearer, n
 
 func (c *memoryCore) recordBearerUseLocked(b *derivedBearer, g *grantState, now time.Time) {
 	g.use(b.slot, now)
-	c.queueInfoLocked("bearer_used", "bearer_id", b.id, "grant", g.id, "principal_id", b.slot.principal.ID(), "client", b.slot.client)
+	c.queueInfoLocked("bearer_used", "bearer_id", b.id, "grant", g.id, "agent_id", b.slot.principal.Name(), "principal_id", b.slot.principal.ID(), "client", b.slot.client)
 }

@@ -211,11 +211,11 @@ func (s *Service) resolveItemProjects(ctx context.Context, identity credservice.
 				out = append(out, *found)
 			}
 		case firstMissing != nil:
-			s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
+			s.logWarn(identity.Client(), "github_tool_denied", "agent_id", identity.AgentID(), "tool", tool, "reason", auditlog.DenialAccessDenied)
 			return nil, firstMissing
 		default:
 			if hidden {
-				s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
+				s.logWarn(identity.Client(), "github_tool_denied", "agent_id", identity.AgentID(), "tool", tool, "reason", auditlog.DenialAccessDenied)
 			}
 			return nil, &projectTitleNotFoundError{Title: title}
 		}

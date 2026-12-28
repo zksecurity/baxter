@@ -194,6 +194,7 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 	}
 
 	cfg := &config.Config{
+		Database:      enrolled.Database(),
 		Instance:      "tokenize-e2e",
 		AgentIdentity: enrolled.Namespace(t, now),
 		Clients: map[string]config.ClientConfig{

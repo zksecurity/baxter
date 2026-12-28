@@ -19,6 +19,9 @@ import (
 // end earlier work, so even formerly allowed requests must be decided again.
 func (c *memoryCore) messagesChangedLocked(s *sessionState, it *intentState, removed bool) {
 	s.revision++
+	if s.cancelDecision != nil {
+		s.cancelDecision()
+	}
 	if it.text == "" {
 		return
 	}
@@ -26,6 +29,7 @@ func (c *memoryCore) messagesChangedLocked(s *sessionState, it *intentState, rem
 	// policy, the goal, or a remembered refusal.
 	if removed {
 		s.policyEpoch++
+		s.history.setSummary(convscope.SummaryCheckpoint{})
 	}
 	c.clearAutoPolicyLocked(s)
 }
@@ -54,10 +58,8 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	s.judging++
 	defer func() { s.judging-- }()
 	op := operationFrom(ctx)
-	current := func(now time.Time) error {
+	valid := func(now time.Time) error {
 		switch {
-		case ctx.Err() != nil:
-			return ctx.Err()
 		case c.isClosedLocked():
 			return ErrClosed
 		case c.cfg != cfg:
@@ -66,6 +68,15 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 			return ErrInvalidSession
 		case s.revision != revision:
 			return ErrConfigChanged
+		}
+		return nil
+	}
+	current := func(now time.Time) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := valid(now); err != nil {
+			return err
 		}
 		return c.checkStreamStartLocked(ctx, now)
 	}
@@ -114,42 +125,45 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	input.Library = cfg.Library
 	input.Scope = fmt.Sprintf("%s/%d", s.id, s.policyEpoch)
 	input.Messages = messages
+	var timing decider.PolicyTiming
 	if chat {
 		t := cfg.PolicyAgent.T3
+		cursor := s.history.cursor
 		var source convscope.Conversation = t3chat.Source{Socket: t.Socket, PrincipalID: s.principal.ID()}
 		if t.Endpoint != "" {
 			if s.principal.ExternalSource() != t.Source() || s.principal.ExternalID() == "" {
 				return nil, ErrInvalidSession
 			}
+			if s.t3 == nil {
+				s.t3 = new(t3chat.MCPSession)
+			}
 			source = t3chat.MCPSource{
 				Endpoint: t.Endpoint, Token: t.Token, SPKIPins: t.SPKIPins,
 				ThreadID: s.principal.ExternalID(),
+				OnPage:   func(elapsed time.Duration) { timing.Pages++; timing.PageTime += elapsed },
+				Session:  s.t3,
+				Cursor:   &cursor,
 			}
 		}
 		input.Conversation = observedConversation{
-			Conversation: source,
+			Conversation: source, timing: &timing,
 			observe: func(turns []observedTurn, truncated bool) {
 				c.mu.Lock()
 				defer c.mu.Unlock()
 				if c.cfg == cfg && c.sessionsByID[s.id] == s && s.revision == revision {
+					s.history.setCursor(cursor)
 					s.history.observe(turns, truncated)
 				}
 			},
 		}
 	}
-	stored := c.stored[pair.Target.Secret]
+	stored := c.availableStoredLocked(pair.Target.Secret)
 	decisionID, err := generateRandomID("dec_")
 	if err != nil {
 		return nil, err
 	}
 	operation, facts := convscope.RequestFacts(input.Request)
-	s.deciding = make(chan struct{})
-	defer func() {
-		s.history.finish(c.now().UTC(), "Update Canceled")
-		close(s.deciding)
-		s.deciding = nil
-	}()
-	opts := decider.Options{MayCall: func() (time.Duration, bool) {
+	mayCall := func(start func() bool) (time.Duration, bool) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		now := c.now().UTC()
@@ -166,82 +180,119 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		if len(s.modelCalls) >= limit {
 			return max(time.Second, s.modelCalls[0].Add(time.Minute).Sub(now)), false
 		}
+		if !start() {
+			return 0, false
+		}
 		s.modelCalls = append(s.modelCalls, now)
 		s.history.begin(now, operation, facts)
 
 		c.usage.record(config.DeciderCredentialName, now)
 		return 0, true
-	}}
-	// An amendment can also remove a rule. Check active calls against the
-	// revised policy before publishing it, without holding the service lock.
+	}
+	summary := s.history.summary
+	opts := decider.Options{Timing: &timing}
+	if chat {
+		opts.Summary = &summary
+	}
 	previous := s.autoPolicy
-	held := map[*grantState]decider.RequestInfo{}
-	for _, g := range s.grants {
-		if g.autoIntentID != "" && !g.byManualPolicy && !g.opens() && c.isGrantLiveLocked(g, now) {
-			prior := pairWithSpec{pair: g.pairs[0], operation: g.operation, cloudflareResource: g.cloudflareResource}
-			held[g] = c.buildDeciderInputLocked(it, prior, s.principal.Name()).Request
+	trace := &decider.Trace{}
+	work := func(workCtx context.Context, start func() bool) policyUpdate {
+		if c.audit.debugEnabled() {
+			workCtx = decider.WithTrace(workCtx, trace)
 		}
+		opts.MayCall = func() (time.Duration, bool) { return mayCall(start) }
+		began := time.Now()
+		res, err := agent.Decide(workCtx, input, opts)
+		update := policyUpdate{result: res, err: err, elapsed: time.Since(began)}
+		if res.Policy != "" && res.Policy != previous {
+			update.withdraw = c.policyWithdrawals(workCtx, s, it, res.Policy)
+		}
+		return update
 	}
-	decideCtx, trace, start := ctx, &decider.Trace{}, time.Now()
-	if c.audit.debugEnabled() {
-		decideCtx = decider.WithTrace(ctx, trace)
-	}
-	c.unlock()
-	res, callErr := agent.Decide(decideCtx, input, opts)
-	took := time.Since(start)
-	var withdraw []*grantState
-	if previous != res.Policy {
-		for g, req := range held {
-			if !convscope.Evaluate(ctx, res.Policy, convscope.Facts{Agent: input.Request.AgentID}, req).Allow {
-				withdraw = append(withdraw, g)
+	publish := func(update policyUpdate, detached bool) error {
+		now := c.now().UTC()
+		if err := valid(now); err != nil {
+			return err
+		}
+		res, callErr := update.result, update.err
+		if timing.ConversationFailed {
+			res.Reason = decider.ReasonConversationUnavailable
+			callErr = ErrPolicyUnavailable
+		} else if res.Reason == decider.ReasonSuperseded {
+			callErr = ErrPolicyUnavailable
+		}
+		if callErr != nil {
+			res.Choice = ""
+			if res.Reason == decider.ReasonDenied {
+				res.Reason = ""
 			}
 		}
+		timing.Elapsed = update.elapsed
+		timing.Detached = detached
+		s.history.setSummary(summary)
+		for _, g := range update.withdraw {
+			c.revokeGrantLocked(g)
+		}
+		switch {
+		case errors.Is(callErr, context.DeadlineExceeded):
+			s.history.finish(now, "Update Timed Out")
+		case timing.ConversationFailed:
+			s.history.begin(now, operation, facts)
+			s.history.finish(now, "Conversation Unavailable")
+		case res.Reason == decider.ReasonSuperseded:
+			s.history.finish(now, "Instructions Changed")
+		case callErr != nil:
+			s.history.finish(now, "Policy Unavailable")
+		case res.Written && res.Policy != "":
+			s.history.finish(now, "")
+			s.history.write(now, res.Policy, false)
+		default:
+			s.history.finish(now, "Request Declined")
+		}
+		if res.Policy == "" {
+			if previous != "" {
+				c.clearAutoPolicyLocked(s)
+			}
+		} else if s.history.Current == 0 {
+			// A temporary source failure can suspend an unchanged policy.
+			for _, e := range slices.Backward(s.history.Events) {
+				if !e.Manual && e.Policy == res.Policy {
+					s.history.selectPolicy(e.Revision)
+					break
+				}
+			}
+		}
+		s.autoPolicy = res.Policy
+		var limited *decider.RateLimitError
+		if errors.As(callErr, &limited) {
+			c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByRateLimit, AutoDecisionRateLimited, decisionDetails{timing: &timing}, "")
+			return &AutoDecideRateLimitError{RetryAfter: limited.Wait}
+		}
+		label := classifyDecisionAuditLabel(res, callErr)
+		details := decisionDetails{id: decisionID, model: res.Model, explanation: res.Reason, stage: res.Stage, timing: &timing}
+		c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByDecider, label, details, "")
+		c.auditDecisionDetailLocked(s.id, s.client, s.principal.Name(), decisionID, label, input, config.AutoMethodAuto, res, trace.Calls(), update.elapsed)
+		if err := c.flushStateLocked(); err != nil {
+			return err
+		}
+		if callErr != nil {
+			return ErrPolicyUnavailable
+		}
+		return nil
 	}
-	c.mu.Lock()
+	res, err := c.runPolicyUpdateLocked(ctx, s, work, publish)
+	if err != nil {
+		return nil, err
+	}
 	now = c.now().UTC()
 	if err := current(now); err != nil {
 		return nil, err
 	}
-	for _, g := range withdraw {
-		c.revokeGrantLocked(g)
-	}
-	switch {
-	case callErr != nil:
-		s.history.finish(now, "Policy Unavailable")
-	case res.Written && res.Policy != "":
-		s.history.finish(now, "")
-		s.history.write(now, res.Policy, false)
-	default:
-		s.history.finish(now, "Request Declined")
-	}
-	if res.Policy == "" {
-		s.history.selectPolicy(0)
-	} else if s.history.Current == 0 {
-		// A temporary source failure can suspend an unchanged policy.
-		for _, e := range slices.Backward(s.history.Events) {
-			if !e.Manual && e.Policy == res.Policy {
-				s.history.selectPolicy(e.Revision)
-				break
-			}
-		}
-	}
-	s.autoPolicy = res.Policy
-	var limited *decider.RateLimitError
-	if errors.As(callErr, &limited) {
-		c.auditAutoDecisionLocked(s.id, s.client, it.id, pair.Permission, pair.Target.String(), DecidedByRateLimit, AutoDecisionRateLimited, decisionDetails{}, "")
-		return nil, &AutoDecideRateLimitError{RetryAfter: limited.Wait}
-	}
-	label := classifyDecisionAuditLabel(res, callErr)
-	details := decisionDetails{id: decisionID, model: res.Model, explanation: res.Reason, stage: res.Stage}
-	c.auditAutoDecisionLocked(s.id, s.client, it.id, pair.Permission, pair.Target.String(), DecidedByDecider, label, details, "")
-	c.auditDecisionDetailLocked(s.id, s.client, it.id, decisionID, label, input, config.AutoMethodAuto, res, trace.Calls(), took)
-	if callErr != nil {
-		return nil, nil
-	}
-	if !res.Approved || pair.Target.Kind == grants.TargetStoredSecret && (stored == nil || c.stored[pair.Target.Secret] != stored) {
+	if !res.Approved || pair.Target.Kind == grants.TargetStoredSecret && (stored == nil || c.availableStoredLocked(pair.Target.Secret) != stored) {
 		return nil, nil
 	}
 	if g := c.findImplicitLiveGrantLocked(op, s, pair, binding.id, resource, now); g != nil {
+		g.display = convscope.NewGrantDisplay(input.Request, []string{res.Policy})
 		return g, nil
 	}
 	end := s.deadline
@@ -271,5 +322,7 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		msg.use(s, now)
 	}
 	meta := autoDecisionGrantMeta{byPolicy: true, decisionID: decisionID, intentID: it.id, intentApprover: it.approvedBy, approverIssuer: it.approverIssuer, approverSub: it.approverSub, model: res.Model}
-	return c.installAutoIntentGrantLocked(s, ps, binding, id, meta, now), nil
+	g := c.installAutoIntentGrantLocked(s, ps, binding, id, meta, now)
+	g.display = convscope.NewGrantDisplay(input.Request, []string{res.Policy})
+	return g, nil
 }

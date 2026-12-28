@@ -107,7 +107,7 @@ func (s *GatewaySession) CallGitHubRaw(ctx context.Context, operation string, pa
 	}
 	return doJSONRequest(
 		ctx,
-		s.HTTPClient,
+		s.policyHTTPClient(),
 		http.MethodPost,
 		s.Endpoint.Origin.Canonical+githubapi.Prefix+operation,
 		"",

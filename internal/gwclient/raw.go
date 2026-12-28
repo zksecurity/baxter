@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/strictjson"
 	"github.com/zksecurity/baxter/internal/tlsutil"
@@ -152,7 +153,7 @@ func (s *GatewaySession) redeemRawForRun(ctx context.Context, in rawRedeemReques
 		&s.generation().ClientTLSCert,
 		s.nowFn,
 		tlsutil.PinnedHTTPClientOptions{
-			RequestTimeout: defaultControlTimeout,
+			RequestTimeout: enrollproto.PolicyResponseTimeout,
 		},
 	)
 	if err != nil {

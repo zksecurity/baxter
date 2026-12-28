@@ -91,7 +91,7 @@ type key struct {
 type token struct {
 	id         string
 	value      secret.String
-	client     string
+	client     auditIdentity
 	expiresOn  time.Time
 	span       time.Duration
 	req        tokenRequest
@@ -102,22 +102,25 @@ type token struct {
 
 type auditClientKey struct{}
 
-// WithAuditClient attaches the authenticated enrolled client name for token
-// lifecycle audit records.
-func WithAuditClient(ctx context.Context, client string) context.Context {
-	return context.WithValue(ctx, auditClientKey{}, client)
+type auditIdentity struct {
+	client, agentID string
 }
 
-func auditClientFromContext(ctx context.Context) string {
-	client, _ := ctx.Value(auditClientKey{}).(string)
+// WithAuditClient carries the verified owner through token renewal and deletion.
+func WithAuditClient(ctx context.Context, client, agentID string) context.Context {
+	return context.WithValue(ctx, auditClientKey{}, auditIdentity{client, agentID})
+}
+
+func auditClientFromContext(ctx context.Context) auditIdentity {
+	client, _ := ctx.Value(auditClientKey{}).(auditIdentity)
 	return client
 }
 
-func appendClientAttr(client string, args ...any) []any {
-	if client == "" {
+func appendClientAttr(id auditIdentity, args ...any) []any {
+	if id.client == "" {
 		return args
 	}
-	return append(args, "client", client)
+	return append(args, "client", id.client, "agent_id", id.agentID)
 }
 
 // scopeInfo is a scope's resolved permission groups and resource level, or

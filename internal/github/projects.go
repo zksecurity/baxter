@@ -366,7 +366,7 @@ func (r *projectReader) checkLive(tool string, auth *credservice.AuthorizationRe
 		auths = append(auths, companion)
 	}
 	if slices.ContainsFunc(auths, isAuthEnded) {
-		r.service.logWarn(r.identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialGrantRevoked)
+		r.service.logWarn(r.identity.Client(), "github_tool_denied", "agent_id", r.identity.AgentID(), "tool", tool, "reason", auditlog.DenialGrantRevoked)
 		return credservice.ErrAccessDenied
 	}
 	return credservice.CheckAgentOperation(r.ctx, auths...)
@@ -498,7 +498,7 @@ func (s *Service) authorizeProject(ctx context.Context, identity credservice.Ide
 	}
 	auth, err := s.auth.Authorize(ctx, identity, githubpolicy.ProjectPair(perm, owner, number))
 	if err != nil {
-		s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
+		s.logWarn(identity.Client(), "github_tool_denied", "agent_id", identity.AgentID(), "tool", tool, "reason", auditlog.DenialAccessDenied)
 		return nil, err
 	}
 	return auth, nil
@@ -928,8 +928,8 @@ func (s *Service) authorizeDiscovery(ctx context.Context, id credservice.Identit
 
 func (s *Service) projectList(ctx context.Context, identity credservice.Identity, tool string, in api.ProjectListInput) (*api.ProjectListResult, error) {
 	lookup := func(query string, vars map[string]any, out any) (*GraphQLError, error) {
-		return s.graphQLWith(identity.Client(), "", "", tool, query, vars, out, func(payload, envelope any, header *http.Header) error {
-			return s.lookupJSON(ctx, identity.Client(), tool, payload, envelope, header)
+		return s.graphQLWith(identity.Client(), identity.AgentID(), "", "", tool, query, vars, out, func(payload, envelope any, header *http.Header) error {
+			return s.lookupJSON(ctx, identity, tool, payload, envelope, header)
 		})
 	}
 	var ownerResp projectOwnerResponse
@@ -1099,7 +1099,8 @@ func projectListNumbers(lookup projectLookup, ownerType string, in api.ProjectLi
 
 // lookupJSON performs a policy-authorized discovery request. Only the
 // filtered result may be returned to the caller.
-func (s *Service) lookupJSON(ctx context.Context, client, tool string, payload, envelope any, header *http.Header) error {
+func (s *Service) lookupJSON(ctx context.Context, identity credservice.Identity, tool string, payload, envelope any, header *http.Header) error {
+	client := identity.Client()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1127,7 +1128,7 @@ func (s *Service) lookupJSON(ctx context.Context, client, tool string, payload, 
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.apiClient.Do(req)
 	if err != nil {
-		s.logWarn(client, "github_tool_call", "tool", tool, "status", 0, "code", "upstream_error")
+		s.logWarn(client, "github_tool_call", "agent_id", identity.AgentID(), "tool", tool, "status", 0, "code", "upstream_error")
 		if errors.Is(err, ErrRedirectBlocked) {
 			return ErrRedirectBlocked
 		}
@@ -1136,18 +1137,18 @@ func (s *Service) lookupJSON(ctx context.Context, client, tool string, payload, 
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes+1))
 	if err != nil {
-		s.logWarn(client, "github_tool_call", "tool", tool, "status", resp.StatusCode, "code", "read_error")
+		s.logWarn(client, "github_tool_call", "agent_id", identity.AgentID(), "tool", tool, "status", resp.StatusCode, "code", "read_error")
 		return ErrUpstream
 	}
 	if int64(len(raw)) > maxAPIResponseBytes {
-		s.logWarn(client, "github_tool_call", "tool", tool, "status", resp.StatusCode, "code", "response_too_large")
+		s.logWarn(client, "github_tool_call", "agent_id", identity.AgentID(), "tool", tool, "status", resp.StatusCode, "code", "response_too_large")
 		return fmt.Errorf("%w: %w", ErrUpstream, errResultLimit)
 	}
 	if resp.StatusCode >= 400 {
-		s.logWarn(client, "github_tool_call", "tool", tool, "status", resp.StatusCode)
+		s.logWarn(client, "github_tool_call", "agent_id", identity.AgentID(), "tool", tool, "status", resp.StatusCode)
 		return newGitHubAPIError(resp, raw)
 	}
-	s.logInfo(client, "github_tool_call", "tool", tool, "status", resp.StatusCode)
+	s.logInfo(client, "github_tool_call", "agent_id", identity.AgentID(), "tool", tool, "status", resp.StatusCode)
 	if err := strictjson.Unmarshal(raw, envelope); err != nil {
 		return fmt.Errorf("%w: decode response: %w", ErrUpstream, err)
 	}
@@ -1482,8 +1483,8 @@ func (s *Service) authorizeProjectNode(ctx context.Context, identity credservice
 	var resp struct {
 		Node *gqlNodeLookup `json:"node"`
 	}
-	notFound, err := s.graphQLWith(identity.Client(), "", "", tool, query, map[string]any{"id": id}, &resp, func(payload, envelope any, header *http.Header) error {
-		return s.lookupJSON(ctx, identity.Client(), tool, payload, envelope, header)
+	notFound, err := s.graphQLWith(identity.Client(), identity.AgentID(), "", "", tool, query, map[string]any{"id": id}, &resp, func(payload, envelope any, header *http.Header) error {
+		return s.lookupJSON(ctx, identity, tool, payload, envelope, header)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -1516,7 +1517,7 @@ func (s *Service) authorizeProjectNode(ctx context.Context, identity credservice
 	}
 	auth, err := s.authorizeFoundProject(ctx, identity, proj.Owner.Login, proj.Number)
 	if err != nil {
-		s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
+		s.logWarn(identity.Client(), "github_tool_denied", "agent_id", identity.AgentID(), "tool", tool, "reason", auditlog.DenialAccessDenied)
 		if errors.Is(err, errProjectHidden) {
 			err = unknown
 		}

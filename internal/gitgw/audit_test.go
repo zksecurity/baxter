@@ -45,13 +45,14 @@ func TestGitExecDenialsOmitUnconfirmedRepo(t *testing.T) {
 			h := &Handler{auth: auth, log: auditlog.New(&out, 10), baseCtx: t.Context(), handlerState: &handlerState{}}
 			channel := &denialChannel{}
 			h.HandleExec(t.Context(), sshgw.GitExecRequest{
+				AgentID:     "bright-fern",
 				SessionID:   tc.session,
 				Command:     "git-upload-pack '" + tc.repo + ".git'",
 				GitProtocol: tc.protocol,
 				Channel:     channel,
 			})
 			got := withoutActions(out.String())
-			if strings.Contains(got, tc.repo) || !strings.Contains(got, `"reason":"`+tc.reason+`"`) {
+			if !strings.Contains(got, `"agent_id":"bright-fern"`) || strings.Contains(got, tc.repo) || !strings.Contains(got, `"reason":"`+tc.reason+`"`) {
 				t.Fatalf("git denial audit = %s (stderr %q)", got, channel.stderr.String())
 			}
 		})

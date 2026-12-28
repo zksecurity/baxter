@@ -40,7 +40,6 @@ allow() :- request("secret.list").
 approval() :- request("secret.redeem").
 approval() :- request("secret.delete").`
 	plain := f.yaml(issuer, "gateway-enrollment", "groups", "owner", storePolicy, ca, enrolled.Token, "")
-	plain += "\ntokenize:\n  encryption-key: " + enrolled.TokenizeKey.Reveal() + "\n"
 	if _, err := config.ParseStrict([]byte(plain)); err != nil {
 		t.Fatal(err)
 	}
@@ -201,10 +200,13 @@ approval() :- request("secret.delete").`
 
 	// The Stored Secrets page lists it without the value.
 	secrets := getPage("/secrets")
-	for _, want := range []string{ref, description, "Delete " + ref} {
+	for _, want := range []string{ref, description, "Disable " + ref} {
 		if !strings.Contains(secrets, want) {
 			t.Fatalf("Stored Secrets page lacks %q", want)
 		}
+	}
+	if strings.Contains(secrets, "/secrets/delete") || strings.Contains(secrets, ">Action<") {
+		t.Fatal("unexpected action or deletion control")
 	}
 	if strings.Contains(secrets, secretValue) || strings.Contains(secrets, "StoredE2EValueCanary") {
 		t.Fatal("Stored Secrets page holds the value")
@@ -242,20 +244,48 @@ approval() :- request("secret.delete").`
 		t.Fatal("creator delete access returned after restart")
 	}
 
-	// Deleting on the page ends every grant on this reference.
-	del := loadForm(t, ui, f.uiOrigin+"/secrets", "/secrets/delete")
-	if del.Fields.Get("creator_id") == "" || del.Fields.Get("csrf_token") == "" {
-		t.Fatalf("delete form = %v", del.Fields)
+	// Turning off the reference ends outstanding access and hides it even
+	// from its creator. A restart must not undo the administrator's choice.
+	toggle := func(action string) {
+		t.Helper()
+		form := loadForm(t, ui, f.uiOrigin+"/secrets", "/secrets/"+action)
+		if form.Fields.Get("creator_id") == "" || form.Fields.Get("csrf_token") == "" || form.Fields.Get("ref") != ref {
+			t.Fatal("invalid credential switch")
+		}
+		submitForm(t, ui, f.uiOrigin, form, http.StatusOK)
 	}
-	submitForm(t, ui, f.uiOrigin, del, http.StatusOK)
-	if got := redeem(alpha, ref); got.code != 4 || !strings.Contains(got.err, "or no stored secret has it") {
-		t.Fatalf("alpha redeem after delete: %+v", got)
+	toggle("disable")
+	hidden := func() {
+		t.Helper()
+		if got := redeem(alpha, ref); got.code != 4 || !strings.Contains(got.err, "or no stored secret has it") {
+			t.Fatal("disabled reference was accessible or revealed its state")
+		}
+		if got := alpha("", nil, "tokenize", "--list"); got.code != 0 || strings.Contains(got.out, ref) {
+			t.Fatal("creator can see disabled credential")
+		}
 	}
-	if got := alpha("", nil, "status"); strings.Contains(got.out, ref) {
-		t.Fatalf("grants on a deleted secret remain: %+v", got)
+	hidden()
+	restart()
+	hidden()
+	toggle("enable")
+	if got := redeem(alpha, ref); got.code != 0 || got.out != secretValue {
+		t.Fatal("original reference unavailable after enabling")
+	}
+	if got := redeem(beta, ref); got.code != 4 {
+		t.Fatal("enabling the credential restored a revoked approval")
+	}
+
+	// An approved agent can still use bx tokenize --delete.
+	del := alpha("", nil, "request", "--policy", policyPath(t, fmt.Sprintf(`allow() :- request("secret.delete",%q).`, ref)))
+	if del.code != 10 {
+		t.Fatal("missing delete review")
+	}
+	approve(del.out)
+	if got := alpha("", nil, "tokenize", "--delete", ref); got.code != 0 {
+		t.Fatalf("approved deletion failed: %s", got.err)
 	}
 	if strings.Contains(getPage("/secrets"), ref) {
-		t.Fatal("the deleted secret is still listed")
+		t.Fatal("deleted credential is still listed")
 	}
 
 	restart()

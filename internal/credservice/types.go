@@ -49,6 +49,8 @@ var (
 	ErrIntentNotFound = errors.New("intent not found")
 	// ErrAccessDenied indicates the session lacks a valid live grant for the requested pair.
 	ErrAccessDenied = errors.New("access denied")
+	// ErrPolicyUnavailable is a transient failure, never a request for more authority.
+	ErrPolicyUnavailable = errors.New("policy check unavailable")
 	// ErrRequestExpired indicates the pending approval request expired.
 	ErrRequestExpired = errors.New("request_expired")
 	// ErrRequestDeclined indicates the owner declined the approval request.
@@ -70,6 +72,9 @@ var (
 	ErrConfigChanged = errors.New("configuration changed during request; retry")
 	ErrClosed        = errors.New("credential service closed")
 )
+
+// PolicyUnavailableMessage describes a retryable failure without exposing upstream details.
+const PolicyUnavailableMessage = "Baxter could not finish the policy check. Try again."
 
 // MissingGrantError reports that a session lacks a live grant covering Pair
 // (and optionally additional Pairs when a multi-ref operation fails).
@@ -141,10 +146,10 @@ type Service interface {
 	RevokeAll(ctx context.Context, actorUsername string, actorGroups []string) (int, error)
 	StatusSnapshot(ctx context.Context) (*StatusSnapshot, error)
 	PolicyHistory(ctx context.Context, id, owner string) (PolicyHistory, error)
-	// Stored secrets page: StoredSecrets needs gateway:sessions (checked
-	// by the caller), DeleteStoredSecrets gateway:revoke.
+	// The caller checks gateway:sessions. The service rechecks the owner
+	// before changing the enabled state of a credential.
 	StoredSecrets(ctx context.Context) ([]StoredSecretView, error)
-	DeleteStoredSecrets(ctx context.Context, creatorID, id, actorUsername string, actorGroups []string) (int, error)
+	SetStoredEnabled(ctx context.Context, creatorID, id string, enabled bool, actorUsername string, actorGroups []string) error
 
 	Close() error
 }
@@ -180,7 +185,8 @@ type AgentCapability struct {
 
 // CapabilitiesResult is the in-process provider and grant inventory.
 type CapabilitiesResult struct {
-	Services []string `json:"services,omitempty"`
+	HistoryURL string   `json:"history_url,omitempty"`
+	Services   []string `json:"services,omitempty"`
 
 	GatewayVersion      string                                   `json:"gateway_version"`
 	MinGWVersion        string                                   `json:"min_gw_version"`
@@ -274,6 +280,7 @@ const (
 // Ctx is cancelled when this token is invalidated. Done closes when the
 // authorizing grant ends.
 type TokenAuthResult struct {
+	AgentID     string
 	Client      string
 	SessionID   string
 	GrantID     string
@@ -434,6 +441,7 @@ type ApproveIntentView struct {
 
 // ApprovePageView holds all non-secret details rendered on `/approve/<request_id>` (§5.2 step 4).
 type ApprovePageView struct {
+	HistoryID            string
 	Library              *convscope.Library `json:"-"`
 	Identity             IdentityView
 	ApprovedGrantsActive bool
@@ -476,6 +484,7 @@ type ApproveRequestResult struct {
 // guarantee to a watcher. Ctx may be nil for results not produced by the
 // credential service.
 type AuthorizationResult struct {
+	AgentID      string
 	core         *memoryCore
 	BranchPrefix agentpki.BranchPrefix
 	Client       string
@@ -561,7 +570,10 @@ func (c *memoryCore) stillAuthorized(r *AuthorizationResult) bool {
 
 // StatusSnapshot is the non-secret read-only view displayed on the owner status page (§10b).
 type StatusSnapshot struct {
-	IdleParents      []SessionView // Tree context only, no live authority.
+	Library          *convscope.Library `json:"-"`
+	DatabaseKeyID    string             `json:"-"` // SHA-256 prefix of the key that opened this database, for the owner UI.
+	IdleParents      []SessionView      // Inactive ancestors of live agents.
+	PastAgents       []SessionView      // Historical enrollments outside the active tree.
 	CredentialUsage  map[string]time.Time
 	Reload           ReloadStatus
 	AuditDropped     uint64
@@ -577,6 +589,8 @@ type StatusSnapshot struct {
 
 // SessionView is a non-secret view of one live session.
 type SessionView struct {
+	HistoryID        string // Owner's timeline. Never a live authority ID.
+	HasLivePolicy    bool   // A generated policy is in effect for this session.
 	Parent           string // Parent enrollment name within the client, if any.
 	PendingRequests  int
 	StoredSecrets    int // stored with gw tokenize and not yet deleted
@@ -620,9 +634,10 @@ type IntentView struct {
 
 // GrantView is a non-secret view of one grant.
 type GrantView struct {
-	ReviewPairs    []ApprovePairView `json:"-"` // Captured evidence and constraints for the owner UI.
-	GitHubWrite    string            `json:"-"` // Validated mutation, when narrower than its permission.
-	ManualPolicy   bool              `json:"-"` // Derived from Datalog approved directly by the owner.
+	Display        *convscope.GrantDisplay `json:"-"`
+	ReviewPairs    []ApprovePairView       `json:"-"` // Captured evidence and constraints for the owner UI.
+	GitHubWrite    string                  `json:"-"` // Validated mutation, when narrower than its permission.
+	ManualPolicy   bool                    `json:"-"` // Derived from Datalog approved directly by the owner.
 	ID             string
 	Only           string `json:"only,omitempty"` // the one request that it is for, or empty for all
 	ApprovedBy     string

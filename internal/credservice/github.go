@@ -217,7 +217,7 @@ func lookupCause(err error) RepositoryCause {
 func (c *memoryCore) queueRepoCheckFailedLocked(principal agentpki.SealedPrincipal, err error) {
 	cause, _ := RepositoryCauseOf(err)
 	kind, status := githubpolicy.LookupFailure(err)
-	c.queueWarnLocked("github_repo_check_failed", "principal_id", principal.ID(), "client", principal.Client(),
+	c.queueWarnLocked("github_repo_check_failed", "agent_id", principal.Name(), "principal_id", principal.ID(), "client", principal.Client(),
 		"reason", cause, "upstream", string(kind), "upstream_status", status)
 }
 
@@ -452,7 +452,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		matched := findGrant(s, pair, now, id)
 		if matched == nil {
 			if findGrant(s, pair, now, 0) != nil {
-				c.queueWarnLocked("github_repo_identity_mismatch", "session", s.id, "client", s.client)
+				c.queueWarnLocked("github_repo_identity_mismatch", "agent_id", s.principal.Name(), "session", s.id, "client", s.client)
 				// A new grant for the same pair pins the repository as it is now.
 				return nil, fmt.Errorf("%w: %w", &RepositoryError{Repository: slug, Cause: RepositoryIdentityChanged}, c.missingGrantLocked(s, []grants.Pair{pair}))
 			}
@@ -462,7 +462,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 				if revision != s.revision {
 					return nil, ErrConfigChanged
 				}
-				result := &AuthorizationResult{core: c, SessionID: s.id, Client: s.client, BranchPrefix: s.principal.BranchPrefix(), RepoID: id,
+				result := &AuthorizationResult{core: c, AgentID: s.principal.Name(), SessionID: s.id, Client: s.client, BranchPrefix: s.principal.BranchPrefix(), RepoID: id,
 					ExpiresAt: s.deadline, Ctx: s.ctx, Done: s.ctx.Done(), GrantDone: []<-chan struct{}{s.ctx.Done()}, grantCtxs: []context.Context{s.ctx}}
 				bind := func(it *intentState) {
 					result.GrantDone = append(result.GrantDone, it.ctx.Done())

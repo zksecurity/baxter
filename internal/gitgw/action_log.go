@@ -4,13 +4,14 @@ import (
 	"strings"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
+	"github.com/zksecurity/baxter/internal/sshgw"
 )
 
 // logPushActions writes one entry for each ref of a push: what the agent asked
 // for, also if it was refused. The names come from the caller and can be wrong.
-func (h *Handler) logPushActions(client, session, grant string, parsed ParsedCommand, push *pushCommandList, decisions []pushRefDecision, result string, reason auditlog.DenialCode) {
+func (h *Handler) logPushActions(req sshgw.GitExecRequest, grant string, parsed ParsedCommand, push *pushCommandList, decisions []pushRefDecision, result string, reason auditlog.DenialCode) {
 	if push == nil || push.UpdateCount() == 0 {
-		h.logAction(client, session, grant, parsed, "git.push", result, reason)
+		h.logAction(req, grant, parsed, "git.push", result, reason)
 		return
 	}
 	push.ForEachUpdate(func(i int, oldOID, newOID, ref []byte) bool {
@@ -39,16 +40,16 @@ func (h *Handler) logPushActions(client, session, grant string, parsed ParsedCom
 		if i < len(decisions) {
 			refReason = decisions[i].Reason
 		}
-		h.logAction(client, session, grant, parsed, operation, result, refReason, kind, formatLoggedRef(name), "creates", created)
+		h.logAction(req, grant, parsed, operation, result, refReason, kind, formatLoggedRef(name), "creates", created)
 		return true
 	})
 }
 
-func (h *Handler) logAction(client, session, grant string, parsed ParsedCommand, operation, result string, reason auditlog.DenialCode, extra ...any) {
-	args := append([]any{"session", session, "grant", grant, "operation", operation, "target", formatLoggedRef(parsed.RepoSlug())}, extra...)
+func (h *Handler) logAction(req sshgw.GitExecRequest, grant string, parsed ParsedCommand, operation, result string, reason auditlog.DenialCode, extra ...any) {
+	args := append([]any{"agent_id", req.AgentID, "session", req.SessionID, "grant", grant, "operation", operation, "target", formatLoggedRef(parsed.RepoSlug())}, extra...)
 	args = append(args, "result", result)
 	if !reason.IsZero() {
 		args = append(args, "reason", reason)
 	}
-	h.logInfo(client, "action", args...)
+	h.logInfo(req.Client, "action", args...)
 }

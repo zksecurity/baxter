@@ -587,8 +587,14 @@ func TestAuthorityAuditBindsEnrollmentToGrantGeneration(t *testing.T) {
 			attrs[attr.Key] = attr.Value
 		}
 		switch entry.Message {
-		case "identity_authority_started", "identity_authority_ended":
+		case "gw_control_request", "request_created", "identity_authority_started", "identity_authority_ended", "intent_approved":
+			if attrs["agent_id"] != identity.AgentID() || attrs["agent_id"] == "" {
+				t.Fatalf("%s missing enrollment ID", entry.Message)
+			}
 			seen[entry.Message]++
+		}
+		switch entry.Message {
+		case "identity_authority_started", "identity_authority_ended":
 			if attrs["session"] != req.SessionID || attrs["principal_id"] != identity.ID() || attrs["client"] != enrolled.Client || attrs["request"] != "" || attrs["pairs"] != "" {
 				t.Fatalf("authority audit fields = %v", attrs)
 			}
@@ -596,13 +602,12 @@ func TestAuthorityAuditBindsEnrollmentToGrantGeneration(t *testing.T) {
 				t.Fatalf("retirement reason = %q", attrs["reason"])
 			}
 		case "intent_approved":
-			seen[entry.Message]++
 			if attrs["session"] != req.SessionID || attrs["intent"] != approved.IntentID {
 				t.Fatalf("grant audit fields = %v", attrs)
 			}
 		}
 	}
-	if len(seen) != 3 || seen["identity_authority_started"] != 1 || seen["identity_authority_ended"] != 1 || seen["intent_approved"] != 1 {
+	if seen["gw_control_request"] != 1 || seen["request_created"] != 1 || seen["identity_authority_started"] != 1 || seen["identity_authority_ended"] != 1 || seen["intent_approved"] != 1 {
 		t.Fatalf("missing or duplicate audit records: %v", seen)
 	}
 }
@@ -705,9 +710,9 @@ func TestNamespaceFenceCancelsCoreAuthority(t *testing.T) {
 		t.Fatal("pre-admitted request did not reach repository lookup")
 	}
 
-	// Simulate failure after creating the dirty marker but before the rename.
+	// Simulate failure after creating the dirty marker but before the database commit.
 	dir := cfg.AgentIdentity.NameStateDir
-	snapshot := filepath.Join(dir, namestore.SnapshotFilename)
+	snapshot := dbPath(cfg)
 	if err := os.Rename(snapshot, snapshot+".saved"); err != nil {
 		t.Fatal(err)
 	}

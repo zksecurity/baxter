@@ -3,12 +3,15 @@ package credservice
 import (
 	"context"
 	"crypto/sha256"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/convscope"
+	"github.com/zksecurity/baxter/internal/convscope/t3chat"
+	"github.com/zksecurity/baxter/internal/decider"
 )
 
 // PolicyEvent is for the owner. Never include these entries in an agent
@@ -37,43 +40,102 @@ const (
 	maxHistoryBytes  = 1 << 20
 )
 
-// A history belongs to a single live enrollment session. The version
+// A history belongs to one enrollment, across sessions. The version
 // counter never goes backwards, including when old entries are discarded.
 // The conversation is read by the decision path only, never by the UI.
 type policyTimeline struct {
 	PolicyHistory
 	bytes, revision int
 	writing         time.Time
+	activeManual    map[int]bool // Derived only from live approvals.
 	seen            map[[32]byte]struct{}
+	summary         convscope.SummaryCheckpoint
+	cursor          t3chat.Cursor
+	cursorVersion   uint64
+	cursorDirty     bool
+	id              string
+	savedThrough    uint64
+	evicted         []uint64
+	pending         map[string]*policyTimeline
+}
+
+func (h *policyTimeline) changed() {
+	if h.pending != nil {
+		h.pending[h.id] = h
+	}
+}
+
+func (h *policyTimeline) setSummary(cp convscope.SummaryCheckpoint) {
+	if h.summary != cp {
+		h.summary = cp
+		h.changed()
+	}
+}
+
+func (h *policyTimeline) setCursor(next t3chat.Cursor) {
+	if next.ThreadID == h.cursor.ThreadID && slices.Equal(next.Items, h.cursor.Items) {
+		return
+	}
+	h.cursor = next
+	h.cursorVersion++
+	h.cursorDirty = true
+	h.changed()
+}
+
+func (h *policyTimeline) resetConversation() {
+	h.setSummary(convscope.SummaryCheckpoint{})
+	h.setCursor(t3chat.Cursor{})
 }
 
 func (h *policyTimeline) selectPolicy(revision int) {
 	if h.Current != revision {
 		h.Current = revision
 		h.Sequence++
+		h.changed()
 	}
 }
 
 func (h *policyTimeline) record(e PolicyEvent) {
+	if e.RelatedRevision > 0 {
+		delete(h.activeManual, e.RelatedRevision)
+	}
+	h.changed()
 	h.Sequence++
 	e.Key = h.Sequence
 	h.Events = append(h.Events, e)
 	h.bytes += len(e.Text) + len(e.Policy) + len(e.Request)
 	for len(h.Events) > maxHistoryEvents || h.bytes > maxHistoryBytes {
-		i := 0
-		if h.Current != 0 && h.Events[0].Revision == h.Current {
-			i++
+		// The active grant list links to these revisions. The current
+		// policy and up to 16 manual policies (32 KiB each) fit within
+		// both limits. Discard the oldest unlinked entry first.
+		i := slices.IndexFunc(h.Events, func(item PolicyEvent) bool {
+			return item.Revision == 0 || item.Revision != h.Current && !h.activeManual[item.Revision]
+		})
+		if i < 0 {
+			i = 0 // Defensive fallback if the limits change.
 		}
 		old := h.Events[i]
+		if old.Key <= h.savedThrough {
+			h.evicted = append(h.evicted, old.Key)
+		}
 		h.bytes -= len(old.Text) + len(old.Policy) + len(old.Request)
 		h.Events = slices.Delete(h.Events, i, i+1)
 		h.Truncated = true
 	}
 }
 
+func (h *policyTimeline) keepManual(revision int) {
+	if h.activeManual == nil {
+		h.activeManual = make(map[int]bool)
+	}
+	h.activeManual[revision] = true
+}
+
 func (h *policyTimeline) write(at time.Time, policy string, manual bool) int {
 	h.revision++
-	if !manual {
+	if manual {
+		h.keepManual(h.revision)
+	} else {
 		h.selectPolicy(h.revision)
 	}
 	h.record(PolicyEvent{At: at, Revision: h.revision, Policy: policy, Manual: manual})
@@ -102,6 +164,7 @@ func (h *policyTimeline) finish(at time.Time, status string) {
 	if !h.writing.IsZero() {
 		h.writing = time.Time{}
 		h.Sequence++
+		h.changed()
 		if status != "" {
 			h.record(PolicyEvent{At: at, Source: status})
 		}
@@ -143,6 +206,7 @@ func (h *policyTimeline) observe(turns []observedTurn, truncated bool) {
 	if truncated && !h.Truncated {
 		h.Truncated = true
 		h.Sequence++
+		h.changed()
 	}
 	seen := make(map[[32]byte]struct{}, len(turns))
 	for _, turn := range turns {
@@ -151,16 +215,28 @@ func (h *policyTimeline) observe(turns []observedTurn, truncated bool) {
 		}
 		seen[turn.digest] = struct{}{}
 	}
-	h.seen = seen
+	if !maps.Equal(h.seen, seen) {
+		h.seen = seen
+		h.changed()
+	}
 }
 
 type observedConversation struct {
 	convscope.Conversation
+	timing  *decider.PolicyTiming
 	observe func([]observedTurn, bool)
 }
 
 func (o observedConversation) Turns(ctx context.Context) ([]convscope.Turn, error) {
+	start := time.Now()
 	turns, err := o.Conversation.Turns(ctx)
+	if o.timing != nil {
+		o.timing.Reads++
+		o.timing.Conversation += time.Since(start)
+		if err != nil {
+			o.timing.ConversationFailed = true
+		}
+	}
 	if err == nil {
 		o.observe(conversationEvents(turns), len(turns) > maxHistoryEvents)
 	}
@@ -182,17 +258,30 @@ func (m *Manager) PolicyHistory(ctx context.Context, id, owner string) (PolicyHi
 	if !c.cfg.IsOwner(owner) {
 		return PolicyHistory{}, ErrNotAuthorized
 	}
-	s := c.sessionsByID[id]
-	if s == nil || !c.pruneSessionLocked(s, c.now().UTC()) {
-		return PolicyHistory{}, ErrInvalidSession
+	s := c.sessionsByID[id] // Also accept a link from an open, older page.
+	if s == nil && id != "" {
+		for _, candidate := range c.sessionsByID {
+			if candidate.history.id == id {
+				s = candidate
+				break
+			}
+		}
 	}
-	out := s.history.PolicyHistory
-	out.Library = c.cfg.Library
-	out.Agent, out.Client = s.principal.Name(), s.client
-	out.Events = slices.Clone(out.Events)
-	if !s.history.writing.IsZero() {
-		out.Events = append(out.Events, PolicyEvent{At: s.history.writing, Pending: true})
+	var out PolicyHistory
+	if s != nil && c.pruneSessionLocked(s, c.now().UTC()) {
+		out = s.history.PolicyHistory
+		out.Agent, out.Client = s.principal.Name(), s.client
+		out.Events = slices.Clone(out.Events)
+		if !s.history.writing.IsZero() {
+			out.Events = append(out.Events, PolicyEvent{At: s.history.writing, Pending: true})
+		}
+	} else {
+		out, err = c.idleHistoryLocked(id)
+		if err != nil {
+			return PolicyHistory{}, err
+		}
 	}
+	out.Library = c.displayConfig.Library
 	slices.SortStableFunc(out.Events, func(a, b PolicyEvent) int { return a.At.Compare(b.At) })
 	return out, nil
 }

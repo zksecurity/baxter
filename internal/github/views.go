@@ -121,14 +121,14 @@ func (s *Service) graphQL(ctx context.Context, auth *credservice.AuthorizationRe
 // (the paths say which selections) with the data that did resolve, and no
 // error.
 func (s *Service) graphQLNotFound(ctx context.Context, auth *credservice.AuthorizationResult, tool, query string, vars map[string]any, out any) (*GraphQLError, error) {
-	return s.graphQLWith(auth.Client, auth.SessionID, auth.GrantID, tool, query, vars, out,
+	return s.graphQLWith(auth.Client, auth.AgentID, auth.SessionID, auth.GrantID, tool, query, vars, out,
 		func(payload, envelope any, header *http.Header) error {
 			_, err := s.doAPI(ctx, auth, tool, http.MethodPost, []string{"graphql"}, nil, payload, envelope, nil, "application/vnd.github+json", maxAPIResponseBytes, header)
 			return err
 		})
 }
 
-func (s *Service) graphQLWith(client, session, grant, tool, query string, vars map[string]any, out any, send func(payload, envelope any, header *http.Header) error) (*GraphQLError, error) {
+func (s *Service) graphQLWith(client, agentID, session, grant, tool, query string, vars map[string]any, out any, send func(payload, envelope any, header *http.Header) error) (*GraphQLError, error) {
 	envelope := struct {
 		Data   any `json:"data"`
 		Errors []struct {
@@ -181,6 +181,7 @@ func (s *Service) graphQLWith(client, session, grant, tool, query string, vars m
 		}
 		types, paths, omitted := gqlErr.logValues()
 		s.logWarn(client, "github_graphql_error",
+			"agent_id", agentID,
 			"session", session,
 			"grant", grant,
 			"tool", tool,

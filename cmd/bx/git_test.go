@@ -33,6 +33,7 @@ import (
 	"github.com/zksecurity/baxter/internal/namestore"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw"
+	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 	"github.com/zksecurity/baxter/internal/testfixture/oracletools"
 	"github.com/zksecurity/baxter/internal/tlsutil"
@@ -1286,6 +1287,7 @@ func TestGitEndToEndGatewayMirror(t *testing.T) {
 	token := "gwc_git_e2e_mirror_token_0123456789abcdef_____A"
 
 	cfg := &config.Config{
+		Database: enrolled.Database(),
 		Instance: "git-e2e",
 		Agent: config.AgentConfig{
 			HTTPSOrigin: origin,

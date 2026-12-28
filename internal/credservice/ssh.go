@@ -13,6 +13,7 @@ import (
 // SSHSession pins the authority generation for one live operation. The
 // transport must stop using it on cancellation and release it on return.
 type SSHSession struct {
+	AgentID   string
 	Context   context.Context
 	SessionID string
 	Client    string
@@ -94,7 +95,7 @@ func (i Identity) openStream(ctx context.Context) (*SSHSession, error) {
 	live = context.WithValue(live, streamStartKey{}, &streamStart{identity: i})
 	stop := context.AfterFunc(s.ctx, cancel)
 	return &SSHSession{
-		Context: live, SessionID: s.id, Client: s.client,
+		Context: live, SessionID: s.id, Client: s.client, AgentID: s.principal.Name(),
 		Close: sync.OnceFunc(func() {
 			stop()
 			cancel()

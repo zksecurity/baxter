@@ -45,6 +45,7 @@ type storedSecret struct {
 	value       []byte
 	createdAt   time.Time
 	lastUsedAt  time.Time
+	disabled    bool
 }
 
 // storedUsage is what one identity has stored and not yet deleted, for the
@@ -97,6 +98,7 @@ type StoredGrantView struct {
 
 // StoredSecretView describes a stored secret without its value.
 type StoredSecretView struct {
+	Disabled      bool              `json:"-"` // the owner can re-enable it; absent from agent lists
 	Ref           string            `json:"ref"`
 	StoredBy      string            `json:"stored_by"`
 	CreatorID     string            `json:"-"`
@@ -115,6 +117,15 @@ type storedListOutput struct {
 func (c *memoryCore) maxStoredBytesForClientLocked() int {
 	clients := max(1, len(c.cfg.Clients))
 	return max(1, c.maxStoredBytes/clients)
+}
+
+// Agent-facing lookups treat a disabled reference exactly like an absent one.
+// The owner and capacity accounting still see it.
+func (c *memoryCore) availableStoredLocked(id string) *storedSecret {
+	if s := c.stored[id]; s != nil && !s.disabled {
+		return s
+	}
+	return nil
 }
 
 // storedGrantLocked returns a live grant of permission on the stored secret
@@ -174,10 +185,6 @@ func (c *memoryCore) removeStoredLocked(sec *storedSecret, now time.Time) {
 
 // clearAllStoredLocked wipes the decrypted values and working key on lock.
 func (c *memoryCore) clearAllStoredLocked() {
-	if c.tokenized != nil {
-		clear(c.tokenized.key[:])
-		c.tokenized = nil
-	}
 	for id, sec := range c.stored {
 		clear(sec.value[:cap(sec.value)])
 		sec.value = nil
@@ -278,9 +285,9 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 		c.mu.Unlock()
 		return writeOperationError(w, err)
 	}
-	if c.tokenized == nil {
+	if c.db == nil {
 		c.unlock()
-		return writeControlError(w, http.StatusServiceUnavailable, errcode.TokenizeDisabled, "Configure tokenize.encryption-key before storing secrets.", nil)
+		return writeControlError(w, http.StatusServiceUnavailable, errcode.TokenizeDisabled, "The database is unavailable.", nil)
 	}
 	if err := c.authorizeStorageLocked(r.Context(), identity, secretpolicy.PermTokenStore); err != nil {
 		c.unlock()
@@ -325,7 +332,7 @@ func (c *memoryCore) serveTokenize(w http.ResponseWriter, r *http.Request, ident
 	}
 	stored = true
 
-	c.queueInfoLocked("secret_stored", "principal_id", owner, "ref", id, "client", client)
+	c.queueInfoLocked("secret_stored", "agent_id", p.Name(), "principal_id", owner, "ref", id, "client", client)
 	c.unlock()
 	status := jsonResponse(w, http.StatusOK, tokenizeOutput{Ref: grantval.StoredRefPrefix + id})
 	_ = http.NewResponseController(w).Flush()
@@ -350,7 +357,7 @@ func (c *memoryCore) deleteStoredLocked(ctx context.Context, identity Identity, 
 	doomed := make([]*storedSecret, len(ids))
 	chosen := make([]*grantState, len(ids))
 	for i, id := range ids {
-		doomed[i] = c.stored[id]
+		doomed[i] = c.availableStoredLocked(id)
 		g := c.storedGrantLocked(s, secretpolicy.PermTokenDelete, id, c.now().UTC())
 		if g == nil && s != nil {
 			var err error
@@ -367,7 +374,7 @@ func (c *memoryCore) deleteStoredLocked(ctx context.Context, identity Identity, 
 	}
 	for i, id := range ids {
 		g := chosen[i]
-		if doomed[i] == nil || c.stored[id] != doomed[i] || g == nil || c.active[identity.ID()] != s || !now.Before(s.deadline) || !c.isGrantLiveLocked(g, now) {
+		if doomed[i] == nil || c.availableStoredLocked(id) != doomed[i] || g == nil || c.active[identity.ID()] != s || !now.Before(s.deadline) || !c.isGrantLiveLocked(g, now) {
 			return c.storedNoAccessLocked(identity, secretpolicy.PermTokenDelete, id), http.StatusForbidden, nil
 		}
 	}
@@ -377,7 +384,7 @@ func (c *memoryCore) deleteStoredLocked(ctx context.Context, identity Identity, 
 		}
 	}
 	for i, sec := range doomed {
-		c.queueInfoLocked("stored_secret_deleted", "ref", sec.id, "owner", sec.creatorID, "principal_id", identity.ID(), "grant", chosen[i].id, "client", identity.principal().Client())
+		c.queueInfoLocked("stored_secret_deleted", "ref", sec.id, "owner", sec.creatorID, "agent_id", identity.AgentID(), "principal_id", identity.ID(), "grant", chosen[i].id, "client", identity.principal().Client())
 	}
 	return apiProblem{}, http.StatusNoContent, nil
 }
@@ -442,7 +449,7 @@ func (c *memoryCore) serveDeleteAllTokenize(w http.ResponseWriter, r *http.Reque
 		return writeOperationError(w, err)
 	}
 	for id, sec := range c.stored {
-		if sec.creatorID == identity.ID() {
+		if !sec.disabled && sec.creatorID == identity.ID() {
 			ids = append(ids, id)
 		}
 	}
@@ -471,7 +478,7 @@ func (c *memoryCore) storedGrantViewsLocked(now time.Time) map[string][]StoredGr
 				continue
 			}
 			p := g.pairs[0]
-			sec := c.stored[p.Target.Secret]
+			sec := c.availableStoredLocked(p.Target.Secret)
 			if sec == nil {
 				continue
 			}
@@ -500,7 +507,7 @@ func storedView(sec *storedSecret, holders []StoredGrantView) StoredSecretView {
 	return StoredSecretView{
 		Ref: grantval.StoredRefPrefix + sec.id, StoredBy: sec.creatorName, CreatorID: sec.creatorID,
 		CreatorClient: sec.client, Description: sec.description, CreatedAt: sec.createdAt,
-		LastUsedAt: sec.lastUsedAt, Size: len(sec.value), Grants: holders,
+		LastUsedAt: sec.lastUsedAt, Size: len(sec.value), Grants: holders, Disabled: sec.disabled,
 	}
 }
 
@@ -538,6 +545,9 @@ func (c *memoryCore) serveListTokenize(w http.ResponseWriter, r *http.Request, i
 	holders := c.storedGrantViewsLocked(now)
 	out := storedListOutput{Secrets: []StoredSecretView{}}
 	for id, sec := range c.stored {
+		if sec.disabled {
+			continue
+		}
 		mine := sec.creatorID == identity.ID()
 		views := slices.Clone(holders[id])
 		for i := range views {
@@ -609,7 +619,46 @@ func (c *memoryCore) DeleteStoredSecrets(ctx context.Context, creatorID, id, act
 	}
 	slices.SortFunc(doomed, func(a, b *storedSecret) int { return cmp.Compare(a.id, b.id) })
 	for _, sec := range doomed {
-		c.queueInfoLocked("stored_secret_deleted_by_owner", "ref", sec.id, "owner", sec.creatorID, "actor", actorUsername)
+		c.queueInfoLocked("stored_secret_deleted_by_owner", "agent_id", sec.creatorName, "ref", sec.id, "owner", sec.creatorID, "actor", actorUsername)
 	}
 	return len(doomed), nil
+}
+
+// SetStoredEnabled is an owner action, never an agent operation. Commit
+// before publication. Replace the pointer on both transitions so a check
+// that dropped the lock cannot span a disable/enable cycle.
+func (c *memoryCore) SetStoredEnabled(ctx context.Context, creatorID, id string, enabled bool, actorUsername string, actorGroups []string) error {
+	c.mu.Lock()
+	defer c.unlockAsync()
+	if c.isClosedLocked() {
+		return ErrClosed
+	}
+	liveGroups, release, err := acquireActorSession(ctx, actorGroups)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if !c.canRevokeAll(actorUsername, liveGroups) {
+		c.queueWarnLocked("stored_secret_toggle_denied", "actor", actorUsername)
+		return ErrNotAuthorized
+	}
+	sec := c.stored[id]
+	if sec == nil || sec.creatorID != creatorID {
+		return ErrStoredSecretGone
+	}
+	if sec.disabled != enabled {
+		return nil
+	}
+	next := *sec
+	next.disabled = !enabled
+	if err := c.saveStoredLocked(&next); err != nil {
+		c.queueWarnLocked("tokenized_snapshot_write_failed", "changed", false)
+		return err
+	}
+	c.stored[id] = &next
+	if !enabled {
+		c.endStoredGrantsLocked(id, c.now().UTC())
+	}
+	c.queueInfoLocked("stored_secret_toggled", "agent_id", sec.creatorName, "ref", id, "owner", creatorID, "actor", actorUsername, "enabled", enabled)
+	return nil
 }

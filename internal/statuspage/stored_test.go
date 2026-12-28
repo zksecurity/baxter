@@ -70,7 +70,7 @@ func TestStoredSecretsPageListsWithoutValues(t *testing.T) {
 	svc, peer, storer := storedPageService(t)
 	request := renderTestUI(t, svc, auditlog.New(io.Discard, 10))
 	expectPage(t, request(http.MethodGet, "/secrets", nil), http.StatusOK,
-		[]string{"Configured Secrets", "example-service", "Proxy", "Tokenized by Agents", "bx tokenize"},
+		[]string{"Credentials", "example-service", "Proxy", "Tokenized", "bx tokenize"},
 		[]string{"No stored secrets.", "ConfiguredPageCanary", "/secrets/delete"})
 
 	ref := storeForPage(t, svc, peer, storedPageDescription)
@@ -78,65 +78,9 @@ func TestStoredSecretsPageListsWithoutValues(t *testing.T) {
 
 	page := request(http.MethodGet, "/secrets", nil)
 	expectPage(t, page, http.StatusOK, []string{
-		`aria-current="page">Credentials</a>`, "Tokenized", ref, plain, "<q><bdi>" + html.EscapeString(storedPageDescription) + "</bdi></q>", "No description", "Never", `action="/secrets/delete"`, `name="ref" value="` + ref + `"`,
+		`aria-current="page">Credentials</a>`, "Tokenized", ref, plain, "<q><bdi>" + html.EscapeString(storedPageDescription) + "</bdi></q>", "No description", "Never", `action="/secrets/disable"`, `name="ref" value="` + ref + `"`,
 		"example-service",
-	}, []string{storedPageValue, "ConfiguredPageCanary", "bx tokenize", "<script>", ">" + storer + "<", "Delete All", "26 bytes", "can redeem"})
-}
-
-// Deleting on the page needs a CSRF token and gateway:revoke, ends the
-// grants on the secret, and redirects back to the list.
-func TestStoredSecretsPageDeletes(t *testing.T) {
-	svc, peer, _ := storedPageService(t)
-	ref := storeForPage(t, svc, peer, "one")
-	other := storeForPage(t, svc, peer, "two")
-	request := renderTestUI(t, svc, auditlog.New(io.Discard, 10))
-	// Each form submission uses a token from a freshly rendered page.
-	csrf := func() string { return extractCSRF(t, request(http.MethodGet, "/secrets", nil).Body.String()) }
-	views, err := svc.StoredSecrets(t.Context())
-	if err != nil || len(views) != 2 {
-		t.Fatalf("StoredSecrets = %+v, %v", views, err)
-	}
-	creator := views[0].CreatorID
-
-	// Without a valid CSRF token nothing is deleted.
-	for _, form := range []url.Values{
-		{"creator_id": {creator}, "ref": {ref}},
-		{"csrf_token": {"forged"}, "creator_id": {creator}, "ref": {ref}},
-	} {
-		if got := request(http.MethodPost, "/secrets/delete", form); got.Code != http.StatusForbidden {
-			t.Fatalf("POST without a valid CSRF token = %d", got.Code)
-		}
-	}
-	if got := request(http.MethodGet, "/secrets/delete", nil); got.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET /secrets/delete = %d", got.Code)
-	}
-	if got := request(http.MethodPost, "/secrets/delete", url.Values{"csrf_token": {csrf()}, "creator_id": {creator}, "ref": {"not-a-ref"}}); got.Code != http.StatusBadRequest {
-		t.Fatalf("POST with a malformed ref = %d", got.Code)
-	}
-	if views, _ := svc.StoredSecrets(t.Context()); len(views) != 2 {
-		t.Fatal("a refused form deleted a secret")
-	}
-
-	got := request(http.MethodPost, "/secrets/delete", url.Values{"csrf_token": {csrf()}, "creator_id": {creator}, "ref": {ref}})
-	if got.Code != http.StatusSeeOther || got.Header().Get("Location") != "/secrets" {
-		t.Fatalf("delete one = %d %s", got.Code, got.Header().Get("Location"))
-	}
-	if views, _ := svc.StoredSecrets(t.Context()); len(views) != 1 || views[0].Ref != other {
-		t.Fatalf("after deleting one: %+v", views)
-	}
-	redeem := agentCall(t, svc, peer, http.MethodPost, "/gw/v1/raw/redeem",
-		`{"items":[{"stored":"`+strings.TrimPrefix(ref, "bxref:stored/")+`","max_value_bytes":64}],"available_value_bytes":64}`)
-	if redeem.Code != http.StatusForbidden {
-		t.Fatalf("redeem of a deleted secret = %d", redeem.Code)
-	}
-
-	got = request(http.MethodPost, "/secrets/delete", url.Values{"csrf_token": {csrf()}, "creator_id": {creator}})
-	if got.Code != http.StatusSeeOther {
-		t.Fatalf("delete all = %d", got.Code)
-	}
-	if views, _ := svc.StoredSecrets(t.Context()); len(views) != 0 {
-		t.Fatalf("after deleting all: %+v", views)
-	}
+	}, []string{storedPageValue, "ConfiguredPageCanary", "bx tokenize", "<script>", ">" + storer + "<", "Delete", "/secrets/delete", ">Action<", `data-label="Action"`, "26 bytes", "can redeem"})
 }
 
 type storedViewerService struct {
@@ -146,7 +90,7 @@ type storedViewerService struct {
 func (s *storedViewerService) CanRevokeAll(string, []string) bool { return false }
 
 // Viewing needs gateway:sessions, like the Agents page; without
-// gateway:revoke the page has no delete controls and refuses deletes.
+// gateway:revoke the page has no switches and refuses changes.
 func TestStoredSecretsPagePermissions(t *testing.T) {
 	stored := []credservice.StoredSecretView{{
 		Ref: "bxref:stored/0123456789abcdef0123456789abcdef", StoredBy: "storer", CreatorID: "sha256:x",
@@ -155,12 +99,11 @@ func TestStoredSecretsPagePermissions(t *testing.T) {
 	viewer := &storedViewerService{mockLockableService{stored: stored}}
 	request := renderTestUI(t, viewer, auditlog.New(io.Discard, 10))
 	expectPage(t, request(http.MethodGet, "/secrets", nil), http.StatusOK,
-		[]string{stored[0].Ref, "Never"}, []string{"Delete", `action="/secrets/delete"`})
-	if got := request(http.MethodPost, "/secrets/delete", url.Values{"creator_id": {"sha256:x"}}); got.Code != http.StatusForbidden {
-		t.Fatalf("delete without gateway:revoke = %d", got.Code)
-	}
-	if len(viewer.storedDeletes) != 0 {
-		t.Fatal("a delete went through without gateway:revoke")
+		[]string{stored[0].Ref, "Never"}, []string{"Delete", `role="switch"`, "/secrets/disable", "/secrets/enable"})
+	for _, path := range []string{"/secrets/disable", "/secrets/enable"} {
+		if got := request(http.MethodPost, path, url.Values{"creator_id": {"sha256:x"}}); got.Code != http.StatusForbidden {
+			t.Fatalf("%s without gateway:revoke = %d", path, got.Code)
+		}
 	}
 
 	hidden := &reviewRenderService{hideSessions: true}
@@ -169,36 +112,47 @@ func TestStoredSecretsPagePermissions(t *testing.T) {
 	}
 }
 
-type storedDeleterService struct {
-	mockLockableService
-}
-
-func (s *storedDeleterService) CanViewSessions(string, []string) bool { return false }
-
-// Without gateway:sessions the page cannot be shown after a delete, so the
-// confirmation says what was deleted: one secret, or all of an agent's.
-func TestStoredSecretsDeleteConfirmation(t *testing.T) {
-	deleter := &storedDeleterService{}
-	request := renderTestUI(t, deleter, auditlog.New(io.Discard, 10))
-	csrf := func() string { return extractCSRF(t, request(http.MethodGet, "/log", nil).Body.String()) }
+func TestTokenizedCredentialToggle(t *testing.T) {
+	svc, peer, _ := storedPageService(t)
+	ref := storeForPage(t, svc, peer, "switch")
+	request := renderTestUI(t, svc, auditlog.New(io.Discard, 10))
+	views, err := svc.StoredSecrets(t.Context())
+	if err != nil || len(views) != 1 {
+		t.Fatal(err)
+	}
+	creator := views[0].CreatorID
+	check := func(enabled bool, action string) url.Values {
+		t.Helper()
+		page := request(http.MethodGet, "/secrets", nil)
+		state := "false"
+		if enabled {
+			state = "true"
+		}
+		expectPage(t, page, http.StatusOK, []string{`<h2>Tokenized</h2>`, `action="/secrets/` + action + `"`, `class="client-switch" role="switch" aria-checked="` + state + `" aria-label="Enable ` + ref + `"`}, []string{storedPageValue, "Tokenized by Agents", "Configured Secrets", "Not recorded"})
+		return url.Values{"csrf_token": {extractCSRF(t, page.Body.String())}, "creator_id": {creator}, "ref": {ref}}
+	}
+	for _, action := range []string{"enable", "disable"} {
+		path := "/secrets/" + action
+		if got := request(http.MethodGet, path, nil); got.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("GET %s: %d", action, got.Code)
+		}
+		if got := request(http.MethodPost, path, url.Values{"creator_id": {creator}, "ref": {ref}}); got.Code != http.StatusForbidden {
+			t.Fatalf("missing CSRF on %s: %d", action, got.Code)
+		}
+	}
+	form := check(true, "disable")
+	form.Del("ref")
+	if got := request(http.MethodPost, "/secrets/disable", form); got.Code != http.StatusBadRequest {
+		t.Fatalf("missing reference: %d", got.Code)
+	}
 	for _, tc := range []struct {
-		form   url.Values
-		want   string
-		absent string
-	}{
-		{url.Values{"creator_id": {"sha256:x"}, "ref": {"bxref:stored/0123456789abcdef0123456789abcdef"}},
-			"The secret is deleted and every grant on it has ended.", "Every secret this agent stored"},
-		{url.Values{"creator_id": {"sha256:x"}},
-			"Every secret this agent stored is deleted and every grant on them has ended.", "The secret is deleted"},
-	} {
-		tc.form.Set("csrf_token", csrf())
-		expectPage(t, request(http.MethodPost, "/secrets/delete", tc.form), http.StatusOK, []string{tc.want}, []string{tc.absent})
+		on     bool
+		action string
+	}{{true, "disable"}, {false, "enable"}} {
+		got := request(http.MethodPost, "/secrets/"+tc.action, check(tc.on, tc.action))
+		if got.Code != http.StatusSeeOther || got.Header().Get("Location") != "/secrets" {
+			t.Fatalf("%s: %d", tc.action, got.Code)
+		}
 	}
-	if len(deleter.storedDeletes) != 2 || deleter.storedDeletes[0].id == "" || deleter.storedDeletes[1].id != "" {
-		t.Fatalf("deletes = %+v", deleter.storedDeletes)
-	}
+	check(true, "disable")
 }
-
-// A share an approval-free rule made is the agent's doing: it is logged to
-// the agent's client ring, never the operator ring, so an agent looping
-// bx add and bx rm cannot evict operator entries from /log.

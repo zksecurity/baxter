@@ -46,6 +46,7 @@ import (
 	"github.com/zksecurity/baxter/internal/namestore"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
+	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/tlsutil"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -778,6 +779,7 @@ func startRealAPITestServerWith(t *testing.T, baseNow time.Time, configure func(
 	}
 
 	cfg := &config.Config{
+		Database: enrolled.Database(),
 		Instance: "test-gw",
 		StatusPage: config.StatusPageConfig{
 			Addr:    "127.0.0.1:8444",
@@ -1184,6 +1186,47 @@ func TestRemovedDiffCredentialCodeUsesGenericError(t *testing.T) {
 	}
 }
 
+func TestPolicyRequestsOutlastControlTimeout(t *testing.T) {
+	gw := startTestGateway(t, time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC))
+	gw.intercept(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if r.URL.Path != RouteTokenize {
+			next.ServeHTTP(w, r)
+			return
+		}
+		select {
+		case <-time.After(500 * time.Millisecond):
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"secrets":[]}`)
+		case <-r.Context().Done():
+		}
+	})
+	workDir := t.TempDir()
+	gwDir := filepath.Join(workDir, ".bx")
+	if _, err := Init(t.Context(), InitOptions{Cwd: workDir, Getenv: gw.env(gwDir), Now: gw.Now}); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := OpenGatewaySession(t.Context(), SessionOptions{Cwd: workDir, Mode: CallModeControl, Getenv: gw.envNoToken(gwDir), Now: gw.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	saved := defaultControlTimeout
+	defaultControlTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { defaultControlTimeout = saved })
+	sess.HTTPClient.Timeout = defaultControlTimeout
+	if _, err := sess.ListTokenized(t.Context()); err != nil {
+		t.Fatalf("short control deadline interrupted a policy check: %v", err)
+	}
+	if sess.HTTPClient.Timeout != defaultControlTimeout || sess.policyHTTPClient().Timeout != enrollproto.PolicyResponseTimeout {
+		t.Fatal("ordinary calls and policy checks must have independent deadlines")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := sess.ListTokenized(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("caller cancellation was lost: %v", err)
+	}
+}
+
 // GET /gw/v1/logs can return 32 MiB, which needs more than the 30-second
 // control timeout on a slow link; its client allows Baxter's transfer
 // timeout, and no more than a bounded margin beyond it.
@@ -1213,8 +1256,8 @@ func TestGetLogsAllowsLongTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if client.Timeout < enrollproto.LogsTransferTimeout || client.Timeout > enrollproto.LogsTransferTimeout+time.Minute {
-		t.Fatalf("logs client timeout = %v, want at least Baxter's %v and at most a minute more", client.Timeout, enrollproto.LogsTransferTimeout)
+	if client.Timeout != enrollproto.LogsTransferTimeout+enrollproto.PolicyResponseTimeout {
+		t.Fatalf("logs client timeout = %v, must cover policy check and transfer", client.Timeout)
 	}
 	if sess.HTTPClient.Timeout >= enrollproto.LogsTransferTimeout {
 		t.Fatalf("control client timeout = %v; only the logs client may wait that long", sess.HTTPClient.Timeout)

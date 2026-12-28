@@ -211,3 +211,57 @@ func TestTreeIncludesIdleParentOfActiveAgent(t *testing.T) {
 		}
 	}
 }
+
+func TestLogResolvesNamesOnlyWhenRendered(t *testing.T) {
+	log := auditlog.New(io.Discard, 50)
+	svc, err := credservice.NewUnlocked(enrolled.Config(t, testStatusConfig(), time.Now()), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	_, agent := enrolled.Request(t, svc.AgentHandler(), enrolled.Origin, enrolled.Token)
+	request := renderTestUI(t, svc, log)
+	id := agent.Name
+	log.Warn("git_op", "agent_id", id, "client", enrolled.Client, "session", "private-authority", "direction", "push", "result", "denied", "grant", "", "reason", "access_denied", "exit_status", 0)
+	log.Info("auto_decision", "agent_id", id, "decision", "refused", "intent", "int_unrelated")
+	page := func() *httptest.ResponseRecorder { return request("GET", "/log", nil) }
+	expectPage(t, page(), 200, []string{"Git Operation", "<dt>Agent ID</dt><dd><bdi>" + id + "</bdi>", "Automatic Decision"}, []string{"private-authority", "int_unrelated", "<dt>Exit Status</dt>", "<dt>Grant</dt>"})
+	rename := func(name string) {
+		t.Helper()
+		rec := request("POST", "/agents/name", url.Values{"csrf_token": {extractCSRF(t, page().Body.String())}, "agent_id": {id}, "name": {name}})
+		if rec.Code != 303 {
+			t.Fatalf("rename: %d", rec.Code)
+		}
+	}
+	rename("Deploy <CI>")
+	expectPage(t, page(), 200, []string{`<dt>Agent</dt><dd><bdi title="` + id + `">Deploy &lt;CI&gt;</bdi>`}, []string{"Deploy <CI>"})
+	rename("Publishing")
+	current := `<dt>Agent</dt><dd><bdi title="` + id + `">Publishing</bdi>`
+	expectPage(t, page(), 200, []string{current}, []string{`title="` + id + `">Deploy`})
+	rename("")
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	} // drain asynchronous audit events
+	var changes []string
+	var seen bool
+	for _, e := range log.Tail() {
+		switch e.Message {
+		case "git_op":
+			seen = true
+			if entryAttr(e, "agent_id") != id || entryAttr(e, "exit_status") != "0" || strings.Contains(fmt.Sprint(e.Attrs), "Publishing") {
+				t.Fatal("original event changed")
+			}
+		case "agent_named", "agent_name_removed":
+			if entryAttr(e, "agent_id") != id {
+				t.Fatal("missing agent ID")
+			}
+			changes = append(changes, entryAttr(e, "old_name")+"->"+entryAttr(e, "new_name"))
+		}
+	}
+	if !seen || strings.Join(changes, ",") != "->Deploy <CI>,Deploy <CI>->Publishing,Publishing->" {
+		t.Fatalf("git seen %v, changes %v", seen, changes)
+	}
+	viewer, _, _ := storedPageService(t)
+	after := renderTestUI(t, viewer, log)("GET", "/log", nil)
+	expectPage(t, after, 200, []string{"<dt>Agent ID</dt><dd><bdi>" + id + "</bdi>", "Agent Named", "Agent Name Removed", "<dt>Old Name</dt><dd><bdi>Deploy &lt;CI&gt;", "<dt>New Name</dt><dd><bdi>Publishing", "<dt>New Name</dt><dd><bdi>—"}, []string{current})
+}

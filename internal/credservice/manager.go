@@ -279,6 +279,12 @@ func (m *Manager) initEnrollment(bootstrapCACert *x509.Certificate) {
 }
 
 func (m *Manager) activate(cfg *config.Config, ids config.ReloadIdentities, emitUnlocked bool) (*config.Config, error) {
+	master, err := cfg.Database.Key()
+	clear(master)
+	if err != nil {
+		ids.Close()
+		return nil, err
+	}
 	core := newMemoryCore(cfg, m.log, m.audit, m.opts.now, m.opts.sweeperInterval, m.opts.terminalGrace, m.opts.cloudflareOpts, m.opts.repoResolver, m.opts.deciderHTTPClient)
 	core.closing = &m.closing
 	publishedCfg := core.cfg
@@ -292,7 +298,7 @@ func (m *Manager) activate(cfg *config.Config, ids config.ReloadIdentities, emit
 		ids.Close()
 		return nil, ErrClosed
 	}
-	if err := m.enrollment.Activate(enroll.RuntimeConfigFromConfig(cfg), false, core.restoreTokenized, func(issuer enroll.Issuer) {
+	if err := m.enrollment.Activate(enroll.RuntimeConfigFromConfig(cfg), false, core.openState, func(issuer enroll.Issuer) {
 		core.issuer = issuer
 		m.core = core
 	}); err != nil {
@@ -301,7 +307,16 @@ func (m *Manager) activate(cfg *config.Config, ids config.ReloadIdentities, emit
 		ids.Close()
 		return nil, err
 	}
-	core.restoreApprovals(m.enrollment)
+	if err := core.restoreApprovals(m.enrollment); err != nil {
+		m.enrollment.Lock()
+		m.core = nil
+		m.mu.Unlock()
+		_ = core.close()
+		ids.Close()
+		return nil, err
+	}
+	// A sweep must never write an incomplete set during restoration.
+	core.wg.Go(core.sweeperLoop)
 	if core.cf != nil && cfg.AgentIdentity != nil {
 		core.cf.Start()
 	}
@@ -316,6 +331,9 @@ func (m *Manager) activate(cfg *config.Config, ids config.ReloadIdentities, emit
 		// before any reload or authority event on the newly published core.
 		m.audit.enqueue(deferredAudit{level: auditInfo, event: "gateway_unlocked", args: []any{"instance", cfg.Instance}})
 	}
+	// Deliver import warnings even if the gateway receives no requests.
+	core.mu.Lock()
+	core.unlockAsync()
 	m.mu.Unlock()
 
 	return publishedCfg, nil
@@ -769,30 +787,44 @@ func (m *Manager) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error) {
 	}
 	c.usage.record("agent_identity_ca", m.enrollment.LastIssue())
 	snap, err := c.StatusSnapshot(ctx)
-	if err != nil || len(snap.Sessions) == 0 {
+	if err != nil {
+		return snap, err
+	}
+	history, err := c.historyNames()
+	if err != nil || len(snap.Sessions)+len(history) == 0 {
 		return snap, err
 	}
 	err = m.enrollment.WithOperatorStore(func(store *namestore.Store) error {
-		// Include idle ancestors in the tree without representing them as live sessions.
+		// Show enrolled agents with past history and idle ancestors without
+		// turning them into live sessions or exposing revocation handles.
+		namespace := store.NamespaceID()
 		seen := make(map[string]bool, len(snap.Sessions))
 		for _, session := range snap.Sessions {
 			seen[session.Identity.Name] = true
 		}
+		include := func(list *[]SessionView, name, client string) {
+			for name != "" && !seen[name] {
+				parent, ok := store.LookupEnrollment(name)
+				if !ok || client != "" && parent.Client != client {
+					break
+				}
+				client = parent.Client
+				seen[name] = true
+				name = store.Parent(parent.Name)
+				*list = append(*list, SessionView{
+					HistoryID: historyID(namespace, parent.Name),
+					Parent:    name,
+					Identity:  IdentityView{Name: parent.Name, Client: parent.Client, EnrolledAt: time.Unix(0, parent.EnrolledAtUnixNano).UTC()},
+				})
+			}
+		}
 		for i := range snap.Sessions {
 			session := &snap.Sessions[i]
 			session.Parent = store.Parent(session.Identity.Name)
-			for name := session.Parent; name != "" && !seen[name]; {
-				parent, ok := store.LookupEnrollment(name)
-				if !ok || parent.Client != session.Identity.Client {
-					break
-				}
-				seen[name] = true
-				name = store.Parent(parent.Name)
-				snap.IdleParents = append(snap.IdleParents, SessionView{
-					Parent:   name,
-					Identity: IdentityView{Name: parent.Name, Client: parent.Client, EnrolledAt: time.Unix(0, parent.EnrolledAtUnixNano).UTC()},
-				})
-			}
+			include(&snap.IdleParents, session.Parent, session.Identity.Client)
+		}
+		for _, name := range history {
+			include(&snap.PastAgents, name, "")
 		}
 		return nil
 	})
@@ -808,7 +840,7 @@ func (m *Manager) Config() *config.Config {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.cfg
+	return c.displayConfig
 }
 
 // Close shuts the credential service down. It is idempotent, and once it
@@ -896,4 +928,12 @@ func (m *Manager) CloseContext(ctx context.Context) error {
 		timeoutErr = errors.New("shutdown cleanup timed out")
 	}
 	return errors.Join(enrollErr, timeoutErr, auditErr)
+}
+
+func (m *Manager) SetStoredEnabled(ctx context.Context, creatorID, id string, enabled bool, actorUsername string, actorGroups []string) error {
+	c, err := m.getCore()
+	if err != nil {
+		return err
+	}
+	return c.SetStoredEnabled(ctx, creatorID, id, enabled, actorUsername, actorGroups)
 }

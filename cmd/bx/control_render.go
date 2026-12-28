@@ -200,6 +200,7 @@ func printCapabilities(w io.Writer, caps gwclient.CapabilitiesResponse) {
 	fmt.Fprintf(w, "services: %s\n", gwclient.SanitizeDisplayText(strings.Join(caps.Services, ", ")))
 	fmt.Fprintf(w, "name: %s\n", gwclient.SanitizeDisplayText(caps.Name))
 	fmt.Fprintf(w, "client: %s\n", gwclient.SanitizeDisplayText(caps.Client))
+	printHistoryURL(w, caps.HistoryURL)
 	printClientPolicy(w, caps.Policy)
 	fmt.Fprintf(w, "principal_id: %s\n", gwclient.SanitizeDisplayText(caps.PrincipalID))
 	if caps.BranchPrefix != "" {

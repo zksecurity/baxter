@@ -73,7 +73,7 @@ func (c *memoryCore) SignCommit(ctx context.Context, sessionID string, payload [
 	if err == nil {
 		c.usage.record("signing_key", c.now())
 		c.queueInfoLocked("commit_signed",
-			"session", auth.SessionID,
+			"agent_id", auth.AgentID, "session", auth.SessionID,
 			"grant", auth.GrantID,
 			"client", auth.Client,
 			"payload_bytes", len(payload),
@@ -127,7 +127,7 @@ func (c *memoryCore) SignTag(ctx context.Context, sessionID string, payload []by
 	if err == nil {
 		c.usage.record("signing_key", c.now())
 		c.queueInfoLocked("tag_signed",
-			"session", auth.SessionID,
+			"agent_id", auth.AgentID, "session", auth.SessionID,
 			"grant", auth.GrantID,
 			"client", auth.Client,
 			"payload_bytes", len(payload),

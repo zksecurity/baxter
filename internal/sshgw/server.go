@@ -17,6 +17,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/sshwire"
@@ -24,6 +25,7 @@ import (
 
 // GitExecRequest carries an authenticated Git operation on one QUIC connection.
 type GitExecRequest struct {
+	AgentID     string // From the authenticated enrollment, never the command.
 	SessionID   string
 	Client      string
 	Command     string
@@ -145,15 +147,15 @@ func (s *Server) release(session string) {
 }
 
 type boxConn struct {
-	srv                             *Server
-	transport                       io.Closer
-	ctx                             context.Context
-	cancel                          context.CancelFunc
-	closeOnce                       sync.Once
-	wg                              sync.WaitGroup
-	sessionID, client, box, account string
-	command                         string // of an exec
-	pty                             []byte
+	srv                                      *Server
+	transport                                io.Closer
+	ctx                                      context.Context
+	cancel                                   context.CancelFunc
+	closeOnce                                sync.Once
+	wg                                       sync.WaitGroup
+	sessionID, agentID, client, box, account string
+	command                                  string // of an exec
+	pty                                      []byte
 }
 
 // Closing the agent first prevents a cancellation during a Git or SSH
@@ -179,7 +181,7 @@ func sshBoxPair(box, account, mode string) grants.Pair {
 func (bc *boxConn) checkGrant(mode string, use bool) (*credservice.AuthorizationResult, error) {
 	limit := 15 * time.Second
 	if use {
-		limit = time.Minute // a model may have to write a policy
+		limit = enrollproto.PolicyResponseTimeout // the initial check can update the policy
 	}
 	ctx, cancel := context.WithTimeout(bc.ctx, limit)
 	defer cancel()
@@ -350,7 +352,7 @@ func appendClientAttr(client string, args []any) []any {
 // channelAuditFields records only the byte count of the original SSH exec
 // payload. The entire command, including the program name, is caller-controlled.
 func (bc *boxConn) channelAuditFields(grantID, mode, command string) []any {
-	fields := []any{"session", bc.sessionID, "box", bc.box, "account", bc.account, "operation", mode}
+	fields := []any{"agent_id", bc.agentID, "session", bc.sessionID, "box", bc.box, "account", bc.account, "operation", mode}
 	if grantID != "" {
 		fields = append(fields, "grant", grantID)
 	}

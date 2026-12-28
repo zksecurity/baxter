@@ -171,6 +171,9 @@ var methodOverrides = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Met
 
 // refusal explains why Baxter did not decide for a request.
 func refusal(w http.ResponseWriter, err error) (auditlog.DenialCode, int, string) {
+	if errors.Is(err, credservice.ErrPolicyUnavailable) {
+		return auditlog.DenialAccessCheckFailed, http.StatusBadGateway, credservice.PolicyUnavailableMessage
+	}
 	if limited, ok := errors.AsType[*credservice.AutoDecideRateLimitError](err); ok {
 		w.Header().Set("Retry-After", strconv.Itoa(limited.RetryAfterSeconds()))
 		return auditlog.DenialLimitReached, http.StatusTooManyRequests, limited.Error()
@@ -332,7 +335,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.logAlert(authRes.Client, "token_destination_mismatch",
 				"alert", true,
 				"reason", auditlog.DenialDestinationMismatch,
-				"session", authRes.SessionID,
+				"agent_id", authRes.AgentID, "session", authRes.SessionID,
 				"grant", authRes.GrantID,
 				"secret_name", authRes.SecretName,
 				"approved_destination", authRes.Destination,
@@ -364,7 +367,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if authRes != nil {
 				client = authRes.Client
 				args = append(args,
-					"session", authRes.SessionID,
+					"agent_id", authRes.AgentID, "session", authRes.SessionID,
 					"grant", authRes.GrantID,
 					"secret_name", authRes.SecretName,
 				)
@@ -383,7 +386,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	deny := func(reason auditlog.DenialCode, status int, message string) {
 		prepareEarlyError()
-		h.logWarn(authRes.Client, "token_proxy_denied", "reason", reason, "session", authRes.SessionID, "grant", authRes.GrantID,
+		h.logWarn(authRes.Client, "token_proxy_denied", "reason", reason, "agent_id", authRes.AgentID, "session", authRes.SessionID, "grant", authRes.GrantID,
 			"secret_name", authRes.SecretName, "destination", authRes.Destination, "method", logMethod, "status", status)
 		http.Error(w, message, status)
 	}
@@ -545,7 +548,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		prepareEarlyError()
 		h.logWarn(authRes.Client, "token_proxy_denied",
 			"reason", auditlog.DenialUpgradeNotAllowed,
-			"session", authRes.SessionID,
+			"agent_id", authRes.AgentID, "session", authRes.SessionID,
 			"grant", authRes.GrantID,
 			"secret_name", authRes.SecretName,
 			"destination", authRes.Destination,
@@ -687,7 +690,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.logInfo(authRes.Client, "token_proxy_request",
-		"session", authRes.SessionID,
+		"agent_id", authRes.AgentID, "session", authRes.SessionID,
 		"grant", authRes.GrantID,
 		"secret_name", authRes.SecretName,
 		"destination", authRes.Destination,
@@ -736,7 +739,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	logStreamAborted := func() {
 		h.logWarn(authRes.Client, "token_proxy_stream_aborted",
 			"reason", auditlog.DenialGrantEnded,
-			"session", authRes.SessionID,
+			"agent_id", authRes.AgentID, "session", authRes.SessionID,
 			"grant", authRes.GrantID,
 			"secret_name", authRes.SecretName,
 			"destination", authRes.Destination,

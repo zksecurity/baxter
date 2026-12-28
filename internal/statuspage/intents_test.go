@@ -134,17 +134,17 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	}
 	agentsBody := getAgents()
 	for _, want := range []string{
-		"Active Intents",
+		"<summary>Approvals</summary>",
 		created.IntentID,
 		`<span class="pill">3h Idle</span>`,
-		"Revoke Intent",
+		"Revoke Approval",
 		`href="/approve/` + created.RequestID + `"`,
 	} {
 		if !strings.Contains(agentsBody, want) {
 			t.Errorf("agents page missing %q\nbody:\n%s", want, agentsBody)
 		}
 	}
-	for _, unwanted := range []string{"auto:" + created.IntentID, "gpt-6-luna", "confidence 0.93"} {
+	for _, unwanted := range []string{"Active Intents", "1 intent", "Revoke Intent", "auto:" + created.IntentID, "gpt-6-luna", "confidence 0.93"} {
 		if strings.Contains(agentsBody, unwanted) {
 			t.Errorf("unexpected grant metadata %q", unwanted)
 		}
@@ -173,8 +173,8 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 		t.Fatalf("POST /revoke/intent = %d, want 303", revokeResp.StatusCode)
 	}
 	agentsBody3 := getAgents()
-	if strings.Contains(agentsBody3, "Active Intents") {
-		t.Errorf("expected Active Intents section gone after revoking intent")
+	if strings.Contains(agentsBody3, "<summary>Approvals</summary>") {
+		t.Errorf("expected the approvals section to disappear after revocation")
 	}
 }
 

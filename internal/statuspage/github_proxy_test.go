@@ -20,6 +20,40 @@ func TestGitHubTokenApprovalWarning(t *testing.T) {
 	}
 }
 
+func TestHistoryLinkBesideGrantCount(t *testing.T) {
+	active, idle := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	svc := &reviewRenderService{snapshot: credservice.StatusSnapshot{
+		Sessions: []credservice.SessionView{{
+			Identity: testReviewIdentity(), ID: "current", HistoryID: active, HasLivePolicy: true,
+			Intents: []credservice.IntentView{{ID: "manual", PolicyVersion: 3, ExpiresAt: time.Now().Add(time.Hour), AccessDuration: time.Hour}},
+		}},
+		PastAgents: []credservice.SessionView{{
+			Identity: credservice.IdentityView{Name: "scenic-octopus", Client: "t3"}, HistoryID: idle,
+		}},
+	}}
+	get := renderTestUI(t, svc, nil)
+	body := get(http.MethodGet, "/", nil).Body.String()
+	if !strings.Contains(body, `<details class="inactive-agents">`) || !strings.Contains(body, ">1 Inactive Agent<") {
+		t.Fatal("history-only enrollment should be listed separately and initially collapsed")
+	}
+	for _, id := range []string{active, idle} {
+		link := `<a class="history-link" href="/policy/` + id + `">History</a>`
+		before, _, found := strings.Cut(body, link)
+		if !found || strings.Count(body, link) != 1 || strings.LastIndex(before, `<summary class="agent-summary-line`) <= strings.LastIndex(before, "</summary>") {
+			t.Errorf("missing or misplaced history link for %s", id)
+		}
+	}
+	if strings.Count(body, `/current">Policy</a>`) != 1 || !strings.Contains(body, `href="/policy/`+active+`/current">Policy</a>`) {
+		t.Error("only a live generated policy should get a current link")
+	}
+	if strings.Contains(body, "Active Intents") || strings.Contains(body, "1 intent") {
+		t.Error("obsolete intent labels on Agents")
+	}
+	if !strings.Contains(body, `href="/policy/`+active+`/3"`) || strings.Contains(body, `href="/policy/current`) {
+		t.Error("active policy must link to the persistent history")
+	}
+}
+
 func TestAgentGitHubRequests(t *testing.T) {
 	identity := testReviewIdentity()
 	now := identity.EnrolledAt
@@ -53,10 +87,10 @@ func TestAgentGitHubRequests(t *testing.T) {
 	get := renderTestUI(t, svc, nil)
 	r := get(http.MethodGet, "/", nil)
 	expectPage(t, r, http.StatusOK, []string{
-		"Manual Policy", "Approved Message", ">Open PR</span>", "dev → main", "Dangerous", githubpolicy.TokenWarning, "api.github.com</bdi>",
-		"query</span> <bdi>viewer.repositories.nodes.name", `name="grant_id" value="a"`, `name="grant_id" value="d"`,
+		">Manual</a>", ">Auto</a>", ">Open PR</span>", "dev → main", "api.github.com</bdi>",
+		"query</span> <bdi>viewer<wbr>.repositories<wbr>.nodes<wbr>.name", `name="grant_id" value="a"`, `name="grant_id" value="d"`,
 		"Expires 2026-12-06 15:12 UTC", "Expires 2026-12-06 10:12 UTC",
-	}, []string{"Approved Intent", "Can approve", "Permission Details Unavailable", "59.995s", "PR:Write"})
+	}, []string{"Approved Intent", "Approved Message", "Manual Policy", "Can approve", "Permission Details Unavailable", "59.995s", "PR:Write"})
 	body := r.Body.String()
 	for _, heading := range []string{"<strong>GitHub</strong>", "<strong>API Requests</strong>", "<strong>GraphQL</strong>"} {
 		if strings.Count(body, heading) != 1 {
@@ -64,7 +98,7 @@ func TestAgentGitHubRequests(t *testing.T) {
 		}
 	}
 	pos := -1
-	for _, want := range []string{"acme/widgets</bdi>", "API Requests", "pulls</bdi>", "pulls/247</bdi>", ">GraphQL<", "Signing:Commit"} {
+	for _, want := range []string{"acme/widgets</bdi>", "API Requests", "pulls</bdi>", "pulls<wbr>/247</bdi>", ">GraphQL<", "Signing:Commit"} {
 		if n := strings.Index(body, want); n <= pos {
 			t.Errorf("out of order or missing: %s", want)
 		} else {
@@ -74,14 +108,36 @@ func TestAgentGitHubRequests(t *testing.T) {
 	// Any request must remain visible when all rows share source and term.
 	svc.snapshot.Sessions[0].Grants = s.Grants[:1]
 	s.Grants[0].LastUsedAt = time.Time{}
-	expectPage(t, get(http.MethodGet, "/", nil), http.StatusOK, []string{"GET</span> <bdi>/repos/acme/widgets/pulls</bdi>", "api.github.com</bdi>", "API Requests"}, nil)
+	expectPage(t, get(http.MethodGet, "/", nil), http.StatusOK, []string{"GET</span> <bdi>/repos<wbr>/acme<wbr>/widgets<wbr>/pulls</bdi>", "api.github.com</bdi>", "API Requests"}, []string{"Dangerous", githubpolicy.TokenWarning})
 
 	// A second origin must not be presented as another path on the first.
 	add("f", githubpolicy.PermAPI, "POST uploads.github.com/repos/acme/widgets/releases/1/assets", "")
+	add("g", githubpolicy.PermAPI, "DELETE api.github.com/repos/acme/widgets/issues/1/labels", "")
+	add("h", githubpolicy.PermGraphQL, "mutation addComment", "")
 	svc.snapshot.Sessions[0].Grants = s.Grants
 	body = get(http.MethodGet, "/", nil).Body.String()
-	if strings.Count(body, "<strong>API Requests</strong>") != 2 || !strings.Contains(body, "uploads.github.com</bdi>") || !strings.Contains(body, "POST</span> <bdi>/repos/acme/widgets/releases/1/assets") {
+	if strings.Count(body, "<strong>API Requests</strong>") != 2 || !strings.Contains(body, "uploads.github.com</bdi>") || !strings.Contains(body, "<bdi>/repos<wbr>/acme<wbr>/widgets<wbr>/releases<wbr>/1<wbr>/assets") {
 		t.Error("API requests for different hosts were combined or lost")
+	}
+	if strings.Count(body, githubpolicy.TokenWarning) != 2 {
+		t.Error("expected a warning only on each modifying REST operation")
+	}
+	for _, test := range []struct{ method, level string }{
+		{"GET", ""}, {"query", ""}, {"DELETE", "high"}, {"POST", "medium"}, {"mutation", "medium"},
+	} {
+		_, suffix, ok := strings.Cut(body, ">"+test.method+"</span> <bdi>")
+		row, _, _ := strings.Cut(suffix, "</li>")
+		before, controls, found := strings.Cut(row, `class="grant-controls"`)
+		warning, _, revoke := strings.Cut(controls, `class="revoke-form"`)
+		if !ok || !found || !revoke || strings.Contains(before, "risk-tip") ||
+			strings.Contains(warning, "risk-tip") != (test.level != "") ||
+			(test.level != "" && !strings.Contains(warning, `data-risk="`+test.level+`"`)) {
+			t.Errorf("wrong warning or placement for %s", test.method)
+		}
+	}
+	summary, _, _ := strings.Cut(body, `<div class="agent-body">`)
+	if strings.Count(summary, `data-risk="high"`) != 1 || strings.Contains(summary, `data-risk="medium"`) {
+		t.Error("summary did not use the highest grant risk")
 	}
 }
 

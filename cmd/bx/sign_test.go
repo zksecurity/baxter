@@ -32,6 +32,7 @@ import (
 	"github.com/zksecurity/baxter/internal/namestore"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
+	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 	"github.com/zksecurity/baxter/internal/testfixture/oracletools"
 	"github.com/zksecurity/baxter/internal/testfixture/sockettest"
@@ -158,6 +159,7 @@ func startSignTestGateway(t *testing.T, root string) *signTestGateway {
 	sg.token = token
 
 	cfg := &config.Config{
+		Database: enrolled.Database(),
 		Instance: "sign-conformance",
 		Agent: config.AgentConfig{
 			HTTPSOrigin: origin,

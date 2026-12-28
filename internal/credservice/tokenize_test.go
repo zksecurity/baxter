@@ -20,6 +20,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/database"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
@@ -560,7 +561,7 @@ func TestStoredSecretsRestoredWithoutAutomaticGrants(t *testing.T) {
 				id, ref := storeSecret(t, m, creator, storedCanary, "fixture description")
 				approveStored(t, m, reader, "redeem", id)
 				c.mu.Lock()
-				raw, key := c.stored[id].value, &c.tokenized.key
+				raw, db := c.stored[id].value, c.db
 				c.mu.Unlock()
 
 				if mode == "revoked" {
@@ -575,7 +576,7 @@ func TestStoredSecretsRestoredWithoutAutomaticGrants(t *testing.T) {
 				if err := m.Close(); err != nil {
 					t.Fatal(err)
 				}
-				if !bytes.Equal(raw, make([]byte, len(raw))) || *key != [32]byte{} || c.storedBytes != 0 || len(c.stored) != 0 {
+				if !bytes.Equal(raw, make([]byte, len(raw))) || db.Do(func(*database.Tx) error { return nil }) == nil || c.storedBytes != 0 || len(c.stored) != 0 {
 					t.Fatal("retained decrypted values or working key")
 				}
 				if mode == "expired" {
@@ -988,4 +989,88 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+func TestStoredToggleIsOwnerOnlyAndSurvivesRestart(t *testing.T) {
+	cfg := storedConfig()
+	m, _ := reloadTestCore(t, cfg)
+	peer, owner := enrollTestPeer(t, m)
+	other, _ := enrollTestPeer(t, m)
+	id, saved := storeSecret(t, m, peer, storedCanary, "private switch test")
+	_, keep := storeSecret(t, m, peer, "another", "neighbor")
+	approveRules(t, m, owner, ownStored)
+	approveStored(t, m, other, "redeem", id)
+	for _, p := range []*http.Request{peer, other} {
+		if got := redeemStored(t, m, p, id); got != storedCanary {
+			t.Fatal("could not read shared secret")
+		}
+	}
+	toggle := func(enabled bool) {
+		t.Helper()
+		if err := m.SetStoredEnabled(t.Context(), owner.ID(), id, enabled, concApprover, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.SetStoredEnabled(t.Context(), "wrong", id, false, concApprover, nil); !errors.Is(err, ErrStoredSecretGone) {
+		t.Fatalf("wrong creator: %v", err)
+	}
+	toggle(false)
+	toggle(false)
+	hidden := func() {
+		t.Helper()
+		if err := m.SetStoredEnabled(t.Context(), owner.ID(), id, true, owner.principal().Name(), nil); !errors.Is(err, ErrNotAuthorized) {
+			t.Fatalf("creator enabled its secret: %v", err)
+		}
+		if got := listStored(t, m, peer); len(got) != 1 || got[0].Ref != keep.Ref {
+			t.Fatal("disabled entry did not vanish, or affected another row")
+		}
+		if got := listStored(t, m, other); len(got) != 0 {
+			t.Fatal("shared entry did not vanish")
+		}
+		for _, p := range []*http.Request{peer, other} {
+			prob := redeemStoredProblem(t, m, p, id, http.StatusForbidden)
+			if prob.Code != errcode.GrantMissing {
+				t.Fatalf("disabled reference disclosed its state: %s", prob.Code)
+			}
+			if got := deleteStored(m, t.Context(), p, id); got.Code != http.StatusForbidden {
+				t.Fatalf("delete disabled: %d", got.Code)
+			}
+		}
+		views, err := m.StoredSecrets(t.Context())
+		if err != nil || len(views) != 2 {
+			t.Fatalf("owner list lost a row: %v", err)
+		}
+		for _, v := range views {
+			if v.Ref == saved.Ref && (!v.Disabled || v.LastUsedAt.IsZero() || len(v.Grants) > 0) {
+				t.Fatal("disabled entry lost activity or retained grants")
+			}
+		}
+	}
+	hidden()
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m = reopenStore(t, cfg)
+	hidden()
+	if got := control(m, t.Context(), peer, http.MethodDelete, routeTokenize, ""); got.Code != http.StatusNoContent {
+		t.Fatalf("delete visible entries: %d", got.Code)
+	}
+	if len(listStored(t, m, peer)) != 0 {
+		t.Fatal("hidden entry returned after agent bulk deletion")
+	}
+	toggle(true)
+	toggle(true)
+	if got := listStored(t, m, peer); len(got) != 1 || got[0].Ref != saved.Ref || len(got[0].Grants) > 0 {
+		t.Fatal("reference changed or old grants were revived")
+	}
+	if redeemStored(t, m, peer, id) != storedCanary {
+		t.Fatal("reenabled secret has a different value")
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m = reopenStore(t, cfg)
+	if redeemStored(t, m, other, id) != storedCanary {
+		t.Fatal("re-enabled secret unavailable under existing policy after restart")
+	}
 }

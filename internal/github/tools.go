@@ -323,7 +323,7 @@ func (s *Service) authorizePair(ctx context.Context, identity credservice.Identi
 	}
 	auth, err := s.authorizeForTool(ctx, identity, pair)
 	if err != nil {
-		s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
+		s.logWarn(identity.Client(), "github_tool_denied", "agent_id", identity.AgentID(), "tool", tool, "reason", auditlog.DenialAccessDenied)
 		return nil, err
 	}
 	return auth, nil
@@ -366,7 +366,7 @@ func (s *Service) IssueComment(ctx context.Context, in IssueCommentInput) (*api.
 		return nil, ErrUpstream
 	}
 	if existing.isPullRequest() {
-		s.logWarn(auth.Client, "github_tool_denied", "session", auth.SessionID, "grant", auth.GrantID, "tool", "issue_comment", "reason", auditlog.DenialTargetIsPullRequest)
+		s.logWarn(auth.Client, "github_tool_denied", "agent_id", auth.AgentID, "session", auth.SessionID, "grant", auth.GrantID, "tool", "issue_comment", "reason", auditlog.DenialTargetIsPullRequest)
 		return nil, pullRequestNotIssue(in.Number, owner, repo, "comment")
 	}
 
@@ -538,7 +538,7 @@ func (s *Service) IssueSetState(ctx context.Context, in IssueSetStateInput) (*ap
 		return nil, ErrUpstream
 	}
 	if existing.isPullRequest() {
-		s.logWarn(auth.Client, "github_tool_denied", "session", auth.SessionID, "grant", auth.GrantID, "tool", "issue_set_state", "reason", auditlog.DenialTargetIsPullRequest)
+		s.logWarn(auth.Client, "github_tool_denied", "agent_id", auth.AgentID, "session", auth.SessionID, "grant", auth.GrantID, "tool", "issue_set_state", "reason", auditlog.DenialTargetIsPullRequest)
 		command := "close"
 		if in.State == "open" {
 			command = "reopen"
@@ -698,7 +698,7 @@ func (s *Service) checkPRBaseAllowed(auth *credservice.AuthorizationResult, tool
 	}
 	if rp, ok := ghCfg.Repos[canonRepo]; ok && rp.AllowedBases != nil {
 		if !slices.Contains(rp.AllowedBases, base) {
-			s.logWarn(auth.Client, "github_tool_denied", "session", auth.SessionID, "grant", auth.GrantID, "tool", tool, "reason", auditlog.DenialBaseNotAllowed)
+			s.logWarn(auth.Client, "github_tool_denied", "agent_id", auth.AgentID, "session", auth.SessionID, "grant", auth.GrantID, "tool", tool, "reason", auditlog.DenialBaseNotAllowed)
 			return &PolicyDeniedError{Message: fmt.Sprintf(
 				"Base branch %q is not allowed for %s; allowed bases: %s. Ask the human to allow another base.",
 				base, canonRepo, strings.Join(rp.AllowedBases, ", "))}

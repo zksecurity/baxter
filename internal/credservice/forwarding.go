@@ -110,7 +110,7 @@ func (m *Manager) AuthorizeToken(ctx context.Context, rawToken, origin string, s
 		return nil, ErrInvalidToken
 	}
 	pair := b.audience.pair
-	res := &TokenAuthResult{Client: b.slot.client, SessionID: b.slot.id, GrantID: b.grant.id, Destination: b.origin,
+	res := &TokenAuthResult{AgentID: b.slot.principal.Name(), Client: b.slot.client, SessionID: b.slot.id, GrantID: b.grant.id, Destination: b.origin,
 		ExpiresAt: earliestDeadline(b.expiresAt, b.slot.deadline), Ctx: b.ctx, Done: b.grant.ctx.Done()}
 	cfg, cf := c.cfg, c.cf
 	current := func() bool { return cfg == c.cfg }
@@ -209,14 +209,14 @@ func (m *Manager) AuthorizeToken(ctx context.Context, rawToken, origin string, s
 			}
 			if resource != b.grant.cloudflareResource {
 				c.queueWarnLocked("cloudflare_resource_mismatch", "alert", true, "grant", b.grant.id,
-					"bearer_id", b.id, "principal_id", b.slot.principal.ID(), "session", b.slot.id, "client", b.slot.client)
+					"bearer_id", b.id, "agent_id", b.slot.principal.Name(), "principal_id", b.slot.principal.ID(), "session", b.slot.id, "client", b.slot.client)
 				c.unlock()
 				return "", nil, ErrAccessDenied
 			}
 			client := b.slot.client
 			lease, end := c.useCloudflareLocked(b, now)
 			c.unlock()
-			value, err := cf.TokenForPair(cloudflare.WithAuditClient(ctx, client), lease.ctx, b.grant.id, lease.id, pair, resource, end)
+			value, err := cf.TokenForPair(cloudflare.WithAuditClient(ctx, client, res.AgentID), lease.ctx, b.grant.id, lease.id, pair, resource, end)
 			if err != nil {
 				return "", nil, ErrBearerUpstream
 			}

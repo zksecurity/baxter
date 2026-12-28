@@ -292,7 +292,8 @@ type CloudflareCapability struct {
 
 // CapabilitiesResponse is the JSON payload returned by GET /gw/v1/capabilities.
 type CapabilitiesResponse struct {
-	Services []string `json:"services,omitempty"`
+	HistoryURL string   `json:"history_url,omitempty"`
+	Services   []string `json:"services,omitempty"`
 
 	GatewayVersion      string                     `json:"gateway_version"`
 	MinGWVersion        string                     `json:"min_gw_version"`
@@ -869,6 +870,7 @@ func sanitizePairResult(p RequestPairResult) RequestPairResult {
 // fields passed through SanitizeDisplayText while preserving exact identifier
 // names (allowed_bases and grant targets) verbatim.
 func SanitizeCapabilities(caps CapabilitiesResponse) CapabilitiesResponse {
+	caps.HistoryURL = SanitizeDisplayText(caps.HistoryURL)
 	caps.GatewayVersion = SanitizeDisplayText(caps.GatewayVersion)
 	caps.MinGWVersion = SanitizeDisplayText(caps.MinGWVersion)
 	caps.PrincipalID = SanitizeDisplayText(caps.PrincipalID)

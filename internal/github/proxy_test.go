@@ -18,6 +18,7 @@ import (
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/enrollproto"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
@@ -45,6 +46,38 @@ func (a proxyTestAuthority) Authorize(context.Context, credservice.Identity, gra
 		return nil, a.authErr
 	}
 	return &credservice.AuthorizationResult{Ctx: a.grant, Done: a.grant.Done()}, nil
+}
+
+type proxyDeadlineAuthority struct {
+	proxyTestAuthority
+	until time.Time
+}
+
+func (a *proxyDeadlineAuthority) Authorize(ctx context.Context, _ credservice.Identity, _ grants.Pair) (*credservice.AuthorizationResult, error) {
+	a.until, _ = ctx.Deadline()
+	return nil, credservice.ErrPolicyUnavailable
+}
+
+func TestGitHubProxyPolicyDeadline(t *testing.T) {
+	for _, path := range []string{"/repos/acme/widgets/readme", "/fixture"} {
+		t.Run(path, func(t *testing.T) {
+			authority := &proxyDeadlineAuthority{}
+			s := NewService(authority, auditlog.New(io.Discard, 10))
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, wire.Route, nil)
+			r.Header.Set(wire.HostHeader, wire.APIHost)
+			r.Header.Set(wire.MethodHeader, http.MethodGet)
+			r.Header.Set(wire.TargetHeader, path)
+			w := httptest.NewRecorder()
+			start := time.Now()
+			status := s.serveProxy(w, r, credservice.Identity{})
+			if status != http.StatusBadGateway || w.Header().Get(wire.ErrorHeader) != errcode.UpstreamUnavailable.String() {
+				t.Fatalf("policy failure = %d, %s", status, w.Body)
+			}
+			if authority.until.Before(start.Add(enrollproto.PolicyResponseTimeout)) || authority.until.After(time.Now().Add(enrollproto.PolicyResponseTimeout)) {
+				t.Fatalf("policy check had %s to finish", authority.until.Sub(start))
+			}
+		})
+	}
 }
 
 func TestGitHubProxyRefusesNonPublicInstallation(t *testing.T) {

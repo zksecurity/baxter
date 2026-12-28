@@ -78,13 +78,14 @@ func (m *Manager) ManageOperator(ctx context.Context, actor string, groups []str
 			if label == target {
 				label = ""
 			}
+			oldName, _ := store.OperatorInfo(target, "")
 			if err := store.SetDisplayName(target, label); err != nil {
 				return err
 			}
 			if label == "" {
-				c.queueInfoLocked("agent_name_removed", "agent_id", target, "actor", actor)
+				c.queueInfoLocked("agent_name_removed", "agent_id", target, "old_name", oldName, "new_name", label, "actor", actor)
 			} else {
-				c.queueInfoLocked("agent_named", "agent_id", target, "actor", actor)
+				c.queueInfoLocked("agent_named", "agent_id", target, "old_name", oldName, "new_name", label, "actor", actor)
 			}
 			return nil
 		}

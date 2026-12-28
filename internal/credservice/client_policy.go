@@ -19,6 +19,9 @@ import (
 
 // verdict is what the policies say about a request of an agent.
 type verdict struct {
+	// display collects every matching allow for the owner view. It is
+	// deliberately separate from the policy picked to issue the grant.
+	display *convscope.GrantDisplay
 	denied  bool
 	allowed bool         // by the policy of the client
 	by      *intentState // the approved policy that allows it, or nil
@@ -94,21 +97,24 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	}
 	s.rememberAsk(pair, own, now, cfg.HasIntentApprover(s.client))
 	if own.Deny || denying != nil && denying.isLive(now) {
-		id := "policy:" + s.client
-		if !own.Deny {
-			id = denying.id
-		}
-		c.auditAutoDecisionLocked(s.id, s.client, id, pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionDeny, decisionDetails{}, "")
+		c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionDeny, decisionDetails{}, "")
 		return verdict{denied: true}, nil
 	}
 	v := verdict{allowed: own.Allow}
+	var sources []string
+	if own.Allow {
+		sources = append(sources, client)
+	}
 	for _, it := range allowing {
 		reaches := own.Approval && cfg.IsOwner(it.approvedBy) && it.approvedCfg != nil && !pairReachChanged(pair, it.approvedCfg, cfg)
 		if s.intents[it.id] == it && it.isLive(now) && reaches {
-			v.by = it
-			break
+			if v.by == nil {
+				v.by = it
+			}
+			sources = append(sources, it.policy)
 		}
 	}
+	v.display = convscope.NewGrantDisplay(request, sources)
 	v.intent = own.Auto && (cfg.HasConversation(s.client) || cfg.HasIntentApprover(s.client) && slices.ContainsFunc(s.intentOrder, func(id string) bool {
 		it := s.intents[id]
 		return it.isLive(now) && it.text != "" && cfg.IsOwner(it.approvedBy)

@@ -33,8 +33,8 @@ func (h *Handler) label(id string, page pageData, edit bool) agentLabel {
 type clientGroup struct {
 	Name string
 	credservice.OperatorInfo
-	Agents []*activeAgent
-	Count  int
+	Agents, PastAgents []*activeAgent
+	Count, PastCount   int
 }
 
 func (h *Handler) clientGroups(snap *credservice.StatusSnapshot, agents []activeAgent) []*clientGroup {
@@ -59,14 +59,22 @@ func (h *Handler) clientGroups(snap *credservice.StatusSnapshot, agents []active
 	for i := range agents {
 		a := &agents[i]
 		byID[a.Identity.Name] = a
-		group(a.Identity.Client).Count++
+		g := group(a.Identity.Client)
+		if a.Past {
+			g.PastCount++
+		} else {
+			g.Count++
+		}
 	}
 	for i := range agents {
 		a := &agents[i]
 		// Only immutable enrollment links establish ancestry. Labels need
 		// not be unique, and an inactive parent can be absent.
-		if parent := byID[a.Parent]; a.Parent != "" && parent != nil && parent.Identity.Client == a.Identity.Client && parent.Identity.EnrolledAt.Before(a.Identity.EnrolledAt) {
+		if parent := byID[a.Parent]; a.Parent != "" && parent != nil && parent.Past == a.Past && parent.Identity.Client == a.Identity.Client && parent.Identity.EnrolledAt.Before(a.Identity.EnrolledAt) {
 			parent.Children = append(parent.Children, a)
+		} else if a.Past {
+			g := group(a.Identity.Client)
+			g.PastAgents = append(g.PastAgents, a)
 		} else {
 			g := group(a.Identity.Client)
 			g.Agents = append(g.Agents, a)

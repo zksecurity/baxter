@@ -2,6 +2,7 @@ package credservice
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -100,7 +101,9 @@ func TestConversationDecisions(t *testing.T) {
 		t.Fatalf("history %+v", h)
 	}
 	stage.Store(3)
-	check.want(false, write, staging)
+	if _, err := authorizeTool(t, m, id, write, staging); !errors.Is(err, ErrPolicyUnavailable) {
+		t.Fatalf("partial thread: %v", err)
+	}
 	if h := historyFor(t, m, id); h.Current != 0 {
 		t.Error("an incomplete thread kept an active policy")
 	}

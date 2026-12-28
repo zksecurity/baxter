@@ -361,7 +361,7 @@ func (c *memoryCore) createIntent(ctx context.Context, identity Identity, in Cre
 		s.pending[recID], c.pendingByID[recID] = pr, pr
 		s.nextPendingExpiry = earliestDeadline(s.nextPendingExpiry, pr.expiresAt)
 		c.scheduleSlotExpiryLocked(s, now)
-		c.queueInfoLocked("request_created", append([]any{"session", s.id, "request", recID, "client", s.client}, submittedIntentLogArgs(pr.intent)...)...)
+		c.queueInfoLocked("request_created", append([]any{"agent_id", s.principal.Name(), "session", s.id, "request", recID, "client", s.client}, submittedIntentLogArgs(pr.intent)...)...)
 		c.auditRequestDetailLocked(s, pr)
 	}
 	c.cleanupEvictedIDLocked(recID, now)
@@ -457,7 +457,7 @@ func (c *memoryCore) clearPending(ctx context.Context, identity Identity) (clear
 	}
 	for _, pr := range s.pending {
 		c.markPendingTerminalLocked(pr, RequestCanceled, reasonClearedByIdentity, now)
-		c.queueInfoLocked("request_cancelled", "session", s.id, "request", pr.id, "reason", reasonClearedByIdentity.String())
+		c.queueInfoLocked("request_cancelled", "agent_id", s.principal.Name(), "session", s.id, "request", pr.id, "reason", reasonClearedByIdentity.String())
 		res.CanceledRequestIDs = append(res.CanceledRequestIDs, pr.id)
 	}
 	slices.Sort(res.CanceledRequestIDs)
@@ -472,7 +472,7 @@ func (c *memoryCore) auditRequestDetailLocked(s *sessionState, pr *pendingReques
 	if !c.audit.debugEnabled() {
 		return
 	}
-	args := []any{"session", s.id, "request", pr.id, "client", s.client,
+	args := []any{"agent_id", s.principal.Name(), "session", s.id, "request", pr.id, "client", s.client,
 		"intents", slices.Sorted(maps.Keys(s.intents))}
 	if it := pr.intent; it != nil {
 		text, err := logtext.JSON(it.text) // unlike the intent_text of request_created, exactly as written
@@ -489,12 +489,12 @@ func (c *memoryCore) auditRequestDetailLocked(s *sessionState, pr *pendingReques
 
 // auditGrantDetailLocked records at debug level what a grant gives. A person may approve only a
 // part of a request.
-func (c *memoryCore) auditGrantDetailLocked(sessionID string, g *grantState) {
+func (c *memoryCore) auditGrantDetailLocked(s *sessionState, g *grantState) {
 	if !c.audit.debugEnabled() {
 		return
 	}
 	if pairs, err := pairsJSON(g.pairs); err == nil {
-		c.queueDebugLocked("grant_detail", "session", sessionID, "grant", g.id, "pairs", pairs)
+		c.queueDebugLocked("grant_detail", "agent_id", s.principal.Name(), "session", s.id, "grant", g.id, "pairs", pairs)
 	}
 }
 

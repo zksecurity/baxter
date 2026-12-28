@@ -65,6 +65,8 @@ func proxyGrantRefusal(w http.ResponseWriter, err error) int {
 		return proxyRefusal(w, http.StatusTooManyRequests, errcode.LimitReached, "This client has too many active identities. Release unused access and try again.")
 	case errors.Is(err, credservice.ErrConfigChanged):
 		return proxyRefusal(w, http.StatusConflict, errcode.AccessChanged, "Access changed during the request. Check capabilities and try again.")
+	case errors.Is(err, credservice.ErrPolicyUnavailable):
+		return proxyRefusal(w, http.StatusBadGateway, errcode.UpstreamUnavailable, credservice.PolicyUnavailableMessage)
 	case errors.Is(err, credservice.ErrAccessDenied):
 		return proxyRefusal(w, http.StatusForbidden, errcode.PermissionDenied, "Baxter policy refused this request.")
 	default:
@@ -89,7 +91,7 @@ func (s *Service) logAction(identity credservice.Identity, requestID string, sta
 	if audit.operation == "" {
 		return
 	}
-	args := []any{"request", requestID, "principal_id", identity.ID(), "session", audit.session, "grant", audit.grant, "operation", audit.operation}
+	args := []any{"request", requestID, "agent_id", identity.AgentID(), "principal_id", identity.ID(), "session", audit.session, "grant", audit.grant, "operation", audit.operation}
 	for i := 0; i+1 < len(audit.action); i += 2 {
 		if value, _ := audit.action[i+1].(string); value != "" {
 			args = append(args, audit.action[i], logtext.EscapeHashed(value, 300))
@@ -119,7 +121,7 @@ func (s *Service) serveProxy(w http.ResponseWriter, r *http.Request, identity cr
 			s.logAction(identity, requestID, status, scoped)
 		}
 		fields := []any{"request", requestID,
-			"principal_id", identity.ID(), "session", sessionID, "grant", grantID,
+			"agent_id", identity.AgentID(), "principal_id", identity.ID(), "session", sessionID, "grant", grantID,
 			"method", auditlog.HTTPMethod(method), "host", host, "path", path,
 			"status", status, "result", outcome}
 		s.logInfo(identity.Client(), "github_proxy_request", append(fields, scopeFields...)...)

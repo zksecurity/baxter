@@ -87,8 +87,8 @@ func TestApprovePageRendersEveryTargetKind(t *testing.T) {
 		want       []string
 	}{
 		grants.TargetNone: {
-			{"github:api", grants.Target{}, []string{"GitHub API Request", "Dangerous"}},
-			{aws.PermAPI, grants.Target{}, []string{"AWS:API", "Dangerous", aws.APIWarning}},
+			{"github:api", grants.Target{}, []string{"GitHub API Request", "High risk"}},
+			{aws.PermAPI, grants.Target{}, []string{"AWS:API", "High risk", aws.APIWarning}},
 			{"sign:commit", grants.Target{}, []string{"Signing:Commit"}},
 			{"sign:tag", grants.Target{}, []string{"Signing:Tag"}},
 			{"gateway:logs", grants.Target{}, []string{"Gateway Logs:Read"}},

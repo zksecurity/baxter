@@ -27,6 +27,8 @@ import (
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/convscope"
+	"github.com/zksecurity/baxter/internal/convscope/t3chat"
+	"github.com/zksecurity/baxter/internal/database"
 	"github.com/zksecurity/baxter/internal/decider"
 	"github.com/zksecurity/baxter/internal/enroll"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
@@ -34,6 +36,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/namestore"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -68,9 +71,14 @@ func actorIdentityFromContext(ctx context.Context) (actorIdentity, bool) {
 
 type memoryCore struct {
 	usage          credentialUsage
-	approvals      *approvalStore
+	db             *database.Store
+	dbKeyID        string
+	names          *namestore.Store
+	pendingHistory map[string]*policyTimeline
+	restored       []savedSession
 	approvalsDirty atomic.Bool
 	cfg            *config.Config
+	displayConfig  *config.Config // same authority, most recent helper presentation
 	reloadStatus   ReloadStatus
 
 	catalog           *grants.Catalog
@@ -101,7 +109,6 @@ type memoryCore struct {
 	bearers             map[[32]byte]*derivedBearer
 	sessionsByID        map[string]*sessionState
 	active              map[string]*sessionState
-	tokenized           *tokenizedStore
 	stored              map[string]*storedSecret
 	storedBytes         int
 	storedBytesByClient map[string]int
@@ -158,12 +165,14 @@ type sessionState struct {
 	intents     map[string]*intentState
 	intentOrder []string
 	// Changes fence decisions that ran while the authority lock was released.
-	revision    uint64
-	policyEpoch uint64
-	deciding    chan struct{}
-	history     policyTimeline
-	autoPolicy  string
-	modelCalls  []time.Time
+	revision       uint64
+	policyEpoch    uint64
+	deciding       chan struct{}
+	cancelDecision context.CancelFunc
+	t3             *t3chat.MCPSession
+	history        policyTimeline
+	autoPolicy     string
+	modelCalls     []time.Time
 
 	bearers map[string]*derivedBearer
 
@@ -233,6 +242,7 @@ func (g *grantState) allowsCall(operation toolOperation) bool {
 }
 
 type grantState struct {
+	display *convscope.GrantDisplay
 	// A decision may be reused until its own deadline or the end of the reviewed policy.
 	policy         *intentState
 	operation      toolOperation
@@ -374,6 +384,7 @@ func newMemoryCore(cfg *config.Config, log *auditlog.Logger, audit *auditEmitter
 	c := &memoryCore{
 		repoResolver:      repoResolver,
 		cfg:               cfg,
+		displayConfig:     cfg,
 		catalog:           buildCatalog(cfg),
 		log:               log,
 		audit:             audit,
@@ -415,8 +426,6 @@ func newMemoryCore(cfg *config.Config, log *auditlog.Logger, audit *auditEmitter
 	}
 
 	c.usage.configure(cfg.CredentialSummaries())
-	c.wg.Add(1)
-	go c.sweeperLoop()
 	return c
 }
 
@@ -862,7 +871,10 @@ func (c *memoryCore) queueWarnLocked(event string, args ...any) {
 // enqueuePendingAuditLocked transfers events queued under c.mu into the ordered
 // emitter queue before c.mu is released so causal order matches c.mu order.
 func (c *memoryCore) enqueuePendingAuditLocked() bool {
-	c.flushApprovalsLocked()
+	c.flushStateLocked()
+	if c.usage.failed.Swap(false) {
+		c.queueWarnLocked("credential_usage_write_failed")
+	}
 	if len(c.pendingAudit) == 0 {
 		return false
 	}
@@ -893,7 +905,6 @@ func (c *memoryCore) unlockAsync() {
 }
 
 func (c *memoryCore) sweeperLoop() {
-	defer c.wg.Done()
 	ticker := time.NewTicker(c.sweeperInterval)
 	defer ticker.Stop()
 	for {
@@ -939,6 +950,8 @@ func (c *memoryCore) stop() {
 	c.closed = true
 	c.cancelBase()
 	c.retireAllLocked(reasonGatewayShutdown, c.now().UTC())
+	// The enrollment lock closes the shared database before close waits for workers.
+	c.usage.flush()
 }
 
 func (c *memoryCore) close() error {
@@ -1155,7 +1168,7 @@ func (c *memoryCore) markPendingTerminalLocked(pr *pendingRequest, state Request
 func (c *memoryCore) expirePendingIfDueLocked(pr *pendingRequest, now time.Time) {
 	if pr.state == RequestPending && !now.Before(pr.expiresAt) {
 		c.markPendingTerminalLocked(pr, RequestExpired, reasonRequestExpired, now)
-		c.queueInfoLocked("request_expired", "session", pr.sessionID, "request", pr.id)
+		c.queueInfoLocked("request_expired", "agent_id", pr.identity.Name, "session", pr.sessionID, "request", pr.id)
 	}
 }
 
@@ -1256,7 +1269,7 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 		g.cancelLocked()
 		c.removeGrantBearersLocked(s, g)
 		delete(s.grants, gid)
-		c.queueInfoLocked("grant_expired", "session", s.id, "grant", g.id, "client", s.client)
+		c.queueInfoLocked("grant_expired", "agent_id", s.principal.Name(), "session", s.id, "grant", g.id, "client", s.client)
 	}
 	s.grantOrder = keptGrants
 
@@ -1427,6 +1440,9 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 			c.signingPubKey, c.cfg.GitHub.Identity.Name, c.cfg.GitHub.Identity.Email),
 		Lifetimes: lifetimesCapability(c.cfg, p.Client()),
 	}
+	if c.db != nil {
+		res.HistoryURL = c.cfg.StatusPage.EffectiveBaseURL() + "/policy/" + historyID(c.cfg.AgentIdentity.NamespaceID, p.Name())
+	}
 	res.Agent = c.agentCapabilityLocked()
 	if c.cfg.GitHub.Token.Reveal() != "" {
 		res.Services = append(res.Services, "gh")
@@ -1446,7 +1462,7 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 	if len(c.cfg.Secrets) > 0 {
 		res.Services = append(res.Services, "secret")
 	}
-	if c.tokenized != nil {
+	if c.db != nil {
 		res.Services = append(res.Services, "tokenize")
 	}
 	if len(c.cfg.Hetzner.Projects) > 0 {
@@ -1539,6 +1555,7 @@ func (c *memoryCore) authorizeSessionLocked(ctx context.Context, s *sessionState
 		BranchPrefix: s.principal.BranchPrefix(),
 		Client:       s.client,
 		RepoID:       repoID,
+		AgentID:      s.principal.Name(),
 		SessionID:    matched.sessionID,
 		GrantID:      matched.id,
 		ExpiresAt:    earliestDeadline(matched.expiry(), s.deadline),
@@ -1611,13 +1628,13 @@ func (c *memoryCore) RevokeGrant(ctx context.Context, sessionID, grantID, actorU
 	}
 	allowed := c.canRevokeAll(actorUsername, actorGroups) || g.ownedBy(issuer, subject)
 	if !allowed {
-		c.queueWarnLocked("grant_revoke_denied", "session", sessionID, "grant", grantID, "actor", actorUsername)
+		c.queueWarnLocked("grant_revoke_denied", "agent_id", s.principal.Name(), "session", sessionID, "grant", grantID, "actor", actorUsername)
 		return ErrNotAuthorized
 	}
 	c.fenceRequestsLocked(s.principal.ID())
 	c.revokeGrantLocked(g)
 	c.pruneSessionLocked(s, c.now().UTC())
-	c.queueInfoLocked("grant_revoked", "session", sessionID, "grant", grantID, "actor", actorUsername)
+	c.queueInfoLocked("grant_revoked", "agent_id", s.principal.Name(), "session", sessionID, "grant", grantID, "actor", actorUsername)
 	return nil
 }
 
@@ -1628,8 +1645,8 @@ func (c *memoryCore) RevokeSession(ctx context.Context, sessionID, actorUsername
 		return ErrClosed
 	}
 	if !c.canRevokeAll(actorUsername, actorGroups) {
-		if _, known := c.sessionsByID[sessionID]; known {
-			c.queueWarnLocked("session_revoke_denied", "session", sessionID, "actor", actorUsername)
+		if agent, known := c.sessionsByID[sessionID]; known {
+			c.queueWarnLocked("session_revoke_denied", "agent_id", agent.principal.Name(), "session", sessionID, "actor", actorUsername)
 		} else {
 			c.queueWarnLocked("session_revoke_denied", "actor", actorUsername)
 		}
@@ -1642,9 +1659,10 @@ func (c *memoryCore) RevokeSession(ctx context.Context, sessionID, actorUsername
 		return ErrGrantNotFound
 	}
 	c.revokePrincipalLocked(s.principal.ID(), s.peer, reasonRevokedByOwner, c.now().UTC())
-	c.queueInfoLocked("session_revoked", "session", sessionID, "actor", actorUsername)
+	c.queueInfoLocked("session_revoked", "agent_id", s.principal.Name(), "session", sessionID, "actor", actorUsername)
+	err := c.flushStateLocked()
 	c.unlockAsync()
-	return nil
+	return err
 }
 
 func (c *memoryCore) RevokeIdentity(ctx context.Context, principalID, actorUsername string, actorGroups []string) error {
@@ -1661,8 +1679,8 @@ func (c *memoryCore) RevokeIdentity(ctx context.Context, principalID, actorUsern
 	actorGroups = liveGroups
 
 	if !c.canRevokeAll(actorUsername, actorGroups) {
-		if _, known := c.principalPeerLocked(principalID); known {
-			c.queueWarnLocked("session_revoke_denied", "principal_id", principalID, "actor", actorUsername)
+		if peer, known := c.principalPeerLocked(principalID); known {
+			c.queueWarnLocked("session_revoke_denied", "agent_id", peer.Principal().Name(), "principal_id", principalID, "actor", actorUsername)
 		} else {
 			c.queueWarnLocked("session_revoke_denied", "actor", actorUsername)
 		}
@@ -1673,8 +1691,8 @@ func (c *memoryCore) RevokeIdentity(ctx context.Context, principalID, actorUsern
 		return ErrGrantNotFound
 	}
 	c.revokePrincipalLocked(principalID, peer, reasonRevokedByOwner, c.now().UTC())
-	c.queueInfoLocked("session_revoked", "principal_id", principalID, "actor", actorUsername)
-	return nil
+	c.queueInfoLocked("session_revoked", "agent_id", peer.Principal().Name(), "principal_id", principalID, "actor", actorUsername)
+	return c.flushStateLocked()
 }
 
 func (c *memoryCore) RevokeAll(ctx context.Context, actorUsername string, actorGroups []string) (int, error) {
@@ -1699,7 +1717,7 @@ func (c *memoryCore) RevokeAll(ctx context.Context, actorUsername string, actorG
 	// stored. Getting access back needs a newly approved grant.
 	c.revokeEveryoneLocked(reasonRevokedByOwner, c.now().UTC())
 	c.queueInfoLocked("all_revoked", "sessions_revoked", count, "actor", actorUsername)
-	return count, nil
+	return count, c.flushStateLocked()
 }
 
 func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error) {
@@ -1722,6 +1740,8 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 			AuthorityExpires: s.deadline,
 			PrincipalID:      s.principal.ID(),
 			ID:               s.id,
+			HistoryID:        s.history.id,
+			HasLivePolicy:    s.history.Current != 0,
 			ShortID:          shortID(s.id),
 			Client:           s.client,
 			CreatedAt:        s.createdAt,
@@ -1731,6 +1751,7 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 		for _, gid := range s.grantOrder {
 			if g, ok := s.grants[gid]; ok && !g.revoked && !g.opens() {
 				view := grantToView(g)
+				view.Display = g.display
 				view.ManualPolicy = g.policy != nil
 				// matchesOperation binds a policy grant to the validated GitHub
 				// mutation. A traditional grant can cover every write in the pair.
@@ -1776,7 +1797,7 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 
 		sessions = append(sessions, sv)
 	}
-	cfg, reload := c.cfg, c.reloadStatus
+	cfg, reload := c.displayConfig, c.reloadStatus
 	auditDropped, auditWriteErrors := c.audit.stats()
 	c.unlock()
 
@@ -1791,6 +1812,8 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 	})
 
 	return &StatusSnapshot{
+		DatabaseKeyID:    c.dbKeyID,
+		Library:          cfg.Library,
 		CredentialUsage:  c.usage.snapshot(),
 		Instance:         cfg.Instance,
 		GeneratedAt:      now,

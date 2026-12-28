@@ -58,6 +58,7 @@ func TestBXIntentCLIWorkflow(t *testing.T) {
 	origin := "https://" + rawLn.LocalAddr().String()
 	token := enrolled.Token
 	cfg := &config.Config{
+		Database: enrolled.Database(),
 		Instance: "gw1",
 		StatusPage: config.StatusPageConfig{
 			Addr:    "127.0.0.1:8444",
