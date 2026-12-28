@@ -51,7 +51,7 @@ import (
 	"github.com/zksecurity/baxter/internal/testfixture/sshtest"
 )
 
-// Event is one thing the scripted upstream sends.
+// Event is one step in the upstream script.
 type Event int
 
 const (
@@ -62,6 +62,7 @@ const (
 	Close               // SSH_MSG_CHANNEL_CLOSE
 	Lost                // the transport ends here (FIN); later events are never sent
 	Signal              // exit-signal TERM
+	Settle              // let the relay process the preceding events
 )
 
 // End is how the upstream's transport ends after its last event.
@@ -157,7 +158,7 @@ type Case struct {
 func (c Case) Name() string {
 	var b strings.Builder
 	for _, e := range c.Events {
-		b.WriteString([]string{"out", "err", "exit", "eof", "close", "LOST", "signal"}[e])
+		b.WriteString([]string{"out", "err", "exit", "eof", "close", "LOST", "signal", "settle"}[e])
 		b.WriteByte('-')
 	}
 	return b.String() + string(c.End) + "/" + string(c.Sink)
@@ -315,6 +316,14 @@ func Cases() []Case {
 			}
 		}
 	}
+	// Let the keepalive arrive between EOF and Close. The server must
+	// finish the scripted close before trying to send the extra signal.
+	for _, end := range []End{SignalBeforeReply, QueuedSignalBeforeReply} {
+		cases = append(cases, Case{
+			Events: []Event{Exit, EOF, Settle, Close},
+			End:    end, Sink: Fast, ExitStatus: Status,
+		})
+	}
 	return cases
 }
 
@@ -392,6 +401,10 @@ func Play(c Case, srv *sshtest.MemPipe, cfg *ssh.ServerConfig, obs *Observed) {
 	}
 	defer sc.Close()
 
+	eventsDone := make(chan struct{})
+	finishEvents := sync.OnceFunc(func() { close(eventsDone) })
+	defer finishEvents() // also release the request handler on disconnect
+
 	var (
 		mu      sync.Mutex
 		exited  bool // the exit status was sent
@@ -433,6 +446,9 @@ func Play(c Case, srv *sshtest.MemPipe, cfg *ssh.ServerConfig, obs *Observed) {
 				}
 				_ = r.Reply(false, nil)
 			case SignalBeforeReply, QueuedSignalBeforeReply:
+				// EOF can prompt a keepalive while a scripted Close is
+				// still pending. The extra signal comes after both events.
+				<-eventsDone
 				if ch != nil {
 					_, _ = ch.SendRequest("exit-signal", c.End == SignalBeforeReply, signalPayload())
 				}
@@ -532,6 +548,8 @@ func Play(c Case, srv *sshtest.MemPipe, cfg *ssh.ServerConfig, obs *Observed) {
 			_ = ch.CloseWrite()
 			ended = true
 			mu.Unlock()
+		case Settle:
+			synctest.Wait()
 		case Close:
 			armWriteFailure()
 			mu.Lock()
@@ -542,6 +560,7 @@ func Play(c Case, srv *sshtest.MemPipe, cfg *ssh.ServerConfig, obs *Observed) {
 			return
 		}
 	}
+	finishEvents()
 	armWriteFailure()
 	switch c.End {
 	case Wait, SignalBeforeReply, QueuedSignalBeforeReply, WriteFail, NoReply, StallKeepalive, CloseWriteFail, CloseWriteStall, FreezeAfterReply, EarlyWriteFail:
