@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,8 +180,9 @@ func TestCLIInitEndToEndAndOutputHygiene(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	curNow := baseNow
-	nowFn := func() time.Time { return curNow }
+	// QUIC handlers and the CLI read the clock while the test advances it.
+	var elapsed atomic.Int64
+	nowFn := func() time.Time { return baseNow.Add(time.Duration(elapsed.Load())) }
 	token := "gwc_cli_e2e_super_secret_token_999____________A"
 	svc := enroll.NewService(enroll.WithClock(nowFn), enroll.WithNamePicker(func() (string, error) { return "demo-app", nil }))
 	ln := quictest.Listen(t)
@@ -235,7 +237,7 @@ func TestCLIInitEndToEndAndOutputHygiene(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), []string{"init"}, workDir, getenvIn(workDir), &stdout, &stderr, func() time.Time { return baseNow })
+	code := run(context.Background(), []string{"init"}, workDir, getenvIn(workDir), &stdout, &stderr, nowFn)
 	if code != exitOK {
 		t.Fatalf("bx init exit=%d, want 0 (stderr=%q)", code, stderr.String())
 	}
@@ -265,7 +267,7 @@ func TestCLIInitEndToEndAndOutputHygiene(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	curNow = baseNow.Add(time.Second)
+	elapsed.Store(int64(time.Second))
 	code = run(context.Background(), []string{"init"}, workDir2, getenvIn(workDir2), &stdout, &stderr, nowFn)
 	if code != exitOK || !strings.Contains(stdout.String(), "name: demo-app-2\n") {
 		t.Fatalf("second bx init: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
@@ -281,7 +283,7 @@ func TestCLIInitEndToEndAndOutputHygiene(t *testing.T) {
 	}
 	env[gwclient.EnvCeilingDirs] = filepath.Dir(workDir)
 	getenv := func(k string) string { return env[k] }
-	curNow = baseNow.Add(8 * 24 * time.Hour)
+	elapsed.Store(int64(8 * 24 * time.Hour))
 	stdout.Reset()
 	stderr.Reset()
 	code = run(context.Background(), []string{"init"}, sub, getenv, &stdout, &stderr, nowFn)
@@ -296,7 +298,7 @@ func TestCLIInitEndToEndAndOutputHygiene(t *testing.T) {
 		stderr.String() != "bx: Baxter no longer accepts demo-app (its certificate expired); enrolled as demo-app-3\n" {
 		t.Fatalf("bx init --replace: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
-	curNow = curNow.Add(time.Second)
+	elapsed.Add(int64(time.Second))
 	stdout.Reset()
 	stderr.Reset()
 	code = run(context.Background(), []string{"init"}, workDir2, getenvIn(workDir2), &stdout, &stderr, nowFn)
