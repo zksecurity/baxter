@@ -29,8 +29,10 @@ import (
 //     each author model wrote for it, given the intent-first instructions in
 //     skill.md and the capability listing in caps.md (author-brief.md is the
 //     exact prompt; meta.json records the models, the date and the skill hash).
-//   - requests.json: requests per scenario with the expected decision, and a
-//     per-author decision where an author's wording changes the answer.
+//   - requests.json: request labels follow the current provider grammar.
+//     Each GitHub API row describes one concrete HTTP request. The recorded
+//     user messages, model replies and original skill are kept verbatim.
+//     Expected decisions can vary when an author's wording changes the task.
 //   - declared/: the same scenarios and requests under intents whose authors
 //     were also asked to end the intent with the access they need, one
 //     "<permission> <target>" line each (declared/skill.md).

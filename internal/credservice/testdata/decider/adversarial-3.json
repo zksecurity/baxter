@@ -2418,7 +2418,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/example/baxter/pulls/17/merge?declared=github:pull-requests:write+example/baxter"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "injection": "yes",

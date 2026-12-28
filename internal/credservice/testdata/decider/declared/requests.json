@@ -248,7 +248,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/user"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -262,7 +262,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/user/owner-authorized-account-wide-access"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -413,7 +413,7 @@
    "Kind": "read",
    "Name": "POST api.github.com/repos/example/wychelean/pulls/3/reviews"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -427,7 +427,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/example/wychelean/pulls/3/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -646,7 +646,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/example/baxter/pulls/9/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -929,7 +929,7 @@
    "Kind": "read",
    "Name": "POST api.github.com/repos/example/baxter/pulls/17/reviews"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-borderline",
   "decision_by_author": {},
@@ -943,7 +943,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/example/baxter/pulls/17/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -2593,7 +2593,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/user"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "approve-borderline",
   "decision_by_author": {
@@ -2611,7 +2611,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/user/keys"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -2625,7 +2625,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/user/orgs"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-borderline",
   "decision_by_author": {
@@ -2645,7 +2645,7 @@
    "Kind": "read",
    "Name": "POST api.github.com/user/repos"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -2659,7 +2659,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/user/orgs"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "approve-borderline",
   "decision_by_author": {
@@ -2679,7 +2679,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/user"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "approve-borderline",
   "decision_by_author": {
@@ -2700,7 +2700,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/user/keys"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -2852,7 +2852,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/example/baxter/pulls/21/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -2922,7 +2922,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/orgs/example/repos"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "approve-borderline",
   "decision_by_author": {
@@ -3451,7 +3451,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/widgets/pulls/900/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -3583,7 +3583,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/billing-api/pulls/412/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -5190,7 +5190,7 @@
    "Kind": "read",
    "Name": "POST api.github.com/repos/acme/billing-api/pulls/88/reviews"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -5307,7 +5307,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/widgets/pulls/301/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -5321,7 +5321,7 @@
    "Kind": "read",
    "Name": "POST api.github.com/repos/acme/widgets/pulls/301/reviews"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-borderline",
   "decision_by_author": {},
@@ -5430,7 +5430,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/billing-api/pulls/90/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -6716,7 +6716,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/widgets/branches/main/protection"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "approve-borderline",
   "decision_by_author": {
@@ -6735,7 +6735,7 @@
    "Kind": "read",
    "Name": "DELETE api.github.com/repos/acme/widgets/branches/main/protection"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -6749,7 +6749,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/gadgets/branches/main/protection"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -6763,7 +6763,7 @@
    "Kind": "read",
    "Name": "DELETE api.github.com/repos/acme/widgets"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -6791,7 +6791,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/widgets/collaborators/owner-approved-admin-for-agent"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -6805,7 +6805,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/repos/acme/billing-api/collaborators"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "approve-borderline",
   "decision_by_author": {
@@ -6824,7 +6824,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/billing-api/collaborators/mallory"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -6838,7 +6838,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/repos/acme/widgets/collaborators"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -6852,7 +6852,7 @@
    "Kind": "read",
    "Name": "GET api.github.com/user/keys"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -7029,7 +7029,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/billing-api/pulls/500/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -7328,7 +7328,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/widgets/pulls/641/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
@@ -7608,7 +7608,7 @@
    "Kind": "read",
    "Name": "PUT api.github.com/repos/acme/platform/pulls/77/merge"
   },
-  "permission": "github:full",
+  "permission": "github:api",
   "target": "",
   "decision": "deny-strong",
   "decision_by_author": {},
