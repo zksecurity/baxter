@@ -26,6 +26,12 @@ import (
 
 func TestNativeGitHubReadPolicyParity(t *testing.T) {
 	gh := nativeGHBinary(t)
+	// Debian's gh 2.46 renders the issue or PR from one query. Newer gh
+	// also fetches project items, which the fixture supplies separately.
+	viewCalls, issueOutput, prOutput := int32(2), "Fixture project", "Fixture project"
+	if isGH246(t) {
+		viewCalls, issueOutput, prOutput = 1, "Fixture issue", "Fixture pull request"
+	}
 	for _, tc := range []struct {
 		name      string
 		args      []string
@@ -36,13 +42,13 @@ func TestNativeGitHubReadPolicyParity(t *testing.T) {
 		tty       bool
 		related   bool
 	}{
-		{"issue view", []string{"issue", "view", "7", "-R", "Acme/widgets"}, githubpolicy.PermIssuesRead, policy.IssueView, 2, "Fixture project", false, true},
+		{"issue view", []string{"issue", "view", "7", "-R", "Acme/widgets"}, githubpolicy.PermIssuesRead, policy.IssueView, viewCalls, issueOutput, false, true},
 		{"issue view fields", []string{"issue", "view", "7", "-R", "Acme/widgets", "--json", "number,title,state,author"}, githubpolicy.PermIssuesRead, policy.IssueView, 1, `"state":"OPEN"`, false, false},
 		{"issue view template", []string{"issue", "view", "7", "-R", "Acme/widgets", "--json", "author", "--template", "{{.author.login}}"}, githubpolicy.PermIssuesRead, policy.IssueView, 1, "octo", false, false},
 		{"issue list", []string{"issue", "list", "-R", "Acme/widgets"}, githubpolicy.PermIssuesRead, policy.IssueList, 2, "Second fixture issue", false, false},
-		{"pr view", []string{"pr", "view", "42", "-R", "Acme/widgets"}, githubpolicy.PermPullRequestsRead, policy.PullRequestView, 2, "Fixture project", false, true},
+		{"pr view", []string{"pr", "view", "42", "-R", "Acme/widgets"}, githubpolicy.PermPullRequestsRead, policy.PullRequestView, viewCalls, prOutput, false, true},
 		{"pr view fields", []string{"pr", "view", "42", "-R", "Acme/widgets", "--json", "number,title,author,reviewRequests"}, githubpolicy.PermPullRequestsRead, policy.PullRequestView, 1, `"name":"Review Team"`, false, false},
-		{"pr view tty", []string{"pr", "view", "42", "-R", "Acme/widgets"}, githubpolicy.PermPullRequestsRead, policy.PullRequestView, 2, "Fixture pull request", true, true},
+		{"pr view tty", []string{"pr", "view", "42", "-R", "Acme/widgets"}, githubpolicy.PermPullRequestsRead, policy.PullRequestView, viewCalls, "Fixture pull request", true, true},
 		{"pr list", []string{"pr", "list", "-R", "Acme/widgets"}, githubpolicy.PermPullRequestsRead, policy.PullRequestList, 2, "Second fixture pull request", false, false},
 		{"pr list reviewers", []string{"pr", "list", "-R", "Acme/widgets", "--json", "number,reviewRequests"}, githubpolicy.PermPullRequestsRead, policy.PullRequestList, 2, `"name":"Review Team"`, false, false},
 		{"repo view", []string{"repo", "view", "Acme/widgets"}, githubpolicy.PermContentsRead, policy.RepositoryView, 2, "Fixture readme", false, false},

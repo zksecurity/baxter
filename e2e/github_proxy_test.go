@@ -71,6 +71,7 @@ func isGH246(t *testing.T) bool {
 
 func TestNativeGitHubProxy(t *testing.T) {
 	gh := nativeGHBinary(t)
+	gh246 := isGH246(t)
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -236,10 +237,18 @@ func TestNativeGitHubProxy(t *testing.T) {
 			jsonReply(map[string]any{"id": 81, "url": "https://api.github.com/repos/" + slug + "/actions/workflows/81", "state": "active", "path": ".github/workflows/checks.yml", "name": "Checks"})
 		case "/repos/" + slug + "/actions/workflows/81/dispatches":
 			var body map[string]any
-			if r.Method != "POST" || r.URL.RawQuery != "" || json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body, map[string]any{"ref": "dev", "inputs": map[string]any{"suite": "smoke"}, "return_run_details": true}) {
+			want := map[string]any{"ref": "dev", "inputs": map[string]any{"suite": "smoke"}}
+			if !gh246 {
+				want["return_run_details"] = true
+			}
+			if r.Method != "POST" || r.URL.RawQuery != "" || json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body, want) {
 				t.Errorf("unexpected workflow dispatch: %s %v", r.Method, body)
 			}
 			dispatches.Add(1)
+			if gh246 {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			jsonReply(map[string]any{"workflow_run_id": 9001})
 		case "/repos/" + slug:
 			recordRepo(slug)

@@ -784,11 +784,8 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 		t.Error("the edit by branch did not reach GitHub")
 	}
 	forkPR.Store(true)
-	scopedForkSelectors(t, run, work, env, gw)
+	scopedForkSelectors(t, run, work, env, gw, &editedPR)
 	forkPR.Store(false)
-	if (*editedPR.Load())["title"] != "Fixture" {
-		t.Error("the edit by fork branch did not reach GitHub")
-	}
 	scopedNotFound(t, run, &transferredIssue)
 	noTeamScope.Store(true)
 	if got := run("pr", "view", "42", "-R", slug); got.code != 0 || strings.Contains(got.out, "review-team") {
@@ -801,10 +798,16 @@ func nativeGitHubCommands(t *testing.T, rules string) {
 		t.Errorf("PR edit without read:org: %+v", got)
 	}
 	noTeamScope.Store(false)
+	// gh 2.46 needs the viewer's login before it can request a review.
+	// Newer gh sends the unsupported review mutation directly.
+	reviewerReason := "not supported with scoped grants"
+	if gh246 {
+		reviewerReason = "Policy refused query viewer.login"
+	}
+	scopedRefusals(t, run, &trace, &writes, []string{"pr edit 42 --add-reviewer octo"}, reviewerReason)
 	scopedRefusals(t, run, &trace, &writes, []string{
 		"pr edit 42 --base dev",
 		"pr edit 42 -t Hello --base dev",
-		"pr edit 42 --add-reviewer octo",
 		"pr create --base dev --head topic -t Hello -b Text",
 		"workflow run checks.yml --ref main -f suite=smoke",
 		"workflow run checks.yml --ref dev -f suite=other",

@@ -13,13 +13,14 @@ import (
 
 // scopedForkSelectors selects pull request 42 by its branch in the fork of octo,
 // which the agent has no grant for, and runs commands in a checkout of the fork.
-func scopedForkSelectors(t *testing.T, run func(...string) commandResult, work string, env []string, gw string) {
+func scopedForkSelectors(t *testing.T, run func(...string) commandResult, work string, env []string, gw string, editedPR *atomic.Pointer[map[string]string]) {
 	const repo = "Acme/widgets"
+	const edit = "pr edit octo:patch-1 -t Fixture"
 	for _, tc := range []struct{ cmd, want string }{
 		{"pr view octo:patch-1", "number:\t42"},
 		{"pr view octo:patch-1 --json number --jq .number", "42"},
 		{"pr comment octo:patch-1 -b Text", "/pull/42#issuecomment-2"},
-		{"pr edit octo:patch-1 -t Fixture", "/pull/42"},
+		{edit, "/pull/42"},
 		{"pr list --head patch-1", "octo:patch-1"},
 		{"pr view octo:patch-1 --json headRepository,headRepositoryOwner --jq [.headRepository,.headRepositoryOwner.login]", `[null,"octo"]`},
 	} {
@@ -27,6 +28,11 @@ func scopedForkSelectors(t *testing.T, run func(...string) commandResult, work s
 			got := run(append(strings.Fields(tc.cmd), "-R", repo)...)
 			if got.code != 0 || !strings.Contains(got.out, tc.want) || strings.Contains(got.out, "widgets-fork") {
 				t.Errorf("want %q, got %+v", tc.want, got)
+			}
+			if tc.cmd == edit {
+				if got := editedPR.Load(); got == nil || (*got)["title"] != "Fixture" {
+					t.Error("the edit by fork branch did not reach GitHub")
+				}
 			}
 		})
 	}
