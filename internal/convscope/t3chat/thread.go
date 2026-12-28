@@ -20,6 +20,7 @@ type threadPage struct {
 		Archived  bool      `json:"archived"`
 		Settled   bool      `json:"settled"`
 		UpdatedAt time.Time `json:"updatedAt"`
+		ItemCount int       `json:"itemCount"`
 	} `json:"thread"`
 	Items        []threadItem `json:"items"`
 	HasMore      *bool        `json:"hasMore"`
@@ -50,8 +51,31 @@ type itemMetadata struct {
 
 type pageReader func(context.Context, map[string]any) (threadPage, error)
 
-func readThread(ctx context.Context, id string, read pageReader) ([]convscope.Turn, error) {
+// Cursor is the last fully checked sequence from a single T3 thread.
+// Positions are T3 activity positions, not indexes into the message list.
+// Stored items are immutable. Never advance on a partial or failed read.
+type Cursor struct {
+	ThreadID  string
+	Items     []cursorItem
+	ItemCount int
+}
+
+type cursorItem struct {
+	ID       string
+	Position int
+	Message  Message
+}
+
+// Keep a small overlap so a changed tail or a rewind forces a fresh read.
+// T3 has no prefix version. Instructions older than this window are
+// append-only: withdraw them with a new user message.
+const overlap = 8
+
+var errRewind = errors.New("T3 message cursor no longer matches")
+
+func readThread(ctx context.Context, id string, read pageReader, cursor *Cursor) ([]convscope.Turn, error) {
 	calls := 0
+	itemCount := 0
 	get := func(args map[string]any) (threadPage, error) {
 		calls++
 		if calls > 512 || ctx.Err() != nil {
@@ -66,10 +90,19 @@ func readThread(ctx context.Context, id string, read pageReader) ([]convscope.Tu
 		if len(page.Items) > 100 || id == "" || t.ID != id || t.MovedTo != nil || t.Archived || t.Settled || page.Items == nil || page.HasMore == nil {
 			return threadPage{}, errIncomplete
 		}
+		itemCount = max(itemCount, t.ItemCount)
 		return page, nil
 	}
 
-	messages, changed, err := readSnapshot(get)
+	var prior Cursor
+	if cursor != nil && cursor.ThreadID == id && len(cursor.Items) > overlap {
+		prior = *cursor
+	}
+	items, changed, err := readSnapshot(get, prior)
+	if errors.Is(err, errRewind) {
+		prior = Cursor{}
+		items, changed, err = readSnapshot(get, prior)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -77,15 +110,23 @@ func readThread(ctx context.Context, id string, read pageReader) ([]convscope.Tu
 		// Tool activity can advance thread.updatedAt without a new
 		// message. Verify the entire sequence once more, with the same
 		// deadline and total call budget. Never combine two versions.
-		again, _, err := readSnapshot(get)
-		if err != nil || !slices.Equal(messages, again) {
+		again, _, err := readSnapshot(get, prior)
+		if err != nil || !slices.Equal(items, again) {
 			return nil, errIncomplete
 		}
 	}
-	return Turns(messages)
+	messages := make([]Message, len(items))
+	for i, item := range items {
+		messages[i] = item.Message
+	}
+	turns, err := Turns(messages)
+	if err == nil && cursor != nil && (cursor.ThreadID != id || !slices.Equal(cursor.Items, items)) {
+		*cursor = Cursor{ThreadID: id, Items: items, ItemCount: itemCount}
+	}
+	return turns, err
 }
 
-func readSnapshot(get func(map[string]any) (threadPage, error)) ([]Message, bool, error) {
+func readSnapshot(get func(map[string]any) (threadPage, error), prior Cursor) ([]cursorItem, bool, error) {
 	// T3's default page is the newest one and may report hasMore=false
 	// even if there are older messages. Positions include hidden tool work.
 	position, size := -1, 0
@@ -94,17 +135,30 @@ func readSnapshot(get func(map[string]any) (threadPage, error)) ([]Message, bool
 	var firstChunk string
 	var multi bool
 	seen := map[string]bool{}
-	var messages []Message
+	keep := max(0, len(prior.Items)-overlap)
+	messages := slices.Clone(prior.Items[:keep])
+	for _, item := range messages {
+		seen[item.ID] = true
+		previous = item.Message.UpdatedAt
+		position = item.Position
+		size += len(item.Message.Text)
+	}
 	for {
 		page, err := get(map[string]any{"afterPosition": position, "limit": 100})
 		if err != nil {
 			return nil, false, err
 		}
-		if position == -1 {
+		if started.IsZero() {
+			if keep > 0 && page.Thread.ItemCount > 0 && page.Thread.ItemCount < prior.ItemCount {
+				return nil, false, errRewind
+			}
 			started = page.Thread.UpdatedAt
 			if started.IsZero() {
 				return nil, false, errIncomplete
 			}
+		}
+		if len(page.Items) == 0 && !*page.HasMore && len(messages) < len(prior.Items) {
+			return nil, false, errRewind
 		}
 		if len(page.Items) == 0 && (*page.HasMore || position >= 0) {
 			return nil, false, errIncomplete
@@ -163,6 +217,9 @@ func readSnapshot(get func(map[string]any) (threadPage, error)) ([]Message, bool
 			// message that prompted them. Never move a user instruction.
 			if m.UpdatedAt.Before(previous) {
 				if m.Type != "assistant_message" || m.CreatedBy != "agent" || m.CreationSource != "provider" || previous.Sub(m.UpdatedAt) > time.Second {
+					if len(messages) < len(prior.Items) {
+						return nil, false, errRewind
+					}
 					return nil, false, errIncomplete
 				}
 				m.UpdatedAt = previous
@@ -171,12 +228,19 @@ func readSnapshot(get func(map[string]any) (threadPage, error)) ([]Message, bool
 			if item.Visibility != "" && item.Visibility != "local" || item.SenderThread != "" || item.SourceThread != "" || item.Subagent != "" {
 				m.CreatedBy = "system"
 			}
-			messages = append(messages, m)
+			next := cursorItem{ID: item.ID, Position: position, Message: m}
+			if len(messages) < len(prior.Items) && prior.Items[len(messages)] != next {
+				return nil, false, errRewind
+			}
+			messages = append(messages, next)
 		}
 		if page.NextPosition != nil && *page.NextPosition != position || *page.HasMore && page.NextPosition == nil {
 			return nil, false, errIncomplete
 		}
 		if !*page.HasMore {
+			if len(messages) < len(prior.Items) {
+				return nil, false, errRewind
+			}
 			break
 		}
 		multi = true

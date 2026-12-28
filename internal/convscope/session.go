@@ -74,6 +74,7 @@ type Session struct {
 	Goal       string
 	Policy     string // the last Datalog program, also used to propose amendments
 	Writes     uint64 // successful policy writes, including a rewrite with identical text
+	Superseded bool   // the user's instructions changed during the most recent decision
 	active     bool
 	// Whole says that requests are for access as a whole, without a command, method or path.
 	Whole bool
@@ -100,6 +101,7 @@ type Session struct {
 // must allow it, and so on up to the person. So a parent that is itself an
 // agent can narrow what a subagent may do, but not widen it.
 func (s *Session) Authorize(ctx context.Context, req requestinfo.RequestInfo) bool {
+	s.Superseded = false
 	if s.Parent == nil {
 		return false
 	}
@@ -272,7 +274,8 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 				// Writing takes time. Recheck even a denial before publishing:
 				// a new user instruction may have superseded the entire policy.
 				now, readErr := s.turns(ctx)
-				if readErr != nil || ctx.Err() != nil || heardFrom(now) != transcript {
+				s.Superseded = readErr == nil && ctx.Err() == nil && heardFrom(now) != transcript
+				if readErr != nil || ctx.Err() != nil || s.Superseded {
 					s.active = false
 					return false
 				}

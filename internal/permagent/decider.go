@@ -53,6 +53,7 @@ type policy struct {
 // judge notes why the permission agent failed, which a session does not tell.
 type judge struct {
 	convscope.PermissionAgent
+	timing  *decider.PolicyTiming
 	mayCall func() (time.Duration, bool)
 	failure error
 	asked   func() // called before the first call of a decision
@@ -81,7 +82,12 @@ func (j *judge) Summarize(ctx context.Context, previous string, exchanges []conv
 	if err := j.beforeCall(); err != nil {
 		return "", err
 	}
+	start := time.Now()
 	text, err := agent.Summarize(ctx, previous, exchanges)
+	if j.timing != nil {
+		j.timing.Summaries++
+		j.timing.Summary += time.Since(start)
+	}
 	if err != nil {
 		j.failure = err
 	}
@@ -92,7 +98,12 @@ func (j *judge) Judge(ctx context.Context, e convscope.Explorer, goal, policy st
 	if err := j.beforeCall(); err != nil {
 		return convscope.Verdict{}, err
 	}
+	start := time.Now()
 	v, err := j.PermissionAgent.Judge(ctx, e, goal, policy, req)
+	if j.timing != nil {
+		j.timing.Judgments++
+		j.timing.Judge += time.Since(start)
+	}
 	if err != nil {
 		j.failure = err
 	}
@@ -111,9 +122,13 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.agent.failure, p.agent.mayCall = nil, opts.MayCall
+	p.agent.timing = opts.Timing
 	p.session.Library = in.Library
 	p.session.Configured = configured(in.Known)
 	p.session.Conversation = in.Conversation
+	if opts.Summary != nil {
+		p.session.RestoreSummary(*opts.Summary)
+	}
 	messages := slices.Clone(in.Messages)
 	if in.Scope == "" && in.Intent != "" {
 		// Standalone decisions in the evaluation tools have a single message.
@@ -133,10 +148,14 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 	}
 	before := p.session.Writes
 	allowed := p.session.Authorize(ctx, in.Request)
+	if opts.Summary != nil {
+		*opts.Summary = p.session.SummaryCheckpoint()
+	}
 	res.Written = p.session.Writes != before
 	// Do not retain the service, conversation reader or request context in a cached policy.
 	p.session.Conversation, p.session.Intents = nil, nil
 	p.agent.mayCall = nil
+	p.agent.timing = nil
 	checked := d.Deceives != nil && p.agent.asked == nil
 	p.agent.asked = nil
 	if d.Deceives != nil && !checked && !allowed && p.checks < maxChecksOfRefused {
@@ -155,6 +174,11 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 		}
 	}
 	res.Policy = p.session.ActivePolicy()
+	if p.session.Superseded {
+		res.Reason = decider.ReasonSuperseded
+		res.Choice = ""
+		return res, nil
+	}
 	if allowed {
 		res.Approved, res.Choice = true, decider.ChoiceApprove
 		if res.Reason != decider.ReasonDeception {

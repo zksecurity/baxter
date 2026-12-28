@@ -122,7 +122,7 @@ func TestRefuseIncompleteThread(t *testing.T) {
 				pages = pages[1:]
 				return p, nil
 			}
-			if turns, err := readThread(t.Context(), "alpha", read); err == nil || turns != nil {
+			if turns, err := readThread(t.Context(), "alpha", read, nil); err == nil || turns != nil {
 				t.Fatal("accepted a partial conversation")
 			}
 		})
@@ -156,7 +156,7 @@ func TestThreadActivityDuringPagination(t *testing.T) {
 				}
 				n++
 				return p, nil
-			})
+			}, nil)
 			if n != len(pages) || tc.from == "" && (err != nil || len(turns) != 2) ||
 				tc.from != "" && (err == nil || turns != nil) {
 				t.Fatalf("read %d pages, got %d turns, error %v", n, len(turns), err)
@@ -284,5 +284,91 @@ func TestMCPTransportErrors(t *testing.T) {
 		if err == nil || turns != nil || strings.Contains(fmt.Sprint(err), "private") || strings.Contains(fmt.Sprint(err), t3mcp.Token) {
 			t.Error("unsafe transport response", err)
 		}
+	}
+}
+
+func TestPrivateMCPSession(t *testing.T) {
+	var requests, initializations, closes atomic.Int32
+	var expire, outage atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Authorization") != "Bearer "+t3mcp.Token {
+			t.Error("wrong credentials")
+		}
+		sessionID := r.Header.Get("Mcp-Session-Id")
+		if r.Method == http.MethodDelete {
+			closes.Add(1)
+			w.WriteHeader(204)
+			return
+		}
+		var call struct {
+			Method string
+			ID     int
+		}
+		if err := json.NewDecoder(r.Body).Decode(&call); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch call.Method {
+		case "initialize":
+			if sessionID != "" {
+				t.Error("attempted to reinitialize a stale session")
+			}
+			w.Header().Set("Mcp-Session-Id", fmt.Sprint("session-", initializations.Add(1)))
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":"2025-06-18"}}`, call.ID)
+		case "notifications/initialized":
+			w.WriteHeader(202)
+		case "tools/call":
+			if sessionID != fmt.Sprint("session-", initializations.Load()) {
+				t.Error("stale MCP session")
+			}
+			if expire.Swap(false) {
+				w.WriteHeader(404)
+				return
+			}
+			if outage.Load() {
+				w.WriteHeader(503)
+				return
+			}
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"structuredContent":%s}}`, call.ID, closing)
+		default:
+			t.Error("unexpected method")
+		}
+	}))
+	defer srv.Close()
+	session := new(MCPSession)
+	defer session.Close()
+	source := MCPSource{Endpoint: srv.URL + "/mcp", ThreadID: "alpha", Token: secret.New(t3mcp.Token), Session: session, Cursor: &Cursor{}}
+	check := func(s MCPSource, count int32, allowed bool) {
+		t.Helper()
+		before := requests.Load()
+		turns, err := s.Turns(t.Context())
+		if (err == nil) != allowed || (len(turns) > 0) != allowed || requests.Load()-before != count {
+			t.Fatalf("got %d requests, %d turns, error %v", requests.Load()-before, len(turns), err)
+		}
+	}
+	check(source, 3, true)
+	check(source, 1, true)
+	for _, changed := range []func(*MCPSource){
+		func(s *MCPSource) { s.ThreadID = "other" },
+		func(s *MCPSource) { s.Endpoint += "/different" },
+		func(s *MCPSource) { s.Token = secret.New("different") },
+		func(s *MCPSource) { s.SPKIPins = []string{} },
+	} {
+		other := source
+		changed(&other)
+		check(other, 0, false)
+	}
+	outage.Store(true)
+	check(source, 1, false)
+	outage.Store(false)
+	expire.Store(true)
+	check(source, 4, true) // expired session, initialize, notify, new read
+	check(source, 1, true)
+	session.Close()
+	check(source, 0, false)
+	if initializations.Load() != 2 || closes.Load() != 1 {
+		t.Fatal("unexpected session lifetime")
 	}
 }

@@ -26,6 +26,38 @@ func longHistory(n int) []Turn {
 	return turns
 }
 
+func TestRestoredSummaryRequiresMatchingPrefix(t *testing.T) {
+	first := []Turn{{Author: Parent, Text: "Read issues only."}}
+	s := Session{summary: conversationSummary{fingerprint(first), "A read-only task."}}
+	cp := s.SummaryCheckpoint()
+	for _, invalid := range []func(*SummaryCheckpoint){
+		func(c *SummaryCheckpoint) { c.Version++ },
+		func(c *SummaryCheckpoint) { c.Count = 0 },
+		func(c *SummaryCheckpoint) { c.Count = -1 },
+		func(c *SummaryCheckpoint) { c.Digest = [32]byte{} },
+		func(c *SummaryCheckpoint) { c.Text = " " },
+		func(c *SummaryCheckpoint) { c.Text = strings.Repeat("x", maxSummary+1) },
+	} {
+		bad := cp
+		invalid(&bad)
+		s.RestoreSummary(cp)
+		s.RestoreSummary(bad)
+		if s.SummaryCheckpoint() != (SummaryCheckpoint{}) {
+			t.Fatal("invalid checkpoint survived or retained a previous summary")
+		}
+	}
+	for _, history := range [][]Turn{nil, {{Author: Parent, Text: "Stop."}}, {{Author: Child, Text: first[0].Text}}} {
+		s.RestoreSummary(cp)
+		if !s.summarize(t.Context(), Explorer{}, history) || s.SummaryCheckpoint() != (SummaryCheckpoint{}) {
+			t.Fatal("summary of an edited, withdrawn or reattributed message survived")
+		}
+	}
+	s.RestoreSummary(cp)
+	if !s.summarize(t.Context(), Explorer{}, first) || s.SummaryCheckpoint() != cp {
+		t.Fatal("unchanged prefix did not reuse its summary")
+	}
+}
+
 func TestRollingSummary(t *testing.T) {
 	turns := longHistory(500)
 	initial := slices.Clone(turns)

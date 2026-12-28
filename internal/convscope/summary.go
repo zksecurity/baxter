@@ -31,6 +31,35 @@ type conversationSummary struct {
 	text string
 }
 
+// SummaryCheckpoint is a cache of model work, never a source of authority.
+// Bump the version if the fingerprint or the summary prompt changes.
+type SummaryCheckpoint struct {
+	Version int
+	Count   int
+	Digest  [32]byte
+	Text    string
+}
+
+const summaryVersion = 1
+
+func (s *Session) SummaryCheckpoint() SummaryCheckpoint {
+	if s.summary.count == 0 {
+		return SummaryCheckpoint{}
+	}
+	return SummaryCheckpoint{summaryVersion, s.summary.count, [32]byte([]byte(s.summary.digest)), s.summary.text}
+}
+
+// RestoreSummary installs a candidate. summarize authenticates the prefix
+// against the newly read conversation before using even one byte of Text.
+func (s *Session) RestoreSummary(cp SummaryCheckpoint) {
+	s.summary = conversationSummary{}
+	if cp.Version != summaryVersion || cp.Count <= 0 || cp.Digest == [32]byte{} ||
+		len(cp.Text) > maxSummary || strings.TrimSpace(cp.Text) == "" {
+		return
+	}
+	s.summary = conversationSummary{prefix{cp.Count, string(cp.Digest[:])}, cp.Text}
+}
+
 func (s *Session) prepare(ctx context.Context, e *Explorer, turns []Turn) bool {
 	history := s.screened(ctx, Compact(turns))
 	size := 0

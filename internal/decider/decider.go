@@ -52,7 +52,9 @@ const (
 	// "approve" below the rule's threshold.
 	ReasonLowConfidence Reason = "low_confidence"
 	// ReasonDenied is set when a check chose "deny".
-	ReasonDenied Reason = "denied"
+	ReasonDenied                  Reason = "denied"
+	ReasonSuperseded              Reason = "instructions_changed"
+	ReasonConversationUnavailable Reason = "conversation_unavailable"
 	// ReasonPossibleInjection is set when the request appears to steer the
 	// decision. It refuses whatever the checks would otherwise answer.
 	ReasonPossibleInjection Reason = "Possible prompt injection"
@@ -115,8 +117,19 @@ type Known struct {
 	Projects []string `json:"projects,omitempty"`
 }
 
+// PolicyTiming contains only counts and timings. It is not model input.
+type PolicyTiming struct {
+	Elapsed, Conversation, PageTime, Summary, Judge time.Duration
+	Reads, Pages, Summaries, Judgments              int
+	ConversationFailed, Detached                    bool
+}
+
 // Options carries per-rule decision options.
 type Options struct {
+	Timing *PolicyTiming `json:"-"`
+	// Summary, if provided, holds the conversation checkpoint before and
+	// after Decide. Keep this out of both the request and the audit result.
+	Summary *convscope.SummaryCheckpoint `json:"-"`
 	// MinConfidence, when above 0, is a floor under the confidence the fast
 	// check needs to approve on its own.
 	MinConfidence float64
