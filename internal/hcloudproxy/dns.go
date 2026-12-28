@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/zksecurity/baxter/internal/auditlog"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/zksecurity/baxter/internal/auditlog"
 
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
@@ -22,10 +23,13 @@ type dnsGrant struct {
 }
 
 func (c grantCapabilities) hasAnyDNS() bool {
-	return len(c.dnsGrants) > 0
+	return c.dnsByRequest || len(c.dnsGrants) > 0
 }
 
 func (c grantCapabilities) allowsDNSZoneWide(zone string) bool {
+	if c.dnsByRequest {
+		return true
+	}
 	for _, g := range c.dnsGrants {
 		if g.zone == zone && g.recordName == "" {
 			return true
@@ -35,6 +39,9 @@ func (c grantCapabilities) allowsDNSZoneWide(zone string) bool {
 }
 
 func (c grantCapabilities) hasAnyDNSZoneWide() bool {
+	if c.dnsByRequest {
+		return true
+	}
 	for _, g := range c.dnsGrants {
 		if g.recordName == "" {
 			return true
@@ -44,6 +51,9 @@ func (c grantCapabilities) hasAnyDNSZoneWide() bool {
 }
 
 func (c grantCapabilities) allowsDNSZoneRead(zone string) bool {
+	if c.dnsByRequest {
+		return true
+	}
 	for _, g := range c.dnsGrants {
 		if g.zone == zone {
 			return true
@@ -53,6 +63,9 @@ func (c grantCapabilities) allowsDNSZoneRead(zone string) bool {
 }
 
 func (c grantCapabilities) allowsDNSRecord(zone, recordName string) bool {
+	if c.dnsByRequest {
+		return true
+	}
 	for _, g := range c.dnsGrants {
 		if g.zone != zone {
 			continue
@@ -65,6 +78,9 @@ func (c grantCapabilities) allowsDNSRecord(zone, recordName string) bool {
 }
 
 func (c grantCapabilities) allowsAnyDNSRecord(recordName string) bool {
+	if c.dnsByRequest {
+		return true
+	}
 	for _, g := range c.dnsGrants {
 		if g.recordName == "" || g.recordName == recordName {
 			return true
@@ -143,6 +159,9 @@ func (r *scopeResolver) projectZoneNames(ctx context.Context) ([]string, *policy
 
 // coversZoneApex reports whether a grant covers the apex of zone.
 func (c grantCapabilities) coversZoneApex(zone string) bool {
+	if c.dnsByRequest {
+		return true
+	}
 	for _, g := range c.dnsGrants {
 		if g.zone == zone && (g.recordName == "" || g.recordName == "@") {
 			return true
@@ -230,6 +249,9 @@ func (c grantCapabilities) mayCoverCertificateDomain(rawDomain string, knownZone
 			}
 		}
 	}
+	if c.dnsByRequest {
+		return true
+	}
 	minZone := authoritativeZone(canonBase, knownZones)
 	for _, g := range c.dnsGrants {
 		if minZone != "" && g.zone != minZone && !strings.HasSuffix(g.zone, "."+minZone) {
@@ -262,6 +284,9 @@ func (c grantCapabilities) coversCertificateDomain(rawDomain string, zones []str
 		return false
 	}
 
+	if c.dnsByRequest {
+		return true
+	}
 	if isWildcard {
 		// A wildcard also matches the apex of every separately hosted zone
 		// directly below its base, so each such zone needs coverage of its

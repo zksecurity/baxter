@@ -115,7 +115,7 @@ func TestVendoredPlex(t *testing.T) {
 func TestRenameDuringApproval(t *testing.T) {
 	svc, _ := lifetimePages(t, config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))})
 	identity := newUIIdentity(t, svc)
-	req, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{Identity: identity, Pairs: []credservice.PairInput{{Permission: "token:use", Target: "https://api.openai.com"}}})
+	req, err := submitReview(t.Context(), svc, identity, exampleTokenPolicy, "")
 	if err != nil {
 		t.Fatal(err)
 	}

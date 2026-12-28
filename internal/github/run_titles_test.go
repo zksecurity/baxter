@@ -33,7 +33,7 @@ func TestRunTitlesNeedTheirSource(t *testing.T) {
 		{"pull request", "pull_request", slug, nil, false},
 		{"pull request, issues only", "pull_request", slug, []string{issues}, false},
 		{"pull request, readable", "pull_request", slug, []string{pulls}, true},
-		{"pull request, writable", "pull_request", slug, []string{githubpolicy.PermPullRequestsWrite}, true},
+		{"pull request, writable", "pull_request", slug, []string{githubpolicy.PermPullRequestsWrite}, false},
 		{"review", "pull_request_review", slug, nil, false},
 		{"unknown event", "dynamic", slug, nil, false},
 		{"unknown event, pull requests only", "dynamic", slug, []string{pulls}, false},

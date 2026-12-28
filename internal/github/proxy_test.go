@@ -128,14 +128,6 @@ func TestGitHubProxyAuthorizationFailureReasons(t *testing.T) {
 			forbidBodyContains: "Missing GitHub token grant",
 		},
 		{
-			name:               "standing_limit",
-			err:                credservice.ErrStandingLimit,
-			wantStatus:         http.StatusTooManyRequests,
-			wantCode:           errcode.LimitReached,
-			wantBodyContains:   "Standing access limit",
-			forbidBodyContains: "Missing GitHub token grant",
-		},
-		{
 			name:               "active_identity_limit",
 			err:                credservice.ErrActiveIdentityLimit,
 			wantStatus:         http.StatusTooManyRequests,

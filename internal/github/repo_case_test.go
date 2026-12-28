@@ -54,28 +54,24 @@ func mixedCaseGitHub(t *testing.T) http.RoundTripper {
 // TestMixedCaseRepository runs bx gh reads against a repository with
 // capitals in its owner and name, resolved by Baxter's real repository
 // resolver against a GitHub that answers in its canonical spelling, under a
-// grant approved for the canonical spelling and under standing access, with
+// grant approved for the canonical spelling and under client policy, with
 // the agent spelling the repository either way.
 func TestMixedCaseRepository(t *testing.T) {
-	for _, standing := range []bool{false, true} {
+	for _, clientPolicy := range []bool{false, true} {
 		name := "approved grant"
-		if standing {
-			name = "standing access"
+		if clientPolicy {
+			name = "client policy"
 		}
 		t.Run(name, func(t *testing.T) {
 			upstream := mixedCaseGitHub(t)
 			gh := githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken), APIBaseURL: liveAPIBase}
-			access := &config.AccessEntry{Principals: []string{"user:" + liveApprover}}
-			if standing {
-				access = &config.AccessEntry{None: true}
+			program := `approval() :- request("gh.read").`
+			if clientPolicy {
+				program = `allow() :- request("gh.read","acme/widgets").`
 			}
 			cfg := &config.Config{
-				Instance:         "gw1",
-				CredentialGroups: map[string][]string{"reads": {"github:contents:read " + mixedCaseRepo, "github:pull-requests:read " + mixedCaseRepo, "github:issues:read " + mixedCaseRepo, "github:actions:read " + mixedCaseRepo}},
-				Access: map[string]*config.AccessEntry{
-					config.BuiltinPermRevoke: {Principals: []string{"user:" + liveApprover}},
-					"reads":                  access,
-				},
+				Instance: "gw1",
+				Owner:    liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: program}},
 				Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(12 * time.Hour))}},
 				GitHub:    gh,
 				LoadedAt:  time.Now().UTC(),
@@ -87,7 +83,7 @@ func TestMixedCaseRepository(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = mgr.Close() })
 			identity := enrollGitHub(t, mgr)
-			if !standing {
+			if !clientPolicy {
 				grantLive(t, mgr, identity, readPairs(mixedCaseRepo)...)
 			}
 			svc := NewService(mgr, nil, WithBaseURL(liveAPIBase), WithHTTPClient(&http.Client{Transport: upstream}))

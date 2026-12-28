@@ -15,7 +15,7 @@ func withRequestExpiry(cfg *config.Config, d time.Duration) *config.Config {
 }
 
 // TestRequestWindowConfigured checks that requests.expiry sets the window,
-// and that adding pairs to the pending request keeps it fixed from creation.
+// and that retrying the same proposal keeps it fixed from creation.
 func TestRequestWindowConfigured(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mgr := newTimingManager(t, withRequestExpiry(testConfig(), 2*time.Hour))
@@ -28,15 +28,12 @@ func TestRequestWindowConfigured(t *testing.T) {
 		}
 
 		time.Sleep(90 * time.Minute)
-		added, err := mgr.RequestAccess(t.Context(), RequestAccessInput{
-			Identity: identity,
-			Pairs:    []PairInput{{Permission: "github:pull-requests:read", Target: "example/test-repo"}},
-		})
+		added, err := mgr.CreateIntent(t.Context(), identity, CreateIntentInput{Policy: readAndFetchPolicy})
 		if err != nil || added.Status != RequestPending {
-			t.Fatalf("append to pending request = %+v, %v", added, err)
+			t.Fatalf("retry pending policy = %+v, %v", added, err)
 		}
 		if added.PendingID != req.PendingID || !added.ExpiresAt.Equal(req.ExpiresAt) {
-			t.Fatalf("append moved the window: pending %s expires %v, want %s expires %v", added.PendingID, added.ExpiresAt, req.PendingID, req.ExpiresAt)
+			t.Fatalf("retry moved the window: pending %s expires %v, want %s expires %v", added.PendingID, added.ExpiresAt, req.PendingID, req.ExpiresAt)
 		}
 
 		sleepUntil(t, t0.Add(2*time.Hour-time.Second))

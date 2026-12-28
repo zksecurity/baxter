@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/idp"
@@ -56,8 +58,8 @@ func startReloadFixture(t *testing.T, watch bool, edits ...func(*gatewayOptions,
 	var options gatewayOptions
 	raw, caPEM := makeGatewayFixture(t, "https://idp.example.com", f.groups, 0, nil, func(plain []byte) []byte {
 		f.plaintext = strings.NewReplacer(
-			"\nclients:", "\nclients:\n  removed-client:\n    token-hash: "+config.HashClientToken("gwc_removed_client____________________________A"),
-			"\naccess:", "\n  api: [\"token:use api\"]\n  pending: [\"token:use pending\"]\naccess:\n  api: none\n  pending: [\"user:approver-1\"]",
+			"\nclients:", "\nclients:\n  removed-client:\n    policy: 'allow() :- request(\"secret.use\",\"api\").'\n    token-hash: "+config.HashClientToken("gwc_removed_client____________________________A"),
+			"\n  test-agent:", "\n  test-agent:\n    policy: |\n      allow() :- request(\"secret.use\",\"api\").\n      approval() :- request(\"secret.use\",\"pending\").",
 		).Replace(string(plain)) + `secrets:
   api:
     value: original-value
@@ -210,12 +212,12 @@ func TestReloadChecksBootstrapAndReportsSafeDiagnostics(t *testing.T) {
 	}
 	raw := encryptGatewayFixture(t, []byte(noStatusMarker), f.groups, 0, nil)
 	expectReloadError(t, f.gateway, raw, "status-page.addr must be unencrypted")
-	openSecrets := strings.Replace(f.plaintext, `api: ["token:use api"]`, `api: ["token:use api", "token:redeem"]`, 1)
-	if openSecrets == f.plaintext {
-		t.Fatal("fixture missing the api group")
+	invalidPolicy := strings.Replace(f.plaintext, `allow() :- request("secret.use","api").`, `allow() :- request("secret.unknown").`, 1)
+	if invalidPolicy == f.plaintext {
+		t.Fatal("fixture missing client policy")
 	}
-	raw = encryptGatewayFixture(t, []byte(openSecrets), f.groups, 0, nil)
-	expectReloadError(t, f.gateway, raw, `access "none" covers token:redeem or token:delete`)
+	raw = encryptGatewayFixture(t, []byte(invalidPolicy), f.groups, 0, nil)
+	expectReloadError(t, f.gateway, raw, "clients.removed-client.policy")
 	misplacedAI := strings.Replace(f.plaintext, "\nagent-identity:\n", "\n# baxter-bootstrap\nagent-identity:\n", 1)
 	if misplacedAI == f.plaintext {
 		t.Fatal("fixture missing agent-identity section")
@@ -515,16 +517,13 @@ func TestReloadResolvesPendingDefaultLifetimeAtApproval(t *testing.T) {
 	})
 	ctx := context.Background()
 	svc := f.gateway.svc
-	request := func(slug, lifetime string) *credservice.RequestAccessResult {
+	request := func(slug, lifetime string) *credservice.CreateIntentResult {
 		t.Helper()
 		clockMu.Lock()
 		now = now.Add(time.Second)
 		clockMu.Unlock()
 		_, identity := reloadIdentity(t, svc, testBootstrapToken, slug)
-		r, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{
-			Identity: identity, Lifetime: lifetime,
-			Pairs: []credservice.PairInput{{Permission: "token:use", Target: "pending@" + reloadOrigin}},
-		})
+		r, err := svc.CreateIntent(ctx, identity, credservice.CreateIntentInput{Policy: pendingPolicy, Lifetime: lifetime})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -552,14 +551,14 @@ func TestReloadResolvesPendingDefaultLifetimeAtApproval(t *testing.T) {
 		t.Fatalf("approval page did not display the new default (HTTP %d): %v, view=%+v viewErr=%v, allowed=%v", resp.StatusCode, err, view, viewErr, !strings.Contains(string(html), "Not authorized"))
 	}
 	for _, tc := range []struct {
-		req    *credservice.RequestAccessResult
+		req    *credservice.CreateIntentResult
 		access time.Duration
 	}{
 		{pending, 10 * time.Minute}, {implicit, 10 * time.Minute}, {explicit, 12 * time.Hour},
 		{threeDays, 72 * time.Hour},
 	} {
 		view, err := svc.ApprovePageView(ctx, tc.req.RequestID)
-		if err != nil || len(view.PairViews) != 1 || view.PairViews[0].AccessDuration != tc.access {
+		if err != nil || view.Intent == nil || view.Intent.Lifetime != tc.access {
 			t.Fatalf("unexpected approval duration: %+v, %v", view, err)
 		}
 		res, err := svc.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce), tc.req.RequestID, "approver-1", nil)
@@ -571,7 +570,7 @@ func TestReloadResolvesPendingDefaultLifetimeAtApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, err := svc.ApprovePageView(ctx, pending.RequestID)
-	if err != nil || view.PairViews[0].AccessDuration != 10*time.Minute {
+	if err != nil || view.Intent.Lifetime != 10*time.Minute {
 		t.Fatalf("approved request did not retain its recorded terms: %v", err)
 	}
 }
@@ -589,13 +588,7 @@ func TestReloadRejectsApprovalOfStaleLifetime(t *testing.T) {
 	peer, identity := reloadIdentity(t, svc, testBootstrapToken, "stale-lifetimes")
 	ctx := t.Context()
 	refresh := true
-	req, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{
-		Identity: identity, Lifetime: "default", Refresh: &refresh,
-		Pairs: []credservice.PairInput{
-			{Permission: "token:use", Target: "api@" + reloadOrigin, Lifetime: "never"},
-			{Permission: "token:use", Target: "pending@" + reloadOrigin},
-		},
-	})
+	req, err := svc.CreateIntent(ctx, identity, credservice.CreateIntentInput{Policy: pendingPolicy, Lifetime: "default", Refresh: &refresh})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -615,9 +608,8 @@ func TestReloadRejectsApprovalOfStaleLifetime(t *testing.T) {
 		body, err := io.ReadAll(resp.Body)
 		html := string(body)
 		if err != nil || resp.StatusCode != http.StatusOK ||
-			!strings.Contains(html, `>`+lifetime+` Idle</span>`) ||
-			!strings.Contains(html, "No Expiry") {
-			t.Fatalf("GET approval did not show %q Idle and No Expiry (HTTP %d): %v", lifetime, resp.StatusCode, err)
+			!strings.Contains(html, `>`+lifetime+` Idle</span>`) {
+			t.Fatalf("GET approval did not show %q Idle (HTTP %d): %v", lifetime, resp.StatusCode, err)
 		}
 		return statusform.Approval(t, html)
 	}
@@ -655,23 +647,14 @@ func TestReloadRejectsApprovalOfStaleLifetime(t *testing.T) {
 	}
 
 	submit(open("12h"), http.StatusOK, `<h1>Access Approved</h1>`)
-	caps, err := svc.Capabilities(ctx, readmitReloadIdentity(t, svc, peer))
-	if err != nil || len(caps.LiveGrants) != 2 {
-		t.Fatalf("expected two approved grants: %+v, %v", caps, err)
+
+	current := readmitReloadIdentity(t, svc, peer)
+	approved, err := svc.ListIntents(ctx, current)
+	if err != nil || len(approved.Intents) != 1 {
+		t.Fatalf("approved policies: %+v %v", approved, err)
 	}
-	for _, g := range caps.LiveGrants {
-		switch g.Pairs[0].Target.Secret {
-		case "api":
-			if g.Lifetime != "never" || g.Refreshable || !g.ExpiresAt.IsZero() {
-				t.Fatalf("never grant differs from its approval pill: %+v", g)
-			}
-		case "pending":
-			if !g.Refreshable || !g.ExpiresAt.Equal(now.Add(12*time.Hour)) {
-				t.Fatalf("sliding grant differs from its approval pills: %+v", g)
-			}
-		default:
-			t.Fatalf("unexpected approved pair: %+v", g.Pairs)
-		}
+	if got := approved.Intents[0]; !got.Refreshable || !got.ExpiresAt.Equal(now.Add(12*time.Hour)) {
+		t.Fatalf("wrong policy terms: %+v", got)
 	}
 }
 
@@ -692,34 +675,42 @@ func readmitReloadIdentity(t *testing.T, svc *credservice.Manager, peer *http.Re
 
 const reloadOrigin = "https://api.example.internal"
 
+const pendingPolicy = `allow() :- request("secret.use","pending").`
+
+func reloadPair(t *testing.T, secret string) grants.Pair {
+	t.Helper()
+	pair, err := grants.ParsePair("token:use", secret+"@"+reloadOrigin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pair
+}
+
 func TestReloadConfigReconcilesSessions(t *testing.T) {
 	f := startReloadFixture(t, false)
 	svc, ctx := f.gateway.svc, t.Context()
 	peer, identity := reloadIdentity(t, svc, testBootstrapToken, "retained")
 	removedPeer, other := reloadIdentity(t, svc, "gwc_removed_client____________________________A", "removed")
-	request := func(identity credservice.Identity, secret string, lifetime string) *credservice.RequestAccessResult {
-		t.Helper()
-		res, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{Identity: identity, Lifetime: lifetime,
-			Pairs: []credservice.PairInput{{Permission: "token:use", Target: secret + "@" + reloadOrigin}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res
+
+	pair := reloadPair(t, "api")
+	removed, err := svc.Authorize(ctx, other, pair)
+	if err != nil {
+		t.Fatal(err)
 	}
-	grant := request(identity, "api", "never")
-	removed := request(other, "api", "never")
 	done, live := svc.SessionLive(removed.SessionID)
 	if !live {
 		t.Fatal("missing second client authority")
 	}
-	manual := request(identity, "pending", "")
-	if view, err := svc.ApprovePageView(ctx, manual.RequestID); err != nil {
-		t.Fatal(err)
-	} else if _, err := svc.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce), manual.RequestID, "approver-1", nil); err != nil {
+
+	policytest.Approve(t, svc, identity, pendingPolicy)
+	if _, err := svc.Authorize(ctx, identity, reloadPair(t, "pending")); err != nil {
 		t.Fatal(err)
 	}
-	pending := request(identity, "pending", "never")
-	before, err := svc.Authorize(ctx, identity, grant.Pairs[0])
+	pending, err := svc.CreateIntent(ctx, identity, credservice.CreateIntentInput{Policy: pendingPolicy, Lifetime: "1h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := svc.Authorize(ctx, identity, pair)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -730,7 +721,7 @@ func TestReloadConfigReconcilesSessions(t *testing.T) {
 	if err != nil || snap.Reload.At.IsZero() || snap.Reload.Error == "" {
 		t.Fatalf("missing reload failure status: %v", err)
 	}
-	if _, err := svc.Authorize(ctx, identity, grant.Pairs[0]); err != nil {
+	if _, err := svc.Authorize(ctx, identity, pair); err != nil {
 		t.Fatalf("invalid reload retired live authority: %v", err)
 	}
 	restart := strings.Replace(f.plaintext, "instance: gw1", "instance: gw2", 1)
@@ -743,7 +734,7 @@ func TestReloadConfigReconcilesSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity = readmitReloadIdentity(t, svc, peer)
-	after, err := svc.Authorize(ctx, identity, grant.Pairs[0])
+	after, err := svc.Authorize(ctx, identity, pair)
 	if err != nil || after.GrantID != before.GrantID || svc.Config().Secrets["api"].Value.Reveal() != "rotated-value" {
 		t.Fatalf("secret value rotation changed grant authority or failed to update config: %v", err)
 	}
@@ -756,9 +747,8 @@ func TestReloadConfigReconcilesSessions(t *testing.T) {
 		t.Fatalf("missing successful reload status: %v", err)
 	}
 
-	restricted := strings.ReplaceAll(rotated, "\n  api: none\n", "\n")
-	restricted = strings.ReplaceAll(restricted, "\n  pending: [\"user:approver-1\"]\n", "\n")
-	restricted = strings.Replace(restricted, "\n  removed-client:\n    token-hash: "+config.HashClientToken("gwc_removed_client____________________________A"), "", 1)
+	restricted := strings.Replace(rotated, `allow() :- request("secret.use","api").`+"\n      "+`approval() :- request("secret.use","pending").`, `deny() :- request(_).`, 1)
+	restricted = strings.Replace(restricted, "\n  removed-client:\n    policy: 'allow() :- request(\"secret.use\",\"api\").'\n    token-hash: "+config.HashClientToken("gwc_removed_client____________________________A"), "", 1)
 	if err := svc.Reload(f.encrypted(t, restricted)); err != nil {
 		t.Fatal(err)
 	}
@@ -784,24 +774,14 @@ func TestReloadConfigReconcilesSessions(t *testing.T) {
 	}
 }
 
-func TestReloadNarrowsGrantAndPreservesLifetime(t *testing.T) {
+func TestReloadNarrowsPolicyAndRechecksRemainingAccess(t *testing.T) {
 	f := startReloadFixture(t, false, func(_ *gatewayOptions, plain *string) {
-		*plain = strings.Replace(*plain, "pending: [\"user:approver-1\"]", "pending: none", 1)
+		*plain = strings.Replace(*plain, `approval() :- request("secret.use","pending").`, pendingPolicy, 1)
 	})
 	svc, ctx := f.gateway.svc, t.Context()
 	peer, identity := reloadIdentity(t, svc, testBootstrapToken, "narrowing")
-	hard := false
-	res, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{Identity: identity, Refresh: &hard, Pairs: []credservice.PairInput{
-		{Permission: "token:use", Target: "api@" + reloadOrigin},
-		{Permission: "token:use", Target: "pending@" + reloadOrigin},
-	}})
-	if err != nil || len(res.AutoGrantedPairs) != 2 {
-		t.Fatalf("request for two forwarding grants: %+v, %v", res, err)
-	}
-	byTarget := map[string]grants.Pair{}
-	for _, pair := range res.Pairs {
-		byTarget[pair.Target.Secret] = pair
-	}
+
+	byTarget := map[string]grants.Pair{"api": reloadPair(t, "api"), "pending": reloadPair(t, "pending")}
 	before, err := svc.Authorize(ctx, identity, byTarget["api"])
 	if err != nil {
 		t.Fatal(err)
@@ -811,7 +791,8 @@ func TestReloadNarrowsGrantAndPreservesLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := strings.NewReplacer(
-		"\n  pending: none\n", "\n",
+
+		pendingPolicy, `deny() :- request("secret.use","pending").`,
 		"idle: 12h", "idle: 10m",
 		"\ngithub:", "\ngithub:\n  repos: {acme/unrelated: {allowed-bases: [main]}}",
 	).Replace(f.plaintext)
@@ -828,8 +809,9 @@ func TestReloadNarrowsGrantAndPreservesLifetime(t *testing.T) {
 		t.Fatal("removed grant context is still active")
 	}
 	after, err := svc.Authorize(ctx, identity, byTarget["api"])
-	if err != nil || after.GrantID != before.GrantID || !after.ExpiresAt.Equal(before.ExpiresAt) {
-		t.Fatalf("surviving grant changed identity or lifetime: %+v, %v", after, err)
+
+	if err != nil || after.GrantID == before.GrantID || !after.ExpiresAt.Before(before.ExpiresAt) {
+		t.Fatalf("remaining access did not reflect the new policy and idle period: %+v %v", after, err)
 	}
 }
 
@@ -837,11 +819,11 @@ func TestConcurrencyConfigReloadAndIdentityRequests(t *testing.T) {
 	f := startReloadFixture(t, true)
 	svc, ctx := f.gateway.svc, t.Context()
 	peer, identity := reloadIdentity(t, svc, testBootstrapToken, "concurrent-reload")
-	grant, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []credservice.PairInput{
-		{Permission: "token:use", Target: "api@" + reloadOrigin},
-	}})
-	if err != nil || !grant.GrantedImmediately {
-		t.Fatalf("establish authority: %+v, %v", grant, err)
+
+	pair := reloadPair(t, "api")
+	grant, err := svc.Authorize(ctx, identity, pair)
+	if err != nil {
+		t.Fatal(err)
 	}
 	rotated := f.encrypted(t, strings.Replace(f.plaintext, "original-value", "rotated-value", 1))
 	next := f.path + ".next"
@@ -867,7 +849,7 @@ func TestConcurrencyConfigReloadAndIdentityRequests(t *testing.T) {
 					t.Errorf("enrollment unavailable during reload: %v", err)
 					return
 				}
-				use, err := svc.Authorize(ctx, current, grant.Pairs[0])
+				use, err := svc.Authorize(ctx, current, pair)
 				if errors.Is(err, credservice.ErrConfigChanged) {
 					continue
 				}
@@ -896,7 +878,7 @@ func TestConcurrencyConfigReloadAndIdentityRequests(t *testing.T) {
 	waitForReload(t, func() bool {
 		return svc.Config().Secrets["api"].Value.Reveal() == "rotated-value"
 	})
-	use, err := svc.Authorize(ctx, readmitReloadIdentity(t, svc, peer), grant.Pairs[0])
+	use, err := svc.Authorize(ctx, readmitReloadIdentity(t, svc, peer), pair)
 	if err != nil || use.GrantID != grant.GrantID {
 		t.Fatalf("watcher reload changed established authority: %+v, %v", use, err)
 	}
@@ -911,13 +893,17 @@ func TestReloadDoesNotReviveExpiredAuthority(t *testing.T) {
 	})
 	svc, ctx := f.gateway.svc, t.Context()
 	peer, identity := reloadIdentity(t, svc, testBootstrapToken, "old-deadline")
-	res, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{Identity: identity, Pairs: []credservice.PairInput{
-		{Permission: "token:use", Target: "pending@" + reloadOrigin},
-	}})
+
+	res, err := svc.CreateIntent(ctx, identity, credservice.CreateIntentInput{Policy: pendingPolicy})
 	if err != nil || res.Status != credservice.RequestPending {
 		t.Fatalf("pending request: %+v, %v", res, err)
 	}
-	done, live := svc.SessionLive(res.SessionID)
+
+	view, err := svc.ApprovePageView(ctx, res.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, live := svc.SessionLive(view.SessionID)
 	if !live {
 		t.Fatal("fixture authority was not live")
 	}
@@ -937,7 +923,7 @@ func TestReloadDoesNotReviveExpiredAuthority(t *testing.T) {
 	if _, err := svc.Admit(peer); err == nil {
 		t.Fatal("reload admitted the expired agent again")
 	}
-	view, err := svc.ApprovePageView(ctx, res.RequestID)
+	view, err = svc.ApprovePageView(ctx, res.RequestID)
 	if !errors.Is(err, credservice.ErrRequestNotFound) {
 		t.Fatalf("reload revived expired pending approval: %+v, %v (want ErrRequestNotFound)", view, err)
 	}

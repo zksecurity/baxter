@@ -503,14 +503,9 @@ func TestPRMergeGuards(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{
-				Instance:  "test-gw",
+				Instance: "test-gw", Owner: liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
+
 				Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-				CredentialGroups: map[string][]string{
-					"all-github": {"github:* *", "github:contents:write *@*"},
-				},
-				Access: map[string]*config.AccessEntry{
-					"all-github": {Principals: []string{"user:alice"}},
-				},
 				GitHub: githubpolicy.GitHubConfig{
 					Token: secret.New(liveGitHubToken),
 				},
@@ -939,14 +934,9 @@ func TestBranchWithHash_PRCreateEditAndMerge(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &config.Config{
-				Instance:  "test-gw",
+				Instance: "test-gw", Owner: liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
+
 				Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-				CredentialGroups: map[string][]string{
-					"all-github": {"github:* *", "github:contents:write *@*"},
-				},
-				Access: map[string]*config.AccessEntry{
-					"all-github": {Principals: []string{"user:alice"}},
-				},
 				GitHub: githubpolicy.GitHubConfig{
 					Token: secret.New(liveGitHubToken),
 					Repos: map[string]githubpolicy.RepoPolicy{
@@ -1080,14 +1070,9 @@ func TestPRAllowedNonDefaultBases(t *testing.T) {
 	newFixture := func(t *testing.T, allowedBases []string, contentsGrant string, prBase, secondBase string) (*Service, credservice.Identity, *atomic.Int32, *atomic.Int32) {
 		t.Helper()
 		cfg := &config.Config{
-			Instance:  "test-gw",
+			Instance: "test-gw", Owner: liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
+
 			Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-			CredentialGroups: map[string][]string{
-				"all-github": {"github:* *", "github:contents:write *@*"},
-			},
-			Access: map[string]*config.AccessEntry{
-				"all-github": {Principals: []string{"user:alice"}},
-			},
 			GitHub: githubpolicy.GitHubConfig{
 				Token: secret.New(liveGitHubToken),
 			},
@@ -1488,14 +1473,9 @@ func TestBranchNamesPreservedByteForByte(t *testing.T) {
 	newFixture := func(t *testing.T, allowedBases []string, contentsGrant, initialBase, secondBase string) (*Service, credservice.Identity, *string, *atomic.Int32) {
 		t.Helper()
 		cfg := &config.Config{
-			Instance:  "test-gw",
+			Instance: "test-gw", Owner: liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
+
 			Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-			CredentialGroups: map[string][]string{
-				"all-github": {"github:* *", "github:contents:write *@*"},
-			},
-			Access: map[string]*config.AccessEntry{
-				"all-github": {Principals: []string{"user:alice"}},
-			},
 			GitHub: githubpolicy.GitHubConfig{
 				Token: secret.New(liveGitHubToken),
 			},
@@ -1661,14 +1641,9 @@ func TestGitHubResponsesRejectInvalidUTF8AndUnpairedSurrogates(t *testing.T) {
 	for _, tc := range cases {
 		t.Run("pr_create_default_branch_"+tc.name, func(t *testing.T) {
 			cfg := &config.Config{
-				Instance:  "test-gw",
+				Instance: "test-gw", Owner: liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
+
 				Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-				CredentialGroups: map[string][]string{
-					"all-github": {"github:* *", "github:contents:write *@*"},
-				},
-				Access: map[string]*config.AccessEntry{
-					"all-github": {Principals: []string{"user:alice"}},
-				},
 				GitHub: githubpolicy.GitHubConfig{
 					Token: secret.New(liveGitHubToken),
 				},
@@ -1719,14 +1694,9 @@ func TestGitHubResponsesRejectInvalidUTF8AndUnpairedSurrogates(t *testing.T) {
 
 		t.Run("pr_merge_baseRefName_"+tc.name, func(t *testing.T) {
 			cfg := &config.Config{
-				Instance:  "test-gw",
+				Instance: "test-gw", Owner: liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
+
 				Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-				CredentialGroups: map[string][]string{
-					"all-github": {"github:* *", "github:contents:write *@*"},
-				},
-				Access: map[string]*config.AccessEntry{
-					"all-github": {Principals: []string{"user:alice"}},
-				},
 				GitHub: githubpolicy.GitHubConfig{
 					Token: secret.New(liveGitHubToken),
 				},

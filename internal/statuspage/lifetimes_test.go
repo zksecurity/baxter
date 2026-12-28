@@ -2,7 +2,6 @@ package statuspage
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -33,8 +32,10 @@ func lifetimePages(t *testing.T, bounds config.LifetimeBounds) (*credservice.Man
 			Inject:       secretpolicy.InjectConfig{Header: "Authorization: Bearer {}"},
 		},
 	}
-	cfg.CredentialGroups["capped"] = []string{"token:use openai@https://api.openai.com"}
-	cfg.Access["capped"] = &config.AccessEntry{Principals: []string{"user:approver-1"}, Lifetimes: bounds}
+	if bounds.Idle != nil {
+		cfg.Lifetimes.Idle = bounds.Idle
+	}
+	cfg.Lifetimes.Max = bounds.Max
 	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
 	if err != nil {
 		t.Fatal(err)
@@ -66,9 +67,7 @@ func TestApprovalAndSessionPagesShowTheMaximumLifetime(t *testing.T) {
 		Max:  new(config.Lifetime(time.Hour)),
 	})
 	identity := newUIIdentity(t, svc)
-	res, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: identity,
-		Pairs: []credservice.PairInput{{Permission: "token:use", Target: "https://api.openai.com"}},
-	})
+	res, err := submitReview(t.Context(), svc, identity, exampleTokenPolicy, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,9 +101,7 @@ func TestApprovalAndSessionPagesShowTheMaximumLifetime(t *testing.T) {
 func TestMaximumBelowTheGatewayIdleShowsAFixedGrant(t *testing.T) {
 	svc, get := lifetimePages(t, config.LifetimeBounds{Max: new(config.Lifetime(time.Hour))})
 	identity := newUIIdentity(t, svc)
-	res, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: identity,
-		Pairs: []credservice.PairInput{{Permission: "token:use", Target: "https://api.openai.com"}},
-	})
+	res, err := submitReview(t.Context(), svc, identity, exampleTokenPolicy, "")
 	if err != nil {
 		t.Fatal(err)
 	}

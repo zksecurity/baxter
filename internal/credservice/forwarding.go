@@ -2,7 +2,6 @@ package credservice
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
@@ -11,54 +10,6 @@ import (
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
-
-// AuthorizeForwardingGrant checks a forwarding pair for an identity. An empty
-// grant ID selects a backing for inspection. Subsequent checks use that exact
-// ID, so a change in preference cannot switch the backing of an operation.
-func (m *Manager) AuthorizeForwardingGrant(ctx context.Context, identity Identity, pair grants.Pair, grantID string) (*AuthorizationResult, error) {
-	if (pair.Target.Kind != grants.TargetDestination || pair.Permission != "token:use") &&
-		pair.Target.Kind != grants.TargetCloudflare {
-		return nil, ErrAccessDenied
-	}
-	c, err := m.getCore()
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	defer c.unlock()
-	now := c.now().UTC()
-	s, err := c.slotForIdentityLocked(identity, now)
-	if grantID == "" && (err == nil || errors.Is(err, errNoAuthoritySlot)) {
-		var g *grantState
-		if s != nil {
-			g = c.findLiveGrantForPairLocked(s, pair, now, 0)
-		}
-		if g == nil && pair.Target.Kind != grants.TargetCloudflare {
-			s, g, err = c.standingBearerGrantLocked(identity, s, bearerAudience{pair: pair}, "", now)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if s == nil {
-			return nil, ErrInvalidSession
-		}
-		return c.authorizeSessionLocked(WithoutGrantActivity(ctx), s, pair, now, 0, g, false)
-	}
-	if err != nil {
-		return nil, err
-	}
-	g := s.grants[grantID]
-	if g == nil || !g.allowsCall(toolOperation{}) || !c.isGrantLiveLocked(g, now) || !grants.Covers(g.pairs[0], pair) {
-		return nil, ErrAccessDenied
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if countsAsUse(ctx) {
-		g.use(s, now)
-	}
-	return c.authorizeSessionLocked(WithoutGrantActivity(ctx), s, pair, now, 0, g, false)
-}
 
 // A grant can share one provider credential across the bearers that have
 // used it. Cancelling the last reference also cleans up a pending mint.

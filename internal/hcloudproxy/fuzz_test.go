@@ -2,7 +2,6 @@ package hcloudproxy
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -129,17 +128,8 @@ func FuzzPolicyProxy(f *testing.F) {
 			Addr:    "127.0.0.1:8444",
 			BaseURL: "https://status.example.internal",
 		},
-		IDP: config.IDPConfig{Issuer: "https://idp.example.com", ClientID: "fuzz-ui"},
-		CredentialGroups: map[string][]string{
-			"all-hcloud":   {"hcloud:* *"},
-			"all-hstorage": {"hetzner:storage:* *"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:approver"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:approver"}},
-			"all-hcloud":               {Principals: []string{"user:approver"}},
-			"all-hstorage":             {Principals: []string{"user:approver"}},
-		},
+		IDP:   config.IDPConfig{Issuer: "https://idp.example.com", ClientID: "fuzz-ui"},
+		Owner: "approver", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(1 * time.Hour))},
 		},
@@ -160,16 +150,16 @@ func FuzzPolicyProxy(f *testing.F) {
 	f.Cleanup(func() { _ = svc.Close() })
 
 	auth := &testAuthorizer{svc: svc}
-	mintPairs := func(pairs ...credservice.PairInput) string {
+	mintPairs := func(pairs ...fixturePair) string {
 		identity := auth.admit(f)
-		res, err := approveAccess(svc, context.Background(), credservice.RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: pairs})
-		if err != nil || !res.GrantedImmediately {
+		res, err := approveAccess(svc, f, fixtureInput{Identity: identity, Pairs: pairs})
+		if err != nil {
 			f.Fatalf("grant %+v failed: err=%v res=%+v", pairs, err, res)
 		}
 		return auth.bind(identity, pairs[0])
 	}
 	mint := func(perm, target string) string {
-		return mintPairs(credservice.PairInput{Permission: perm, Target: target})
+		return mintPairs(fixturePair{Permission: perm, Target: target})
 	}
 
 	tokens := []string{
@@ -179,7 +169,7 @@ func FuzzPolicyProxy(f *testing.F) {
 		mint("hcloud:dns", "staging/example.com/www"),
 		mint("hetzner:storage:write", "staging[env=dev]"),
 		mint("hcloud:write", "staging"),
-		mintPairs(credservice.PairInput{Permission: "hcloud:write", Target: "staging"}, credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"}),
+		mintPairs(fixturePair{Permission: "hcloud:write", Target: "staging"}, fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"}),
 	}
 
 	proxy := NewHandler(auth, log,

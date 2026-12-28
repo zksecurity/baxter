@@ -79,7 +79,7 @@ func scenarioRepository(t *testing.T, w http.ResponseWriter, r *http.Request) {
 // git verify-commit -> push under agent/<name>/ -> refused pushes (outside
 // prefix, force push, branch delete) and wrong-author commit -> upstream change
 // + fetch/pull -> mid-session
-// grant revocation causing subsequent push and signing to fail with bx add hints.
+// grant revocation causing subsequent push and signing to fail with review hints.
 func TestGitScenarioEndToEnd(t *testing.T) {
 	t.Parallel()
 	gitBin, _ := requireGitBinary(t)
@@ -201,22 +201,14 @@ func TestGitScenarioEndToEnd(t *testing.T) {
 				scenarioRepoSlug: {AllowedBases: []string{"main"}},
 			},
 		},
-		CredentialGroups: map[string][]string{
-			"scenario-standing": {
-				"github:contents:read",
-				"github:contents:write *@agent/{agent}/*",
-				"github:pull-requests:write",
-				"sign:commit",
-			},
-			"scenario-main": {"github:contents:write *@main"},
-		},
-		Access: map[string]*config.AccessEntry{
-			"scenario-standing":      {None: true},
-			"scenario-main":          {Principals: []string{"user:operator"}},
-			config.BuiltinPermRevoke: {Principals: []string{"user:operator"}},
-		},
+		Owner: "operator",
 		Clients: map[string]config.ClientConfig{
-			"dev": {TokenHash: config.HashClientToken(token)},
+			"dev": {Policy: `allow() :- request("git.fetch").
+allow() :- request("git.push",Repo,Branch), matches(Branch,"agent/{agent}/.+").
+approval() :- request("git.push",_, "main").
+allow() :- request("gh.pr.create").
+allow() :- request("gh.read").
+allow() :- request("sign.commit").`, TokenHash: config.HashClientToken(token)},
 		},
 		AgentIdentity: &config.AgentIdentityConfig{
 			NameStateDir: nsDir,
@@ -283,19 +275,6 @@ func TestGitScenarioEndToEnd(t *testing.T) {
 		t.Fatalf("bx init failed: %s", errOut)
 	}
 	agentName := initOutputName(t, string(initOut))
-
-	// 2. bx add of approval-free pairs reports standing access: no grant.
-	code, addOut, errOut := runSubprocess(t, wsDir, env, nil, gwBin, "add",
-		"github:contents:read="+scenarioRepoSlug,
-		"github:contents:write="+scenarioRepoSlug+"@agent/"+agentName+"/*",
-		"github:pull-requests:write="+scenarioRepoSlug,
-		"sign:commit",
-	)
-	if code != 0 || !strings.Contains(string(addOut), "\nstanding sign:commit") ||
-		!strings.Contains(string(addOut), "\nstanding github:contents:write "+strings.ToLower(scenarioRepoSlug)+"@agent/"+agentName+"/*") ||
-		strings.Contains(string(addOut), "grant_id=") {
-		t.Fatalf("bx add of standing pairs (code=%d): out=%s err=%s", code, addOut, errOut)
-	}
 
 	// Verify capabilities advertise signing key and commit identity.
 	code, capsOut, errOut := runSubprocess(t, wsDir, env, nil, gwBin, "caps", "--full", "--json")
@@ -372,7 +351,7 @@ func TestGitScenarioEndToEnd(t *testing.T) {
 	// (b) Tag and notes pushes -> refused
 	if code, _, errOut := runGitMirrorSubprocess(t, cloneDir, env, gwBin, "git", "push", "origin", "HEAD:refs/tags/v1.0.0"); code == 0 {
 		t.Fatalf("tag push unexpectedly succeeded")
-	} else if !strings.Contains(string(errOut), "missing github:contents:write "+scenarioRepoSlug+"@tag:v1.0.0; Baxter policy does not allow it: ask the human)") {
+	} else if !strings.Contains(string(errOut), "access denied for github:contents:write "+scenarioRepoSlug+"@tag:v1.0.0. Baxter policy denies this request. Tell the user)") {
 		t.Fatalf("tag push missing policy refusal:\n%s", errOut)
 	}
 	if code, _, errOut := runGitMirrorSubprocess(t, cloneDir, env, gwBin, "git", "push", "origin", "HEAD:refs/notes/commits"); code == 0 {
@@ -384,7 +363,7 @@ func TestGitScenarioEndToEnd(t *testing.T) {
 	// (c) Branch delete -> refused
 	if code, _, errOut := runGitMirrorSubprocess(t, cloneDir, env, gwBin, "git", "push", "origin", "--delete", ownBranch); code == 0 {
 		t.Fatalf("branch delete unexpectedly succeeded")
-	} else if !strings.Contains(string(errOut), "missing github:contents:write "+scenarioRepoSlug+"@"+ownBranch+" delete; Baxter policy does not allow it: ask the human)") {
+	} else if !strings.Contains(string(errOut), "access denied for github:contents:write "+scenarioRepoSlug+"@"+ownBranch+" delete. Baxter policy denies this request. Tell the user)") {
 		t.Fatalf("branch delete missing policy refusal:\n%s", errOut)
 	}
 	if got := strings.TrimSpace(mustRunGitBin(t, gitBin, upBare, env, "rev-parse", "refs/heads/"+ownBranch)); got != featOID {
@@ -451,13 +430,11 @@ func TestGitScenarioEndToEnd(t *testing.T) {
 	runScenarioRelayCloneShapes(t, gitBin, gwBin, wsDir, env, upBare, upMainOID, "agent/"+agentName+"/submodule", cloneDir)
 
 	// 8. Approve a main branch grant before testing revocation.
-	code, mainOut, errOut := runSubprocess(t, wsDir, env, nil, gwBin, "add",
-		"github:contents:write="+scenarioRepoSlug+"@main",
-	)
+	code, mainOut, errOut := runSubprocess(t, wsDir, env, fmt.Appendf(nil, `allow() :- request("git.push","github.com/%s","main").`, strings.ToLower(scenarioRepoSlug)), gwBin, "request", "--policy", "-")
 	_, rest, _ := strings.Cut(string(mainOut), "request_id: ")
 	mainRequest, _, _ := strings.Cut(rest, "\n")
 	if exitCode(code) != exitPending || !strings.Contains(string(mainOut), "status: pending") || mainRequest == "" {
-		t.Fatalf("bx add @main (code=%d): out=%s err=%s", code, mainOut, errOut)
+		t.Fatalf("bx request for main (code=%d): out=%s err=%s", code, mainOut, errOut)
 	}
 	view, err := unlocked.ApprovePageView(context.Background(), mainRequest)
 	if err != nil {
@@ -468,7 +445,7 @@ func TestGitScenarioEndToEnd(t *testing.T) {
 		t.Fatalf("approve @main: %v", err)
 	}
 	// 9. Revoke grants mid-session: the approved main grant ends, so the next
-	// push to main fails with a bx add hint, while standing access (signing
+	// push to main fails with a policy review hint, while standing access (signing
 	// and the agent's own branches) is not a grant and keeps working.
 	snap, err := unlocked.StatusSnapshot(context.Background())
 	if err != nil {
@@ -476,8 +453,8 @@ func TestGitScenarioEndToEnd(t *testing.T) {
 	}
 	revoked := 0
 	for _, sv := range snap.Sessions {
-		for _, g := range sv.Grants {
-			if err := unlocked.RevokeGrant(context.Background(), sv.ID, g.ID, "operator", []string{"admins"}); err != nil {
+		for _, g := range sv.Intents {
+			if err := unlocked.RevokeIntent(context.Background(), sv.ID, g.ID, "operator", []string{"admins"}); err != nil {
 				t.Fatalf("RevokeGrant(%s): %v", g.ID, err)
 			}
 			revoked++
@@ -501,8 +478,8 @@ func TestGitScenarioEndToEnd(t *testing.T) {
 	// Forced, so that git sends the update and Baxter decides.
 	if code, _, errOut := runGitMirrorSubprocess(t, cloneDir, env, gwBin, "git", "push", "origin", "+HEAD:refs/heads/main"); code == 0 {
 		t.Fatal("push to main after revoke unexpectedly succeeded")
-	} else if !strings.Contains(string(errOut), "bx add 'github:contents:write="+scenarioRepoSlug+"@main'") {
-		t.Fatalf("push to main after revoke missing bx add hint:\n%s", errOut)
+	} else if !strings.Contains(string(errOut), "bx request --policy") {
+		t.Fatalf("push to main after revoke missing review hint:\n%s", errOut)
 	}
 }
 

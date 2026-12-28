@@ -165,7 +165,7 @@ func TestConcurrencyRevokeCutsOffStream(t *testing.T) {
 			logBuf := &streamAbortAudit{aborted: make(chan struct{})}
 			defer close(up.release)
 			front := newStreamingFrontWithLog(t, h, up, logBuf)
-			tok, sessID, grantID := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+			tok, sessID, grantID := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -322,7 +322,7 @@ func TestConcurrencyRevokeDeniesBufferedZoneResponse(t *testing.T) {
 	h := newTestHarness(t)
 	up := startStreamingZoneUpstream(t, false)
 	front := newStreamingFront(t, h, up)
-	tok, sessID, grantID := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+	tok, sessID, grantID := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
 
 	done := make(chan streamResult, 1)
 	go func() { done <- fetchResponsePath(front, "/hcloud/staging/v1/zones/example.com", tok) }()
@@ -356,7 +356,7 @@ func TestConcurrencyTruncatedUpstreamBody(t *testing.T) {
 		h := newTestHarness(t)
 		up := startStreamingUpstream(t, true)
 		front := newStreamingFront(t, h, up)
-		tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+		tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 
 		res := fetchResponsePath(front, "/hcloud/staging/v1/servers", tok)
 		if res.status != http.StatusOK || res.err == nil {
@@ -368,7 +368,7 @@ func TestConcurrencyTruncatedUpstreamBody(t *testing.T) {
 		h := newTestHarness(t)
 		up := startStreamingZoneUpstream(t, true)
 		front := newStreamingFront(t, h, up)
-		tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+		tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
 
 		res := fetchResponsePath(front, "/hcloud/staging/v1/zones/example.com", tok)
 		if res.err != nil || res.status != http.StatusBadGateway || string(res.body) != "upstream returned an invalid zone response\n" {
@@ -399,7 +399,7 @@ func TestConcurrencyStreamsCompleteWhileOthersRevoked(t *testing.T) {
 	streams := make([]*stream, n)
 	for i := range streams {
 		up := startStreamingUpstream(t, false)
-		tok, sessID, grantID := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+		tok, sessID, grantID := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 		streams[i] = &stream{
 			up: up, front: newStreamingFront(t, h, up),
 			tok: tok, sessID: sessID, grantID: grantID,
@@ -503,13 +503,13 @@ func TestConcurrencyRefreshedGrantExtendsUpstreamBody(t *testing.T) {
 				t.Fatal(err)
 			}
 			refresh := true
-			grantRes, err := approveAccess(h.svc, t.Context(), credservice.RequestAccessInput{Lifetime: "default",
+			grantRes, err := approveAccess(h.svc, t, fixtureInput{
 				Identity: identity,
-				Pairs: []credservice.PairInput{
+				Pairs: []fixturePair{
 					{Permission: "hcloud:read", Target: "staging", Lifetime: "2s", Refresh: &refresh},
 				},
 			})
-			if err != nil || !grantRes.GrantedImmediately || grantRes.ExpiresAt.IsZero() {
+			if err != nil || grantRes.ExpiresAt.IsZero() {
 				t.Fatalf("issue refreshable grant: %+v, %v", grantRes, err)
 			}
 			initialEnd := grantRes.ExpiresAt
@@ -526,11 +526,10 @@ func TestConcurrencyRefreshedGrantExtendsUpstreamBody(t *testing.T) {
 			if err := json.Unmarshal(out.Body.Bytes(), &issued); err != nil || out.Code != http.StatusOK || issued.Token == "" {
 				t.Fatalf("issue bearer: status=%d body=%q err=%v", out.Code, out.Body.String(), err)
 			}
-			// Project-wide bearers are capped at the live grant deadline.
-			if issued.ExpiresAt.After(initialEnd) {
-				t.Fatalf("bearer expiry %v after grant deadline %v", issued.ExpiresAt, initialEnd)
+			// A bearer is a transport handle. The selected decision still bounds the request below.
+			if issued.ExpiresAt.Before(initialEnd) {
+				t.Fatalf("bearer expires before the selected grant: %v", issued.ExpiresAt)
 			}
-
 			// Wait ~1.1s before dispatching so FinishUse refreshes the 2s grant
 			// well past initialEnd (~+1.1s extension).
 			time.Sleep(1100 * time.Millisecond)
@@ -723,16 +722,16 @@ func TestConcurrencyRevokeCommittedStreamWithReadyTailReadsZeroTailBytes(t *test
 			handler := enrolled.WithTLSPeer(proxy)
 			var tok, sessID, grantID string
 			if mode == "selected_project_bearer" {
-				var gs []*credservice.RequestAccessResult
+				var gs []*credservice.AuthorizationResult
 				var peer *http.Request
 				tok, gs, peer = issueRealProjectBearerFrom(t, h.svc, "staging", front.Listener.Addr().String(),
-					credservice.PairInput{Permission: "hcloud:read", Target: "staging"},
-					credservice.PairInput{Permission: "hetzner:storage:read", Target: "staging"},
+					fixturePair{Permission: "hcloud:read", Target: "staging"},
+					fixturePair{Permission: "hetzner:storage:read", Target: "staging"},
 				)
 				handler = withForwardingPeer(h.svc, peer, proxy)
 				sessID, grantID = gs[0].SessionID, gs[0].GrantID
 			} else {
-				tok, sessID, grantID = h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+				tok, sessID, grantID = h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 			}
 			front.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				handler.ServeHTTP(&pausedAfterFirstBodyFlushWriter{

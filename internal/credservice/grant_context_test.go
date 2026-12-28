@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/zksecurity/baxter/internal/bearer"
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
@@ -94,20 +93,13 @@ func TestConcurrencyBindContextAndRevoke(t *testing.T) {
 
 func TestBearerContextEndsWithRevoke(t *testing.T) {
 	cfg := testConfig()
-	cfg.CredentialGroups["forwarding"] = []string{"token:use openai"}
-	cfg.Access["forwarding"] = &config.AccessEntry{None: true}
+	testPolicy(cfg, `allow() :- request("secret.use","openai").`)
 	mgr, err := newTestManager(t, cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer mgr.Close()
 	peer, identity := enrollTestPeer(t, mgr)
-	grant, err := mgr.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-		{Permission: "token:use", Target: "https://api.openai.com", Lifetime: "1h"},
-	}})
-	if err != nil || !grant.GrantedImmediately {
-		t.Fatalf("grant: %+v, %v", grant, err)
-	}
 	b := controlResult[bearerOutput](t, control(mgr, t.Context(), peer, http.MethodPost, routeBearers,
 		`{"audience":"token/openai@https://api.openai.com"}`), http.StatusOK)
 	ctx := forwardingContext(bearer.RequestContext(httptest.NewRequest(http.MethodGet, enrolled.Origin+"/", nil)), identity)
@@ -153,5 +145,36 @@ func TestPushAdmissionEndsWithIntent(t *testing.T) {
 	}
 	if bound.Err() == nil {
 		t.Fatal("the revoke returned before the push was cancelled")
+	}
+}
+
+func TestPushAdmissionEndsWithReviewedPolicy(t *testing.T) {
+	cfg := intentTestConfig(t, "https://luna.invalid/v1/decisions")
+	testPolicy(cfg, `approval() :- request("git.push").`)
+	mgr, _, id := newIntentTestManager(t, cfg, nil, nil)
+	review, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Policy: `allow() :- request("git.push","github.com/acme/app","release").`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveIntentForTest(t, mgr, review.RequestID, "alice")
+	snap, err := mgr.StatusSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID := snap.Sessions[0].ID
+	auth, err := mgr.AuthorizeGitPush(t.Context(), sessionID, "acme", "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound, unbind := auth.BindContext(t.Context())
+	defer unbind()
+	if bound.Err() != nil {
+		t.Fatal("policy failed to admit a push")
+	}
+	if err := mgr.RevokeIntent(t.Context(), sessionID, review.IntentID, "alice", nil); err != nil {
+		t.Fatal(err)
+	}
+	if bound.Err() == nil {
+		t.Fatal("push admission survived policy revocation")
 	}
 }

@@ -3,15 +3,13 @@ package hcloudproxy
 import (
 	"fmt"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/credservice"
 )
 
 func TestDNSZoneAndRecordGrantScope(t *testing.T) {
 	h := newTestHarness(t)
 	h.api.seed("staging", "/zones", 201, "other.org", map[string]string{}, nil)
-	zoneTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"})
-	recTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+	zoneTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"})
+	recTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
 
 	runProbes(t, h, zoneTok, []probe{
 		{"zone delete", "DELETE", cl + "/zones/example.com", ``, "deny"},
@@ -69,11 +67,11 @@ func TestDNSZoneAndRecordGrantScope(t *testing.T) {
 
 	t.Run("managed_cert_coverage", func(t *testing.T) {
 		zw, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"})
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"})
 		rw, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
 		mc := func(d string) string {
 			return fmt.Sprintf(`{"name":"c","type":"managed","domain_names":[%s]}`, d)
 		}
@@ -106,9 +104,9 @@ func TestDNSZoneLabelsAndChildZones(t *testing.T) {
 		h := newTestHarness(t)
 		h.api.seed("staging", "/zones", 201, "other.org", map[string]string{}, nil)
 		tok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/other.org"},
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/other.org"},
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"},
 		)
 		mustDeny(t, h, "POST", cl+"/zones/other.org/actions/import_zonefile", tok, `{"zonefile":"x"}`)
 		mustDeny(t, h, "DELETE", cl+"/zones/other.org", tok, ``)
@@ -118,11 +116,11 @@ func TestDNSZoneLabelsAndChildZones(t *testing.T) {
 		mustDeny(t, h, "DELETE", cl+"/zones/other.org", tok, ``)
 
 		// A DNS-only grant cannot change labels even on its own zone.
-		dnsOnly, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"})
+		dnsOnly, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"})
 		mustDeny(t, h, "PUT", cl+"/zones/example.com", dnsOnly, `{"labels":{"env":"dev"}}`)
 
 		// Label-scoped write: same rules as other resources.
-		w, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+		w, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 		mustDeny(t, h, "PUT", cl+"/zones/other.org", w, `{"labels":{"env":"dev"}}`)           // zone not in scope
 		mustDeny(t, h, "PUT", cl+"/zones/example.com", w, `{"labels":{"env":"prod"}}`)        // ownership label change
 		mustDeny(t, h, "PUT", cl+"/zones/example.com", w, `{"labels":{"env":"dev","a":"b"}}`) // key not in agent_label_keys
@@ -131,24 +129,24 @@ func TestDNSZoneLabelsAndChildZones(t *testing.T) {
 			t.Errorf("zone label update not forwarded by zone ID: %s", fw.Path)
 		}
 		wl := newTestHarnessWithAgentLabels(t, []string{"team"})
-		wlTok, _, _ := wl.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+		wlTok, _, _ := wl.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 		mustForward(t, wl, "PUT", cl+"/zones/example.com", wlTok, `{"labels":{"env":"dev","team":"a"}}`)
 
 		// Unscoped write may set ordinary zone labels only. Zone creation with ordinary labels needs write too.
-		all, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+		all, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 		mustDeny(t, h, "PUT", cl+"/zones/other.org", all, `{"labels":{"env":"dev"}}`)
 		mustForward(t, h, "PUT", cl+"/zones/other.org", all, `{"labels":{"app":"dev"}}`)
 		dangerDNS, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/new.org"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+			fixturePair{Permission: "hcloud:dns", Target: "staging/new.org"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
 		mustDeny(t, h, "POST", cl+"/zones", dangerDNS, `{"name":"new.org","mode":"primary","labels":{"env":"dev"}}`)
 		mustForward(t, h, "POST", cl+"/zones", dangerDNS, `{"name":"new.org","mode":"primary"}`)
 
 		// Label-scoped dangerous DNS operations use the zone's labels as they
 		// were before the request.
 		scoped, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+			fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
 		mustForward(t, h, "POST", cl+"/zones/example.com/actions/import_zonefile", scoped, `{"zonefile":"x"}`)
 		h.api.seed("staging", "/zones", 200, "example.com", map[string]string{"env": "prod"}, nil)
 		mustDeny(t, h, "POST", cl+"/zones/example.com/actions/import_zonefile", scoped, `{"zonefile":"x"}`)
@@ -159,8 +157,8 @@ func TestDNSZoneLabelsAndChildZones(t *testing.T) {
 		h := newTestHarness(t)
 		h.api.seed("staging", "/zones", 203, "prod.example.com", map[string]string{}, nil)
 		parent, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"})
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"})
 		mc := func(d string) string {
 			return fmt.Sprintf(`{"name":"c","type":"managed","domain_names":[%s]}`, d)
 		}
@@ -174,20 +172,20 @@ func TestDNSZoneLabelsAndChildZones(t *testing.T) {
 		mustDeny(t, h, "POST", cl+"/certificates", parent, mc(`"*.example.com"`))
 
 		child, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/prod.example.com"})
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/prod.example.com"})
 		mustForward(t, h, "POST", cl+"/certificates", child, mc(`"login.prod.example.com","*.prod.example.com"`))
 		both, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/prod.example.com/@"})
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/prod.example.com/@"})
 		mustForward(t, h, "POST", cl+"/certificates", both, mc(`"*.example.com"`))
 		mustDeny(t, h, "POST", cl+"/certificates", child, mc(`"www.example.com"`))
 
 		// A name in no hosted zone cannot be validated and is refused.
 		other, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/not-hosted.org"})
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/not-hosted.org"})
 		mustDeny(t, h, "POST", cl+"/certificates", other, mc(`"not-hosted.org"`))
 
 		// Retry re-checks the existing certificate's names the same way.

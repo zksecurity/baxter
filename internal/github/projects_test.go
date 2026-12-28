@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/errcode"
@@ -275,13 +277,7 @@ func newProjectService(t *testing.T, pairs ...[2]string) (*Service, *fakeProject
 	t.Cleanup(srv.Close)
 	cfg := &config.Config{
 		Instance: "gw1",
-		CredentialGroups: map[string][]string{
-			"github": {"github:* *", "github:projects:read *", "github:projects:write *"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermRevoke: {Principals: []string{"user:" + liveApprover}},
-			"github":                 {Principals: []string{"user:" + liveApprover}},
-		},
+		Owner:    liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
 		GitHub:    githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
 	}
@@ -296,6 +292,13 @@ func newProjectService(t *testing.T, pairs ...[2]string) (*Service, *fakeProject
 	if len(pairs) == 0 {
 		identity = enrollGitHub(t, mgr)
 	} else {
+		for _, pair := range pairs {
+			if githubpolicy.IsProjectPermission(pair[0]) {
+				owner, _, _ := strings.Cut(pair[1], "/")
+				pairs = append(pairs, [2]string{githubpolicy.PermProjectsList, owner}, [2]string{githubpolicy.PermProjectsResolve, ""})
+				break
+			}
+		}
 		identity = grantLive(t, mgr, credservice.Identity{}, pairs...).identity
 	}
 	return NewService(mgr, nil, WithBaseURL(srv.URL), WithHTTPClient(srv.Client())), fake, identity
@@ -420,7 +423,7 @@ func TestProjectNumberNotFound(t *testing.T) {
 // words as gh does; a permission refusal stays one.
 func TestProjectNotFoundOutcomes(t *testing.T) {
 	svc, _, svcID := newProjectService(t,
-		[2]string{githubpolicy.PermProjectsWrite, "acme/1"},
+		[2]string{githubpolicy.PermProjectsRead, "acme/1"}, [2]string{githubpolicy.PermProjectsWrite, "acme/1"},
 		[2]string{githubpolicy.PermIssuesRead, "acme/widgets"})
 	ctx := t.Context()
 	title := "X"
@@ -546,7 +549,7 @@ func TestProjectGraphQLRateLimitPreservesWait(t *testing.T) {
 func TestProjectListFiltersToReadable(t *testing.T) {
 	svc, _, svcID := newProjectService(t,
 		[2]string{githubpolicy.PermProjectsRead, "acme/1"},
-		[2]string{githubpolicy.PermProjectsWrite, "acme/3"})
+		[2]string{githubpolicy.PermProjectsRead, "acme/3"})
 	out, err := svc.ProjectList(t.Context(), svcID, api.ProjectListInput{Owner: "acme", Limit: 30})
 	if err != nil {
 		t.Fatal(err)
@@ -749,27 +752,22 @@ func TestHiddenProjectNotDecided(t *testing.T) {
 			decider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				decisions.Add(1)
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, decisionsApprove)
+				answerPolicy(w, `# @goal: update projects
+# @quote user: Update the projects of acme.
+allow() :- request("gh.project.write","acme/1").
+allow() :- request("gh.project.write","acme/3").`)
 			}))
 			t.Cleanup(decider.Close)
 			fakeProj, fakeItem := httptest.NewTLSServer(&fakeProjects{}), httptest.NewTLSServer(&fakeItemProjects{})
 			t.Cleanup(fakeProj.Close)
 			t.Cleanup(fakeItem.Close)
 			cfg := &config.Config{
-				Instance: "gw1",
-				Decider: &config.DeciderConfig{
-					FastCheck: &config.DeciderFastCheck{Endpoint: decider.URL + "/v1/decisions", Model: "gpt-6-luna"},
-					APIKey:    secret.New("luna-key"),
-				},
-				CredentialGroups: map[string][]string{
-					"manual": {"github:issues:write *", "github:projects:read *"},
-					"auto":   {"github:projects:write *"},
-				},
-				Access: map[string]*config.AccessEntry{
-					config.BuiltinPermRevoke: {Principals: []string{"user:" + liveApprover}},
-					"manual":                 {Principals: []string{"user:" + liveApprover}},
-					"auto":                   {Principals: []string{"user:" + liveApprover}, Auto: true, AutoMinConfidence: new(0.85)},
-				},
+				Instance:    "gw1",
+				Owner:       liveApprover,
+				PolicyAgent: &config.PolicyAgentConfig{Intents: true, DeciderPolicy: config.DeciderPolicy{Endpoint: decider.URL + "/v1/responses"}, APIKey: secret.New("fixture")},
+				Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `allow() :- request("gh.project.resolve").
+ auto() :- request("gh.project.write").
+approval() :- request(_).`}},
 				Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(12 * time.Hour))}},
 				GitHub:    githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
 				LoadedAt:  time.Now().UTC(),
@@ -807,7 +805,7 @@ func TestHiddenProjectNotDecided(t *testing.T) {
 			_, titleErr := NewService(mgr, nil, WithBaseURL(fakeItem.URL), WithHTTPClient(fakeItem.Client())).IssueEdit(t.Context(), id,
 				api.IssueEditInput{Repo: "acme/widgets", Number: 7, AddProjects: []string{"Mixed"}})
 			if readable {
-				if editErr != nil || titleErr != nil || decisions.Load() != 2 {
+				if editErr != nil || titleErr != nil || decisions.Load() != 1 {
 					t.Fatalf("edit = %v, title = %v, %d decisions; want two approved", editErr, titleErr, decisions.Load())
 				}
 				return
@@ -1128,7 +1126,7 @@ func projectListCalls(svc *Service, fake *fakeProjects, before func(op string, r
 // flight before it returns, lets no other start, and ends in a refusal, also
 // when another grant still covers part of the list.
 func TestProjectListRevoked(t *testing.T) {
-	ops := []string{"GatewayProjectOwner", "GatewayProjectNumbers", "GatewayProjectList"}
+	ops := []string{"GatewayProjectOwner", "GatewayProjectList", "GatewayProjectNumbers"}
 	revoked := map[string]func(m *credservice.Manager, session, grant string) error{
 		"grant": func(m *credservice.Manager, session, grant string) error {
 			return m.RevokeGrant(context.Background(), session, grant, liveApprover, nil)
@@ -1144,18 +1142,16 @@ func TestProjectListRevoked(t *testing.T) {
 					[2]string{githubpolicy.PermProjectsRead, "acme/1"},
 					[2]string{githubpolicy.PermProjectsWrite, "acme/3"})
 				mgr := svc.auth.(*credservice.Manager)
-				caps, err := mgr.Capabilities(t.Context(), id)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if len(caps.LiveGrants) != 2 {
-					t.Fatalf("%d grants, want 2", len(caps.LiveGrants))
-				}
 				projectListCalls(svc, fake, func(called string, r *http.Request) {
 					if called != op {
 						return
 					}
-					if err := revoke(mgr, caps.AuthorityGeneration, caps.LiveGrants[1].ID); err != nil {
+					caps, err := mgr.Capabilities(t.Context(), id)
+					if err != nil || len(caps.LiveGrants) == 0 {
+						t.Errorf("list did not acquire a decision: %v", err)
+						return
+					}
+					if err := revoke(mgr, caps.AuthorityGeneration, caps.LiveGrants[0].ID); err != nil {
 						t.Error(err)
 					}
 					if r.Context().Err() == nil {
@@ -1174,32 +1170,25 @@ func TestProjectListRevoked(t *testing.T) {
 	}
 }
 
-// standingProjects adds a standing read rule to what an agent has.
-type standingProjects struct {
-	Authorizer
-	target string // empty: no rule
-}
-
-func (a *standingProjects) Capabilities(ctx context.Context, id credservice.Identity) (*credservice.CapabilitiesResult, error) {
-	caps, err := a.Authorizer.Capabilities(ctx, id)
-	if err == nil && a.target != "" {
-		caps.Standing = append(caps.Standing, config.RuleSummary{Permission: githubpolicy.PermProjectsRead, Target: a.target})
-	}
-	return caps, err
-}
-
-// TestProjectListStandingRuleRemoved: a listing under a standing rule is
-// refused when a reload removes the rule before the answer.
-func TestProjectListStandingRuleRemoved(t *testing.T) {
+// A revoked listing policy must stop the response even if project reads
+// remain allowed under a separate policy.
+func TestProjectListPolicyRemoved(t *testing.T) {
 	for _, target := range []string{"acme/*", "acme/2"} {
 		for _, remove := range []bool{false, true} {
 			t.Run(target+"/"+strconv.FormatBool(remove), func(t *testing.T) {
-				svc, fake, id := newProjectService(t, [2]string{githubpolicy.PermProjectsRead, "acme/1"})
-				auth := &standingProjects{Authorizer: svc.auth, target: target}
-				svc.auth = auth
+				svc, fake, id := newProjectService(t)
+				mgr := svc.auth.(*credservice.Manager)
+				listing := policytest.Approve(t, mgr, id, `allow() :- request("gh.project.list","acme").`)
+				reads := `allow() :- request("gh.project.read","acme/1"). allow() :- request("gh.project.read","acme/2").`
+				if target == "acme/*" {
+					reads = `allow() :- request("gh.project.read",P), matches(P,"acme/[0-9]+").`
+				}
+				policytest.Approve(t, mgr, id, reads)
 				projectListCalls(svc, fake, func(op string, _ *http.Request) {
 					if remove && op == "GatewayProjectList" {
-						auth.target = ""
+						if err := mgr.RevokeIntent(t.Context(), listing.SessionID, listing.IntentID, liveApprover, nil); err != nil {
+							t.Error(err)
+						}
 					}
 				})
 				out, err := svc.ProjectList(t.Context(), id, api.ProjectListInput{Owner: "acme", Limit: 30})

@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/idp"
 )
@@ -94,8 +93,7 @@ func TestFailedLoginsStayOutOfWindow(t *testing.T) {
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			cfg := testStatusConfig()
-			cfg.Access[config.BuiltinPermSessions] = &config.AccessEntry{Principals: []string{"user:approver-1", "user:approver-2"}}
-			svc, err := credservice.NewUnlocked(cfg, auditlog.New(&bytes.Buffer{}, 50))
+			svc, err := credservice.NewUnlocked(uiOnlyConfig(cfg), auditlog.New(&bytes.Buffer{}, 50))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -112,7 +110,7 @@ func TestFailedLoginsStayOutOfWindow(t *testing.T) {
 			if tc.code == "session_capacity" {
 				// Another approver holds the only session slot.
 				h.maxSessions = 1
-				if err := h.createSession(httptest.NewRecorder(), stub.Issuer(), idp.User{Sub: "approver-2", Username: "approver-2"}); err != nil {
+				if err := h.createSession(httptest.NewRecorder(), stub.Issuer(), idp.User{Sub: "approver-2", Username: "approver-1"}); err != nil {
 					t.Fatal(err)
 				}
 			}

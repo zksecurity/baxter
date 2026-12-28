@@ -12,13 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
-func pi(perm, target string) credservice.PairInput {
-	return credservice.PairInput{Permission: perm, Target: target}
+func pi(perm, target string) fixturePair {
+	return fixturePair{Permission: perm, Target: target}
 }
 
 func TestServerDeleteAttachmentVariants(t *testing.T) {
@@ -212,17 +211,16 @@ func TestScopeLabelWrites(t *testing.T) {
 	mustDeny(t, h, "PUT", cl+"/servers/10", plain, `{"labels":{"env":"dev","team":"a"}}`)
 
 	// An expanded project token still enforces the label-write policy.
-	ctx := context.Background()
 	identity := h.auth.admit(t)
-	first, err := approveAccess(h.svc, ctx, credservice.RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []credservice.PairInput{pi("hcloud:write", "staging")}})
-	if err != nil || !first.GrantedImmediately {
+	first, err := approveAccess(h.svc, t, fixtureInput{Identity: identity, Pairs: []fixturePair{pi("hcloud:write", "staging")}})
+	if err != nil {
 		t.Fatalf("first grant: %v %+v", err, first)
 	}
-	second, err := approveAccess(h.svc, ctx, credservice.RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []credservice.PairInput{pi("hcloud:dangerous", "staging[env=dev]")}})
-	if err != nil || !second.GrantedImmediately {
+	second, err := approveAccess(h.svc, t, fixtureInput{Identity: identity, Pairs: []fixturePair{pi("hcloud:dangerous", "staging[env=dev]")}})
+	if err != nil {
 		t.Fatalf("second grant: %v %+v", err, second)
 	}
-	if !second.GrantedImmediately || second.SessionID != first.SessionID {
+	if second.SessionID != first.SessionID {
 		t.Fatalf("second grant not in the same session: %+v", second)
 	}
 	writeTok := h.auth.bind(identity, pi("hcloud:write", "staging"))
@@ -951,57 +949,23 @@ func TestProjectTokenLosingWriteDoesNotBroadenDangerousScope(t *testing.T) {
 	mustForward(t, h, "POST", cl+"/servers/10/actions/create_image", token, `{"type":"snapshot"}`)
 }
 
-func TestDangerousScopeUsesFullRequestAcrossApprovalBoundaries(t *testing.T) {
-	for _, alreadyHeld := range []bool{false, true} {
-		t.Run(fmt.Sprintf("held=%t", alreadyHeld), func(t *testing.T) {
-			h := newTestHarnessWithConfig(t, nil, func(cfg *config.Config) {
-				cfg.CredentialGroups["all-hcloud"] = []string{"hcloud:write *"}
-				cfg.Access["all-hcloud"] = &config.AccessEntry{None: true}
-				cfg.CredentialGroups["dangerous"] = []string{"hcloud:dangerous *"}
-				cfg.Access["dangerous"] = &config.AccessEntry{Principals: []string{"user:approver"}}
-			})
-			ctx := t.Context()
-			write := pi("hcloud:write", "staging[env=dev]")
-			identity := h.auth.admit(t)
-			request := func(pairs ...credservice.PairInput) *credservice.RequestAccessResult {
-				t.Helper()
-				r, err := h.svc.RequestAccess(ctx, credservice.RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: pairs})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return r
-			}
-			var token string
-			if alreadyHeld {
-				request(write)
-				token = h.auth.bind(identity, write)
-			}
-			r := request(write, pi("hcloud:dangerous", "staging"))
-			if !alreadyHeld {
-				token = h.auth.bind(identity, write)
-			}
-			view, err := h.svc.ApprovePageView(ctx, r.RequestID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := h.svc.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce), r.RequestID, "approver", nil); err != nil {
-				t.Fatal(err)
-			}
-			status, err := h.svc.StatusSnapshot(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, g := range status.Sessions[0].Grants {
-				if g.Pairs[0].Permission == "hcloud:write" {
-					if err := h.svc.RevokeGrant(ctx, r.SessionID, g.ID, "approver", nil); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			mustDeny(t, h, "POST", cl+"/servers/12/actions/create_image", token, `{"type":"snapshot"}`)
-			mustForward(t, h, "POST", cl+"/servers/10/actions/create_image", token, `{"type":"snapshot"}`)
-		})
+// Separate decisions for a dangerous action and a scoped write cannot
+// extend the write's scope. Revoking the latter removes the scoped write.
+func TestDangerousScopeAcrossApprovals(t *testing.T) {
+	h := newTestHarness(t)
+	id := h.auth.admit(t)
+	write := pi("hcloud:write", "staging[env=dev]")
+	_, err := approveAccess(h.svc, t, fixtureInput{Identity: id, Pairs: []fixturePair{write}})
+	if err != nil {
+		t.Fatal(err)
 	}
+	_, err = approveAccess(h.svc, t, fixtureInput{Identity: id, Pairs: []fixturePair{pi("hcloud:dangerous", "staging[env=dev]")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := h.auth.bind(id, write)
+	mustDeny(t, h, "POST", cl+"/servers/12/actions/create_image", token, `{"type":"snapshot"}`)
+	mustForward(t, h, "POST", cl+"/servers/10/actions/create_image", token, `{"type":"snapshot"}`)
 }
 
 func TestUnrelatedHetznerGrantExpiryDoesNotCancelRead(t *testing.T) {
@@ -1010,7 +974,7 @@ func TestUnrelatedHetznerGrantExpiryDoesNotCancelRead(t *testing.T) {
 	clock := func() time.Time { return start.Add(time.Duration(advance.Load())) }
 	h := newTestHarnessWithConfig(t, nil, nil, credservice.WithClock(clock))
 	read, storage := pi("hcloud:read", "staging"), pi("hetzner:storage:read", "staging")
-	read.Lifetime, storage.Lifetime = "never", "1m"
+	read.Lifetime, storage.Lifetime = "1h", "1m"
 	token, _, _ := h.grantToken(read, storage)
 	entered, release := make(chan struct{}), make(chan struct{})
 	h.api.mu.Lock()

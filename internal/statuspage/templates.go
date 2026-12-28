@@ -118,7 +118,7 @@ var (
 var (
 	loginTemplate    = parsePage("login", loginPageHTML)
 	unlockTemplate   = parsePage("unlock", unlockPageHTML)
-	approveTemplate  = parsePage("approval", approvePageHTML)
+	approveTemplate  = parsePage("approval", approvePageHTML+convscope.PolicyViews)
 	sessionsTemplate = parsePage("agents", sessionsPageHTML)
 	logTemplate      = parsePage("log", logPageHTML)
 	storedTemplate   = parsePage("stored", storedPageHTML)
@@ -196,8 +196,6 @@ func eventLabel(event string) string {
 		return "Intent Revoked (Policy Change)"
 	case "intent_revoke_denied":
 		return "Intent Revocation Denied"
-	case "intent_cache_cleared":
-		return "Intent Cache Cleared"
 	case "all_revoke_denied":
 		return "Baxter Access Revocation Denied"
 	case "sub":
@@ -608,10 +606,7 @@ const approvePageHTML = `
       <div class="shared-lifetime">{{template "lifetime" .Term.Lifetime}}{{with .Term.Lifetime.Note}}<span class="term-inline">{{.}}</span>{{end}}</div>
     </div>
     {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
-    {{with .Rules}}<ul class="policy-rules">{{range .}}
-      <li><strong class="{{if .Deny}}event-deny{{else}}event-ok{{end}}">{{if .Deny}}Never{{else}}Allow{{end}}</strong> {{if .Words}}<bdi>{{.Words}}</bdi>{{else}}<code><bdi>{{.Code}}</bdi></code>{{end}}</li>{{end}}
-    </ul>{{end}}
-    {{with .Policy}}<pre class="intent-text policy-text" aria-label="Policy"><code><bdi>{{.}}</bdi></code></pre>{{end}}
+    {{with .Display}}<div class="policy">{{template "policyViews" .}}</div>{{end}}
     {{with $.View.SessionID}}<a class="draft-history" href="/policy/{{.}}" target="_blank" rel="noopener"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1.8 7M12 7v5l3 2"/></svg>History</a>{{end}}
   </section>
   {{end}}
@@ -721,7 +716,7 @@ const sessionsPageHTML = `
             <div class="intent-item-head">
               {{if .RequestID}}<a href="/approve/{{.RequestID}}">Approved {{if .Text}}Intent{{else}}Policy{{end}}</a>{{else}}Approved {{if .Text}}Intent{{else}}Policy{{end}}{{end}}
               {{template "lifetime" .Term.Lifetime}}
-              <span class="term">{{if .Term.EndsBy}}Ends no later than {{.Term.EndsBy}}, {{end}}{{count .CachedDecisions "cached decision" "cached decisions"}}</span>
+              {{if .Term.ExpiresAt}}<span class="term">Expires {{.Term.ExpiresAt}}{{if .Term.EndsBy}}, no later than {{.Term.EndsBy}}{{end}}</span>{{end}}
               {{if .CanManage}}
               <form class="revoke-form" method="post" action="/revoke/intent">
                 {{template "csrf" $agent.Label}}
@@ -733,17 +728,7 @@ const sessionsPageHTML = `
             </div>
             {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
               {{if .PolicyVersion}}<a href="/policy/{{.AuthorityID}}/{{.PolicyVersion}}">View Policy</a>{{end}}
-            {{if and .CanManage (gt .CachedDecisions 0)}}
-            <div class="intent-actions">
-              <form method="post" action="/intents/clear-cache">
-                {{template "csrf" $agent.Label}}
-                <input type="hidden" name="authority_id" value="{{.AuthorityID}}">
-                <input type="hidden" name="intent_id" value="{{.ID}}">
-                <button class="button-compact" type="submit">Clear Cache</button>
-              </form>
-            </div>
-            {{end}}
-          </li>
+            </li>
           {{end}}
         </ul>
       </div>

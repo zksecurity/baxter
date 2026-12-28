@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -571,9 +570,8 @@ func TestBarShowsDisplayNameAndIcon(t *testing.T) {
 
 func TestDisplayNameOnlyFromCurrentSession(t *testing.T) {
 	cfg := testStatusConfig()
-	cfg.Access[config.BuiltinPermSessions] = &config.AccessEntry{Principals: []string{"user:approver-1", "user:other-approver"}}
 	log := auditlog.New(&bytes.Buffer{}, 50)
-	svc, err := credservice.NewUnlocked(cfg, log)
+	svc, err := credservice.NewUnlocked(uiOnlyConfig(cfg), log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +582,7 @@ func TestDisplayNameOnlyFromCurrentSession(t *testing.T) {
 	log.Info("ui_login_succeeded", "sub", "approver-1")
 
 	wOther := httptest.NewRecorder()
-	if err := h.createSession(wOther, "https://idp.example", idp.User{Sub: "s-other", Username: "other-approver", DisplayName: "Bob"}); err != nil {
+	if err := h.createSession(wOther, "https://idp.example", idp.User{Sub: "s-other", Username: "approver-1", DisplayName: "Bob"}); err != nil {
 		t.Fatal(err)
 	}
 	wSelf := httptest.NewRecorder()
@@ -617,155 +615,6 @@ func TestApprovedByShowsName(t *testing.T) {
 	page := httptest.NewRecorder()
 	h.ServeHTTP(page, r)
 	expectPage(t, page, http.StatusOK, []string{`<bdi title="approver-1">Alice</bdi>`}, []string{"Approved by"})
-}
-
-func TestReviewNonAgentWriteDangerousPill(t *testing.T) {
-	run := func(t *testing.T, resolverOpt credservice.ManagerOption, target func(prefix string) string, approveWant, approveAbsent, sessionsWant, sessionsAbsent []string) {
-		t.Helper()
-		cfg := testStatusConfig()
-		cfg.CredentialGroups["all-github"] = append(cfg.CredentialGroups["all-github"], "github:contents:write acme/*@*")
-		svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(&bytes.Buffer{}, 50), resolverOpt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
-
-		identity := newUIIdentity(t, svc)
-		req, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-			Identity: identity,
-			Pairs:    []credservice.PairInput{{Permission: "github:contents:write", Target: target(identity.BranchPrefix().String())}},
-		})
-		if err != nil {
-			t.Fatalf("RequestAccess: %v", err)
-		}
-		request := renderTestUI(t, svc, nil)
-		page := request(http.MethodGet, "/approve/"+req.RequestID, nil)
-		expectPage(t, page, http.StatusOK, approveWant, approveAbsent)
-
-		// Active grants have no fresh default-branch lookup.
-		view, err := svc.ApprovePageView(t.Context(), req.RequestID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := svc.ApproveRequest(approveCtx(t.Context(), view), req.RequestID, "approver-1", nil); err != nil {
-			t.Fatal(err)
-		}
-		sessions := request(http.MethodGet, "/", nil)
-		expectPage(t, sessions, http.StatusOK, sessionsWant, sessionsAbsent)
-	}
-
-	withDefaultMain := credservice.WithGitHubRepoIdentityResolver(func(_ context.Context, slug string) (githubpolicy.RepoIdentity, error) {
-		return githubpolicy.RepoIdentity{ID: githubrepo.ID(slug), DefaultBranch: "main"}, nil
-	})
-	withoutDefault := credservice.WithGitHubRepoResolver(githubrepo.Resolve)
-
-	t.Run("default branch shows Dangerous pill and default branch note on approval only", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>main</bdi></code>`, `<span class="pill danger">Dangerous: Default Branch</span>`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>main</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
-		run(t, withDefaultMain, func(string) string { return "acme/widgets@main" },
-			approveWant,
-			[]string{`Default branch: couldn't check`, `Not the default branch`},
-			sessionsWant,
-			[]string{`Default branch of this repository.`, `Default Branch`, `Default branch: couldn't check`, `Not the default branch`},
-		)
-	})
-	t.Run("ordinary branch outside the agent prefix explains the warning", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>release/v1</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>release/v1</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
-		run(t, withDefaultMain, func(string) string { return "acme/widgets@release/v1" },
-			approveWant,
-			[]string{`Default branch of this repository.`, `Default Branch`, `Default branch: couldn't check`},
-			sessionsWant,
-			[]string{`Default branch of this repository.`, `Default Branch`, `Default branch: couldn't check`, `Not the default branch`},
-		)
-	})
-	t.Run("repo ID without default branch shows unchecked note on approval only", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>main</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`, `Default branch: couldn't check`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>main</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
-		run(t, withoutDefault, func(string) string { return "acme/widgets@main" },
-			approveWant,
-			[]string{`Default branch of this repository.`, `Default Branch`, `Not the default branch`},
-			sessionsWant,
-			[]string{`Default branch of this repository.`, `Default Branch`, `Default branch: couldn't check`, `Not the default branch`},
-		)
-	})
-	t.Run("own agent prefix branch shows neither pill nor default note", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>agent/`}
-		absent := []string{`<span class="pill danger">Dangerous`, `Default branch of this repository.`, `Default branch: couldn't check`, `Not the default branch`, `class="right-badge right-write"`}
-		run(t, withDefaultMain, func(prefix string) string { return "acme/widgets@" + prefix + "work" },
-			want, absent, want, absent)
-	})
-	t.Run("default branch under the agent prefix is flagged on approval only", func(t *testing.T) {
-		// Baxter names the agent, so the default branch follows the
-		// agent's prefix once it is known.
-		var ownPrefix string
-		withOwnDefault := credservice.WithGitHubRepoIdentityResolver(func(_ context.Context, slug string) (githubpolicy.RepoIdentity, error) {
-			return githubpolicy.RepoIdentity{ID: githubrepo.ID(slug), DefaultBranch: ownPrefix + "release"}, nil
-		})
-		branchName := `<code class="branch-name"><bdi>agent/`
-		run(t, withOwnDefault, func(prefix string) string { ownPrefix = prefix; return "acme/widgets@" + prefix + "release" },
-			[]string{branchName, `<span class="pill danger">Dangerous: Default Branch</span>`},
-			[]string{`Not the default branch`},
-			[]string{branchName},
-			[]string{`<span class="pill danger">Dangerous`, `Default branch of this repository.`},
-		)
-	})
-	t.Run("bare write shows explicit @*, Dangerous pill, and default branch warning", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch (<code>main</code>).`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch.`}
-		run(t, withDefaultMain, func(string) string { return "acme/widgets" },
-			approveWant, nil, sessionsWant, nil)
-	})
-	t.Run("bare write without known default branch still flags default branch", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch.`}
-		run(t, withoutDefault, func(string) string { return "acme/widgets" },
-			want, nil, want, nil)
-	})
-	t.Run("failed default branch lookup shows unchecked note and refuses stale digest on recovery", func(t *testing.T) {
-		var failLookup atomic.Bool
-		opt := credservice.WithGitHubRepoIdentityResolver(func(_ context.Context, slug string) (githubpolicy.RepoIdentity, error) {
-			if failLookup.Load() {
-				return githubpolicy.RepoIdentity{}, errors.New("github timeout")
-			}
-			return githubpolicy.RepoIdentity{ID: githubrepo.ID(slug), DefaultBranch: "main"}, nil
-		})
-		cfg := testStatusConfig()
-		cfg.CredentialGroups["all-github"] = append(cfg.CredentialGroups["all-github"], "github:contents:write acme/*@*")
-		svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(&bytes.Buffer{}, 50), opt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
-
-		identity := newUIIdentity(t, svc)
-		req, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-			Identity: identity,
-			Pairs:    []credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@release/v1"}},
-		})
-		if err != nil {
-			t.Fatalf("RequestAccess: %v", err)
-		}
-		failLookup.Store(true)
-		request := renderTestUI(t, svc, nil)
-		page := request(http.MethodGet, "/approve/"+req.RequestID, nil)
-		expectPage(t, page, http.StatusOK,
-			[]string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>release/v1</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`, `Default branch: couldn't check`},
-			[]string{`Default branch of this repository.`, `Default Branch`, `Not the default branch`},
-		)
-		form := statusform.Approval(t, page.Body.String())
-
-		// GitHub recovers and confirms release/v1 is not the default branch.
-		// Posting the old unchecked digest must be refused with terms changed.
-		failLookup.Store(false)
-		post := request(http.MethodPost, "/approve/"+req.RequestID+"/continue", form)
-		expectPage(t, post, http.StatusConflict,
-			[]string{approvalTermsChanged},
-			[]string{`Default branch: couldn't check`},
-		)
-		if _, err := svc.AuthorizeSession(t.Context(), req.SessionID, req.Pairs[0]); err == nil {
-			t.Fatal("AuthorizeSession succeeded after stale unchecked digest POST")
-		}
-	})
 }
 
 func TestApproveRoutesRejectOldAndMalformedIDs(t *testing.T) {
@@ -867,8 +716,6 @@ func (s *reusedIDService) DeclineRequest(ctx context.Context, id, actor string, 
 
 func TestStaleApprovalAndDeclineRedirectHomeOnReusedID(t *testing.T) {
 	cfg := testStatusConfig()
-	cfg.CredentialGroups["other-only"] = []string{"github:write other-org/*"}
-	cfg.Access["other-only"] = &config.AccessEntry{Principals: []string{"user:other-approver"}}
 
 	mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(io.Discard, 50), credservice.WithGitHubRepoResolver(githubrepo.Resolve))
 	if err != nil {
@@ -879,12 +726,9 @@ func TestStaleApprovalAndDeclineRedirectHomeOnReusedID(t *testing.T) {
 	ctx := t.Context()
 	const reusedID = "deadbeef"
 
-	newReq := func(perm, target string) *credservice.RequestAccessResult {
+	newReq := func(perm, target string) *reviewFixture {
 		t.Helper()
-		res, err := mgr.RequestAccess(ctx, credservice.RequestAccessInput{
-			Identity: newUIIdentity(t, mgr),
-			Pairs:    []credservice.PairInput{{Permission: perm, Target: target}},
-		})
+		res, err := submitReview(ctx, mgr, newUIIdentity(t, mgr), fmt.Sprintf(`allow() :- request("gh.read",%q).`, target), "")
 		if err != nil {
 			t.Fatalf("RequestAccess(%s %s): %v", perm, target, err)
 		}
@@ -965,10 +809,6 @@ func TestStaleApprovalAndDeclineRedirectHomeOnReusedID(t *testing.T) {
 
 	// POST with absent or forged request_nonce must redirect home without deciding or revealing state,
 	// including when the target is authorized, unauthorized, or unverified.
-	wrapped.targetID = reqYUnverified.RequestID
-	expectPage(t, request(http.MethodGet, "/approve/"+reusedID, nil), http.StatusOK,
-		[]string{"acme/unverified-replacement", "Repository identity could not be verified."},
-		[]string{"/approve/" + reusedID + "/continue"})
 
 	for _, target := range []struct {
 		name      string
@@ -1068,72 +908,21 @@ func TestStaleApprovalAndDeclineRedirectHomeOnReusedID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StatusSnapshot: %v", err)
 	}
-	var allGrants []credservice.GrantView
-	for _, s := range snap.Sessions {
-		allGrants = append(allGrants, s.Grants...)
+	var n int
+	for _, session := range snap.Sessions {
+		for _, it := range session.Intents {
+			n++
+			if it.ID != reqXApprove.IntentID {
+				t.Errorf("unrelated policy was installed: %s", it.ID)
+			}
+		}
+		if len(session.Grants) != 0 {
+			t.Error("approval created a grant before any request")
+		}
 	}
-	if len(allGrants) != 1 || allGrants[0].Pairs[0].String() != "github:contents:read acme/approve-swap-repo" {
-		t.Fatalf("unexpected grants after post-commit approve swap: %+v", allGrants)
+	if n != 1 {
+		t.Errorf("installed %d policies, want one", n)
 	}
-}
-
-func TestApprovalTermsChangeRerendersWithWarning(t *testing.T) {
-	cfg := testStatusConfig()
-	mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(io.Discard, 50), credservice.WithGitHubRepoResolver(githubrepo.Resolve))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mgr.Close()
-
-	ctx := t.Context()
-	identity := newUIIdentity(t, mgr)
-	req, err := mgr.RequestAccess(ctx, credservice.RequestAccessInput{
-		Identity: identity,
-		Lifetime: "2h",
-		Pairs:    []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/terms-repo"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	request := renderTestUI(t, mgr, nil)
-	path := "/approve/" + req.RequestID
-	initial := request(http.MethodGet, path, nil)
-	expectPage(t, initial, http.StatusOK, []string{"acme/terms-repo", "2h Idle"}, []string{"Extends existing grant"})
-	staleForm := statusform.Approval(t, initial.Body.String())
-
-	// Append another pair to the pending request, changing its terms digest while keeping the same ID and nonce.
-	appended, err := mgr.RequestAccess(ctx, credservice.RequestAccessInput{
-		Identity: identity,
-		Lifetime: "2h",
-		Pairs:    []credservice.PairInput{{Permission: "github:contents:write", Target: "acme/terms-repo"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if appended.RequestID == req.RequestID || appended.ApproveURL != req.ApproveURL {
-		t.Fatalf("appended = (%q, %q), want distinct record ID with same URL %q", appended.RequestID, appended.ApproveURL, req.ApproveURL)
-	}
-
-	// Submitting the stale form for the SAME request (matching request_nonce, stale approval_terms)
-	// must NOT redirect home; it must re-render with 409 and the warning showing the updated terms.
-	conflict := request(http.MethodPost, path+"/continue", staleForm)
-	expectPage(t, conflict, http.StatusConflict, []string{
-		approvalTermsChanged,
-		"acme/terms-repo",
-		`<h3 class="repo-sublist-heading">Contents:Write</h3>`,
-		`type="submit">Approve</button>`,
-	}, nil)
-
-	view, err := mgr.ApprovePageView(ctx, req.RequestID)
-	if err != nil || view.State != credservice.RequestPending {
-		t.Fatalf("terms-changed submission altered request state: %+v, %v", view, err)
-	}
-
-	// Approving the refreshed form succeeds.
-	freshForm := statusform.Approval(t, conflict.Body.String())
-	ok := request(http.MethodPost, path+"/continue", freshForm)
-	expectPage(t, ok, http.StatusOK, []string{"<h1>Access Approved</h1>"}, nil)
 }
 
 func TestReviewGroupsRepoPermissionsAndSharedLifetime(t *testing.T) {
@@ -1920,224 +1709,6 @@ func TestMultiPairAndUnavailableGrantRevokeLabels(t *testing.T) {
 			`aria-label="Revoke Permission Details Unavailable for worker-01"`,
 		})
 	})
-}
-
-func TestReviewGitHubPermissionWarningsAndOptions(t *testing.T) {
-	withDefaultMain := credservice.WithGitHubRepoIdentityResolver(func(_ context.Context, slug string) (githubpolicy.RepoIdentity, error) {
-		return githubpolicy.RepoIdentity{ID: githubrepo.ID(slug), DefaultBranch: "main"}, nil
-	})
-
-	runCase := func(t *testing.T, pairs []credservice.PairInput, approveWant, approveAbsent, sessionsWant, sessionsAbsent []string) {
-		t.Helper()
-		cfg := testStatusConfig()
-		cfg.Capabilities = map[string]config.CapabilityConfig{
-			"github-read": {
-				Description: "Read code, pull requests, issues and CI runs.",
-				Pairs: []string{
-					"github:contents:read={repo}",
-					"github:pull-requests:read={repo}",
-					"github:issues:read={repo}",
-					"github:actions:read={repo}",
-				},
-			},
-		}
-		cfg.CredentialGroups["all-github"] = []string{
-			"github:contents:read acme/*",
-			"github:pull-requests:read acme/*",
-			"github:issues:read acme/*",
-			"github:actions:read acme/*",
-			"github:contents:write acme/*@* delete",
-			"github:contents:write acme/*@tag:* delete update",
-			"github:pull-requests:write acme/*",
-			"github:api",
-		}
-		svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(io.Discard, 10), withDefaultMain)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer svc.Close()
-
-		id := newUIIdentity(t, svc)
-		req, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-			Identity: id,
-			Pairs:    pairs,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		h := NewHandler(svc, &stubUIAuth{}, auditlog.New(io.Discard, 10), "gw1", WithBaseURL("https://ui.example"))
-		w := httptest.NewRecorder()
-		if err := h.createSession(w, "https://idp.example", idp.User{Sub: "approver-1", Username: "approver-1"}); err != nil {
-			t.Fatal(err)
-		}
-		cookie := w.Result().Cookies()[0]
-		get := func(path string) *httptest.ResponseRecorder {
-			r := httptest.NewRequest(http.MethodGet, "https://ui.example"+path, nil)
-			r.AddCookie(cookie)
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, r)
-			return rec
-		}
-
-		expectPage(t, get("/approve/"+req.RequestID), http.StatusOK, approveWant, approveAbsent)
-
-		view, err := svc.ApprovePageView(t.Context(), req.RequestID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := svc.ApproveRequest(approveCtx(t.Context(), view), req.RequestID, "approver-1", nil); err != nil {
-			t.Fatal(err)
-		}
-		expectPage(t, get("/"), http.StatusOK, sessionsWant, sessionsAbsent)
-	}
-
-	t.Run("PR write warns about approval capability", func(t *testing.T) {
-		want := []string{`<span class="right-badge right-pr">PR:Write</span> <span class="pill warning">Can approve</span>`}
-		absent := []string{`<span class="pill danger">Dangerous</span>`, `Pull Requests Write`, `as Baxter's GitHub account`}
-		runCase(t,
-			[]credservice.PairInput{{Permission: "github:pull-requests:write", Target: "acme/widgets"}},
-			want, absent, want, absent,
-		)
-	})
-	t.Run("GitHub token exposes a keyboard-accessible danger warning", func(t *testing.T) {
-		want := []string{"GitHub API Request", `tabindex="0" aria-describedby="full-access-tip-`, `role="tooltip" id="full-access-tip-`, "Gives full access to everything Baxter’s GitHub token can reach, as that account."}
-		runCase(t, []credservice.PairInput{{Permission: "github:api"}}, want, nil, want, nil)
-	})
-
-	t.Run("wildcard reaching default branch names default branch", func(t *testing.T) {
-		approveWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>m*</bdi></code>`, `<span class="pill danger">Dangerous</span>`, `Pattern can match the default branch (<code>main</code>).`}
-		sessionsWant := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name warning-text" title="Outside agent prefix"><bdi>m*</bdi></code>`, `<span class="sr-only">Outside agent prefix</span>`}
-		absent := []string{`Default branch of this repository.`}
-		runCase(t,
-			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@m*"}},
-			approveWant, absent, sessionsWant, absent,
-		)
-	})
-
-	t.Run("foreign agent branch names owning agent", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<span class="pill danger">Dangerous</span>`, `Branch belongs to agent <code><bdi>other-2</bdi></code>.`}
-		runCase(t,
-			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@agent/other-2/*"}},
-			want, nil, want, nil,
-		)
-	})
-
-	t.Run("branch delete option shows delete warning", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<span class="pill danger">Dangerous</span>`, `Allows deleting matching branches.`}
-		absent := []string{`Allows overwriting existing tags.`}
-		runCase(t,
-			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@release/* delete"}},
-			want, absent, want, absent,
-		)
-	})
-
-	t.Run("tag write shows delete and update options", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<span class="pill danger">Dangerous</span>`, `<code class="branch-name"><bdi>tag:v* delete update</bdi></code>`, `Allows deleting matching tags.`, `Allows overwriting existing tags.`}
-		absent := []string{`Default branch of this repository.`}
-		runCase(t,
-			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@tag:v* delete update"}},
-			want, absent, want, absent,
-		)
-	})
-
-	t.Run("immutable tag create shows neither Dangerous pill nor delete/update warnings", func(t *testing.T) {
-		want := []string{`<h3 class="repo-sublist-heading">Contents:Write</h3>`, `<code class="branch-name"><bdi>tag:v*</bdi></code>`}
-		absent := []string{`<span class="pill danger">Dangerous</span>`, `Allows deleting matching tags.`, `Allows overwriting existing tags.`}
-		runCase(t,
-			[]credservice.PairInput{{Permission: "github:contents:write", Target: "acme/widgets@tag:v*"}},
-			want, absent, want, absent,
-		)
-	})
-
-	t.Run("github-read capability expands to all four read rows", func(t *testing.T) {
-		want := []string{
-			`<bdi>github-read</bdi>`,
-			`<summary>Show permissions</summary>`,
-			`Actions:Read`,
-			`Contents:Read`,
-			`Issues:Read`,
-			`PR:Read`,
-		}
-		absent := []string{`Can approve`, `<span class="pill danger">Dangerous</span>`}
-		runCase(t,
-			[]credservice.PairInput{{Permission: "github-read", Target: "acme/widgets"}},
-			want, absent, want, absent,
-		)
-	})
-}
-
-func TestApprovalPageInvalidatesWhenRawBudgetSpent(t *testing.T) {
-	cfg := testStatusConfig()
-	cfg.Secrets = map[string]secretpolicy.SecretConfig{
-		"deploy": {Value: secret.New("secret-val"), Raw: true},
-	}
-	cfg.CredentialGroups["raw-auto"] = []string{"token:raw deploy"}
-	cfg.Access["raw-auto"] = &config.AccessEntry{None: true, MaxRedemptions: new(int32(3))}
-	cfg.CredentialGroups["raw-manual"] = []string{"token:raw deploy"}
-	cfg.Access["raw-manual"] = &config.AccessEntry{Principals: []string{"user:approver-1"}}
-
-	mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(io.Discard, 50))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mgr.Close()
-
-	peerReq, _ := enrolled.Request(t, mgr.AgentHandler(), enrolled.Origin, enrolled.Token)
-	ctx := t.Context()
-	identity, err := mgr.Admit(peerReq)
-	if err != nil {
-		t.Fatalf("Admit: %v", err)
-	}
-
-	if _, err := mgr.RequestAccess(ctx, credservice.RequestAccessInput{
-		Identity:       identity,
-		Lifetime:       "never",
-		MaxRedemptions: new(3),
-		Pairs:          []credservice.PairInput{{Permission: "token:raw", Target: "deploy"}},
-	}); err != nil {
-		t.Fatalf("initial auto raw request: %v", err)
-	}
-	pend, err := mgr.RequestAccess(ctx, credservice.RequestAccessInput{
-		Identity:       identity,
-		Lifetime:       "never",
-		MaxRedemptions: new(5),
-		Pairs:          []credservice.PairInput{{Permission: "token:raw", Target: "deploy"}},
-	})
-	if err != nil || pend.Status != credservice.RequestPending {
-		t.Fatalf("pending raw extension: %+v, %v", pend, err)
-	}
-
-	request := renderTestUI(t, mgr, nil)
-	path := "/approve/" + pend.RequestID
-	initial := request(http.MethodGet, path, nil)
-	expectPage(t, initial, http.StatusOK, []string{
-		"Redemption Limit 5",
-		"Extends existing grant (3 remaining)",
-	}, nil)
-	staleForm := statusform.Approval(t, initial.Body.String())
-
-	// Spend 1 redemption on the existing raw grant via the agent HTTP API.
-	redeemReq := httptest.NewRequestWithContext(ctx, http.MethodPost, enrolled.Origin+"/gw/v1/raw/redeem",
-		strings.NewReader(`{"items":[{"secret":"deploy","max_value_bytes":32}],"available_value_bytes":32}`))
-	redeemReq.TLS = peerReq.TLS
-	redeemRec := httptest.NewRecorder()
-	mgr.AgentHandler().ServeHTTP(redeemRec, redeemReq)
-	if redeemRec.Code != http.StatusOK {
-		t.Fatalf("raw redeem status = %d body = %s", redeemRec.Code, redeemRec.Body.String())
-	}
-
-	// Submitting the stale form fails with 409 and re-renders the updated remaining count.
-	conflict := request(http.MethodPost, path+"/continue", staleForm)
-	expectPage(t, conflict, http.StatusConflict, []string{
-		approvalTermsChanged,
-		"Redemption Limit 5",
-		"Extends existing grant (2 remaining)",
-	}, nil)
-
-	// Approving the refreshed form succeeds.
-	freshForm := statusform.Approval(t, conflict.Body.String())
-	ok := request(http.MethodPost, path+"/continue", freshForm)
-	expectPage(t, ok, http.StatusOK, []string{"<h1>Access Approved</h1>"}, nil)
 }
 
 func TestReviewAgentsProjects(t *testing.T) {

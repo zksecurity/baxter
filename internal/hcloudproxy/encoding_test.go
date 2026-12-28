@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
-	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
@@ -71,7 +70,7 @@ func TestResponseContentEncoding(t *testing.T) {
 				h := newTestHarness(t)
 				h.proxy = NewHandler(h.auth, nil, WithCloudBaseURL(up.URL+"/v1"), WithUpstreamCA(string(ca)))
 				t.Cleanup(h.proxy.CloseIdleConnections)
-				tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+				tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 
 				req := httptest.NewRequest(http.MethodGet, "https://gateway.internal/hcloud/staging/v1/servers/10", nil)
 				req.Header.Set("Authorization", "Bearer "+tok)
@@ -138,7 +137,7 @@ func TestResponseContentEncoding(t *testing.T) {
 				h := newTestHarness(t)
 				h.proxy = NewHandler(h.auth, nil, WithCloudBaseURL(up.URL+"/v1"), WithUpstreamCA(string(ca)))
 				t.Cleanup(h.proxy.CloseIdleConnections)
-				tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+				tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
 
 				req := httptest.NewRequest(http.MethodGet, "https://gateway.internal/hcloud/staging/v1/zones/example.com", nil)
 				req.Header.Set("Authorization", "Bearer "+tok)
@@ -209,7 +208,7 @@ func TestRangeHeadersPassthroughAndZoneWithheld(t *testing.T) {
 				h := newTestHarness(t)
 				h.proxy = NewHandler(h.auth, nil, WithCloudBaseURL(up.URL+"/v1"), WithUpstreamCA(string(ca)))
 				t.Cleanup(h.proxy.CloseIdleConnections)
-				tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+				tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 
 				req := httptest.NewRequest(http.MethodGet, "https://gateway.internal/hcloud/staging/v1/servers/10", nil)
 				req.Header.Set("Authorization", "Bearer "+tok)
@@ -259,7 +258,7 @@ func TestRangeHeadersPassthroughAndZoneWithheld(t *testing.T) {
 		h := newTestHarness(t)
 		h.proxy = NewHandler(h.auth, nil, WithCloudBaseURL(up.URL+"/v1"), WithUpstreamCA(string(ca)))
 		t.Cleanup(h.proxy.CloseIdleConnections)
-		tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+		tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
 
 		req := httptest.NewRequest(http.MethodGet, "https://gateway.internal/hcloud/staging/v1/zones/example.com", nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
@@ -313,7 +312,7 @@ func TestOrdinaryResponseEdgeCases(t *testing.T) {
 			h := newTestHarness(t)
 			h.proxy = NewHandler(h.auth, auditlog.New(h.logBuf, 100), WithCloudBaseURL(up.URL+"/v1"), WithUpstreamCA(string(ca)))
 			t.Cleanup(h.proxy.CloseIdleConnections)
-			tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+			tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 
 			rec := h.do(http.MethodGet, "/hcloud/staging/v1/servers/10", tok, "")
 			if rec.Code != tc.wantStatus || !bytes.Equal(rec.Body.Bytes(), tc.wantBody) {
@@ -352,7 +351,7 @@ func TestUnboundedParsedBodies(t *testing.T) {
 		h := newTestHarness(t)
 		h.proxy = NewHandler(h.auth, nil, WithCloudBaseURL(up.URL+"/v1"), WithUpstreamCA(string(ca)))
 		t.Cleanup(h.proxy.CloseIdleConnections)
-		tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+		tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 
 		reqBody := `{"name":"big-srv","server_type":"cx22","image":"ubuntu-24.04","user_data":"` + pad + `"}`
 		rec := h.do(http.MethodPost, "/hcloud/staging/v1/servers", tok, reqBody)
@@ -375,7 +374,7 @@ func TestUnboundedParsedBodies(t *testing.T) {
 		h := newTestHarness(t)
 		h.proxy = NewHandler(h.auth, nil, WithCloudBaseURL(up.URL+"/v1"), WithUpstreamCA(string(ca)))
 		t.Cleanup(h.proxy.CloseIdleConnections)
-		tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+		tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
 
 		rec := h.do(http.MethodGet, "/hcloud/staging/v1/zones/example.com", tok, "")
 		if rec.Code != http.StatusOK {
@@ -406,7 +405,7 @@ func TestUnboundedParsedBodies(t *testing.T) {
 		h := newTestHarness(t)
 		h.proxy = NewHandler(h.auth, nil, WithCloudBaseURL(up.URL+"/v1"), WithUpstreamCA(string(ca)))
 		t.Cleanup(h.proxy.CloseIdleConnections)
-		tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+		tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 
 		rec := h.do(http.MethodPost, "/hcloud/staging/v1/servers/10/actions/poweroff", tok, "")
 		if rec.Code != http.StatusCreated {

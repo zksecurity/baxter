@@ -647,7 +647,7 @@ func startMiniSSHGateway(t *testing.T, now time.Time, leafLifetime time.Duration
 	origin := "https://" + ln.LocalAddr().String()
 	if err := svc.Unlock(enroll.RuntimeConfig{
 		AdvertisedOrigin: origin,
-		Clients:          map[string]config.ClientConfig{"dev": {TokenHash: config.HashClientToken(token)}},
+		Clients:          map[string]config.ClientConfig{"dev": {Policy: `allow() :- request("baxter.catalog"). approval() :- request("ssh.exec","box","ops").`, TokenHash: config.HashClientToken(token)}},
 		AgentIdentity: &config.AgentIdentityConfig{
 			NameStateDir: nsDir,
 			NamespaceID:  rep.NamespaceID,
@@ -1915,16 +1915,9 @@ func TestGWSSHBinaryEndToEndWithGateway(t *testing.T) {
 				},
 			},
 		},
-		CredentialGroups: map[string][]string{
-			"box": {"ssh:box:ops:exec"},
-		},
-		Access: map[string]*config.AccessEntry{
-			// An approved grant, not standing access: the test covers the
-			// refusal before the grant exists.
-			"box": {Principals: []string{"user:approver"}},
-		},
+		Owner: "approver",
 		Clients: map[string]config.ClientConfig{
-			"dev": {TokenHash: config.HashClientToken(token)},
+			"dev": {Policy: `allow() :- request("baxter.catalog"). approval() :- request("ssh.exec","box","ops").`, TokenHash: config.HashClientToken(token)},
 		},
 		AgentIdentity: &config.AgentIdentityConfig{
 			NameStateDir: nsDir,
@@ -1982,22 +1975,22 @@ func TestGWSSHBinaryEndToEndWithGateway(t *testing.T) {
 		boxEnv = append(slices.Clone(runEnv), "PATH="+filepath.Dir(path)+":/usr/bin:/bin")
 	}
 	code, out, errOut = runSubprocess(t, workDir, boxEnv, nil, gwBin, "ssh", "ops@box", "echo", "ok")
-	if code != 1 || len(out) != 0 || !strings.Contains(string(errOut), "bx add 'ssh:box:ops:exec=box'") {
+	if code != 1 || len(out) != 0 || !strings.Contains(string(errOut), "bx request --policy") {
 		t.Errorf("box name without grant: code=%d out=%q err=%q", code, out, errOut)
 	}
 
-	// Without grant: exit 1 + bx add hint on stderr.
+	// Without grant: exit 1 + policy advice on stderr.
 	code, out, errOut = runSubprocess(t, workDir, runEnv, nil, gwBin, "ssh", "box+ops@127.0.0.1", "echo", "ok")
-	if code != 1 || len(out) != 0 || !strings.Contains(string(errOut), "bx add 'ssh:box:ops:exec=box'") {
+	if code != 1 || len(out) != 0 || !strings.Contains(string(errOut), "bx request --policy") {
 		t.Fatalf("without grant: code=%d out=%q err=%q", code, out, errOut)
 	}
 
 	// Request grant using the hinted command, and approve it.
-	code, out, errOut = runSubprocess(t, workDir, runEnv, nil, gwBin, "add", "ssh:box:ops:exec")
+	code, out, errOut = runSubprocess(t, workDir, runEnv, []byte(`allow() :- request("ssh.exec","box","ops").`), gwBin, "request", "--policy", "-")
 	_, rest, _ := strings.Cut(string(out), "request_id: ")
 	requestID, _, _ := strings.Cut(rest, "\n")
 	if exitCode(code) != exitPending || requestID == "" {
-		t.Fatalf("bx add failed: code=%d out=%q err=%q", code, out, errOut)
+		t.Fatalf("bx request failed: code=%d out=%q err=%q", code, out, errOut)
 	}
 	approvePending(t, unlocked, requestID, "approver")
 
@@ -2020,8 +2013,8 @@ func TestGWSSHBinaryEndToEndWithGateway(t *testing.T) {
 
 	// A nonexistent configured account must fail before contacting a box.
 	code, out, errOut = runSubprocess(t, workDir, runEnv, nil, gwBin, "ssh", "ops+box@127.0.0.1", "echo", "ok")
-	wantHint := "bx ssh: box@ops is unavailable. Check the box and account with bx caps --full.\n"
-	if code != 255 || len(out) != 0 || string(errOut) != wantHint {
+	wantHint := "Baxter policy denies this request. Tell the user"
+	if code != 1 || len(out) != 0 || !strings.Contains(string(errOut), wantHint) {
 		t.Fatalf("bx ssh unknown box: code=%d out=%q err=%q, want %q", code, out, errOut, wantHint)
 	}
 	sshLink := filepath.Join(root, "ssh")
@@ -2053,7 +2046,7 @@ func TestGWSSHBinaryEndToEndWithGateway(t *testing.T) {
 	}
 	code, out, errOut = runSubprocess(t, workDir, runEnv, nil, sshLink, "ops+box@127.0.0.1", "echo", "ok")
 	wantPlain := wantHint
-	if code != 255 || len(out) != 0 || string(errOut) != wantPlain {
+	if code != 1 || len(out) != 0 || !strings.Contains(string(errOut), wantPlain) {
 		t.Fatalf("ssh symlink unknown box: code=%d out=%q err=%q, want %q", code, out, errOut, wantPlain)
 	}
 }

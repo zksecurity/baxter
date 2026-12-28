@@ -9,6 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
@@ -52,14 +54,9 @@ func TestRevokeEndsGitWhileGitHubIsSlow(t *testing.T) {
 		for _, revoke := range []string{"grant", "session"} {
 			t.Run(tc.name+"/"+revoke, func(t *testing.T) {
 				cfg := &config.Config{
-					Instance:         "git-slow-lookup",
-					Lifetimes:        config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-					CredentialGroups: map[string][]string{"git": {tc.permission + " " + tc.target}},
-					Access: map[string]*config.AccessEntry{
-						config.BuiltinPermRevoke:   {Principals: []string{"user:approver"}},
-						config.BuiltinPermSessions: {Principals: []string{"user:approver"}},
-						"git":                      {None: true},
-					},
+					Instance:  "git-slow-lookup",
+					Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
+					Owner:     "approver", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 				}
 				var slow atomic.Bool
 				resolve := func(ctx context.Context, slug string) (int64, error) {
@@ -79,13 +76,7 @@ func TestRevokeEndsGitWhileGitHubIsSlow(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				grant, err := mgr.RequestAccess(t.Context(), credservice.RequestAccessInput{Identity: identity, Pairs: []credservice.PairInput{
-					{Permission: tc.permission, Target: tc.target, Lifetime: "1h"},
-				}})
-				if err != nil || !grant.GrantedImmediately {
-					t.Fatalf("grant: %+v, %v", grant, err)
-				}
-
+				grant := policytest.Approve(t, mgr, identity, gitCommandPolicy(tc.command))
 				auth := checkedAuth{mgr, make(chan struct{})}
 				e := newConcEnvWithAuthorizer(t, auth, func(c *Config) {
 					c.RecheckInterval = 20 * time.Millisecond
@@ -131,7 +122,7 @@ func TestRevokeEndsGitWhileGitHubIsSlow(t *testing.T) {
 					}
 				}
 				if revoke == "grant" {
-					err = mgr.RevokeGrant(t.Context(), grant.SessionID, grant.GrantID, "approver", nil)
+					err = mgr.RevokeIntent(t.Context(), grant.SessionID, grant.IntentID, "approver", nil)
 				} else {
 					err = mgr.RevokeSession(t.Context(), grant.SessionID, "approver", nil)
 				}

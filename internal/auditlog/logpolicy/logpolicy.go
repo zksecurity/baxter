@@ -8,10 +8,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 )
 
-// PermLogs is the permission to read Baxter's log, as far back as
-// Baxter keeps it: every entry, for all agents and repositories. It takes no target and is
-// never standing access: reading needs a grant even where an approval-free
-// rule covers the permission (see grants.ClassifyStanding).
+// PermLogs names the Datalog operation that reads the logs of every agent.
 const PermLogs = "gateway:logs"
 
 // Pair is the only gateway:logs pair.

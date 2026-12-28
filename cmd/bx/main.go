@@ -242,8 +242,8 @@ type gwCommand struct {
 // skill drift test (skill_test.go) checks every command and flag against
 // skill/.
 var gwCommands = map[string]gwCommand{
-	"init":     {run: runInitCommand, flags: initFlagNames()},
-	"add":      {run: runAdd, flags: flagSpecNames(addFlagSpecs)},
+	"init": {run: runInitCommand, flags: initFlagNames()},
+
 	"intent":   {run: runIntent, flags: flagSpecNames(intentFlagSpecs)},
 	"request":  {run: runRequest, flags: flagSpecNames(requestFlagSpecs)},
 	"wait":     {run: runWait},
@@ -276,8 +276,6 @@ func printTopicHelp(w io.Writer, cmd string) bool {
 	case "init":
 		printInitUsage(w)
 		return true
-	case "add":
-		printAddUsage(w)
 		return true
 	case "intent":
 		printIntentUsage(w)
@@ -323,7 +321,7 @@ func printTopicHelp(w io.Writer, cmd string) bool {
 		fmt.Fprintln(w, "")
 		fmt.Fprintln(w, "Raw references are redeemed before exec. A child failure still spends the use,")
 		fmt.Fprintln(w, "including when aws or hcloud reports a missing provider grant after launch.")
-		fmt.Fprintln(w, "Request provider grants first and check remaining raw redemptions with \"bx caps --full\".")
+		fmt.Fprintln(w, "Baxter checks the policy for each request. See \"bx caps\" for the policy.")
 		return true
 	case "aws":
 		fmt.Fprintln(w, "Usage: bx aws [<aws args>]")
@@ -364,7 +362,7 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  init [--replace]                       Enroll this workspace (commands also enroll on first use)")
-	fmt.Fprintln(w, "  add <permission>[=<target>]...         Add permissions (granted if standing, instant, or auto-approved; else pending)")
+
 	fmt.Fprintln(w, "  request --policy <f> | --intent <f>    Ask a person for access with a Datalog policy, an intent, or both")
 	fmt.Fprintln(w, "  intent <text> | list | rm <id>         Submit, list, or revoke an automatic-decision intent")
 	fmt.Fprintln(w, "  wait                                   Wait for the pending request to be decided")
@@ -372,12 +370,12 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 	fmt.Fprintln(w, "  rm <permission>[=<target>]... | --grant <id> [--grant <id> ...] | --all")
 	fmt.Fprintln(w, "                                         Release active grants")
 	fmt.Fprintln(w, "  status [--full | <request_id>]         List grants and requests, or check one request")
-	fmt.Fprintln(w, "  caps [--full] [--json]                 Show workspace identity, catalog, and live grants")
+	fmt.Fprintln(w, "  caps [--full] [--json]                 Show agent identity and the client policy")
 	fmt.Fprintln(w, "  docs [<topic>]                         Show Baxter documentation (default: overview)")
-	fmt.Fprintln(w, "  logs                                   Print Baxter's log (needs gateway:logs)")
+	fmt.Fprintln(w, "  logs                                   Print Baxter's log (needs baxter.logs)")
 	fmt.Fprintln(w, "  tokenize [--description <text>]        Store a secret from stdin and print its bxref:stored/<id>")
 	fmt.Fprintln(w, "  tokenize --list                        List stored secrets you stored or hold a grant on")
-	fmt.Fprintln(w, "  tokenize --delete <ref>... | --all     Delete stored secrets (needs token:delete)")
+	fmt.Fprintln(w, "  tokenize --delete <ref>... | --all     Delete stored secrets (needs secret.delete)")
 	fmt.Fprintln(w, "  run PROG [ARGS...]                     Run a program with Baxter access")
 	fmt.Fprintln(w, "  skill [install <dir>]                  Print the bx agent skill, or install it as <dir>")
 	printNative := func(name, description string) {

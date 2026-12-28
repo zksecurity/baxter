@@ -2,7 +2,6 @@ package credservice
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,11 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
-	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -37,6 +34,7 @@ func TestStoredNumbersAreNotReused(t *testing.T) {
 	}
 	remove := func(id string) {
 		t.Helper()
+		approveStored(t, m, pA, "delete", id)
 		if rec := deleteStored(m, t.Context(), pA, id); rec.Code != http.StatusNoContent {
 			t.Fatalf("delete %s = %d %s", id, rec.Code, rec.Body)
 		}
@@ -121,8 +119,8 @@ func TestOldTokenizedSnapshot(t *testing.T) {
 	if list := listStored(t, m, peer); len(list) != 1 || list[0].Ref != "bxref:stored/"+old {
 		t.Fatalf("list = %+v", list)
 	}
-	approveRequest(t, m, rawRequest(t, m, peer, fmt.Sprintf(`{"permission":"token:redeem","target":"bxref:stored/%s"}`, old), http.StatusOK).PendingID)
-	approveRequest(t, m, rawRequest(t, m, peer, fmt.Sprintf(`{"permission":"token:delete","target":"bxref:stored/%s"}`, old), http.StatusOK).PendingID)
+	approveStored(t, m, peer, "redeem", old)
+	approveStored(t, m, peer, "delete", old)
 	id, _ := storeSecret(t, m, peer, "new", "")
 	if id != owner.principal().Name()+"/1" {
 		t.Fatalf("id = %q", id)
@@ -163,6 +161,7 @@ func TestStoredSecretsCannotBeProbed(t *testing.T) {
 	pA, idA := enrollTestPeer(t, m)
 	exists, _ := storeSecret(t, m, pA, storedCanary, "")
 	gone, _ := storeSecret(t, m, pA, "gone", "")
+	approveStored(t, m, pA, "delete", gone)
 	if rec := deleteStored(m, t.Context(), pA, gone); rec.Code != http.StatusNoContent {
 		t.Fatal(rec.Code)
 	}
@@ -177,22 +176,11 @@ func TestStoredSecretsCannotBeProbed(t *testing.T) {
 		"delete": func(p *http.Request, id string) *httptest.ResponseRecorder {
 			return deleteStored(m, t.Context(), p, id)
 		},
-		"bx add": func(p *http.Request, id string) *httptest.ResponseRecorder {
-			return control(m, t.Context(), p, http.MethodPost, routeRequests, fmt.Sprintf(`{"pairs":[{"permission":"token:redeem","target":"bxref:stored/%s"}]}`, id))
-		},
 	} {
 		answer := func(id string) string {
 			p, _ := enrollTestPeer(t, m) // each with its first request
 			rec := ask(p, id)
 			body := strings.ReplaceAll(rec.Body.String(), id, "ID")
-			if name == "bx add" {
-				var out submission
-				if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || out.Status != RequestPending {
-					t.Fatalf("%s = %+v, %v", name, out, err)
-				}
-				body = strings.ReplaceAll(body, out.PendingID, "REQUEST")
-				body = strings.ReplaceAll(body, out.ExpiresAt.Format(time.RFC3339Nano), "TIME")
-			}
 			return fmt.Sprint(rec.Code, " ", body)
 		}
 		want := answer(exists)
@@ -201,118 +189,31 @@ func TestStoredSecretsCannotBeProbed(t *testing.T) {
 				t.Errorf("%s: a missing secret answers\n%s\nand one without access\n%s", name, got, want)
 			}
 		}
-		if name != "bx add" && (!strings.Contains(want, errcode.GrantMissing.String()) || !strings.Contains(want, "no stored secret has it")) {
+		if !strings.Contains(want, errcode.GrantMissing.String()) || !strings.Contains(want, "no stored secret has it") {
 			t.Errorf("%s: %s", name, want)
 		}
 	}
 }
 
-// A request for a missing secret cannot be approved, and gives no access to
-// one that gets the reference while it is pending.
-func TestRequestForMissingStoredSecret(t *testing.T) {
-	m, _ := reloadTestCore(t, enrolled.Config(t, storedConfig(), time.Now()))
+func TestPolicyForMissingStoredSecretDoesNotInstallGrant(t *testing.T) {
+	m := newConcManager(t, storedConfig())
 	pA, idA := enrollTestPeer(t, m)
 	pB, _ := enrollTestPeer(t, m)
-	id := idA.principal().Name() + "/1"
-	ask := func() submission {
-		t.Helper()
-		return rawRequest(t, m, pB, fmt.Sprintf(`{"permission":"token:redeem","target":"bxref:stored/%s"}`, id), http.StatusOK)
+	future := idA.principal().Name() + "/1"
+	approveStored(t, m, pB, "redeem", future)
+	redeemStoredProblem(t, m, pB, future, http.StatusForbidden)
+	if len(storedGrantTerms(t, m, pB)) != 0 || len(listStored(t, m, pB)) != 0 {
+		t.Fatal("missing secret created metadata or a grant")
 	}
-	sub := ask()
-	refuse := func(when string) {
-		t.Helper()
-		view, err := m.ApprovePageView(t.Context(), sub.PendingID)
-		if err != nil || !view.PairViews[0].StoredGone || !view.PairViews[0].StoredMissing || view.PairViews[0].StoredBy != "" {
-			t.Fatalf("%s: view = %+v, %v", when, view, err)
-		}
-		if _, err := m.ApproveRequest(approveCtxWithTerms(t.Context(), m, sub.PendingID), sub.PendingID, concApprover, nil); !errors.Is(err, ErrStoredSecretGone) {
-			t.Fatalf("%s: approve = %v", when, err)
-		}
+	id, _ := storeSecret(t, m, pA, storedCanary, "")
+	if id != future || redeemStored(t, m, pB, id) != storedCanary {
+		t.Fatal("an exact rule should apply when the reference exists")
 	}
-	refuse("missing")
-	if stored, _ := storeSecret(t, m, pA, storedCanary, "stored later"); stored != id {
-		t.Fatalf("stored as %q", stored)
+	approveStored(t, m, pA, "delete", id)
+	if rec := deleteStored(m, t.Context(), pA, id); rec.Code != http.StatusNoContent {
+		t.Fatal(rec.Code)
 	}
-	refuse("stored later")
-	if again := ask(); again.PendingID != sub.PendingID {
-		t.Fatalf("asked again = %+v", again)
-	}
-	refuse("asked again")
 	redeemStoredProblem(t, m, pB, id, http.StatusForbidden)
-
-	// Once that request is over, a new one is for the secret that exists.
-	if err := m.DeclineRequest(requestNonceCtx(t.Context(), m, sub.PendingID), sub.PendingID, concApprover, nil); err != nil {
-		t.Fatal(err)
-	}
-	approveRequest(t, m, ask().PendingID)
-	if redeemStored(t, m, pB, id) != storedCanary {
-		t.Fatal("approved request did not redeem")
-	}
-}
-
-// With an intent, the decider is asked about a missing secret as about any
-// other. Its approval grants nothing, now or once there is such a secret.
-func TestIntentForMissingStoredSecret(t *testing.T) {
-	for _, tc := range []struct {
-		name, answer string
-	}{
-		{"approve", openAIApproveAtJSON("gpt-6-luna", 0.95)},
-		{"deny", openAIDenyAtJSON("gpt-6-luna", 0.95)},
-		{"injection", strings.Replace(openAIApproveAtJSON("gpt-6-luna", 0.95), `"probability":0.01}]}`, `"probability":0.99}]}`, 1)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var during func()
-			srv, st := newFakeDeciderServer(t, func(*http.Request, []byte) (int, string) {
-				if during != nil {
-					during()
-				}
-				return http.StatusOK, tc.answer
-			})
-			cfg := storedConfig()
-			cfg.Decider = &config.DeciderConfig{FastCheck: &config.DeciderFastCheck{Endpoint: srv.URL + "/v1/decisions", Model: "gpt-6-luna"}, APIKey: secret.New("k")}
-			cfg.Access["stored"].Auto = true
-			m, err := newTestManager(t, enrolled.Config(t, cfg, time.Now()), nil, WithDeciderHTTPClient(srv.Client()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = m.Close() })
-			pA, idA := enrollTestPeer(t, m)
-			pB, idB := enrollTestPeer(t, m)
-			created, err := m.CreateIntent(t.Context(), idB, CreateIntentInput{Text: "Use the staging key that the other agent stored"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			approveIntentForTest(t, m, created.RequestID, concApprover)
-			name := idA.principal().Name()
-
-			missing := redeemStoredProblem(t, m, pB, name+"/1", http.StatusForbidden)
-			requireStoredNeed(t, missing, secretpolicy.PermTokenRedeem, name+"/1")
-			requireStoredNeed(t, controlProblem(t, deleteStored(m, t.Context(), pB, name+"/1"), http.StatusForbidden), secretpolicy.PermTokenDelete, name+"/1")
-			if st.callCount() != 2 || len(storedGrantTerms(t, m, pB)) != 0 {
-				t.Fatalf("calls = %d, grants = %v", st.callCount(), storedGrantTerms(t, m, pB))
-			}
-
-			// Nothing that was decided before holds for the secret.
-			first, _ := storeSecret(t, m, pA, storedCanary, "")
-			for range 2 { // also when the decision is remembered
-				if tc.name == "approve" {
-					redeemStored(t, m, pB, first)
-				} else if got := redeemStoredProblem(t, m, pB, first, http.StatusForbidden); got.Message != missing.Message {
-					t.Fatalf("existing: %+v, missing: %+v", got, missing)
-				}
-			}
-			if st.callCount() != 3 {
-				t.Fatalf("calls = %d, want 3", st.callCount())
-			}
-
-			// It is stored while the decider looks at the request.
-			during = func() { storeSecret(t, m, pA, storedCanary, "") }
-			redeemStoredProblem(t, m, pB, name+"/2", http.StatusForbidden)
-			if _, ok := storedGrantTerms(t, m, pB)["token:redeem bxref:stored/"+name+"/2"]; ok {
-				t.Fatal("granted a secret that was stored later")
-			}
-		})
-	}
 }
 
 // What Baxter says about a request works with the rules for an agent's own
@@ -338,45 +239,5 @@ func TestStoredRequestForPolicy(t *testing.T) {
 				t.Errorf("%s by %s: %+v", permission, name, run)
 			}
 		}
-	}
-}
-
-// The decider approves a reference it knows nothing about, and refuses the one
-// whose description looks bad to it.
-func TestStoredProbeByRateLimit(t *testing.T) {
-	srv, st := newFakeDeciderServer(t, func(_ *http.Request, body []byte) (int, string) {
-		if strings.Contains(string(body), "production root key") {
-			return http.StatusOK, openAIDenyAtJSON("gpt-6-luna", 0.95)
-		}
-		return http.StatusOK, openAIApproveAtJSON("gpt-6-luna", 0.95)
-	})
-	cfg := storedConfig()
-	cfg.Decider = &config.DeciderConfig{FastCheck: &config.DeciderFastCheck{Endpoint: srv.URL + "/v1/decisions", Model: "gpt-6-luna"}, APIKey: secret.New("k")}
-	cfg.Access["stored"].Auto = true
-	m, err := newTestManager(t, enrolled.Config(t, cfg, time.Now()), nil, WithDeciderHTTPClient(srv.Client()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = m.Close() })
-	pA, _ := enrollTestPeer(t, m)
-	exists, _ := storeSecret(t, m, pA, storedCanary, "production root key")
-	missing := strings.TrimSuffix(exists, "/1") + "/2"
-	probe := func(id string) string {
-		pB, idB := enrollTestPeer(t, m)
-		created, err := m.CreateIntent(t.Context(), idB, CreateIntentInput{Text: "Use the staging key that the other agent stored"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		approveIntentForTest(t, m, created.RequestID, concApprover)
-		before := st.callCount()
-		codes := map[int]int{}
-		for range 25 {
-			r := control(m, t.Context(), pB, http.MethodPost, routeRawRedeem, fmt.Sprintf(`{"items":[%s],"available_value_bytes":65536}`, storedItem(id)))
-			codes[r.Code]++
-		}
-		return fmt.Sprintf("answers=%v decider calls=%d", codes, st.callCount()-before)
-	}
-	if a, b := probe(exists), probe(missing); a != b {
-		t.Errorf("the agent can tell them apart: exists %s, missing %s", a, b)
 	}
 }

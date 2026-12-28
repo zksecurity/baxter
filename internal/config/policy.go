@@ -1,7 +1,6 @@
 package config
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -9,11 +8,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/zksecurity/baxter/internal/agentpki"
+	"github.com/zksecurity/baxter/internal/grants"
+
 	"github.com/zksecurity/baxter/internal/config/cfgval"
 
 	"github.com/zksecurity/baxter/internal/convscope"
-	"github.com/zksecurity/baxter/internal/github/githubpolicy"
-	"github.com/zksecurity/baxter/internal/grants/grantval"
 )
 
 // validatePolicies refuses a configuration with a Datalog policy that does not work. The
@@ -46,8 +46,7 @@ func (c *Config) validatePolicies() error {
 	return nil
 }
 
-// ClientPolicy returns the policy that decides everything about the agents of client, or "" if the
-// rules under access: do.
+// ClientPolicy returns the expanded Datalog program. An empty program gives no access.
 func (c *Config) ClientPolicy(client string) string {
 	if c == nil {
 		return ""
@@ -87,70 +86,41 @@ func (c *Config) policyCeiling(client string, enabled bool, username string) []R
 	return []RuleSummary{{Permission: "what the policy of " + client + " allows"}}
 }
 
-func (c *Config) intentsByPolicy(client, username string, _ []string) (AutoPolicy, bool) {
-	if c.Decider == nil || !c.IsOwner(username) || !convscope.NeedsModel(c.ClientPolicy(client)) {
-		return AutoPolicy{}, false
-	}
-	return AutoPolicy{
-		Group: "policy", Rule: "intent", Method: AutoMethodAuto, Fallback: AutoFallbackRefuse,
-		MaxCallsPerMinute: c.Decider.EffectiveMaxCallsPerMinute(),
-		ApprovalCache:     c.Decider.EffectiveApprovalCache(),
-		DenialCache:       c.Decider.EffectiveDenialCache(),
-	}, true
+// Direct messages and T3 conversations are independent inputs to one policy agent.
+func (c *Config) HasIntentApprover(client string) bool {
+	return c != nil && c.Owner != "" && c.PolicyAgent != nil && c.PolicyAgent.Intents && convscope.NeedsModel(c.ClientPolicy(client))
 }
-
-// What a person approves with a policy of an agent can only give what this person could also
-// approve one by one. The following tell what that is. Automatic decisions have rules of their
-// own, see AutoCeilingForApprover.
-
-// manualPaths are the access rules of client that a person has to approve.
-func (c *Config) manualPaths(client string) []accessPath {
-	return slices.DeleteFunc(slices.Clone(c.clientPaths(client)), func(p accessPath) bool {
-		return p.entry.None || len(p.entry.Principals) == 0
-	})
+func (c *Config) CanApproveIntent(username string, _ []string, client string) bool {
+	return c.IsOwner(username) && c.HasIntentApprover(client)
 }
-
-// PolicyCeiling returns the rules within which a policy of an agent can give access. With an
-// empty username it is for any approver.
-func (c *Config) PolicyCeiling(client, username string, groups []string) []RuleSummary {
-	if policy := c.ClientPolicy(client); policy != "" {
-		return c.policyCeiling(client, convscope.AllowsApproval(policy), username)
-	}
+func (c *Config) AutoCeiling(client string) []RuleSummary {
+	return c.policyCeiling(client, c.HasIntentApprover(client), "")
+}
+func (c *Config) AutoCeilingForApprover(client, username string, _ []string) []RuleSummary {
+	return c.policyCeiling(client, c.HasIntentApprover(client), username)
+}
+func (c *Config) PolicyCeiling(client, username string, _ []string) []RuleSummary {
+	return c.policyCeiling(client, convscope.AllowsApproval(c.ClientPolicy(client)), username)
+}
+func IntersectCeilings(approved, current []RuleSummary) []RuleSummary {
 	var out []RuleSummary
-	for _, p := range c.manualPaths(client) {
-		if username != "" && !MatchesPrincipals(p.entry.Principals, username, groups) {
-			continue
-		}
-		for _, r := range c.rulesForGroup(p.group) {
-			out = append(out, RuleSummary{Permission: r.Permission, Target: r.Target})
+	for _, r := range current {
+		if slices.Contains(approved, r) {
+			out = append(out, r)
 		}
 	}
-	return sortedRules(out)
+	return out
 }
 
-// PolicyCanAdmitGitPush is AutoCanAdmitGitPush for a policy that a person approved.
-func (c *Config) PolicyCanAdmitGitPush(client, owner, repo, username string, groups []string) bool {
-	slug := strings.ToLower(owner) + "/" + strings.ToLower(repo)
-	for _, p := range c.manualPaths(client) {
-		if username == "" || !MatchesPrincipals(p.entry.Principals, username, groups) {
-			continue
-		}
-		if slices.ContainsFunc(c.rulesForGroup(p.group), func(r CredentialRule) bool { return pushesTo(r, slug) }) {
-			return true
-		}
-	}
-	return false
+type ApprovalPair struct {
+	Pair           grants.Pair
+	MaxRedemptions int
+	BranchPrefix   agentpki.BranchPrefix
+	AgentName      string
+	Client         string
+	Capability     CapabilityRef
 }
-
-func pushesTo(r CredentialRule, slug string) bool {
-	return r.Permission == githubpolicy.PermContentsWrite && r.Capability == "" &&
-		(r.RepoRule.RepoPattern == "" || r.RepoRule.RepoPattern == "*" || grantval.MatchGlobNoSep(r.RepoRule.RepoPattern, slug))
-}
-
-// sortedRules sorts rules and drops the ones that are there twice.
-func sortedRules(rules []RuleSummary) []RuleSummary {
-	slices.SortFunc(rules, func(a, b RuleSummary) int {
-		return cmp.Or(strings.Compare(a.Permission, b.Permission), strings.Compare(a.Target, b.Target))
-	})
-	return slices.Compact(rules)
+type RuleSummary struct {
+	Permission string `json:"permission"`
+	Target     string `json:"target,omitempty"`
 }

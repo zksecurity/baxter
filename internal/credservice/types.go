@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/convscope"
+
 	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
@@ -121,7 +123,6 @@ type Service interface {
 	CanUnlock(username string, groups []string) bool
 	CanViewSessions(username string, groups []string) bool
 	CanRevokeAll(username string, groups []string) bool
-	CanApprovePair(username string, groups []string, pair grants.Pair) bool
 
 	// Approver operations served on the UI listener (§5.2, §5.6, §5.7, §10b).
 	// ReviewRequest verifies a request nonce only when ctx carries WithRequestNonce.
@@ -135,7 +136,6 @@ type Service interface {
 	// gateway:revoke, and self-revoke (§5.7, §10b).
 	RevokeGrant(ctx context.Context, sessionID, grantID, actorUsername string, actorGroups []string) error
 	RevokeIntent(ctx context.Context, sessionID, intentID, actorUsername string, actorGroups []string) error
-	ClearIntentCache(ctx context.Context, sessionID, intentID, actorUsername string, actorGroups []string) (int, error)
 	RevokeSession(ctx context.Context, sessionID, actorUsername string, actorGroups []string) error
 	RevokeIdentity(ctx context.Context, principalID, actorUsername string, actorGroups []string) error
 	RevokeAll(ctx context.Context, actorUsername string, actorGroups []string) (int, error)
@@ -180,6 +180,8 @@ type AgentCapability struct {
 
 // CapabilitiesResult is the in-process provider and grant inventory.
 type CapabilitiesResult struct {
+	Services []string `json:"services,omitempty"`
+
 	GatewayVersion      string                                   `json:"gateway_version"`
 	MinGWVersion        string                                   `json:"min_gw_version"`
 	PrincipalID         string                                   `json:"principal_id"`
@@ -190,7 +192,7 @@ type CapabilitiesResult struct {
 	NotAfter            time.Time                                `json:"not_after"`
 	EnrollmentExpiresAt time.Time                                `json:"enrollment_expires_at"`
 	AuthorityGeneration string                                   `json:"-"`
-	Permissions         []grantval.PermissionCapability          `json:"permissions"`
+	Permissions         []grantval.PermissionCapability          `json:"permissions,omitempty"`
 	GitHubScope         string                                   `json:"github_scope"`
 	RepoPolicies        []githubpolicy.RepoPolicyCapability      `json:"repo_policies"`
 	Boxes               []sshpolicy.BoxCapability                `json:"boxes"`
@@ -233,7 +235,7 @@ type CapabilitiesResult struct {
 	// Capabilities lists the capabilities the agent's client sees.
 	// CapabilityAccess groups the agent's grants requested through a
 	// capability, and the capabilities standing access fully covers.
-	Capabilities     []CapabilityDescription `json:"capabilities"`
+	Capabilities     []CapabilityDescription `json:"capabilities,omitempty"`
 	CapabilityAccess []CapabilityAccess      `json:"capability_access"`
 }
 
@@ -255,7 +257,6 @@ type RequestAccessInput struct {
 	Lifetime       string // default, a positive duration, or never
 	Refresh        *bool  // nil: true where an idle timeout applies (and the lifetime is below the maximum)
 	MaxRedemptions *int
-	public         bool // applies the public agent API permission restrictions
 }
 
 // RequestState represents the lifecycle state of a pending approval request (§5.2).
@@ -470,6 +471,7 @@ type ApproveIntentView struct {
 
 // ApprovePageView holds all non-secret details rendered on `/approve/<request_id>` (§5.2 step 4).
 type ApprovePageView struct {
+	Library              *convscope.Library `json:"-"`
 	Identity             IdentityView
 	ApprovedGrantsActive bool
 	Terms                string // Digest of the grant terms shown on this page.
@@ -637,26 +639,25 @@ type SessionView struct {
 
 // IntentView is a non-secret view of one active or pending intent.
 type IntentView struct {
-	PolicyVersion   int                  `json:"-"`
-	ID              string               `json:"id"`
-	RequestID       string               `json:"request_id,omitempty"`
-	Status          RequestState         `json:"status"`
-	Text            string               `json:"text"`
-	Policy          string               `json:"policy,omitempty"`
-	Lifetime        string               `json:"lifetime"`
-	AccessDuration  time.Duration        `json:"-"`
-	MaxLifetime     string               `json:"max_lifetime,omitempty"`
-	MaxDuration     time.Duration        `json:"-"`
-	Refreshable     bool                 `json:"refresh"`
-	Deadline        time.Time            `json:"deadline,omitzero"`
-	LastUsedAt      time.Time            `json:"last_used_at,omitzero"`
-	ApprovedBy      string               `json:"approved_by,omitempty"`
-	CreatedAt       time.Time            `json:"created_at"`
-	ApprovedAt      time.Time            `json:"approved_at,omitzero"`
-	ExpiresAt       time.Time            `json:"expires_at"`
-	CachedDecisions int                  `json:"cached_decisions"`
-	Ceiling         []config.RuleSummary `json:"-"`
-	OwnedByActor    bool                 `json:"-"`
+	PolicyVersion  int                  `json:"-"`
+	ID             string               `json:"id"`
+	RequestID      string               `json:"request_id,omitempty"`
+	Status         RequestState         `json:"status"`
+	Text           string               `json:"text"`
+	Policy         string               `json:"policy,omitempty"`
+	Lifetime       string               `json:"lifetime"`
+	AccessDuration time.Duration        `json:"-"`
+	MaxLifetime    string               `json:"max_lifetime,omitempty"`
+	MaxDuration    time.Duration        `json:"-"`
+	Refreshable    bool                 `json:"refresh"`
+	Deadline       time.Time            `json:"deadline,omitzero"`
+	LastUsedAt     time.Time            `json:"last_used_at,omitzero"`
+	ApprovedBy     string               `json:"approved_by,omitempty"`
+	CreatedAt      time.Time            `json:"created_at"`
+	ApprovedAt     time.Time            `json:"approved_at,omitzero"`
+	ExpiresAt      time.Time            `json:"expires_at"`
+	Ceiling        []config.RuleSummary `json:"-"`
+	OwnedByActor   bool                 `json:"-"`
 }
 
 // GrantView is a non-secret view of one grant.

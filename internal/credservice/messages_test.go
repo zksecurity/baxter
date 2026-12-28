@@ -23,10 +23,6 @@ func messageFixture(t *testing.T, now func() time.Time, judge func([]string) str
 func sourceFixture(t *testing.T, now func() time.Time, intents bool, chat *config.T3Config, judge func([]string) string) (*Manager, Identity) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/decisions" {
-			_, _ = w.Write([]byte(openAIApproveAtJSON("gpt-6-luna", 0.95)))
-			return
-		}
 		var body struct {
 			Input []struct{ Content []struct{ Text string } }
 		}
@@ -50,7 +46,7 @@ func sourceFixture(t *testing.T, now func() time.Time, intents bool, chat *confi
 	t.Cleanup(server.Close)
 	cfg := intentTestConfig(t, server.URL+"/v1/decisions")
 	cfg.Owner = "alice"
-	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: intents, T3: chat, APIKey: cfg.Decider.APIKey, DeciderPolicy: config.DeciderPolicy{Endpoint: server.URL + "/v1/responses"}}
+	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: intents, T3: chat, APIKey: cfg.PolicyAgent.APIKey, DeciderPolicy: config.DeciderPolicy{Endpoint: server.URL + "/v1/responses"}}
 	cfg.Clients = map[string]config.ClientConfig{enrolled.Client: {TokenHash: config.HashClientToken(enrolled.Token), Policy: `auto() :- request("git.push", "github.com/acme/widgets"). deny() :- request("git.push", "github.com/acme/widgets", "main").`}}
 	m, _, id := newIntentTestManager(t, cfg, server.Client(), now)
 	return m, id

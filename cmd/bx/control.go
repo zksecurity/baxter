@@ -4,17 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
-	"math"
-	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf16"
@@ -22,10 +17,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/gwclient"
 	"github.com/zksecurity/baxter/internal/strictjson"
-	"github.com/zksecurity/baxter/internal/termtext"
 )
-
-const maxRequestJSONFileBytes = 256 << 10
 
 type flagKind int
 
@@ -171,38 +163,6 @@ func parsePositionalPairs(pos []string) ([]gwclient.PairInput, error) {
 	return pairs, nil
 }
 
-func printAddUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: bx add <permission>[=<target>]... [options]")
-	fmt.Fprintln(w, "       bx add <capability>[=<target>]... [options]")
-	fmt.Fprintln(w, "       bx add --intent <text> [<permission>[=<target>]...] [options]")
-	fmt.Fprintln(w, "       bx add --intent-file <file|-> [<permission>[=<target>]...] [options]")
-	fmt.Fprintln(w, "       bx add --json <file|->")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Add permissions and/or an intent: concrete pairs are granted at once when standing,")
-	fmt.Fprintln(w, "instant, or approved automatically under an already-approved intent; otherwise they")
-	fmt.Fprintln(w, "(and any submitted intent) are added to the single pending access request.")
-	fmt.Fprintln(w, "Prints the approval link and expires_at, when the request expires undecided")
-	fmt.Fprintln(w, "(the same link and time while that request remains pending).")
-	fmt.Fprintln(w, "If an approval link is printed, send it once to the human as shown below.")
-	fmt.Fprintln(w, "  Please approve <approval_url>")
-	fmt.Fprintln(w, "Use the full URL as printed inside the angle brackets, then run bx wait.")
-	fmt.Fprintln(w, "If the request is declined, report it and stop.")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Each argument names one pair, split at the first '=', or a capability from")
-	fmt.Fprintln(w, "bx caps, which adds every pair it expands to. All pairs and any intent are validated")
-	fmt.Fprintln(w, "together on the server; if anything is rejected, nothing is changed.")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Options:")
-	fmt.Fprintln(w, "  --intent <text>           Include a task intent in the request (approved together with any pairs)")
-	fmt.Fprintln(w, "  --intent-file <file|->    Read intent text from a file or stdin (\"-\")")
-	fmt.Fprintln(w, "  --lifetime <value>        Rarely needed: lifetime for every entry (pairs and any intent):")
-	fmt.Fprintln(w, "                            never (pairs only), or a duration (e.g. 30m, 2h, 7d) within the maximum")
-	fmt.Fprintln(w, "  --refresh[=<bool>]        Rarely needed: restart the lifetime on each use for every entry")
-	fmt.Fprintln(w, "                            (default: true when an idle timeout applies)")
-	fmt.Fprintln(w, "  --max-redemptions <n>     Requested raw grant redemption budget")
-	fmt.Fprintln(w, "  --json <file|->           Read exact JSON request payload from file or stdin (supports per-entry terms)")
-}
-
 func printWaitUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: bx wait")
 	fmt.Fprintln(w, "")
@@ -223,9 +183,8 @@ func printStatusUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: bx status [--full]")
 	fmt.Fprintln(w, "       bx status <request_id>")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Show live grants and pending or recent requests for this workspace identity,")
-	fmt.Fprintln(w, "or inspect one request by ID. Grants requested through a capability show as")
-	fmt.Fprintln(w, "one line per capability and target; --full lists each of their pairs.")
+	fmt.Fprintln(w, "Show pending and recent reviews, or inspect a request by ID.")
+	fmt.Fprintln(w, "Use --full to include the active client policy.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "With <request_id>, exits 0 when approved, 10 when pending, 11 when declined,")
 	fmt.Fprintln(w, "12 when expired, and 1 when canceled or on operational error. Use \"bx wait\" to")
@@ -234,12 +193,11 @@ func printStatusUsage(w io.Writer) {
 
 func printRmUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: bx rm <permission>[=<target>]...")
-	fmt.Fprintln(w, "       bx rm <capability>[=<target>]...")
+
 	fmt.Fprintln(w, "       bx rm --grant <grant_id> [--grant <grant_id> ...]")
 	fmt.Fprintln(w, "       bx rm --all")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Release active grants for this identity. A capability releases every pair")
-	fmt.Fprintln(w, "it expands to.")
+	fmt.Fprintln(w, "End active operations and bearers. This does not change policy.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Options:")
 	fmt.Fprintln(w, "  --all               Release all active grants")
@@ -249,14 +207,9 @@ func printRmUsage(w io.Writer) {
 func printCapsUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: bx caps [--full] [--json]")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Show the capabilities this workspace identity can request (named sets of")
-	fmt.Fprintln(w, "permissions Baxter owner defined, requested with bx add <name>[=OWNER/REPO]),")
-	fmt.Fprintln(w, "its live grants and its standing access.")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Options:")
-	fmt.Fprintln(w, "  --full   Also show every permission you can request, the configured")
-	fmt.Fprintln(w, "           resources, and each pair of every capability and grant")
-	fmt.Fprintln(w, "  --json   Print JSON (with --full, the whole capabilities response)")
+	fmt.Fprintln(w, "Show the enrolled agent and its Datalog policy.")
+	fmt.Fprintln(w, "  --full   Include enrollment details, signing identity and visible resources")
+	fmt.Fprintln(w, "  --json   Print JSON")
 }
 
 func printDocsUsage(w io.Writer) {
@@ -291,195 +244,6 @@ func exitCodeForRequestState(st gwclient.RequestState) exitCode {
 	}
 }
 
-var addFlagSpecs = []flagSpec{
-	{name: "intent", kind: flagString},
-	{name: "intent-file", kind: flagString},
-	{name: "lifetime", kind: flagString},
-	{name: "refresh", kind: flagBool},
-	{name: "max-redemptions", kind: flagString},
-	{name: "json", kind: flagString},
-}
-
-// addCommand is a parsed bx add command line.
-type addCommand struct {
-	help bool
-	// jsonSource is the --json argument; the request is then read from it.
-	jsonSource string
-	// intentFile is the --intent-file argument; intent text is read from it.
-	intentFile string
-	input      gwclient.RequestSubmissionInput
-}
-
-// parseAddArgs parses the arguments of bx add. On a usage error it returns
-// the message bx add prints after "bx add: ".
-func parseAddArgs(args []string) (addCommand, string, bool) {
-	pf, errMsg, ok := parseInterspersedFlags(args, addFlagSpecs)
-	if !ok {
-		return addCommand{}, errMsg + "; run \"bx add --help\" for usage", false
-	}
-	if pf.help {
-		return addCommand{help: true}, "", true
-	}
-	hasIntentText := pf.stringSet["intent"]
-	hasIntentFile := pf.stringSet["intent-file"]
-	hasIntent := hasIntentText || hasIntentFile
-	if pf.stringSet["json"] {
-		jsonSource := pf.strings["json"]
-		if jsonSource == "" {
-			return addCommand{}, "--json requires a file path or \"-\"; run \"bx add --help\" for usage", false
-		}
-		if len(pf.positional) > 0 || pf.stringSet["lifetime"] || pf.boolSet["refresh"] ||
-			pf.stringSet["max-redemptions"] || hasIntent {
-			return addCommand{}, "--json cannot be combined with positional pairs, intent flags, or term flags", false
-		}
-		return addCommand{jsonSource: jsonSource}, "", true
-	}
-	if hasIntentText && hasIntentFile {
-		return addCommand{}, "--intent and --intent-file cannot be used together", false
-	}
-	if hasIntentFile && pf.strings["intent-file"] == "" {
-		return addCommand{}, "--intent-file requires a file path or \"-\"; run \"bx add --help\" for usage", false
-	}
-	if len(pf.positional) == 0 && !hasIntent {
-		return addCommand{}, "specify at least one permission[=target] or --intent; run \"bx add --help\" for usage", false
-	}
-	if pf.stringSet["lifetime"] && pf.strings["lifetime"] == "" {
-		return addCommand{}, "--lifetime requires a non-empty value; run \"bx add --help\" for usage", false
-	}
-
-	var maxRedemptions *int
-	if pf.stringSet["max-redemptions"] {
-		n, err := strconv.ParseInt(pf.strings["max-redemptions"], 10, 32)
-		if err != nil || n <= 0 {
-			return addCommand{}, "--max-redemptions must be an integer from 1 to 2147483647", false
-		}
-		maxRedemptions = new(int(n))
-	}
-
-	var refreshPtr *bool
-	if pf.boolSet["refresh"] {
-		v := pf.bools["refresh"]
-		refreshPtr = &v
-	}
-
-	pairs, err := parsePositionalPairs(pf.positional)
-	if err != nil {
-		return addCommand{}, gwclient.FormatClientError(err), false
-	}
-	if errMsg := validatePairsNoCatalogPlaceholders(pairs); errMsg != "" {
-		return addCommand{}, errMsg, false
-	}
-	lifetime := pf.strings["lifetime"]
-	if !utf8.ValidString(lifetime) {
-		return addCommand{}, gwclient.ErrInvalidUTF8.Error(), false
-	}
-	for i := range pairs {
-		pairs[i].Lifetime = lifetime
-		pairs[i].Refresh = refreshPtr
-		pairs[i].MaxRedemptions = maxRedemptions
-	}
-
-	var intentIn *gwclient.CreateIntentInput
-	intentFile := ""
-	if hasIntent {
-		intentIn = &gwclient.CreateIntentInput{
-			Lifetime: lifetime,
-			Refresh:  refreshPtr,
-		}
-		if hasIntentText {
-			text := pf.strings["intent"]
-			if len(text) > gwclient.MaxIntentBytes {
-				return addCommand{}, fmt.Sprintf("intent text exceeds %d-byte (16 KiB) limit", gwclient.MaxIntentBytes), false
-			}
-			if !utf8.ValidString(text) {
-				return addCommand{}, gwclient.ErrInvalidUTF8.Error(), false
-			}
-			normalized, normErr := termtext.NormalizeIntentText(text)
-			if normErr != nil {
-				return addCommand{}, normErr.Error(), false
-			}
-			intentIn.Text = normalized
-		} else {
-			intentFile = pf.strings["intent-file"]
-		}
-	}
-
-	return addCommand{
-		intentFile: intentFile,
-		input:      gwclient.RequestSubmissionInput{Pairs: pairs, Intent: intentIn},
-	}, "", true
-}
-
-func runAdd(ctx context.Context, args []string, opts cliOptions) exitCode {
-	cmd, errMsg, ok := parseAddArgs(args)
-	if !ok {
-		fmt.Fprintf(opts.stderr, "bx add: %s\n", errMsg)
-		return exitUsage
-	}
-	if cmd.help {
-		printAddUsage(opts.stdout)
-		return exitOK
-	}
-
-	var (
-		useRawJSON bool
-		rawJSON    []byte
-		subInput   = cmd.input
-	)
-	if cmd.jsonSource != "" {
-		loadedRaw, loadedIn, code := readAndValidateRequestJSON(ctx, cmd.jsonSource, opts)
-		if code != exitOK {
-			return code
-		}
-		useRawJSON = true
-		rawJSON = loadedRaw
-		subInput = loadedIn
-	} else if cmd.intentFile != "" {
-		text, code := readAndValidateIntentFile(ctx, cmd.intentFile, opts)
-		if code != exitOK {
-			return code
-		}
-		subInput.Intent.Text = text
-	}
-	if errMsg := validatePairsNoCatalogPlaceholders(subInput.Pairs); errMsg != "" {
-		fmt.Fprintf(opts.stderr, "bx add: %s\n", errMsg)
-		return exitUsage
-	}
-	sess, err := openControlSession(ctx, opts)
-	if err != nil {
-		printControlAPIError(opts.stderr, "bx add", err, false)
-		return exitError
-	}
-	defer sess.Close()
-	if !useRawJSON && subInput.Intent != nil {
-		if caps, err := sess.GetCapabilities(ctx); err == nil && !caps.HasAutoRules {
-			fmt.Fprintln(opts.stderr, `bx add: notice: no automatic access rules apply to this client; this intent will not grant anything automatically — use "bx add" to request each permission`)
-		}
-	}
-	var res gwclient.RequestSubmission
-	if useRawJSON {
-		res, err = sess.SubmitRequestRaw(ctx, rawJSON)
-	} else {
-		res, err = sess.SubmitRequest(ctx, subInput)
-	}
-	if err != nil {
-		printControlAPIError(opts.stderr, "bx add", err, true)
-		return exitError
-	}
-
-	var subBuf bytes.Buffer
-	printRequestSubmission(&subBuf, res)
-	committedNote := "request was committed on Baxter"
-	if res.RequestID != "" {
-		committedNote = fmt.Sprintf("request %s was committed on Baxter", gwclient.SanitizeDisplayText(res.RequestID))
-	}
-	if !writeCheckedOutput(opts.stdout, opts.stderr, "bx add", subBuf.Bytes(), committedNote) {
-		return exitError
-	}
-
-	return exitCodeForRequestState(res.Status)
-}
-
 func runWait(ctx context.Context, args []string, opts cliOptions) exitCode {
 	pf, errMsg, ok := parseInterspersedFlags(args, nil)
 	if !ok {
@@ -508,11 +272,12 @@ func runWait(ctx context.Context, args []string, opts cliOptions) exitCode {
 		return exitError
 	}
 	if len(page.Requests) == 0 {
-		fmt.Fprintln(opts.stderr, "bx wait: no pending request (pending requests do not survive a Baxter restart); run \"bx add\" to request access")
+		fmt.Fprintln(opts.stderr, "bx wait: no pending review. Use bx status to see recent requests.")
 		return exitError
 	}
 	view := page.Requests[0]
 	if view.Status == gwclient.RequestStatePending {
+		receipt := view.RequestID
 		view, err = sess.WaitPendingStatus(ctx, view.PendingID, view.PendingGeneration, gwclient.MaxWaitPollSeconds)
 		if err != nil {
 			printControlAPIError(opts.stderr, "bx wait", err, false)
@@ -521,6 +286,9 @@ func runWait(ctx context.Context, args []string, opts cliOptions) exitCode {
 			}
 			return exitError
 		}
+		// The shared review may have been opened by an earlier submission.
+		// Show the caller's receipt, as status <request_id> does.
+		view.RequestID = receipt
 	}
 	var outBuf bytes.Buffer
 	printRequestView(&outBuf, view, true)
@@ -616,133 +384,6 @@ func readWithContext(ctx context.Context, r io.Reader, limit int64) ([]byte, err
 		}
 		return res.data, res.err
 	}
-}
-
-func readAndValidateRequestJSON(ctx context.Context, src string, opts cliOptions) ([]byte, gwclient.RequestSubmissionInput, exitCode) {
-	var raw []byte
-	if src == "-" {
-		in := opts.stdin
-		if in == nil {
-			in = os.Stdin
-		}
-		data, err := readWithContext(ctx, in, maxRequestJSONFileBytes+1)
-		if err != nil {
-			printControlAPIError(opts.stderr, "bx add", fmt.Errorf("read stdin: %w", err), false)
-			return nil, gwclient.RequestSubmissionInput{}, exitError
-		}
-		raw = data
-	} else {
-		if err := ctx.Err(); err != nil {
-			printControlAPIError(opts.stderr, "bx add", err, false)
-			return nil, gwclient.RequestSubmissionInput{}, exitError
-		}
-		fd, err := syscall.Open(src, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			fmt.Fprintln(opts.stderr, "bx add: cannot open --json file")
-			return nil, gwclient.RequestSubmissionInput{}, exitError
-		}
-		f := os.NewFile(uintptr(fd), src)
-		defer f.Close()
-		var st syscall.Stat_t
-		if err := syscall.Fstat(fd, &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG {
-			fmt.Fprintln(opts.stderr, "bx add: --json path must be a regular file")
-			return nil, gwclient.RequestSubmissionInput{}, exitError
-		}
-		data, err := io.ReadAll(io.LimitReader(f, maxRequestJSONFileBytes+1))
-		if err != nil {
-			fmt.Fprintln(opts.stderr, "bx add: failed to read --json file")
-			return nil, gwclient.RequestSubmissionInput{}, exitError
-		}
-		raw = data
-	}
-	if len(raw) > maxRequestJSONFileBytes {
-		fmt.Fprintln(opts.stderr, "bx add: --json input exceeds 256 KiB limit")
-		return nil, gwclient.RequestSubmissionInput{}, exitError
-	}
-
-	trimmed := strictjson.TrimWhitespace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		fmt.Fprintln(opts.stderr, "bx add: --json input must be a JSON object")
-		return nil, gwclient.RequestSubmissionInput{}, exitUsage
-	}
-	// Use JSON v2 strict unmarshaling (matching the server's readControlJSON)
-	// so unknown fields, case-mismatched fields, duplicate object keys, and
-	// trailing tokens are rejected rather than collapsed.
-	var in gwclient.RequestSubmissionInput
-	if err := strictjson.Unmarshal(trimmed, &in, jsonv2.RejectUnknownMembers(true)); err != nil {
-		fmt.Fprintln(opts.stderr, "bx add: invalid --json request object")
-		return nil, gwclient.RequestSubmissionInput{}, exitUsage
-	}
-	if invalidRedemptionLimit(in.Defaults.MaxRedemptions) || slices.ContainsFunc(in.Pairs, func(p gwclient.PairInput) bool {
-		return invalidRedemptionLimit(p.MaxRedemptions)
-	}) {
-		fmt.Fprintln(opts.stderr, "bx add: max_redemptions must be an integer from 1 to 2147483647")
-		return nil, gwclient.RequestSubmissionInput{}, exitUsage
-	}
-	// Forward the exact original bytes unmodified.
-	return raw, in, exitOK
-}
-
-func readAndValidateIntentFile(ctx context.Context, src string, opts cliOptions) (string, exitCode) {
-	var raw []byte
-	if src == "-" {
-		in := opts.stdin
-		if in == nil {
-			in = os.Stdin
-		}
-		if isInteractiveTerminal(in) {
-			fmt.Fprintln(opts.stderr, "bx add: pipe intent text on stdin for --intent-file -")
-			return "", exitUsage
-		}
-		data, err := readWithContext(ctx, in, gwclient.MaxIntentBytes+1)
-		if err != nil {
-			printControlAPIError(opts.stderr, "bx add", fmt.Errorf("read stdin: %w", err), false)
-			return "", exitError
-		}
-		raw = data
-	} else {
-		if err := ctx.Err(); err != nil {
-			printControlAPIError(opts.stderr, "bx add", err, false)
-			return "", exitError
-		}
-		fd, err := syscall.Open(src, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			fmt.Fprintln(opts.stderr, "bx add: cannot open --intent-file")
-			return "", exitError
-		}
-		f := os.NewFile(uintptr(fd), src)
-		defer f.Close()
-		var st syscall.Stat_t
-		if err := syscall.Fstat(fd, &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG {
-			fmt.Fprintln(opts.stderr, "bx add: --intent-file path must be a regular file")
-			return "", exitError
-		}
-		data, err := io.ReadAll(io.LimitReader(f, gwclient.MaxIntentBytes+1))
-		if err != nil {
-			fmt.Fprintln(opts.stderr, "bx add: failed to read --intent-file")
-			return "", exitError
-		}
-		raw = data
-	}
-	if len(raw) > gwclient.MaxIntentBytes {
-		fmt.Fprintf(opts.stderr, "bx add: intent text exceeds %d-byte (16 KiB) limit\n", gwclient.MaxIntentBytes)
-		return "", exitUsage
-	}
-	text := string(raw)
-	if !utf8.ValidString(text) {
-		fmt.Fprintf(opts.stderr, "bx add: %s\n", gwclient.ErrInvalidUTF8.Error())
-		return "", exitUsage
-	}
-	normalized, err := termtext.NormalizeIntentText(text)
-	if err != nil {
-		fmt.Fprintf(opts.stderr, "bx add: %s\n", err.Error())
-		return "", exitUsage
-	}
-	return normalized, exitOK
-}
-
-func invalidRedemptionLimit(limit *int) bool {
-	return limit != nil && (*limit <= 0 || *limit > math.MaxInt32)
 }
 
 var statusFlagSpecs = []flagSpec{

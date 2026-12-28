@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/grants/grantval"
+
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/errcode"
@@ -65,18 +67,6 @@ func ceilingOf(cfg *config.Config, text, policy, client, username string, groups
 	return out
 }
 
-// hasApproverFor reports whether somebody could approve pairs together with it, which can be nil.
-func hasApproverFor(cfg *config.Config, it *pendingIntent, client string, pairs []config.ApprovalPair) bool {
-	switch {
-	case it == nil:
-		return cfg.HasApprover(pairs)
-	case it.text != "" && !cfg.HasApproverForIntentAndPairs(client, pairs):
-		return false
-	default:
-		return it.policy == "" || len(cfg.PolicyCeiling(client, "", nil)) != 0 && (len(pairs) == 0 || cfg.HasApprover(pairs))
-	}
-}
-
 // policyCountLocked returns how many policies s has next to its intent.
 func (c *memoryCore) policyCountLocked(s *sessionState, now time.Time) int {
 	n := 0
@@ -92,37 +82,19 @@ func canApproveIntent(cfg *config.Config, it *pendingIntent, client, username st
 	return username != "" && len(ceilingOf(cfg, it.text, it.policy, client, username, groups)) != 0
 }
 
-// policyReachesLocked reports whether the approver of the policy could approve terms, then and now.
-func (c *memoryCore) policyReachesLocked(it *intentState, terms config.ApprovalPair) bool {
-	// Whether a reference to a stored secret exists must not show.
-	return it.policy != "" && it.approvedCfg != nil && terms.Pair.Target.Kind != grants.TargetStoredSecret &&
-		!pairReachChanged(terms.Pair, it.approvedCfg, c.cfg) &&
-		it.approvedCfg.CanApprove(it.approvedBy, it.approverGroups, terms) && c.cfg.CanApprove(it.approvedBy, it.approverGroups, terms)
-}
-
 func termsFor(s *sessionState, pair grants.Pair) config.ApprovalPair {
 	return config.ApprovalPair{Pair: pair, BranchPrefix: s.principal.BranchPrefix(), AgentName: s.principal.Name(), Client: s.client}
-}
-
-// policyForLocked returns the newest approved policy that could give pair, or nil.
-func (c *memoryCore) policyForLocked(s *sessionState, pair grants.Pair) *intentState {
-	if s == nil {
-		return nil
-	}
-	now := c.now().UTC()
-	for _, id := range slices.Backward(s.intentOrder) {
-		if it := s.intents[id]; it.isLive(now) && c.policyReachesLocked(it, termsFor(s, pair)) {
-			return it
-		}
-	}
-	return nil
 }
 
 // decideByPoliciesLocked asks the policies about a request, and returns a grant if one allows
 // it. denied says that nothing else can allow it. Otherwise an intent still can.
 // It may release and take c.mu.
 func (c *memoryCore) decideByPoliciesLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, cloudflareResource string) (g *grantState, denied bool, err error) {
+	stored := c.stored[pair.Target.Secret]
 	v, err := c.judgeLocked(ctx, s, pair, cloudflareResource)
+	if err == nil && pair.Target.Kind == grants.TargetStoredSecret && (stored == nil || c.stored[pair.Target.Secret] != stored) {
+		return nil, true, nil
+	}
 	if err != nil || v.denied {
 		return nil, v.denied, err
 	}
@@ -154,10 +126,25 @@ func (c *memoryCore) grantByPolicyLocked(s *sessionState, it *intentState, ps pa
 	ps.spec = spec
 	meta := autoDecisionGrantMeta{manual: true, intentID: "policy:" + s.client}
 	if it != nil {
-		it.use(s, now)
-		var ok bool
-		if ps.spec, ok = clampAutoGrantSpec(spec, it.expiry(), now); !ok {
+		// Do not freeze an idle policy at its first expiry. Its deadline
+		// moves on admitted use, including reuse of an existing decision.
+		if !it.isLive(now) {
 			return nil, nil
+		}
+		if !it.refreshable {
+			var ok bool
+			if ps.spec, ok = clampAutoGrantSpec(spec, it.expiry(), now); !ok {
+				return nil, nil
+			}
+		} else {
+			if spec.accessDur <= 0 || it.accessDuration < spec.accessDur {
+				ps.spec.accessDur = it.accessDuration
+				ps.spec.lifetimeLabel = grantval.FormatLifetime(it.accessDuration)
+				ps.spec.refresh = true
+			}
+			if hard := it.hardDeadline(); !hard.IsZero() && (spec.maxDur == 0 || hard.Sub(now) < spec.maxDur) {
+				ps.spec.maxDur = hard.Sub(now)
+			}
 		}
 		meta = autoDecisionGrantMeta{manual: true, intentID: it.id, intentApprover: it.approvedBy,
 			approverGroups: it.approverGroups, approverIssuer: it.approverIssuer, approverSub: it.approverSub}

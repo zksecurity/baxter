@@ -15,7 +15,6 @@ import (
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/bearer"
 	"github.com/zksecurity/baxter/internal/cloudflare"
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/gwcompat"
@@ -266,12 +265,6 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 	if s != nil {
 		g = c.findBearerGrantLocked(s, aud, grantID, now)
 	}
-	if g == nil && grantID == "" {
-		var err error
-		if s, g, err = c.standingBearerGrantLocked(identity, s, aud, cloudflareResource, now); err != nil {
-			return nil, 0, false, err
-		}
-	}
 	if aud.project != "" && grantID == "" && s != nil {
 		if err := c.openHetznerLocked(s, aud.project, now); err != nil {
 			return nil, 0, false, err
@@ -279,24 +272,13 @@ func (c *memoryCore) issueBearerLocked(ctx context.Context, identity Identity, a
 		g = c.findBearerGrantLocked(s, aud, "", now)
 	}
 	if g == nil && grantID == "" && s != nil && aud.project == "" && aud.pair.Permission != "" {
-		terms := config.ApprovalPair{
-			Pair:         aud.pair,
-			BranchPrefix: s.principal.BranchPrefix(),
-			AgentName:    s.principal.Name(),
-			Client:       s.client,
-		}
-		ps := pairWithSpec{pair: aud.pair, spec: pairGrantSpec{accessDur: time.Minute}, cloudflareResource: cloudflareResource}
-		it, pol, _, _, _ := c.findEligibleIntentLocked(s, terms, ps, now)
-		if it != nil || c.policyForLocked(s, aud.pair) != nil || c.cfg.ClientPolicy(s.client) != "" {
+
+		if c.cfg.ClientPolicy(s.client) != "" {
 			if aud.pair.Target.Kind == grants.TargetCloudflare && cloudflareResource == "" {
 				return nil, 0, false, errCloudflareResolve
 			}
 			var err error
-			if it == nil || pol.Method == config.AutoMethodAuto {
-				g, err = c.openGrantLocked(s, aud.pair, cloudflareResource, now)
-			} else {
-				g, err = c.tryAutoDecideImplicitLocked(ctx, s, aud.pair, repoBinding{}, cloudflareResource)
-			}
+			g, err = c.openGrantLocked(s, aud.pair, cloudflareResource, now)
 			if err != nil {
 				return nil, 0, false, err
 			}
@@ -612,11 +594,6 @@ func (c *memoryCore) bearerLiveLocked(b *derivedBearer, now time.Time) bool {
 	}
 	if b.grant == nil {
 		if c.findBearerGrantLocked(s, b.audience, "", now) != nil {
-			return true
-		}
-		// A project-wide bearer also follows standing access.
-		if c.standingHetznerLocked(s, b.audience.project, now) == nil &&
-			c.findBearerGrantLocked(s, b.audience, "", now) != nil {
 			return true
 		}
 		c.removeBearerLocked(b)

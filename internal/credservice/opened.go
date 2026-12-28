@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
 )
@@ -17,42 +16,13 @@ func (g *grantState) opens() bool { return g.operation.call.opens }
 // openGrantLocked returns an opened grant for pair, if a policy under an intent of s decides about
 // such requests. Otherwise it returns nil.
 func (c *memoryCore) openGrantLocked(s *sessionState, pair grants.Pair, cloudflareResource string, now time.Time) (*grantState, error) {
-	byPolicy := s != nil && c.cfg.ClientPolicy(s.client) != ""
-	if s == nil || len(s.intentOrder) == 0 && !byPolicy {
+
+	if s == nil || c.cfg.ClientPolicy(s.client) == "" {
 		return nil, nil
 	}
-	terms := termsFor(s, pair)
-	spec, err := parseGrantSpec("default", nil, c.cfg.GrantLifetime(terms))
-	if err != nil {
-		return nil, nil
-	}
-	ps := pairWithSpec{
-		operation: toolOperation{call: call{opens: true}}, pair: pair, spec: spec, branchPrefix: s.principal.BranchPrefix(),
-		agentName: s.principal.Name(), client: s.client, cloudflareResource: cloudflareResource,
-	}
-	if byPolicy {
-		return c.grantByPolicyLocked(s, nil, ps, repoBinding{}, now)
-	}
-	it, pol, _, clamped, _ := c.findEligibleIntentLocked(s, terms, ps, now)
-	if it == nil || pol.Method != config.AutoMethodAuto {
-		if it := c.policyForLocked(s, pair); it != nil {
-			return c.grantByPolicyLocked(s, it, ps, repoBinding{}, now)
-		}
-		return nil, nil
-	}
-	ps.spec = clamped
-	c.makeRoomForPolicyGrantLocked(s)
-	if s.grantCount()+1 > maxLiveGrantsPerIdentity {
-		return nil, errLiveGrantLimit
-	}
-	id, err := generateRandomID("gr_")
-	if err != nil {
-		return nil, err
-	}
-	return c.installAutoIntentGrantLocked(s, ps, repoBinding{}, id, autoDecisionGrantMeta{
-		intentID: it.id, intentApprover: it.approvedBy, approverGroups: it.approverGroups,
-		approverIssuer: it.approverIssuer, approverSub: it.approverSub,
-	}, now), nil
+	ps := pairWithSpec{operation: toolOperation{call: call{opens: true}}, pair: pair, branchPrefix: s.principal.BranchPrefix(),
+		agentName: s.principal.Name(), client: s.client, cloudflareResource: cloudflareResource}
+	return c.grantByPolicyLocked(s, nil, ps, repoBinding{}, now)
 }
 
 // decideCallLocked returns the grant that allows the request in ctx (see WithRequest), or an error.

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"errors"
 
 	"github.com/quic-go/quic-go"
@@ -78,14 +80,9 @@ func TestGitGrantEndInterruptsQUICFetch(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			repo := concOwner + "/" + concRepo
 			cfg := &config.Config{
-				Instance:         "git-grant-end-order-test",
-				Lifetimes:        config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-				CredentialGroups: map[string][]string{"read": {"github:contents:read " + repo}},
-				Access: map[string]*config.AccessEntry{
-					config.BuiltinPermSessions: {Principals: []string{"user:approver"}},
-					config.BuiltinPermRevoke:   {Principals: []string{"user:approver"}},
-					"read":                     {Principals: []string{"user:approver"}},
-				},
+				Instance:  "git-grant-end-order-test",
+				Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
+				Owner:     "approver", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 			}
 			mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(io.Discard, 50), credservice.WithGitHubRepoResolver(githubrepo.Resolve))
 			if err != nil {
@@ -107,19 +104,7 @@ func TestGitGrantEndInterruptsQUICFetch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			req, err := mgr.RequestAccess(ctx, credservice.RequestAccessInput{Identity: identity, Pairs: []credservice.PairInput{
-				{Permission: "github:contents:read", Target: repo},
-			}})
-			if err != nil || req.Status != credservice.RequestPending {
-				t.Fatalf("request access: %+v, %v", req, err)
-			}
-			view, err := mgr.ApprovePageView(ctx, req.RequestID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := mgr.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce), req.RequestID, "approver", nil); err != nil {
-				t.Fatal(err)
-			}
+			req := policytest.Approve(t, mgr, identity, fetchPolicy)
 			pair, err := grants.ParsePair("github:contents:read", repo, nil)
 			if err != nil {
 				t.Fatal(err)

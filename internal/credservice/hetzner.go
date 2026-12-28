@@ -10,44 +10,15 @@ import (
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
 )
 
-// hetznerGrantScope preserves the intersection with scoped write permissions
-// held or requested alongside pair. If that write grant expires first, the
-// dangerous grant must not acquire permissions outside the scope conferred.
-func hetznerGrantScope(pair grants.Pair, pairs []grants.Pair) []grants.Pair {
-	var write string
-	switch pair.Permission {
-	case hetznerpolicy.PermHCloudDangerous:
-		write = hetznerpolicy.PermHCloudWrite
-	case hetznerpolicy.PermHetznerStorageDangerous:
-		write = hetznerpolicy.PermHetznerStorageWrite
-	default:
-		return nil
-	}
-	var restricted []grants.Pair
-	scopedWrite := false
-	for _, item := range pairs {
-		target := item.Target
-		if item.Permission != write || target.Project != pair.Target.Project {
-			continue
-		}
-		if !target.HasLabel {
-			return nil
-		}
-		scopedWrite = true
-		if !pair.Target.HasLabel || (pair.Target.LabelKey == target.LabelKey && pair.Target.LabelValue == target.LabelValue) {
-			restricted = append(restricted, grants.Pair{Permission: pair.Permission, Target: target})
-		}
-	}
-	if scopedWrite && restricted == nil {
-		return []grants.Pair{}
-	}
-	if len(restricted) > 1 {
-		restricted, _ = grants.CanonicalizePairs(restricted)
-	}
-	return restricted
-}
-
 func (g *grantState) projectPairs() []grants.Pair {
+	// The Datalog decision covers the exact method and path, including
+	// any DNS records in the body. Project this placeholder through the
+	// DNS validation path as well. Both entries share the same live check.
+	if g.opens() && g.pairs[0].Permission == hetznerpolicy.PermHCloudWrite {
+		dns := g.pairs[0]
+		dns.Permission = hetznerpolicy.PermHCloudDNS
+		return []grants.Pair{g.pairs[0], dns}
+	}
 	if g.hetznerScope != nil {
 		return g.hetznerScope
 	}
@@ -57,32 +28,6 @@ func (g *grantState) projectPairs() []grants.Pair {
 func matchesHetznerProject(g *grantState, project string) bool {
 	pair := g.pairs[0]
 	return pair.Target.Project == project && hetznerpolicy.IsPermission(pair.Permission) && len(g.projectPairs()) != 0
-}
-
-// hetznerUsePairsLocked returns what each grant of s on project gives for a
-// use now. A dangerous permission held as standing access is scoped at use
-// time, as a requested one is when granted: by the scoped writes s holds now
-// on the project (hetznerGrantScope).
-func (c *memoryCore) hetznerUsePairsLocked(s *sessionState, project string, now time.Time) func(*grantState) []grants.Pair {
-	standingDangerous := func(g *grantState) bool {
-		return g.isStanding() && hetznerWriteForDangerous(g.pairs[0].Permission) != ""
-	}
-	var held []grants.Pair
-	for _, g := range s.grants {
-		if matchesHetznerProject(g, project) && !standingDangerous(g) && c.isGrantLiveLocked(g, now) {
-			if !g.opens() && g.operation.call == callOfAll { // others allow no more than one request
-				held = append(held, g.projectPairs()...)
-			}
-		}
-	}
-	return func(g *grantState) []grants.Pair {
-		if standingDangerous(g) {
-			if scope := hetznerGrantScope(g.pairs[0], held); scope != nil {
-				return scope
-			}
-		}
-		return g.projectPairs()
-	}
 }
 
 // AuthorizeHetzner projects the live grants for one enrolled identity and
@@ -97,13 +42,16 @@ func (m *Manager) AuthorizeHetzner(ctx context.Context, identity Identity, proje
 	defer c.unlock()
 	now := c.now().UTC()
 	s, err := c.slotForIdentityLocked(identity, now)
-	if errors.Is(err, errNoAuthoritySlot) && len(c.cfg.StandingHetzner(project, identity.Client())) != 0 {
-		s, err = c.startSlotLocked(identity, now, slotForGrant)
+	if errors.Is(err, errNoAuthoritySlot) {
+		s, err = c.slotForPolicyLocked(s, identity, now)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := c.standingHetznerLocked(s, project, now); err != nil {
+	if s == nil {
+		return nil, ErrAccessDenied
+	}
+	if err := c.openHetznerLocked(s, project, now); err != nil {
 		return nil, err
 	}
 	current := func(_ context.Context, now time.Time) bool {
@@ -114,7 +62,7 @@ func (m *Manager) AuthorizeHetzner(ctx context.Context, identity Identity, proje
 }
 
 func (c *memoryCore) projectHetznerLocked(ctx context.Context, s *sessionState, project string, b *derivedBearer, current func(context.Context, time.Time) bool, now time.Time) (*hetznerpolicy.HetznerAuthResult, error) {
-	pairsOf := c.hetznerUsePairsLocked(s, project, now)
+	pairsOf := (*grantState).projectPairs
 	var best *grantState
 	var backingGrants int
 	backing := make(map[grants.Pair][]*grantState)
@@ -342,9 +290,6 @@ func (m *Manager) AuthorizeHetznerToken(ctx context.Context, raw, project string
 	}
 	now := c.now().UTC()
 	if b.grant == nil {
-		if err := c.standingHetznerLocked(b.slot, project, now); err != nil {
-			return nil, err
-		}
 		if err := c.openHetznerLocked(b.slot, project, now); err != nil {
 			return nil, err
 		}

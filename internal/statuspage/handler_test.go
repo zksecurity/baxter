@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -223,18 +224,10 @@ func testStatusConfig() *config.Config {
 			ClientID:     "gateway-gw1",
 			ClientSecret: secret.New("do-not-leak-client-secret"),
 		},
-		CredentialGroups: map[string][]string{
-			"all-github": {"github:* *"},
-			"boxes":      {"ssh:*"},
-			"secrets":    {"token:use *"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:approver-1"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:approver-1"}},
-			"all-github":               {Principals: []string{"user:approver-1"}},
-			"boxes":                    {Principals: []string{"user:approver-1"}},
-			"secrets":                  {Principals: []string{"user:approver-1"}},
-		},
+		Owner: "approver-1",
+		Clients: map[string]config.ClientConfig{enrolled.Client: {TokenHash: config.HashClientToken(enrolled.Token), Policy: `allow() :- request("secret.store").
+allow() :- request("secret.list").
+approval() :- request(_).`}},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(12 * time.Hour))},
 		},
@@ -263,7 +256,6 @@ func TestUILoginApproveSessionsLogRevokeAndLogout(t *testing.T) {
 	uiAuth := &stubUIAuth{}
 	log := auditlog.New(&bytes.Buffer{}, 50)
 	cfg := testStatusConfig()
-	cfg.CredentialGroups["all-github"] = append(cfg.CredentialGroups["all-github"], "github:contents:write acme/*@*")
 	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
 	if err != nil {
 		t.Fatalf("NewUnlocked: %v", err)
@@ -272,15 +264,11 @@ func TestUILoginApproveSessionsLogRevokeAndLogout(t *testing.T) {
 
 	identity := newUIIdentity(t, svc)
 	ownBranch := identity.BranchPrefix().String() + "work"
-	res, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: identity,
-		Pairs: []credservice.PairInput{
-			{Permission: "github:contents:write", Target: "acme/infra@" + ownBranch},
-			{Permission: "github:contents:read", Target: "acme/private-notes"},
-			{Permission: "token:use", Target: "https://api.openai.com"},
-		},
-	})
+	res, err := submitReview(t.Context(), svc, identity, fmt.Sprintf(`allow() :- request("git.push","github.com/acme/infra",%q).
+allow() :- request("gh.read","acme/private-notes").
+allow() :- request("secret.use","openai","https://api.openai.com").`, ownBranch), "")
 	if err != nil {
-		t.Fatalf("RequestAccess: %v", err)
+		t.Fatalf("submit policy: %v", err)
 	}
 
 	ts, client := newStatusTLSServer(t, NewHandler(svc, uiAuth, log, "gw1"))
@@ -406,6 +394,9 @@ func TestUILoginApproveSessionsLogRevokeAndLogout(t *testing.T) {
 
 	// 7. Sessions page shows live grant without secrets and enforces POST+CSRF+Origin on revokes.
 	resp, sessHTML = doGet("/")
+	if _, err := svc.AuthorizeSession(t.Context(), res.SessionID, exampleReadPair("acme/private-notes")); err != nil {
+		t.Fatal(err)
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET / = %d, want 200", resp.StatusCode)
 	}
@@ -528,9 +519,6 @@ func (m *mockLockableService) RevokeGrant(context.Context, string, string, strin
 }
 func (m *mockLockableService) RevokeIntent(context.Context, string, string, string, []string) error {
 	return nil
-}
-func (m *mockLockableService) ClearIntentCache(context.Context, string, string, string, []string) (int, error) {
-	return 0, nil
 }
 func (m *mockLockableService) RevokeSession(context.Context, string, string, []string) error {
 	return nil
@@ -846,155 +834,6 @@ func TestCSRFBindingAndLoginStateReplayProtection(t *testing.T) {
 	}
 }
 
-func TestApproverRoleRestrictionsAndDisallowedRows(t *testing.T) {
-	cfg := testStatusConfig()
-	cfg.CredentialGroups = map[string][]string{
-		"github-read": {"github:contents:read acme/*"},
-		"boxes":       {"ssh:box1:agent"},
-	}
-	cfg.Access = map[string]*config.AccessEntry{
-		config.BuiltinPermSessions: {Principals: []string{"user:owner-1"}},
-		config.BuiltinPermRevoke:   {Principals: []string{"user:owner-1"}},
-		"github-read":              {Principals: []string{"user:owner-1", "user:reviewer-2"}},
-		"boxes":                    {Principals: []string{"user:owner-1"}},
-	}
-
-	uiAuth := &stubUIAuth{sub: "reviewer-2"}
-	log := auditlog.New(&bytes.Buffer{}, 50)
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	ts, client := newStatusTLSServer(t, NewHandler(svc, uiAuth, log, "gw1"))
-
-	reviewerCookie := signIn(t, client, ts.URL, uiAuth)
-
-	// 1. Approver gets 403 "not authorized" on owner-only routes (/, /log, /revoke/*).
-	for _, p := range []string{"/", "/log"} {
-		req, _ := http.NewRequest(http.MethodGet, ts.URL+p, nil)
-		req.AddCookie(reviewerCookie)
-		resp, _ := client.Do(req)
-		b, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(b), messageForbidden) || !strings.Contains(string(b), "/logout") {
-			t.Fatalf("approver GET %s = %d body=%q, want 403 not authorized", p, resp.StatusCode, string(b))
-		}
-	}
-	for _, p := range []string{"/revoke/all", "/revoke/identity", "/revoke/grant"} {
-		req, _ := http.NewRequest(http.MethodPost, ts.URL+p, nil)
-		req.AddCookie(reviewerCookie)
-		resp, _ := client.Do(req)
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("approver POST %s = %d, want 403", p, resp.StatusCode)
-		}
-	}
-
-	// 2. Mixed request: reviewer-2 can approve github:contents:read, NOT ssh:box1:agent.
-	mixedReqIdentity, mixedAgentName := newUIIdentityNamed(t, svc)
-	mixedReq, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: mixedReqIdentity,
-		Pairs: []credservice.PairInput{
-			{Permission: "github:contents:read", Target: "acme/infra"},
-			{Permission: "ssh:box1:agent", Target: "box1"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	reqAp, _ := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+mixedReq.RequestID, nil)
-	reqAp.AddCookie(reviewerCookie)
-	respAp, _ := client.Do(reqAp)
-	apBytes, _ := io.ReadAll(respAp.Body)
-	respAp.Body.Close()
-	apHTML := string(apBytes)
-	if respAp.StatusCode != http.StatusForbidden || !strings.Contains(apHTML, "Your account cannot review this request.") {
-		t.Fatalf("mixed-policy review = %d, want generic 403", respAp.StatusCode)
-	}
-	for _, private := range []string{"owner-1", "acme/infra", "box1", "test-agent", mixedAgentName, "Active grants", "/continue", "/decline"} {
-		if strings.Contains(apHTML, private) {
-			t.Errorf("mixed-policy denial disclosed %q", private)
-		}
-	}
-
-	// Server-side enforcement: direct POST /continue AND POST /decline with a valid
-	// request_nonce MUST return 403!
-	mixedView, err := svc.ApprovePageView(context.Background(), mixedReq.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	apCSRF := extractCSRF(t, apHTML)
-	reqCont, _ := http.NewRequest(http.MethodPost, ts.URL+"/approve/"+mixedReq.RequestID+"/continue",
-		strings.NewReader(url.Values{"csrf_token": {apCSRF}, "request_nonce": {mixedView.RequestNonce}}.Encode()))
-	reqCont.AddCookie(reviewerCookie)
-	reqCont.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	reqCont.Header.Set("Origin", ts.URL)
-	respCont, _ := client.Do(reqCont)
-	respCont.Body.Close()
-	if respCont.StatusCode != http.StatusForbidden {
-		t.Fatalf("disallowed approver POST /continue = %d, want 403", respCont.StatusCode)
-	}
-
-	// Fetch a fresh CSRF token and test direct POST /decline -> 403 and request stays pending!
-	reqAp2, _ := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+mixedReq.RequestID, nil)
-	reqAp2.AddCookie(reviewerCookie)
-	respAp2, _ := client.Do(reqAp2)
-	apBytes2, _ := io.ReadAll(respAp2.Body)
-	respAp2.Body.Close()
-	apCSRF2 := extractCSRF(t, string(apBytes2))
-
-	reqDec, _ := http.NewRequest(http.MethodPost, ts.URL+"/approve/"+mixedReq.RequestID+"/decline",
-		strings.NewReader(url.Values{"csrf_token": {apCSRF2}, "request_nonce": {mixedView.RequestNonce}}.Encode()))
-	reqDec.AddCookie(reviewerCookie)
-	reqDec.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	reqDec.Header.Set("Origin", ts.URL)
-	respDec, _ := client.Do(reqDec)
-	respDec.Body.Close()
-	if respDec.StatusCode != http.StatusForbidden {
-		t.Fatalf("disallowed approver POST /decline = %d, want 403", respDec.StatusCode)
-	}
-	stAfter, err := svc.ApprovePageView(context.Background(), mixedReq.RequestID)
-	if err != nil || stAfter.State != credservice.RequestPending {
-		t.Fatalf("disallowed decline altered request status: status=%v err=%v", stAfter, err)
-	}
-
-	// 3. Allowed-only request renders enabled Approve button and approves directly.
-	okReqIdentity := newUIIdentity(t, svc)
-	okReq, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{
-		Identity: okReqIdentity,
-		Pairs:    []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/infra"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reqOk, _ := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+okReq.RequestID, nil)
-	reqOk.AddCookie(reviewerCookie)
-	respOk, _ := client.Do(reqOk)
-	okBytes, _ := io.ReadAll(respOk.Body)
-	respOk.Body.Close()
-	okHTML := string(okBytes)
-	if strings.Contains(okHTML, " blocked") || !strings.Contains(okHTML, ">Approve</button>") {
-		t.Errorf("allowed-only request unexpectedly marked disallowed:\n%s", okHTML)
-	}
-	reqOkCont, _ := http.NewRequest(http.MethodPost, ts.URL+"/approve/"+okReq.RequestID+"/continue",
-		strings.NewReader(statusform.Approval(t, okHTML).Encode()))
-	reqOkCont.AddCookie(reviewerCookie)
-	reqOkCont.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	reqOkCont.Header.Set("Origin", ts.URL)
-	respOkCont, _ := client.Do(reqOkCont)
-	okContBody, _ := io.ReadAll(respOkCont.Body)
-	respOkCont.Body.Close()
-	if respOkCont.StatusCode != http.StatusOK || !strings.Contains(string(okContBody), `<h1>Access Approved</h1>`) {
-		t.Fatalf("allowed approver POST /continue = %d body=%s, want 200 approved", respOkCont.StatusCode, string(okContBody))
-	}
-	stOK, err := svc.ApprovePageView(context.Background(), okReq.RequestID)
-	if err != nil || stOK.State != credservice.RequestApproved {
-		t.Fatalf("expected RequestApproved after direct POST /continue, got st=%+v err=%v", stOK, err)
-	}
-}
-
 func TestUnlockEmptyPassphrase_InvalidCallbackNoSnapshot_LogHidesPending(t *testing.T) {
 	// 1. Empty passphrase submission sets HasPassphrase=true and unlocks cleanly (#3).
 	mockSvc := &mockLockableService{
@@ -1054,11 +893,7 @@ func TestUnlockEmptyPassphrase_InvalidCallbackNoSnapshot_LogHidesPending(t *test
 	defer svc.Close()
 
 	pendReqIdentity := newUIIdentity(t, svc)
-	pendReq, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: pendReqIdentity,
-		Pairs: []credservice.PairInput{
-			{Permission: "github:contents:read", Target: "acme/secret-pending-repo"},
-		},
-	})
+	pendReq, err := submitReview(t.Context(), svc, pendReqIdentity, `allow() :- request("gh.read","acme/secret-pending-repo").`, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1117,7 +952,7 @@ func TestUnlockEmptyPassphrase_InvalidCallbackNoSnapshot_LogHidesPending(t *test
 	_ = signIn(t, client, tsLive.URL, uiAuth2)
 }
 
-func TestEndToEndHTTPOIDCProviderLoginGroupsAndApproval(t *testing.T) {
+func TestEndToEndHTTPOIDCProviderLoginAndOwnerApproval(t *testing.T) {
 	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -1196,16 +1031,7 @@ func TestEndToEndHTTPOIDCProviderLoginGroupsAndApproval(t *testing.T) {
 		ClientID:    "gateway-gw1",
 		GroupsClaim: "groups",
 	}
-	cfg.CredentialGroups = map[string][]string{
-		"github-read":  {"github:contents:read acme/*"},
-		"github-write": {"github:contents:write acme/*"},
-	}
-	cfg.Access = map[string]*config.AccessEntry{
-		config.BuiltinPermSessions: {Principals: []string{"user:owner-1"}},
-		config.BuiltinPermRevoke:   {Principals: []string{"user:owner-1"}},
-		"github-read":              {Principals: []string{"idp:ops"}},
-		"github-write":             {Principals: []string{"user:owner-1"}},
-	}
+	cfg.Owner = "ops-user-1"
 
 	oidcClient, err := idp.NewClient(idp.Config{
 		Issuer:      issuerURL,
@@ -1305,9 +1131,7 @@ func TestEndToEndHTTPOIDCProviderLoginGroupsAndApproval(t *testing.T) {
 
 	// Group member "ops" can approve github:contents:read directly without another IdP redirect.
 	readReqIdentity := newUIIdentity(t, svc)
-	readReq, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: readReqIdentity,
-		Pairs: []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/infra"}},
-	})
+	readReq, err := submitReview(t.Context(), svc, readReqIdentity, `allow() :- request("gh.read","acme/infra").`, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1325,160 +1149,13 @@ func TestEndToEndHTTPOIDCProviderLoginGroupsAndApproval(t *testing.T) {
 	approveBody, _ := io.ReadAll(respApprove.Body)
 	respApprove.Body.Close()
 	if respApprove.StatusCode != http.StatusOK || !strings.Contains(string(approveBody), `<h1>Access Approved</h1>`) {
-		t.Fatalf("group approver POST /continue = %d body=%s", respApprove.StatusCode, string(approveBody))
+		t.Fatalf("owner POST /continue = %d body=%s", respApprove.StatusCode, string(approveBody))
 	}
 	st, err := svc.ApprovePageView(context.Background(), readReq.RequestID)
 	if err != nil || st.State != credservice.RequestApproved {
-		t.Fatalf("expected RequestApproved via ops group membership, got st=%+v err=%v", st, err)
-	}
-
-	// Same user is NOT allowed to approve github:contents:write (wrong approver).
-	writeReq, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{
-		Identity: readReqIdentity,
-		Pairs:    []credservice.PairInput{{Permission: "github:contents:write", Target: "acme/infra"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reqWPage, _ := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+writeReq.RequestID, nil)
-	reqWPage.AddCookie(sessCookie)
-	respWPage, _ := httpClient.Do(reqWPage)
-	wPageBytes, _ := io.ReadAll(respWPage.Body)
-	respWPage.Body.Close()
-	wCSRF := extractCSRF(t, string(wPageBytes))
-
-	writeView, err := svc.ApprovePageView(context.Background(), writeReq.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reqWApprove, _ := http.NewRequest(http.MethodPost, ts.URL+"/approve/"+writeReq.RequestID+"/continue",
-		strings.NewReader(url.Values{"csrf_token": {wCSRF}, "request_nonce": {writeView.RequestNonce}}.Encode()))
-	reqWApprove.AddCookie(sessCookie)
-	reqWApprove.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	reqWApprove.Header.Set("Origin", ts.URL)
-	respWApprove, _ := httpClient.Do(reqWApprove)
-	respWApprove.Body.Close()
-	if respWApprove.StatusCode != http.StatusForbidden {
-		t.Fatalf("wrong approver POST /continue = %d, want 403", respWApprove.StatusCode)
+		t.Fatalf("expected RequestApproved by the owner, got st=%+v err=%v", st, err)
 	}
 }
-
-func TestSessionsViewerSelfRevokeWithoutGatewayRevoke(t *testing.T) {
-	cfg := testStatusConfig()
-	cfg.CredentialGroups = map[string][]string{
-		"github-read":  {"github:contents:read acme/*"},
-		"github-write": {"github:contents:write acme/*"},
-	}
-	cfg.Access = map[string]*config.AccessEntry{
-		config.BuiltinPermSessions: {Principals: []string{"user:alice", "user:bob"}},
-		config.BuiltinPermRevoke:   {Principals: []string{"user:alice"}},
-		"github-read":              {Principals: []string{"user:alice", "user:bob"}},
-		"github-write":             {Principals: []string{"user:alice"}},
-	}
-
-	log := auditlog.New(&bytes.Buffer{}, 50)
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	// Alice approves grant 1, Bob approves grant 2 in the same session.
-	r1Identity := newUIIdentity(t, svc)
-	r1, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: r1Identity,
-		Pairs: []credservice.PairInput{{Permission: "github:contents:write", Target: "acme/infra"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	view1, err := svc.ApprovePageView(context.Background(), r1.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gAlice, err := svc.ApproveRequest(approveCtx(context.Background(), view1), r1.RequestID, "alice", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r2, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{
-		Identity: r1Identity,
-		Pairs:    []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/infra"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	view2, err := svc.ApprovePageView(context.Background(), r2.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gBob, err := svc.ApproveRequest(approveCtx(context.Background(), view2), r2.RequestID, "bob", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	uiAuth := &stubUIAuth{sub: "bob"}
-	ts, client := newStatusTLSServer(t, NewHandler(svc, uiAuth, log, "gw1"))
-	bobCookie := signIn(t, client, ts.URL, uiAuth)
-
-	// Bob has gateway:sessions (NOT gateway:revoke): sees / and /log,
-	// NO "Revoke all", NO "Revoke session", and "Revoke" ONLY on Bob's own grant!
-	reqSess, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
-	reqSess.AddCookie(bobCookie)
-	respSess, _ := client.Do(reqSess)
-	sessBytes, _ := io.ReadAll(respSess.Body)
-	respSess.Body.Close()
-	sessHTML := string(sessBytes)
-	if respSess.StatusCode != http.StatusOK {
-		t.Fatalf("bob GET / = %d, want 200", respSess.StatusCode)
-	}
-	if strings.Contains(sessHTML, "/revoke/all") || strings.Contains(sessHTML, "/revoke/identity") {
-		t.Errorf("bob without gateway:revoke should not see Revoke all / Revoke session buttons:\n%s", sessHTML)
-	}
-	if strings.Contains(sessHTML, gAlice.GrantID) {
-		t.Errorf("bob without gateway:revoke should not see a Revoke form for alice's grant:\n%s", sessHTML)
-	}
-	if !strings.Contains(sessHTML, gBob.GrantID) {
-		t.Errorf("bob should see a self-revoke form for his own grant %s:\n%s", gBob.GrantID, sessHTML)
-	}
-
-	// Server-side: Bob trying to revoke Alice's grant -> 403.
-	csrf := extractCSRF(t, sessHTML)
-	reqRevAlice, _ := http.NewRequest(http.MethodPost, ts.URL+"/revoke/grant", strings.NewReader(url.Values{
-		"csrf_token":   {csrf},
-		"authority_id": {r1.SessionID},
-		"grant_id":     {gAlice.GrantID},
-	}.Encode()))
-	reqRevAlice.AddCookie(bobCookie)
-	reqRevAlice.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	reqRevAlice.Header.Set("Origin", ts.URL)
-	respRevAlice, _ := client.Do(reqRevAlice)
-	respRevAlice.Body.Close()
-	if respRevAlice.StatusCode != http.StatusForbidden {
-		t.Fatalf("bob POST /revoke/grant on alice's grant = %d, want 403", respRevAlice.StatusCode)
-	}
-
-	// Fresh CSRF: Bob revoking his own grant succeeds (303 -> /).
-	reqSess2, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
-	reqSess2.AddCookie(bobCookie)
-	respSess2, _ := client.Do(reqSess2)
-	sessBytes2, _ := io.ReadAll(respSess2.Body)
-	respSess2.Body.Close()
-	csrf2 := extractCSRF(t, string(sessBytes2))
-
-	reqRevBob, _ := http.NewRequest(http.MethodPost, ts.URL+"/revoke/grant", strings.NewReader(url.Values{
-		"csrf_token":   {csrf2},
-		"authority_id": {r1.SessionID},
-		"grant_id":     {gBob.GrantID},
-	}.Encode()))
-	reqRevBob.AddCookie(bobCookie)
-	reqRevBob.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	reqRevBob.Header.Set("Origin", ts.URL)
-	respRevBob, _ := client.Do(reqRevBob)
-	respRevBob.Body.Close()
-	if respRevBob.StatusCode != http.StatusSeeOther || respRevBob.Header.Get("Location") != "/" {
-		t.Fatalf("bob self-revoke POST /revoke/grant = %d loc=%q, want 303 -> /", respRevBob.StatusCode, respRevBob.Header.Get("Location"))
-	}
-}
-
 func TestLoginCSRFFaviconAndReuseHardening(t *testing.T) {
 	uiAuth := &stubUIAuth{}
 	log := auditlog.New(&bytes.Buffer{}, 50)
@@ -1642,251 +1319,6 @@ func TestLoginCSRFFaviconAndReuseHardening(t *testing.T) {
 	respExpGet.Body.Close()
 	if got := extractCSRF(t, string(expBody)); got == csrf1 {
 		t.Fatalf("GET /login reused expired CSRF token")
-	}
-}
-
-func TestGroupRemovalAtNextLoginInvalidatesOldUISession(t *testing.T) {
-	uiAuth := &stubUIAuth{sub: "mallory", groups: []string{"gh-approvers"}}
-	log := auditlog.New(&bytes.Buffer{}, 50)
-	cfg := testStatusConfig()
-	cfg.Access["all-github"] = &config.AccessEntry{Principals: []string{"idp:gh-approvers"}}
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	ts, client := newStatusTLSServer(t, NewHandler(svc, uiAuth, log, "gw1"))
-
-	// 1. Mallory logs in while in gh-approvers and approves grant #1.
-	oldCookie := signIn(t, client, ts.URL, uiAuth)
-	r1Identity := newUIIdentity(t, svc)
-	r1, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: r1Identity,
-		Pairs: []credservice.PairInput{{Permission: "github:contents:write", Target: "acme/infra"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reqGet1, _ := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+r1.RequestID, nil)
-	reqGet1.AddCookie(oldCookie)
-	resp1, _ := client.Do(reqGet1)
-	b1, _ := io.ReadAll(resp1.Body)
-	resp1.Body.Close()
-	post1, _ := http.NewRequest(http.MethodPost, ts.URL+"/approve/"+r1.RequestID+"/continue",
-		strings.NewReader(statusform.Approval(t, string(b1)).Encode()))
-	post1.AddCookie(oldCookie)
-	post1.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	post1.Header.Set("Origin", ts.URL)
-	respPost1, _ := client.Do(post1)
-	respPost1.Body.Close()
-	if respPost1.StatusCode != http.StatusOK {
-		t.Fatalf("initial approval = %d, want 200", respPost1.StatusCode)
-	}
-
-	// 2. IdP removes mallory from gh-approvers; mallory logs in again (403),
-	//    which drops her existing UI session.
-	uiAuth.mu.Lock()
-	uiAuth.groups = nil
-	uiAuth.mu.Unlock()
-
-	respLogin, _ := client.Get(ts.URL + "/login")
-	loginBytes, _ := io.ReadAll(respLogin.Body)
-	respLogin.Body.Close()
-	var loginCSRFCookie *http.Cookie
-	for _, c := range respLogin.Cookies() {
-		if c.Name == loginCSRFCookieName {
-			loginCSRFCookie = c
-		}
-	}
-	reqStart, _ := http.NewRequest(http.MethodPost, ts.URL+"/login",
-		strings.NewReader(url.Values{"csrf_token": {extractCSRF(t, string(loginBytes))}}.Encode()))
-	reqStart.AddCookie(loginCSRFCookie)
-	reqStart.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	reqStart.Header.Set("Origin", ts.URL)
-	respStart, _ := client.Do(reqStart)
-	respStart.Body.Close()
-	var loginTxCookie *http.Cookie
-	for _, c := range respStart.Cookies() {
-		if c.Name == loginTxCookieName {
-			loginTxCookie = c
-		}
-	}
-	uiAuth.mu.Lock()
-	st := uiAuth.lastState
-	uiAuth.mu.Unlock()
-	reqCB, _ := http.NewRequest(http.MethodGet, ts.URL+"/login/callback?code=c2&state="+url.QueryEscape(st), nil)
-	reqCB.AddCookie(loginTxCookie)
-	respCB, _ := client.Do(reqCB)
-	respCB.Body.Close()
-	if respCB.StatusCode != http.StatusForbidden {
-		t.Fatalf("second login after group removal = %d, want 403", respCB.StatusCode)
-	}
-
-	// 3. Mallory's OLD UI session cookie is invalidated and redirected to login.
-	r2, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{
-		Identity: r1Identity,
-		Pairs:    []credservice.PairInput{{Permission: "github:pull-requests:write", Target: "acme/infra"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reqGet2, _ := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+r2.RequestID, nil)
-	reqGet2.AddCookie(oldCookie)
-	resp2, _ := client.Do(reqGet2)
-	resp2.Body.Close()
-	if resp2.StatusCode != http.StatusSeeOther {
-		t.Fatalf("stale UI cookie GET /approve after group removal = %d, want 303 redirect to login", resp2.StatusCode)
-	}
-
-	// 4. Grant #1 was validly approved while mallory held gh-approvers and stays live.
-	if caps, err := svc.Capabilities(context.Background(), r1Identity); err != nil || len(caps.LiveGrants) != 1 {
-		t.Fatalf("previously approved grant: %+v, %v, want 1 live grant", caps, err)
-	}
-}
-
-func TestApprovePageShowsPerPairRealLifetimes(t *testing.T) {
-	uiAuth := &stubUIAuth{sub: "approver-1"}
-	log := auditlog.New(&bytes.Buffer{}, 50)
-	cfg := testStatusConfig()
-	cfg.Lifetimes.Idle = new(config.Lifetime(48 * time.Hour))
-	noRefresh := false
-	cfg.Secrets = map[string]secretpolicy.SecretConfig{
-		"openai": {
-			Value:        secret.New("sk-test"),
-			Destinations: []string{"https://api.openai.com"},
-			Inject:       secretpolicy.InjectConfig{Header: "Authorization: Bearer {}"},
-		},
-	}
-	cfg.CredentialGroups["all-secrets"] = []string{"token:use openai@https://api.openai.com"}
-	cfg.Access["all-secrets"] = &config.AccessEntry{Principals: []string{"user:approver-1"}}
-
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	ts, client := newStatusTLSServer(t, NewHandler(svc, uiAuth, log, "gw1"))
-	cookie := signIn(t, client, ts.URL, uiAuth)
-
-	identity := newUIIdentity(t, svc)
-	res, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: identity,
-		Pairs: []credservice.PairInput{
-			{Permission: "github:contents:write", Target: "acme/infra"},
-			{Permission: "token:use", Target: "https://api.openai.com", Lifetime: "30d", Refresh: &noRefresh},
-			{Permission: "github:contents:read", Target: "acme/infra", Lifetime: "never"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+res.RequestID, nil)
-	req.AddCookie(cookie)
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bodyBytes, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	page := string(bodyBytes)
-
-	for _, want := range []string{
-		`class="pill">2d Idle</span>`,
-		`class="pill">30d Fixed</span>`,
-		`class="pill danger">No Expiry</span>`,
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("approve page missing %s", want)
-		}
-	}
-	if strings.Contains(page, `class="pill warning">2d Idle</span>`) {
-		t.Error("normal idle-refresh lifetime must not render with warning pill")
-	}
-	if strings.Contains(page, "Extends on use") {
-		t.Error("idle lifetime should only show its duration")
-	}
-	if view, err := svc.ApprovePageView(t.Context(), res.RequestID); err != nil {
-		t.Fatal(err)
-	} else if _, err := svc.ApproveRequest(approveCtx(t.Context(), view), res.RequestID, "approver-1", nil); err != nil {
-		t.Fatal(err)
-	}
-	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/", nil)
-	req.AddCookie(cookie)
-	resp, err = client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	html, _ := io.ReadAll(resp.Body)
-	for _, want := range []string{"No Expiry", "2d Idle", `class="term">Expires `} {
-		if !strings.Contains(string(html), want) {
-			t.Errorf("sessions page missing %s", want)
-		}
-	}
-}
-
-func TestAutoApprovedGrantSelfRevokeHiddenAndForbiddenForPolicyNoneUser(t *testing.T) {
-	uiAuth := &stubUIAuth{sub: "policy:none"}
-	log := auditlog.New(&bytes.Buffer{}, 50)
-	cfg := testStatusConfig()
-	cfg.CredentialGroups["auto-read"] = []string{"github:contents:read acme/infra"}
-	cfg.Access["auto-read"] = &config.AccessEntry{None: true}
-	cfg.Access[config.BuiltinPermSessions] = &config.AccessEntry{Principals: []string{"user:approver-1", "user:policy:none"}}
-
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	identity := newUIIdentity(t, svc)
-	res, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Lifetime: "default", Identity: identity,
-		Pairs: []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/infra"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !res.GrantedImmediately || res.GrantID == "" {
-		t.Fatalf("expected immediate auto-approved grant, got %+v", res)
-	}
-
-	ts, client := newStatusTLSServer(t, NewHandler(svc, uiAuth, log, "gw1"))
-	cookie := signIn(t, client, ts.URL, uiAuth)
-
-	reqPage, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
-	reqPage.AddCookie(cookie)
-	respPage, err := client.Do(reqPage)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pageBytes, _ := io.ReadAll(respPage.Body)
-	respPage.Body.Close()
-	page := string(pageBytes)
-	if respPage.StatusCode != http.StatusOK {
-		t.Fatalf("GET / = %d, want 200", respPage.StatusCode)
-	}
-	if strings.Contains(page, `action="/revoke/grant"`) {
-		t.Fatalf("policy:none user must not see Revoke button for auto-approved grant:\n%s", page)
-	}
-
-	// Obtain a valid session CSRF token from the logout form and attempt POST /revoke/grant.
-	csrf := extractCSRF(t, page)
-	postRev, _ := http.NewRequest(http.MethodPost, ts.URL+"/revoke/grant", strings.NewReader(url.Values{
-		"csrf_token":   {csrf},
-		"authority_id": {res.SessionID},
-		"grant_id":     {res.GrantID},
-	}.Encode()))
-	postRev.AddCookie(cookie)
-	postRev.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	postRev.Header.Set("Origin", ts.URL)
-	respRev, err := client.Do(postRev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	respRev.Body.Close()
-	if respRev.StatusCode != http.StatusForbidden {
-		t.Fatalf("POST /revoke/grant by policy:none = %d, want 403", respRev.StatusCode)
 	}
 }
 
@@ -2088,7 +1520,7 @@ func TestBaseURLPinsOriginAndRedirectURI(t *testing.T) {
 
 func TestFilterLogForUIAllowlist(t *testing.T) {
 	entries := []auditlog.Entry{
-		{Message: "grant_approved", Attrs: []auditlog.Attr{
+		{Message: "intent_approved", Attrs: []auditlog.Attr{
 			{Key: "session", Value: "sess_1"},
 			{Key: "grant", Value: "gr_1"},
 			{Key: "request", Value: "req_secret_id"},
@@ -2109,264 +1541,14 @@ func TestFilterLogForUIAllowlist(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("filtered entries = %+v (len %d), want 4", got, len(got))
 	}
-	if got[0].Message != "grant_approved" || got[1].Message != "identity_authority_started" || got[2].Message != "identity_authority_ended" || got[3].Message != "token_proxy_request" {
+	if got[0].Message != "intent_approved" || got[1].Message != "identity_authority_started" || got[2].Message != "identity_authority_ended" || got[3].Message != "token_proxy_request" {
 		t.Fatalf("unexpected messages: %+v", got)
 	}
 	for _, a := range got[0].Attrs {
 		if a.Key == "request" {
-			t.Fatalf("grant_approved still leaked request attr: %+v", got[0].Attrs)
+			t.Fatalf("intent_approved still leaked request attr: %+v", got[0].Attrs)
 		}
 	}
-}
-
-func TestApprovalRepositoryIdentityVisibility(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		repoID     int64
-		canApprove bool
-	}{
-		{name: "verified approver", repoID: 1729, canApprove: true},
-		{name: "verified unauthorized viewer", repoID: 1729},
-		{name: "unverified approver", canApprove: true},
-		{name: "unverified unauthorized viewer"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := testStatusConfig()
-			cfg.CredentialGroups = map[string][]string{
-				"repository": {"github:contents:read acme/*"},
-				"other":      {"github:contents:read elsewhere/*"},
-			}
-			cfg.Access = map[string]*config.AccessEntry{
-				"repository": {Principals: []string{"user:owner"}},
-				"other":      {Principals: []string{"user:viewer"}},
-			}
-			user := "viewer"
-			if tc.canApprove {
-				user = "owner"
-			}
-			log := auditlog.New(io.Discard, 10)
-			svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(func(context.Context, string) (int64, error) {
-				if tc.repoID == 0 {
-					return 0, errors.New("not found")
-				}
-				return tc.repoID, nil
-			}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer svc.Close()
-
-			reqIdentity := newUIIdentity(t, svc)
-			req, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{Identity: reqIdentity, Pairs: []credservice.PairInput{
-				{Permission: "github:contents:read", Target: "Acme/Private"},
-			}})
-			if tc.repoID == 0 {
-				if err == nil || req != nil {
-					t.Fatalf("unverified repository created an approval: %+v, %v", req, err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			uiAuth := &stubUIAuth{sub: user}
-			ts, client := newStatusTLSServer(t, NewHandler(svc, uiAuth, log, "gw1"))
-			cookie := signIn(t, client, ts.URL, uiAuth)
-			r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/approve/"+req.RequestID, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.AddCookie(cookie)
-			resp, err := client.Do(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer resp.Body.Close()
-			raw, err := io.ReadAll(resp.Body)
-			wantStatus := http.StatusForbidden
-			if tc.canApprove {
-				wantStatus = http.StatusOK
-			}
-			if err != nil || resp.StatusCode != wantStatus {
-				t.Fatalf("read approval page: status %d, want %d, %v", resp.StatusCode, wantStatus, err)
-			}
-			html := string(raw)
-			for _, check := range []struct {
-				text string
-				want bool
-			}{
-				{"acme/private", false},
-				{"Your account cannot review this request.", !tc.canApprove},
-				{"Acme/Private", tc.canApprove},
-				{"Repository ID 1729", false},
-				{`type="submit">Approve</button>`, tc.canApprove && tc.repoID > 0},
-				{`type="submit">Decline</button>`, tc.canApprove},
-			} {
-				if strings.Contains(html, check.text) != check.want {
-					t.Errorf("page contains %q = %v, want %v", check.text, !check.want, check.want)
-				}
-			}
-		})
-	}
-}
-
-func TestUsernameChangeInvalidatesUISessions(t *testing.T) {
-	const subject = "stable-subject"
-	auth := &stubUIAuth{sub: subject, username: "old-name", groups: []string{"viewers"}}
-	cfg := testStatusConfig()
-	cfg.IDP.UsernameClaim = "preferred_username"
-	cfg.IDP.UsernameClaimUnique = true
-	cfg.Access["all-github"] = &config.AccessEntry{Principals: []string{"user:old-name"}}
-	cfg.Access["gateway:sessions"] = &config.AccessEntry{Principals: []string{"idp:viewers"}}
-	log := auditlog.New(io.Discard, 10)
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	ts, client := newStatusTLSServer(t, NewHandler(svc, auth, log, "gw1"))
-	oldCookies := []*http.Cookie{
-		signIn(t, client, ts.URL, auth),
-		signIn(t, client, ts.URL, auth),
-	}
-	ctx := context.Background()
-	pending := func() *credservice.RequestAccessResult {
-		t.Helper()
-		identity := newUIIdentity(t, svc)
-		res, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{Identity: identity,
-			Pairs: []credservice.PairInput{{Permission: "github:contents:write", Target: "acme/infra"}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res
-	}()
-
-	auth.mu.Lock()
-	auth.username = "new-name"
-	auth.mu.Unlock()
-	newCookie := signIn(t, client, ts.URL, auth)
-
-	getPage := func(cookie *http.Cookie) (int, string) {
-		t.Helper()
-		r, err := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+pending.RequestID, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.AddCookie(cookie)
-		resp, err := client.Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp.StatusCode, string(body)
-	}
-	for _, cookie := range oldCookies {
-		if code, _ := getPage(cookie); code != http.StatusSeeOther {
-			t.Errorf("old cookie returned %d, want redirect to login", code)
-		}
-	}
-	if code, page := getPage(newCookie); code != http.StatusForbidden || !strings.Contains(page, "Your account cannot review this request.") || strings.Contains(page, "approval_terms") {
-		t.Errorf("new cookie approval page = %d, want generic 403", code)
-	}
-}
-
-func TestGrantSelfRevokeFollowsOIDCSubject(t *testing.T) {
-	const originalSub = "original-subject"
-	const oldName = "old-name"
-	auth := &stubUIAuth{sub: originalSub, username: oldName, groups: []string{"viewers"}}
-	cfg := testStatusConfig()
-	cfg.IDP.UsernameClaim = "preferred_username"
-	cfg.IDP.UsernameClaimUnique = true
-	cfg.Access["all-github"] = &config.AccessEntry{Principals: []string{"user:" + oldName, "user:new-name"}}
-	cfg.Access["gateway:sessions"] = &config.AccessEntry{Principals: []string{"idp:viewers"}}
-	log := auditlog.New(io.Discard, 10)
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	ts, client := newStatusTLSServer(t, NewHandler(svc, auth, log, "gw1"))
-	signIn(t, client, ts.URL, auth)
-	ctx := credservice.WithActorIdentity(context.Background(), auth.Issuer(), originalSub)
-	reqIdentity := newUIIdentity(t, svc)
-	req, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{Identity: reqIdentity,
-		Pairs: []credservice.PairInput{{Permission: "github:contents:write", Target: "acme/infra"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	view, err := svc.ApprovePageView(ctx, req.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	grant, err := svc.ApproveRequest(approveCtx(ctx, view), req.RequestID, oldName, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	login := func(subject, username string) *http.Cookie {
-		t.Helper()
-		auth.mu.Lock()
-		auth.sub, auth.username = subject, username
-		auth.mu.Unlock()
-		return signIn(t, client, ts.URL, auth)
-	}
-	owner := login(originalSub, "new-name")
-	replacement := login("replacement-subject", oldName)
-
-	checkRevoke := func(cookie *http.Cookie, wantForm bool, wantStatus int) {
-		t.Helper()
-		get, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
-		get.AddCookie(cookie)
-		page, err := client.Do(get)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := io.ReadAll(page.Body)
-		page.Body.Close()
-		if err != nil || page.StatusCode != http.StatusOK {
-			t.Fatalf("sessions page: status=%d err=%v", page.StatusCode, err)
-		}
-		if hasForm := strings.Contains(string(body), `value="`+grant.GrantID+`"`); hasForm != wantForm {
-			t.Fatalf("revoke form visible=%t, want %t", hasForm, wantForm)
-		}
-
-		form := url.Values{
-			"csrf_token":   {extractCSRF(t, string(body))},
-			"authority_id": {req.SessionID},
-			"grant_id":     {grant.GrantID},
-		}
-		post, _ := http.NewRequest(http.MethodPost, ts.URL+"/revoke/grant", strings.NewReader(form.Encode()))
-		post.AddCookie(cookie)
-		post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		post.Header.Set("Origin", ts.URL)
-		response, err := client.Do(post)
-		if err != nil {
-			t.Fatal(err)
-		}
-		response.Body.Close()
-		if response.StatusCode != wantStatus {
-			t.Fatalf("revoke POST = %d, want %d", response.StatusCode, wantStatus)
-		}
-	}
-
-	checkRevoke(replacement, false, http.StatusForbidden)
-	snapshot, err := svc.StatusSnapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(snapshot.Sessions) != 1 || len(snapshot.Sessions[0].Grants) != 1 ||
-		snapshot.Sessions[0].Grants[0].ApprovedBy != oldName {
-		t.Fatal("grant lost its historical approver name")
-	}
-	checkRevoke(owner, true, http.StatusSeeOther)
 }
 
 func newUIIdentityNamed(t *testing.T, svc *credservice.Manager) (credservice.Identity, string) {
@@ -2429,13 +1611,9 @@ func TestRevokeIdentityTransitionsThroughStatusPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	ownID1 := strings.TrimPrefix(tok1.Ref, "bxref:stored/")
-	if _, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-		Identity: id1, Lifetime: "1h", Pairs: []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/widgets"}},
-	}); err != nil {
+	if _, err := submitReview(t.Context(), svc, id1, `allow() :- request("gh.read","acme/widgets").`, "1h"); err != nil {
 		t.Fatal(err)
 	}
-
-	// Render page while both session and own token exist.
 	page1 := uiReq(http.MethodGet, "/", nil)
 	if page1.Code != http.StatusOK {
 		t.Fatalf("GET / = %d", page1.Code)
@@ -2489,9 +1667,7 @@ func TestRevokeIdentityTransitionsThroughStatusPage(t *testing.T) {
 	pid2 := id2.ID()
 
 	// Before owner clicks, identity acquires an active grant.
-	req2, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-		Identity: id2, Lifetime: "1h", Pairs: []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/widgets"}},
-	})
+	req2, err := submitReview(t.Context(), svc, id2, `allow() :- request("gh.read","acme/widgets").`, "1h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2516,16 +1692,13 @@ func TestRevokeIdentityTransitionsThroughStatusPage(t *testing.T) {
 func TestSessionStorePerSubjectCapAndStoreFullProtection(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	cfg := testStatusConfig()
-	cfg.Access[config.BuiltinPermSessions] = &config.AccessEntry{
-		Principals: []string{"user:approver-1", "user:approver-2", "user:approver-3"},
-	}
-	svc, err := credservice.NewUnlocked(cfg, auditlog.New(&bytes.Buffer{}, 50))
+	svc, err := credservice.NewUnlocked(uiOnlyConfig(cfg), auditlog.New(&bytes.Buffer{}, 50))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer svc.Close()
 
-	auth := &stubUIAuth{sub: "approver-3"}
+	auth := &stubUIAuth{sub: "sub-3", username: "approver-1"}
 	h := NewHandler(svc, auth, auditlog.New(&bytes.Buffer{}, 50), "test", WithBaseURL("https://ui.example.com"))
 	h.now = func() time.Time { return now }
 	h.maxSessionsPerSubject = 2
@@ -2554,7 +1727,7 @@ func TestSessionStorePerSubjectCapAndStoreFullProtection(t *testing.T) {
 	}
 
 	// Owner 2 signs in first (oldest session overall).
-	owner2C1, err := login(now, "sub-2", "approver-2")
+	owner2C1, err := login(now, "sub-2", "approver-1")
 	if err != nil {
 		t.Fatalf("owner2 login: %v", err)
 	}
@@ -2593,7 +1766,7 @@ func TestSessionStorePerSubjectCapAndStoreFullProtection(t *testing.T) {
 	// Store is now full (3/3: owner 2 x1, owner 1 x2).
 	// Owner 3 must be rejected with errSessionCapacity (and HTTP 503 on callback)
 	// without evicting owner 1 or owner 2's live sessions.
-	if _, err := login(now.Add(4*time.Minute), "sub-3", "approver-3"); !errors.Is(err, errSessionCapacity) {
+	if _, err := login(now.Add(4*time.Minute), "sub-3", "approver-1"); !errors.Is(err, errSessionCapacity) {
 		t.Fatalf("owner3 login when store full: err = %v, want errSessionCapacity", err)
 	}
 	// Exercise the full OIDC login callback path to verify HTTP 503 response.
@@ -2624,7 +1797,7 @@ func TestSessionStorePerSubjectCapAndStoreFullProtection(t *testing.T) {
 
 	// Owner 2 (who already holds a slot) can still sign in again when global store is full
 	// by replacing only their own oldest session without touching owner 1.
-	owner2C2, err := login(now.Add(6*time.Minute), "sub-2", "approver-2")
+	owner2C2, err := login(now.Add(6*time.Minute), "sub-2", "approver-1")
 	if err != nil {
 		t.Fatalf("owner2 re-login when store full: %v", err)
 	}
@@ -2636,7 +1809,7 @@ func TestSessionStorePerSubjectCapAndStoreFullProtection(t *testing.T) {
 	}
 
 	// Once existing sessions expire, owner 3 can sign in cleanly.
-	owner3C1, err := login(now.Add(h.sessionLifetime.Idle+time.Hour), "sub-3", "approver-3")
+	owner3C1, err := login(now.Add(h.sessionLifetime.Idle+time.Hour), "sub-3", "approver-1")
 	if err != nil {
 		t.Fatalf("owner3 login after expiry: %v", err)
 	}
@@ -2645,111 +1818,9 @@ func TestSessionStorePerSubjectCapAndStoreFullProtection(t *testing.T) {
 	}
 }
 
-func TestCompactRevokeXFormsPostExactGrant(t *testing.T) {
-	cfg := testStatusConfig()
-	cfg.CredentialGroups["all-github"] = []string{
-		"github:contents:read acme/*",
-		"github:pull-requests:read acme/*",
-		"github:contents:write acme/*@*",
-	}
-	log := auditlog.New(&bytes.Buffer{}, 50)
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer svc.Close()
-
-	identity := newUIIdentity(t, svc)
-	approveOne := func(perm, target string) (string, string) {
-		t.Helper()
-		req, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-			Identity: identity,
-			Pairs:    []credservice.PairInput{{Permission: perm, Target: target}},
-		})
-		if err != nil {
-			t.Fatalf("RequestAccess(%s %s): %v", perm, target, err)
-		}
-		view, err := svc.ApprovePageView(t.Context(), req.RequestID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, err := svc.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(t.Context(), view.Terms), view.RequestNonce), req.RequestID, "approver-1", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return req.SessionID, res.GrantID
-	}
-
-	authID, gRead := approveOne("github:contents:read", "acme/widgets")
-	_, gPR := approveOne("github:pull-requests:read", "acme/widgets")
-	branchTarget := "acme/widgets@" + identity.BranchPrefix().String() + "feature"
-	_, gBranch := approveOne("github:contents:write", branchTarget)
-
-	snap, err := svc.StatusSnapshot(t.Context())
-	if err != nil || len(snap.Sessions) != 1 {
-		t.Fatalf("StatusSnapshot: err=%v sessions=%d", err, len(snap.Sessions))
-	}
-	agentName := snap.Sessions[0].Identity.Name
-
-	request := renderTestUI(t, svc, log)
-	page := request(http.MethodGet, "/", nil)
-	if page.Code != http.StatusOK {
-		t.Fatalf("GET / = %d, want 200", page.Code)
-	}
-	body := page.Body.String()
-	csrf := extractCSRF(t, body)
-
-	// Repo-level Contents:Read and PR:Read share the compact badge+✕ layout; branch write uses row-end revoke-x.
-	for _, want := range []string{
-		`<div class="right-badge right-read has-revoke"><span>Contents:Read</span><form class="revoke-form" method="post" action="/revoke/grant"><input type="hidden" name="csrf_token" value="` + csrf + `"><input type="hidden" name="authority_id" value="` + authID + `"><input type="hidden" name="grant_id" value="` + gRead + `"><button class="badge-revoke" type="submit" aria-label="Revoke GitHub Contents:Read acme/widgets for ` + agentName + `" title="Revoke GitHub Contents:Read acme/widgets for ` + agentName + `">`,
-		`<div class="right-badge right-pr has-revoke"><span>PR:Read</span><form class="revoke-form" method="post" action="/revoke/grant"><input type="hidden" name="csrf_token" value="` + csrf + `"><input type="hidden" name="authority_id" value="` + authID + `"><input type="hidden" name="grant_id" value="` + gPR + `"><button class="badge-revoke" type="submit" aria-label="Revoke GitHub PR:Read acme/widgets for ` + agentName + `" title="Revoke GitHub PR:Read acme/widgets for ` + agentName + `">`,
-		`<form class="revoke-form" method="post" action="/revoke/grant"><input type="hidden" name="csrf_token" value="` + csrf + `"><input type="hidden" name="authority_id" value="` + authID + `"><input type="hidden" name="grant_id" value="` + gBranch + `"><button class="revoke-x" type="submit" aria-label="Revoke GitHub Contents:Write ` + branchTarget + ` for ` + agentName + `" title="Revoke GitHub Contents:Write ` + branchTarget + ` for ` + agentName + `">`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("GET / missing expected revoke form:\nwant: %s\ngot:\n%s", want, body)
-		}
-	}
-
-	// Submitting the Pull Requests badge-revoke form revokes ONLY gPR.
-	post := request(http.MethodPost, "/revoke/grant", url.Values{
-		"csrf_token":   {csrf},
-		"authority_id": {authID},
-		"grant_id":     {gPR},
-	})
-	if post.Code != http.StatusSeeOther {
-		t.Fatalf("POST /revoke/grant (gPR) = %d, want 303", post.Code)
-	}
-	afterPR := request(http.MethodGet, "/", nil).Body.String()
-	if strings.Contains(afterPR, gPR) {
-		t.Fatalf("revoked grant %s still present after badge-revoke POST", gPR)
-	}
-	if !strings.Contains(afterPR, gRead) || !strings.Contains(afterPR, gBranch) {
-		t.Fatalf("sibling grants should remain active after revoking %s", gPR)
-	}
-
-	// Submitting the branch revoke-x form revokes ONLY gBranch, leaving gRead active.
-	csrf2 := extractCSRF(t, afterPR)
-	post2 := request(http.MethodPost, "/revoke/grant", url.Values{
-		"csrf_token":   {csrf2},
-		"authority_id": {authID},
-		"grant_id":     {gBranch},
-	})
-	if post2.Code != http.StatusSeeOther {
-		t.Fatalf("POST /revoke/grant (gBranch) = %d, want 303", post2.Code)
-	}
-	afterBranch := request(http.MethodGet, "/", nil).Body.String()
-	if strings.Contains(afterBranch, gBranch) {
-		t.Fatalf("revoked grant %s still present after revoke-x POST", gBranch)
-	}
-	if !strings.Contains(afterBranch, gRead) {
-		t.Fatalf("read grant %s should still be active", gRead)
-	}
-}
-
 func TestUILoginDeletesOtherSessionsWithDifferentGroups(t *testing.T) {
 	cfg := testStatusConfig()
-	cfg.Access[config.BuiltinPermSessions] = &config.AccessEntry{Principals: []string{"idp:ops", "idp:admins"}}
-	svc, err := credservice.NewUnlocked(cfg, auditlog.New(&bytes.Buffer{}, 50))
+	svc, err := credservice.NewUnlocked(uiOnlyConfig(cfg), auditlog.New(&bytes.Buffer{}, 50))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2776,18 +1847,18 @@ func TestUILoginDeletesOtherSessionsWithDifferentGroups(t *testing.T) {
 		return ok
 	}
 
-	alice1 := login("sub-alice", "alice", []string{"ops", "admins"})
-	bob := login("sub-bob", "bob", []string{"ops", "admins"})
+	alice1 := login("sub-alice", "approver-1", []string{"ops", "admins"})
+	bob := login("sub-bob", "approver-1", []string{"ops", "admins"})
 
 	// Re-login with identical group set (different order / duplicate) keeps prior session.
-	alice2 := login("sub-alice", "alice", []string{"admins", "ops", "ops"})
+	alice2 := login("sub-alice", "approver-1", []string{"admins", "ops", "ops"})
 	if !valid(alice1) || !valid(alice2) || !valid(bob) {
 		t.Fatal("re-login with unchanged group set unexpectedly deleted a live session")
 	}
 
 	// Re-login with fewer groups immediately deletes Alice's stale-group sessions,
 	// while keeping Alice's new session and Bob's session intact.
-	alice3 := login("sub-alice", "alice", []string{"ops"})
+	alice3 := login("sub-alice", "approver-1", []string{"ops"})
 	if valid(alice1) || valid(alice2) {
 		t.Fatal("stale-group sessions survived re-login with fewer groups")
 	}
@@ -2893,3 +1964,6 @@ func TestLoginHandlersEnforceSharedAuthDeadline(t *testing.T) {
 		t.Fatalf("ExchangeAndVerifyUser deadline offset = %v, want (0, %v]", rem, LoginAuthTimeout)
 	}
 }
+
+// UI session tests need no agent enrollment or client credentials.
+func uiOnlyConfig(cfg *config.Config) *config.Config { cfg.Clients = nil; return cfg }

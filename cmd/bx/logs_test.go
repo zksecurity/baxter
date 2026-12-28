@@ -17,15 +17,15 @@ func TestCLILogs(t *testing.T) {
 		}
 		cg.Advance(time.Second)
 	}
-	// github:contents:read is standing access here; --lifetime asks for a grant,
-	// which the approval-free rule grants at once.
-	if code, _, errOut := cg.execCLI(t, context.Background(), other, false, "", "add", "github:contents:read=example/auto-repo", "--lifetime", "1h"); code != exitOK {
-		t.Fatalf("other agent bx add: code=%d err=%q", code, errOut)
+	// Include a pending request by a different identity in the audit stream.
+	otherCode, receipt, otherErr := cg.execCLI(t, t.Context(), other, false, cliSignRule, "request", "--policy", "-")
+	if otherCode != exitPending {
+		t.Fatalf("other agent policy: %s %s", receipt, otherErr)
 	}
-
+	otherRequest := extractField(t, receipt, "request_id: ")
 	code, out, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs")
 	if code != exitError || out != "" || !strings.Contains(errOut, "grant_missing") ||
-		!strings.Contains(errOut, "run: bx add 'gateway:logs'") {
+		!strings.Contains(errOut, "bx request --policy") {
 		t.Fatalf("bx logs without a grant: code=%d out=%q err=%q", code, out, errOut)
 	}
 	if code, _, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--until", "1h"); code != exitUsage || errOut == "" {
@@ -38,9 +38,9 @@ func TestCLILogs(t *testing.T) {
 		t.Fatalf("bx logs with an argument: code=%d err=%q", code, errOut)
 	}
 
-	code, out, _ = cg.execCLI(t, context.Background(), reader, false, "", "add", "gateway:logs")
+	code, out, _ = cg.execCLI(t, context.Background(), reader, false, `allow() :- request("baxter.logs").`, "request", "--policy", "-")
 	if code != exitPending {
-		t.Fatalf("bx add gateway:logs: code=%d out=%q, want pending approval", code, out)
+		t.Fatalf("log review: code=%d out=%q, want pending approval", code, out)
 	}
 	if err := cg.approvePendingRequest(extractField(t, out, "request_id: ")); err != nil {
 		t.Fatal(err)
@@ -56,14 +56,14 @@ func TestCLILogs(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			t.Fatalf("bx logs line %q is not JSON: %v", line, err)
 		}
-		if entry["msg"] == "grant_auto_approved" {
+		if entry["msg"] == "request_created" && entry["request"] == otherRequest {
 			sawOtherAgent = true
 		}
 	}
 	if !sawOtherAgent {
-		t.Fatalf("bx logs does not show the other agent's grant: %s", out)
+		t.Fatalf("bx logs does not show the other agent's review: %s", out)
 	}
-	if code, out, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--since", "1h"); code != exitOK || !strings.Contains(out, "grant_auto_approved") {
+	if code, out, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--since", "1h"); code != exitOK || !strings.Contains(out, "request_created") {
 		t.Fatalf("bx logs --since 1h: code=%d err=%q", code, errOut)
 	}
 	if code, out, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--since", "30d"); code != exitError || out != "" || !strings.Contains(errOut, "-log-dir") {

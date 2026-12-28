@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
@@ -254,14 +256,7 @@ func TestRevocationStopsInFlightStream(t *testing.T) {
 			Issuer:   "https://idp.example.com",
 			ClientID: "gateway-gw1-ui",
 		},
-		CredentialGroups: map[string][]string{
-			"stream-apis": {"token:use stream-api", "token:use short-stream-api"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:approver-1"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:approver-1"}},
-			"stream-apis":              {Principals: []string{"user:approver-1"}},
-		},
+		Owner: "approver-1", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(12 * time.Hour))},
 		},
@@ -299,7 +294,7 @@ func TestRevocationStopsInFlightStream(t *testing.T) {
 	ctx := context.Background()
 	host := strings.TrimPrefix(origin, "https://")
 
-	mint := func(secretName string) (identity credservice.Identity, sessionID, grantID, tok string) {
+	mint := func(secretName string) (identity credservice.Identity, sessionID, policyID, tok string) {
 		t.Helper()
 		lifetime := ""
 		noRefresh := false
@@ -307,26 +302,13 @@ func TestRevocationStopsInFlightStream(t *testing.T) {
 			lifetime = "200ms"
 		}
 		identity = auth.admit(t)
-		reqRes, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{Identity: identity,
-			Lifetime: lifetime, Refresh: &noRefresh,
-			Pairs: []credservice.PairInput{{Permission: "token:use", Target: secretName + "@" + origin}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		view, err := svc.ApprovePageView(ctx, reqRes.RequestID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		appRes, err := svc.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce), reqRes.RequestID, "approver-1", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return identity, reqRes.SessionID, appRes.GrantID, auth.bind(identity, secretName, origin)
+		program := fmt.Sprintf(`allow() :- request("secret.use",%q,%q).`, secretName, origin)
+		reviewed := policytest.Submit(t, svc, identity, credservice.CreateIntentInput{Policy: program, Lifetime: lifetime, Refresh: &noRefresh})
+		return identity, reviewed.SessionID, reviewed.IntentID, auth.bind(identity, secretName, origin)
 	}
 
-	// 1. RevokeGrant mid-stream stops stream immediately with zero post-revoke chunks.
-	_, sessID, grantID, tok := mint("stream-api")
+	// 1. RevokeIntent mid-stream stops stream immediately with zero post-revoke chunks.
+	_, sessID, policyID, tok := mint("stream-api")
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, front.URL+"/fwd/https/"+host+"/watch", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := front.Client().Do(req)
@@ -339,8 +321,8 @@ func TestRevocationStopsInFlightStream(t *testing.T) {
 		t.Fatalf("unexpected first line %q err=%v", line, err)
 	}
 
-	if err := svc.RevokeGrant(ctx, sessID, grantID, "approver-1", nil); err != nil {
-		t.Fatalf("RevokeGrant: %v", err)
+	if err := svc.RevokeIntent(ctx, sessID, policyID, "approver-1", nil); err != nil {
+		t.Fatalf("RevokeIntent: %v", err)
 	}
 	// New request after revoke is 401.
 	r2, _ := http.NewRequest(http.MethodGet, front.URL+"/fwd/https/"+host+"/watch", nil)

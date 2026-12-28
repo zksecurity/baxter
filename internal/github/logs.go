@@ -105,7 +105,7 @@ func (s *Service) CILog(ctx context.Context, in CILogInput) (*api.CILogResult, e
 	}
 
 	reauth := func() (*credservice.AuthorizationResult, error) {
-		current, err := s.authorizeForTool(credservice.WithoutGrantActivity(ctx), in.Identity, pair, agentTarget)
+		current, err := s.authorizeForTool(credservice.WithGitHubOperation(credservice.WithoutGrantActivity(ctx), "gh.run.log", nil), in.Identity, pair, agentTarget)
 		if err != nil {
 			return nil, err
 		}
@@ -414,7 +414,7 @@ func (s *Service) ciStepLog(ctx context.Context, in CILogInput) (*api.CILogResul
 	}
 
 	reauth := func() (*credservice.AuthorizationResult, error) {
-		current, err := s.authorizeForTool(credservice.WithoutGrantActivity(ctx), in.Identity, pair, agentTarget)
+		current, err := s.authorizeForTool(credservice.WithGitHubOperation(credservice.WithoutGrantActivity(ctx), "gh.run.log", nil), in.Identity, pair, agentTarget)
 		if err != nil {
 			return nil, err
 		}

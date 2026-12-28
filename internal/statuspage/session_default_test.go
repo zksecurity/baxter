@@ -23,7 +23,7 @@ type sessionClock struct {
 
 func newSessionClock(t *testing.T, opts ...HandlerOption) *sessionClock {
 	t.Helper()
-	svc, err := credservice.NewUnlocked(testStatusConfig(), auditlog.New(&bytes.Buffer{}, 50))
+	svc, err := credservice.NewUnlocked(uiOnlyConfig(testStatusConfig()), auditlog.New(&bytes.Buffer{}, 50))
 	if err != nil {
 		t.Fatal(err)
 	}

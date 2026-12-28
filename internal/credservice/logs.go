@@ -132,6 +132,10 @@ func (c *memoryCore) writeLogsAuthError(w http.ResponseWriter, identity Identity
 			err = check
 		}
 	}
+	var missing *MissingGrantError
+	if errors.As(err, &missing) && len(missing.Advice) > 0 {
+		return writeControlProblem(w, http.StatusForbidden, apiProblem{Code: errcode.GrantMissing, Message: missing.Advice[0].Ask.Text(), Need: []GrantNeed{NeedFor(missing.Pair, missing.Advice[0])}})
+	}
 	if errors.Is(err, ErrAccessDenied) {
 		c.mu.Lock()
 		need := c.needLocked(identity.principal(), logpolicy.Pair())

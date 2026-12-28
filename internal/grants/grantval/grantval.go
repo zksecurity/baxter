@@ -63,6 +63,7 @@ const (
 	TargetStoredSecret
 	// TargetProject is a GitHub Projects (v2) project: Owner and ProjectNumber.
 	TargetProject
+	TargetProjectOwner
 	// TargetKindCount is the number of canonical target kinds.
 	TargetKindCount
 )
@@ -128,6 +129,8 @@ func (t Target) String() string {
 			s += " update"
 		}
 		return s
+	case TargetProjectOwner:
+		return t.Owner
 	case TargetProject:
 		return t.Owner + "/" + strconv.Itoa(t.ProjectNumber)
 	case TargetBox:
@@ -172,15 +175,6 @@ func (p Pair) String() string {
 		return p.Permission
 	}
 	return p.Permission + " " + t
-}
-
-// RequestHint returns the canonical `gw add` hint for this pair using
-// FormatRequestHint.
-func (p Pair) RequestHint() string {
-	return FormatRequestHint([]HintPair{{
-		Permission: p.Permission,
-		Target:     p.Target.String(),
-	}})
 }
 
 // CapabilityTargetKind classifies whether a permission in the capabilities

@@ -146,20 +146,6 @@ type PairInput struct {
 	MaxRedemptions *int   `json:"max_redemptions,omitzero"`
 }
 
-// RequestDefaults holds optional batch-wide default terms for POST /gw/v1/requests.
-type RequestDefaults struct {
-	Lifetime       string `json:"lifetime,omitempty"`
-	Refresh        *bool  `json:"refresh,omitzero"`
-	MaxRedemptions *int   `json:"max_redemptions,omitzero"`
-}
-
-// RequestSubmissionInput is the JSON body sent to POST /gw/v1/requests.
-type RequestSubmissionInput struct {
-	Pairs    []PairInput        `json:"pairs,omitempty"`
-	Defaults RequestDefaults    `json:"defaults,omitzero"`
-	Intent   *CreateIntentInput `json:"intent,omitzero"`
-}
-
 // RequestPairResult describes the effective terms and outcome of a requested or live pair.
 type RequestPairResult struct {
 	Permission           string      `json:"permission"`
@@ -220,21 +206,6 @@ type CapabilityAccessPair struct {
 	Live       bool   `json:"live"`
 	Standing   bool   `json:"standing,omitempty"`
 	GrantID    string `json:"grant_id,omitempty"`
-}
-
-// RequestSubmission is the JSON response returned by POST /gw/v1/requests.
-type RequestSubmission struct {
-	Status      RequestState        `json:"status"`
-	Pairs       []RequestPairResult `json:"pairs"`
-	RequestID   string              `json:"request_id,omitempty"`
-	PendingID   string              `json:"pending_id,omitempty"`
-	ApprovalURL string              `json:"approval_url,omitempty"`
-	// ExpiresAt is when a pending request expires undecided.
-	ExpiresAt         time.Time `json:"expires_at,omitzero"`
-	IntentID          string    `json:"intent_id,omitempty"`
-	IntentLifetime    string    `json:"intent_lifetime,omitempty"`
-	IntentMaxLifetime string    `json:"intent_max_lifetime,omitempty"`
-	IntentRefresh     *bool     `json:"intent_refresh,omitzero"`
 }
 
 // RequestView describes a pending or recent terminal request returned by
@@ -392,6 +363,8 @@ type CloudflareCapability struct {
 
 // CapabilitiesResponse is the JSON payload returned by GET /gw/v1/capabilities.
 type CapabilitiesResponse struct {
+	Services []string `json:"services,omitempty"`
+
 	GatewayVersion           string                     `json:"gateway_version"`
 	MinGWVersion             string                     `json:"min_gw_version"`
 	PrincipalID              string                     `json:"principal_id"`
@@ -401,7 +374,7 @@ type CapabilitiesResponse struct {
 	NotBefore                time.Time                  `json:"not_before"`
 	NotAfter                 time.Time                  `json:"not_after"`
 	EnrollmentExpiresAt      time.Time                  `json:"enrollment_expires_at"`
-	Permissions              []PermissionCapability     `json:"permissions"`
+	Permissions              []PermissionCapability     `json:"permissions,omitempty"`
 	GitHubScope              string                     `json:"github_scope"`
 	RepoPolicies             []RepoPolicyCapability     `json:"repo_policies"`
 	Boxes                    []BoxCapability            `json:"boxes"`
@@ -422,7 +395,7 @@ type CapabilitiesResponse struct {
 	BranchPrefix             string                     `json:"branch_prefix,omitempty"`
 	LiveGrants               []RequestPairResult        `json:"live_grants"`
 	Cloudflare               *CloudflareCapability      `json:"cloudflare,omitzero"`
-	Capabilities             []CapabilityDescription    `json:"capabilities"`
+	Capabilities             []CapabilityDescription    `json:"capabilities,omitempty"`
 	CapabilityAccess         []CapabilityAccess         `json:"capability_access"`
 }
 
@@ -512,33 +485,6 @@ func (s *GatewaySession) GetLogs(ctx context.Context, since string) (GatewayLog,
 		return GatewayLog{}, err
 	}
 	return GatewayLog{Lines: raw, Truncated: resp.Header.Get(enrollproto.LogsTruncatedHeader) == "true"}, nil
-}
-
-// SubmitRequest sends POST /gw/v1/requests over pinned mTLS. All pair and
-// policy validation happens server-side.
-func (s *GatewaySession) SubmitRequest(ctx context.Context, in RequestSubmissionInput) (RequestSubmission, error) {
-	if err := s.requireInitialized(); err != nil {
-		return RequestSubmission{}, err
-	}
-	var out RequestSubmission
-	if err := s.doJSONRequest(ctx, s.HTTPClient, http.MethodPost, s.Endpoint.Origin.Canonical+RouteRequests, in, maxAuthenticatedResponseBytes, &out); err != nil {
-		return RequestSubmission{}, err
-	}
-	return out, nil
-}
-
-// SubmitRequestRaw sends pre-encoded JSON bytes verbatim to POST /gw/v1/requests
-// over pinned mTLS without re-marshaling, preserving exact field names,
-// ordering, and duplicate keys for server-side strict JSON validation.
-func (s *GatewaySession) SubmitRequestRaw(ctx context.Context, payload []byte) (RequestSubmission, error) {
-	if err := s.requireInitialized(); err != nil {
-		return RequestSubmission{}, err
-	}
-	var out RequestSubmission
-	if err := s.doJSONRequest(ctx, s.HTTPClient, http.MethodPost, s.Endpoint.Origin.Canonical+RouteRequests, rawJSONBody(payload), maxAuthenticatedResponseBytes, &out); err != nil {
-		return RequestSubmission{}, err
-	}
-	return out, nil
 }
 
 // ListRequests fetches one page of GET /gw/v1/requests over pinned mTLS.

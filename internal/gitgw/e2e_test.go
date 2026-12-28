@@ -244,19 +244,7 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 			Issuer:   "https://idp.example.com",
 			ClientID: "gateway-gw1",
 		},
-		CredentialGroups: map[string][]string{
-			"github": {
-				"github:contents:read acme/*",
-				"github:contents:write acme/*@agent/{agent}/*",
-				"github:contents:write acme/widgets@main",
-				"github:issues:write acme/*",
-			},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:approver-1"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:approver-1"}},
-			"github":                   {Principals: []string{"user:approver-1"}},
-		},
+		Owner: "approver-1", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(12 * time.Hour))},
 		},
@@ -337,17 +325,17 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	uiCookie := statusui.SignIn(t, httpClient, statusTS.URL, uiAuth, idp.User{Sub: "approver-1", Username: "approver-1"})
 
-	requestAndApprove := func(tb testing.TB, pairs []gwclient.PairInput) {
+	requestAndApprove := func(tb testing.TB, program string) {
 		tb.Helper()
 		opCtx, opCancel := context.WithTimeout(tb.Context(), 20*time.Second)
 		defer opCancel()
-		reqOut, err := session.SubmitRequest(opCtx, gwclient.RequestSubmissionInput{Pairs: pairs, Defaults: gwclient.RequestDefaults{Lifetime: "default"}})
+		reqOut, err := session.CreateIntent(opCtx, gwclient.CreateIntentInput{Policy: program})
 		if err != nil || reqOut.Status != gwclient.RequestStatePending {
 			tb.Fatalf("request Git access: %v", err)
 		}
-		statusui.Approve(tb, httpClient, statusTS.URL, uiCookie, reqOut.RequestID)
+		statusui.Approve(tb, httpClient, statusTS.URL, uiCookie, reqOut.PendingID)
 	}
-	requestAndApprove(t, []gwclient.PairInput{{Permission: "github:issues:write", Target: "acme/widgets"}})
+	requestAndApprove(t, `allow() :- request("gh.issue.create","acme/widgets").`)
 	view, err := svc.StatusSnapshot(t.Context())
 	if err != nil || len(view.Sessions) != 1 {
 		t.Fatalf("expected one session: %v", err)
@@ -363,22 +351,20 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 		"GORACE=atexit_sleep_ms=0", "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING=true",
 	}
 
-	// 1. Clone without github:contents:read grant must be refused with exact bx add hint.
+	// 1. Clone without github:contents:read grant must be refused with policy review guidance.
 	t.Run("clone_without_read_grant_refused", func(t *testing.T) {
 		cloneDir := filepath.Join(t.TempDir(), "no-read")
 		out, err := runGit("", gitSSHEnv, "clone", "git@gateway.internal:acme/widgets.git", cloneDir)
 		if err == nil {
 			t.Fatalf("expected clone without github:contents:read to fail, got:\n%s", out)
 		}
-		if !strings.Contains(out, "bx add 'github:contents:read=acme/widgets'") {
+		if !strings.Contains(out, "bx request --policy") {
 			t.Errorf("clone without grant missing hint, got:\n%s", out)
 		}
 	})
 
-	// Grant github:contents:read (expands to all 4 read permissions including github:contents:read) on acme/widgets.
-	requestAndApprove(t, []gwclient.PairInput{
-		{Permission: "github:contents:read", Target: "acme/widgets"},
-	})
+	const readPolicy = `allow() :- request("git.fetch","github.com/acme/widgets").`
+	requestAndApprove(t, readPolicy)
 
 	// 2. Clone with github:contents:read grant works directly against upstream.
 	cloneDir := filepath.Join(t.TempDir(), "widgets")
@@ -426,7 +412,7 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected push without github:contents:write to fail, got:\n%s", out)
 		}
-		if !strings.Contains(out, "bx add 'github:contents:write=acme/widgets@agent/") {
+		if !strings.Contains(out, "bx request --policy") {
 			t.Errorf("push without grant missing hint, got:\n%s", out)
 		}
 		if after := snapshotRefs(t, widgetsBare); after != before {
@@ -434,10 +420,7 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 		}
 	})
 
-	// Grant github:contents:write scoped to this agent's own prefix.
-	requestAndApprove(t, []gwclient.PairInput{
-		{Permission: "github:contents:write", Target: "acme/widgets@agent/" + issued.Name + "/*"},
-	})
+	requestAndApprove(t, fmt.Sprintf(`allow() :- request("git.push","github.com/acme/widgets",B),matches(B,"agent/%s/.+").`, issued.Name))
 
 	// 5. Push to agent/<session>/x with github:contents:write lands upstream; fast-forward update also lands.
 	var commit2OID string
@@ -501,7 +484,7 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 		// Push to main under own-pattern write only is refused with exact-branch request hint.
 		if out, err := runGit(cloneDir, gitSSHEnv, "push", "origin", "HEAD:refs/heads/main"); err == nil ||
 			!strings.Contains(out, "[remote rejected]") ||
-			!strings.Contains(out, "bx add 'github:contents:write=acme/widgets@main'") {
+			!strings.Contains(out, "bx request --policy") {
 			t.Fatalf("expected push to main without exact grant to fail with hint, got err=%v:\n%s", err, out)
 		}
 
@@ -509,7 +492,7 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 		runGitMust(t, cloneDir, nil, "tag", "v1.0.0")
 		if out, err := runGit(cloneDir, gitSSHEnv, "push", "origin", "refs/tags/v1.0.0"); err == nil ||
 			!strings.Contains(out, "[remote rejected]") ||
-			!strings.Contains(out, "missing github:contents:write acme/widgets@tag:v1.0.0") {
+			!strings.Contains(out, "access denied for github:contents:write acme/widgets@tag:v1.0.0") {
 			t.Fatalf("expected tag push to fail, got err=%v:\n%s", err, out)
 		}
 
@@ -522,7 +505,7 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 		// Delete push without delete grant.
 		if out, err := runGit(cloneDir, gitSSHEnv, "push", "origin", "--delete", agentBranch); err == nil ||
 			!strings.Contains(out, "[remote rejected]") ||
-			!strings.Contains(out, "missing github:contents:write acme/widgets@"+agentBranch+" delete") {
+			!strings.Contains(out, "access denied for github:contents:write acme/widgets@"+agentBranch+" delete") {
 			t.Fatalf("expected delete push to fail, got err=%v:\n%s", err, out)
 		}
 
@@ -552,9 +535,7 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 
 	// 6b. Push to default branch (main) succeeds under an exact github:contents:write=acme/widgets@main grant.
 	t.Run("push_default_branch_with_exact_grant", func(t *testing.T) {
-		requestAndApprove(t, []gwclient.PairInput{
-			{Permission: "github:contents:write", Target: "acme/widgets@main"},
-		})
+		requestAndApprove(t, `allow() :- request("git.push","github.com/acme/widgets","main").`)
 
 		runGitMust(t, cloneDir, nil, "checkout", agentBranch)
 		runGitMust(t, cloneDir, nil, "reset", "--hard", commit2OID)
@@ -593,12 +574,12 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("StatusSnapshot: %v", err)
 		}
-		if len(snap.Sessions) != 1 || len(snap.Sessions[0].Grants) == 0 {
+		if len(snap.Sessions) != 1 || len(snap.Sessions[0].Intents) == 0 {
 			t.Fatalf("expected 1 session with grants, got %+v", snap.Sessions)
 		}
-		for _, g := range snap.Sessions[0].Grants {
-			if err := svc.RevokeGrant(opCtx, snap.Sessions[0].ID, g.ID, "approver-1", nil); err != nil {
-				t.Fatalf("RevokeGrant(%s): %v", g.ID, err)
+		for _, g := range snap.Sessions[0].Intents {
+			if err := svc.RevokeIntent(opCtx, snap.Sessions[0].ID, g.ID, "approver-1", nil); err != nil {
+				t.Fatalf("RevokeIntent(%s): %v", g.ID, err)
 			}
 		}
 
@@ -631,9 +612,7 @@ func TestGitOverQUICEndToEnd(t *testing.T) {
 		bad.HostKeys = []string{wrongUpstreamHostPub}
 		gitConfig.Store(&bad)
 		// Re-grant github:contents:read so auth passes and upstream host key check is reached.
-		requestAndApprove(t, []gwclient.PairInput{
-			{Permission: "github:contents:read", Target: "acme/widgets"},
-		})
+		requestAndApprove(t, readPolicy)
 
 		out, err := runGit("", gitSSHEnv, "clone", "git@gateway.internal:acme/widgets.git", filepath.Join(t.TempDir(), "bad-hostkey"))
 		if err == nil {

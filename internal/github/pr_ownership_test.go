@@ -15,7 +15,7 @@ import (
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 )
 
-func TestGitHubPermissionMappingAndWriteImpliesRead(t *testing.T) {
+func TestGitHubPermissionMappingAndSeparateReads(t *testing.T) {
 	const repo = "acme/widgets"
 	repoID := githubrepo.ID(repo)
 	mgr := newLiveManager(t)
@@ -82,11 +82,13 @@ func TestGitHubPermissionMappingAndWriteImpliesRead(t *testing.T) {
 	svc := NewService(mgr, auditlog.New(&bytes.Buffer{}, 50), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()))
 	h := mgr.AgentHandler(svc.AgentOperations())
 
-	// 1. Granting only github:issues:write allows issue-view (write implies read),
-	//    but denies pr-view, ci-runs, repo-view, and pr-comment with exact Needs.
 	grantLive(t, mgr, id, [2]string{"github:issues:write", repo})
+	if w := reviewCall(t, h, peer, api.IssueView, `{"repo":"acme/widgets","number":7}`); w.Code != http.StatusForbidden {
+		t.Fatalf("write unexpectedly allowed read: %d %s", w.Code, w.Body)
+	}
+	grantLive(t, mgr, id, [2]string{"github:issues:read", repo})
 	if w := reviewCall(t, h, peer, api.IssueView, `{"repo":"acme/widgets","number":7}`); w.Code != http.StatusOK {
-		t.Fatalf("issues:write should cover issue-view: %d %s", w.Code, w.Body)
+		t.Fatalf("explicit read denied: %d %s", w.Code, w.Body)
 	}
 	for _, tc := range []struct {
 		op, body, wantNeed string
@@ -103,11 +105,13 @@ func TestGitHubPermissionMappingAndWriteImpliesRead(t *testing.T) {
 		}
 	}
 
-	// 2. Granting github:pull-requests:write allows pr-view AND pr-comment on a fork PR,
-	//    while pr-merge still fails requesting github:contents:write=acme/widgets@main.
 	grantLive(t, mgr, id, [2]string{"github:pull-requests:write", repo})
+	if w := reviewCall(t, h, peer, api.PRView, `{"repo":"acme/widgets","number":7}`); w.Code != http.StatusForbidden {
+		t.Fatalf("write unexpectedly allowed read: %d %s", w.Code, w.Body)
+	}
+	grantLive(t, mgr, id, [2]string{"github:pull-requests:read", repo})
 	if w := reviewCall(t, h, peer, api.PRView, `{"repo":"acme/widgets","number":7}`); w.Code != http.StatusOK {
-		t.Fatalf("pull-requests:write should cover pr-view: %d %s", w.Code, w.Body)
+		t.Fatalf("explicit read denied: %d %s", w.Code, w.Body)
 	}
 	if w := reviewCall(t, h, peer, api.PRComment, `{"repo":"acme/widgets","number":7,"body":"hi"}`); w.Code != http.StatusOK {
 		t.Fatalf("pull-requests:write should cover pr-comment on fork PR: %d %s", w.Code, w.Body)
@@ -117,19 +121,25 @@ func TestGitHubPermissionMappingAndWriteImpliesRead(t *testing.T) {
 		t.Fatalf("pr-merge without contents:write on main = %d %s", wMerge.Code, wMerge.Body)
 	}
 
-	// 3. Granting github:contents:write on acme/widgets@main enables BOTH pr-merge AND repo-view (write implies contents:read).
 	grantLive(t, mgr, id, [2]string{"github:contents:write", repo + "@main"})
+	if w := reviewCall(t, h, peer, api.RepoView, `{"repo":"acme/widgets"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("write unexpectedly allowed read: %d %s", w.Code, w.Body)
+	}
+	grantLive(t, mgr, id, [2]string{"github:contents:read", repo})
 	if w := reviewCall(t, h, peer, api.RepoView, `{"repo":"acme/widgets"}`); w.Code != http.StatusOK {
-		t.Fatalf("contents:write should cover repo-view: %d %s", w.Code, w.Body)
+		t.Fatalf("explicit read denied: %d %s", w.Code, w.Body)
 	}
 	if w := reviewCall(t, h, peer, api.PRMerge, `{"repo":"acme/widgets","number":7,"method":"squash","expected_head_sha":"`+concHeadSHA+`"}`); w.Code != http.StatusOK {
 		t.Fatalf("pr-merge with pull-requests:write + contents:write@main = %d %s", w.Code, w.Body)
 	}
 
-	// 4. Granting github:actions:write enables BOTH ci-runs (write implies read) AND ci-rerun.
 	grantLive(t, mgr, id, [2]string{"github:actions:write", repo})
+	if w := reviewCall(t, h, peer, api.CIRuns, `{"repo":"acme/widgets"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("write unexpectedly allowed read: %d %s", w.Code, w.Body)
+	}
+	grantLive(t, mgr, id, [2]string{"github:actions:read", repo})
 	if w := reviewCall(t, h, peer, api.CIRuns, `{"repo":"acme/widgets"}`); w.Code != http.StatusOK {
-		t.Fatalf("actions:write should cover ci-runs: %d %s", w.Code, w.Body)
+		t.Fatalf("explicit read denied: %d %s", w.Code, w.Body)
 	}
 	if w := reviewCall(t, h, peer, api.CIRerun, `{"repo":"acme/widgets","run_id":5}`); w.Code != http.StatusOK {
 		t.Fatalf("actions:write should cover ci-rerun: %d %s", w.Code, w.Body)

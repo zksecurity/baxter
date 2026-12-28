@@ -281,7 +281,7 @@ func TestScopedReadLimits(t *testing.T) {
 	const slug = "acme/widgets"
 	id := githubrepo.ID(slug)
 	mgr := newLiveManager(t)
-	holder := grantLive(t, mgr, enrollGitHub(t, mgr), [2]string{githubpolicy.PermPullRequestsWrite, slug}, [2]string{githubpolicy.PermActionsRead, slug})
+	holder := grantLive(t, mgr, enrollGitHub(t, mgr), [2]string{githubpolicy.PermPullRequestsWrite, slug}, [2]string{githubpolicy.PermPullRequestsRead, slug}, [2]string{githubpolicy.PermActionsRead, slug})
 	graph := func() *http.Request {
 		return scopedGraphRequest(t, `{repository(owner:"acme",name:"widgets"){pullRequest(number:42){title}}}`, nil, "")
 	}

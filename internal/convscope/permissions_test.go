@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
+
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/credservice"
@@ -47,6 +49,17 @@ func TestEveryPermission(t *testing.T) {
 		check(requestinfo.RequestInfo{Permission: "github:x", Operation: string(op), Target: "acme/widgets", Workflow: []byte(`{"id":"1","ref":"main"}`)})
 	}
 	check(requestinfo.RequestInfo{Permission: "github:api", Operation: "GET github.com/acme/widgets.git/info/refs"})
+	for _, op := range []string{"gh.pr.state", "gh.pr.merge", "gh.pr.approve", "gh.pr.review", "gh.pr.request_changes"} {
+		check(requestinfo.RequestInfo{Permission: "github:pull-requests:write", Operation: op, Target: "acme/widgets", Number: "1"})
+	}
+	for _, op := range []string{"gh.issue.state", "gh.issue.edit"} {
+		check(requestinfo.RequestInfo{Permission: "github:issues:write", Operation: op, Target: "acme/widgets", Number: "1"})
+	}
+	check(requestinfo.RequestInfo{Permission: "github:projects:list", Target: "acme"})
+	check(requestinfo.RequestInfo{Permission: "github:projects:resolve"})
+	for _, permission := range []string{secretpolicy.PermTokenStore, secretpolicy.PermTokenList, convscope.PermCatalog} {
+		check(requestinfo.RequestInfo{Permission: permission})
+	}
 	check(requestinfo.RequestInfo{Permission: "aws:s3:ListAllMyBuckets", AWSRegion: "us-east-1"})
 	check(requestinfo.RequestInfo{Permission: "aws:api", AWSService: "iam", AWSRegion: "us-east-1", Method: "POST", Path: "/"})
 	// These come from flags of a push, or a mode of SSH.

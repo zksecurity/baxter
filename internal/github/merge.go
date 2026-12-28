@@ -101,7 +101,7 @@ func (s *Service) PRMerge(ctx context.Context, in PRMergeInput) (*api.PRMergeRes
 	}
 	ctx = context.WithValue(ctx, toolRepositoryKey{}, new(int64))
 
-	prAuth, err := s.authorizePair(ctx, in.Identity, "pr_merge", grants.Pair{
+	prAuth, err := s.authorizePair(numberedWrite(ctx, "gh.pr.merge", in.Number), in.Identity, "pr_merge", grants.Pair{
 		Permission: githubpolicy.PermPullRequestsWrite,
 		Target:     grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: repo},
 	})

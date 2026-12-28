@@ -8,9 +8,8 @@ import (
 	"codeberg.org/TauCeti/mangle-go/ast"
 )
 
-// Asking for less is never less permitted: a policy that allows a request allows each
-// part of it. TestAskingForLess tries that with random policies.
-//
+// A rule for part of one operation must not be bypassed by asking for all of it.
+// Never infer an allowance for a different operation.
 // The rules alone do not give that. A request that leaves out its last arguments is for
 // all of them: an AWS role without a resource reaches every resource. A rule such as
 //
@@ -83,10 +82,8 @@ func dependsOnPart(clauses []ast.Clause, c call, predicates map[ast.PredicateSym
 	})
 }
 
-// permits decides a call with a program, which run runs on one call.
-//
-//   - It is allowed if a rule allows it, or allows a wider call.
-//   - It is not if there is an exception for it, or for a part of it.
+// permits requires an allowance on this operation. An explicit denial on
+// something it includes can veto that allowance.
 func permits(c call, clauses []ast.Clause, run runCall) (allow, deny bool, err error) {
 	allow, deny, err = run(c)
 	if whole, ok := c.whole(); ok && err == nil && !deny {
@@ -96,15 +93,6 @@ func permits(c call, clauses []ast.Clause, run runCall) (allow, deny bool, err e
 	}
 	if err != nil || deny {
 		return false, deny, err
-	}
-	for _, wide := range c.wider() {
-		if allow {
-			break
-		}
-		// The wider one has to be allowed with all its parts.
-		if allow, _, err = permits(wide, clauses, run); err != nil {
-			return false, false, err
-		}
 	}
 	if !allow || partExcluded(clauses, c) {
 		return false, false, nil
@@ -126,24 +114,6 @@ func (c call) arg(i int) string {
 }
 
 func newCall(op string, args ...string) call { return call{op: op, args: trimmed(args), exact: op} }
-
-// wider returns the calls of other operations, or in other words, that can do all that c
-// can.
-func (c call) wider() []call {
-	switch c.op {
-	case "ssh.sftp":
-		return []call{newCall("ssh.exec", c.arg(0), c.arg(1))} // a shell
-	case "secret.use":
-		return []call{newCall("secret.raw", c.arg(0))}
-	case "gh.project.read":
-		return []call{newCall("gh.project.write", c.arg(0))}
-	case "cloudflare":
-		if c.arg(0) != "account" {
-			return []call{newCall("cloudflare", "account", c.arg(1), c.arg(2))}
-		}
-	}
-	return nil
-}
 
 // whole returns the call that c is a part of, although it does not leave out arguments: one
 // version of a Lambda function is a part of the function.
@@ -182,7 +152,7 @@ func apiParts(method, route string) []call {
 	ops := map[string][]string{
 		"git":        {"git.push", "git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag"},
 		"releases":   {"git.create_tag"},
-		"issues":     {"gh.issue.create", "gh.issue.comment", "gh.pr.comment", "gh.pr.edit"},
+		"issues":     {"gh.issue.create", "gh.issue.comment", "gh.issue.edit", "gh.issue.state", "gh.pr.comment", "gh.pr.edit", "gh.pr.state"},
 		"actions":    {"gh.run.rerun", "gh.workflow.dispatch"},
 		"dispatches": {"gh.workflow.dispatch"},
 		"labels":     {}, "milestones": {}, "statuses": {}, "check-runs": {}, "check-suites": {}, "deployments": {}, "subscription": {},
@@ -191,12 +161,12 @@ func apiParts(method, route string) []call {
 		segments := append(strings.Split(rest, "/"), "", "") // pulls, number, what of it
 		switch what := segments[2]; {
 		case what == "merge" || what == "merge-async":
-			ops = []string{"git.push"}
+			ops = []string{"git.push", "gh.pr.merge"}
 		case what == "update-branch":
 			// It pushes to the branch of the pull request, which can be in any repository.
 			return []call{newCall("git.push")}
 		case what == "" || segments[1] == "comments" || what == "comments" || what == "reviews" || what == "requested_reviewers":
-			ops = []string{"gh.pr.create", "gh.pr.edit", "gh.pr.comment"}
+			ops = []string{"gh.pr.create", "gh.pr.edit", "gh.pr.comment", "gh.pr.state", "gh.pr.approve", "gh.pr.review", "gh.pr.request_changes"}
 		}
 	}
 	if ops == nil { // such as contents and merges, the repository itself, or GraphQL

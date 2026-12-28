@@ -29,6 +29,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"golang.org/x/crypto/ssh"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
@@ -360,15 +362,9 @@ idp:
 clients:
   test-agent:
     token-hash: "%s"
-credential-groups:
-  cluster-access:
-    - "token:use cluster-api"
-    - "token:use plain-api"
-    - "token:use short-cluster-api"
-access:
-  "gateway:sessions": ["user:approver-1"]
-  "gateway:revoke": ["user:approver-1"]
-  cluster-access: ["user:approver-1"]
+    policy: |
+      allow() :- request("baxter.catalog").
+      approval() :- request("secret.use").
 lifetimes:
   idle: 12h
 github:
@@ -453,7 +449,7 @@ secrets:
 	ctx := context.Background()
 
 	// Helper: Bind a fixture credential to an approved enrollment.
-	mintToken := func(secretName string) (identity credservice.Identity, sessionID, grantID, token string) {
+	mintToken := func(secretName string) (identity credservice.Identity, sessionID, policyID, token string) {
 		t.Helper()
 		lifetime := ""
 		noRefresh := false
@@ -461,25 +457,9 @@ secrets:
 			lifetime = "250ms"
 		}
 		identity = auth.admit(t)
-		reqRes, err := svc.RequestAccess(ctx, credservice.RequestAccessInput{Identity: identity,
-
-			Lifetime: lifetime, Refresh: &noRefresh,
-			Pairs: []credservice.PairInput{
-				{Permission: "token:use", Target: secretName + "@" + upstreamOrigin},
-			},
-		})
-		if err != nil {
-			t.Fatalf("RequestAccess(%s): %v", secretName, err)
-		}
-		view, err := svc.ApprovePageView(ctx, reqRes.RequestID)
-		if err != nil {
-			t.Fatalf("ApprovePageView(%s): %v", secretName, err)
-		}
-		approveRes, err := svc.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce), reqRes.RequestID, "approver-1", nil)
-		if err != nil {
-			t.Fatalf("ApproveRequest(%s): %v", secretName, err)
-		}
-		return identity, reqRes.SessionID, approveRes.GrantID, auth.bind(identity, secretName, upstreamOrigin)
+		program := fmt.Sprintf(`allow() :- request("secret.use",%q,%q).`, secretName, upstreamOrigin)
+		reviewed := policytest.Submit(t, svc, identity, credservice.CreateIntentInput{Policy: program, Lifetime: lifetime, Refresh: &noRefresh})
+		return identity, reviewed.SessionID, reviewed.IntentID, auth.bind(identity, secretName, upstreamOrigin)
 	}
 
 	// Verify capabilities() reports upgrade=true only for upgrade-enabled secrets.
@@ -497,7 +477,7 @@ secrets:
 
 	// 1. WebSocket-style Upgrade (101 Switching Protocols): bytes flow both ways,
 	//    upstream sees real secret (never gwd_), other headers pass through, pipelined bytes preserved.
-	_, sessID1, grantID1, clusterTok := mintToken("cluster-api")
+	_, sessID1, policyID1, clusterTok := mintToken("cluster-api")
 	wsKey := "dGhlIHNhbXBsZSBub25jZQ=="
 	rawWSReq := fmt.Sprintf(
 		"GET /fwd/https/%s/api/v1/namespaces/default/pods/demo/exec?command=id HTTP/1.1\r\n"+
@@ -726,8 +706,8 @@ secrets:
 		_, rerr := brRev.Read(tmp[:])
 		revokeDone <- rerr
 	}()
-	if err := svc.RevokeGrant(ctx, sessID1, grantID1, "approver-1", nil); err != nil {
-		t.Fatalf("RevokeGrant: %v", err)
+	if err := svc.RevokeIntent(ctx, sessID1, policyID1, "approver-1", nil); err != nil {
+		t.Fatalf("RevokeIntent: %v", err)
 	}
 	select {
 	case rerr := <-revokeDone:

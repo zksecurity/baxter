@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/requestid"
 )
@@ -24,17 +23,16 @@ var (
 )
 
 type requestView struct {
-	RequestID         string              `json:"request_id"`
-	IntentID          string              `json:"intent_id,omitempty"`
-	PendingID         string              `json:"pending_id,omitempty"`
-	PendingGeneration string              `json:"pending_generation,omitempty"`
-	Status            RequestState        `json:"status"`
-	ApprovalURL       string              `json:"approval_url,omitempty"`
-	CreatedAt         time.Time           `json:"created_at"`
-	ExpiresAt         time.Time           `json:"expires_at"`
-	TerminalAt        *time.Time          `json:"terminal_at,omitzero"`
-	TerminalReason    string              `json:"terminal_reason,omitempty"`
-	Pairs             []RequestPairResult `json:"pairs"`
+	RequestID         string       `json:"request_id"`
+	IntentID          string       `json:"intent_id,omitempty"`
+	PendingID         string       `json:"pending_id,omitempty"`
+	PendingGeneration string       `json:"pending_generation,omitempty"`
+	Status            RequestState `json:"status"`
+	ApprovalURL       string       `json:"approval_url,omitempty"`
+	CreatedAt         time.Time    `json:"created_at"`
+	ExpiresAt         time.Time    `json:"expires_at"`
+	TerminalAt        *time.Time   `json:"terminal_at,omitzero"`
+	TerminalReason    string       `json:"terminal_reason,omitempty"`
 }
 
 // terminalReason says why a request or identity session ended. It is the
@@ -63,7 +61,6 @@ var (
 	reasonIdentityAuthorityEnded   = defineTerminalReason("identity_authority_ended")
 	reasonIdentityAuthorityExpired = defineTerminalReason("identity_authority_expired")
 	reasonIdentityRetired          = defineTerminalReason("identity_retired")
-	reasonInternalError            = defineTerminalReason("internal_error")
 	reasonNoActiveAuthority        = defineTerminalReason("no_active_authority")
 	reasonReleasedByIdentity       = defineTerminalReason("released_by_identity")
 	reasonRequestDeclined          = defineTerminalReason("request_declined")
@@ -86,181 +83,14 @@ type requestPage struct {
 	NextCursor string        `json:"next_cursor,omitempty"`
 }
 
-func (c *memoryCore) recordPairResultsLocked(s *sessionState, rec *requestRecord, now time.Time) []RequestPairResult {
-	var pr *pendingRequest
-	var pendingSpecs []pairWithSpec
-	if rec.pending != nil {
-		pr = rec.pending
-		if pr.state == RequestPending {
-			pendingSpecs = c.approvalSpecsLocked(pr, s, now)
-		} else {
-			pendingSpecs = pr.pairSpecs
-		}
-	}
-	findPendingSpec := func(pair grants.Pair) (pairWithSpec, bool) {
-		for _, ps := range pendingSpecs {
-			if ps.pair == pair {
-				return ps, true
-			}
-		}
-		return pairWithSpec{}, false
-	}
-
-	out := make([]RequestPairResult, len(rec.entries))
-	for i, entry := range rec.entries {
-		disposition := entry.kind
-		outcome := entry.outcome
-		if outcome == "" {
-			outcome = PairOutcomeNew
-		}
-		switch entry.kind {
-		case DispositionStanding:
-			res := pairResult(entry.spec)
-			res.RepoFullName, res.RepoID = entry.repoBinding.slug, entry.repoBinding.id
-			res.Lifetime, res.AccessDuration, res.Refresh = "", "", false
-			res.Disposition = disposition
-			res.Outcome = outcome
-			out[i] = res
-
-		case DispositionGrantedNow, DispositionHeld:
-			if entry.grantID != "" && s != nil {
-				if g := s.grants[entry.grantID]; g != nil && c.isGrantLiveLocked(g, now) {
-					res := c.liveGrantResultLocked(s, g, entry.spec.pair)
-					res.Disposition = disposition
-					res.Outcome = outcome
-					out[i] = res
-					continue
-				}
-			}
-			res := pairResult(entry.spec)
-			res.RepoFullName, res.RepoID = entry.repoBinding.slug, entry.repoBinding.id
-			res.Disposition = disposition
-			res.Outcome = outcome
-			res.GrantID = entry.grantID
-			out[i] = res
-
-		case DispositionSentForApproval:
-			ps := entry.spec
-			if linked, ok := findPendingSpec(entry.spec.pair); ok {
-				ps = linked
-			}
-			if pr != nil && pr.state == RequestApproved && ps.approvedGrantID != "" && s != nil {
-				if g := s.grants[ps.approvedGrantID]; g != nil && c.isGrantLiveLocked(g, now) {
-					res := c.liveGrantResultLocked(s, g, ps.pair)
-					res.Disposition = disposition
-					res.Outcome = outcome
-					out[i] = res
-					continue
-				}
-			}
-			res := pairResult(ps)
-			b := entry.repoBinding
-			if pr != nil {
-				if pb, ok := pr.repoBindings[repoSlug(ps.pair)]; ok && (pb.id > 0 || pb.slug != "") {
-					b = pb
-				}
-			}
-			res.RepoFullName, res.RepoID = b.slug, b.id
-			res.Disposition = disposition
-			res.Outcome = outcome
-			if pr != nil {
-				switch pr.state {
-				case RequestPending:
-					res.RemainingRedemptions = c.liveRawRemainingLocked(s, ps.pair, now)
-				case RequestApproved:
-					res.GrantID = ps.approvedGrantID
-				}
-			}
-			out[i] = res
-		}
-	}
-	return out
-}
-
 func (c *memoryCore) viewRecordLocked(rec *requestRecord) requestView {
-	s := c.active[rec.principalID]
-	now := c.now().UTC()
-	if s != nil && !now.Before(s.deadline) {
-		s = nil
-	}
-	view := requestView{
-		RequestID: rec.id,
-		CreatedAt: rec.createdAt,
-	}
-	if rec.pending == nil {
-		view.Status = RequestApproved
-		view.ExpiresAt = rec.createdAt
-		view.TerminalAt = deadlinePointer(rec.createdAt)
-	} else {
-		pr := rec.pending
-		view.PendingID = pr.id
-		view.PendingGeneration = pr.generation
-		if pr.intent != nil {
-			view.IntentID = pr.intent.intentID
-		}
-		view.Status = pr.state
-		view.ExpiresAt = pr.expiresAt
-		view.TerminalAt = deadlinePointer(pr.terminalAt)
-		view.TerminalReason = pr.reason.String()
-		if pr.state == RequestPending {
-			view.ApprovalURL = c.approvalURLLocked(pr.id)
-		}
-	}
-	view.Pairs = c.recordPairResultsLocked(s, rec, now)
+
+	view := c.viewPendingLocked(rec.pending)
+	view.RequestID = rec.id
+	view.CreatedAt = rec.createdAt
 	return view
 }
-
-func (c *memoryCore) pendingPairResultsLocked(s *sessionState, pr *pendingRequest, now time.Time) []RequestPairResult {
-	var specs []pairWithSpec
-	if pr.state == RequestPending {
-		specs = c.approvalSpecsLocked(pr, s, now)
-	} else {
-		specs = pr.pairSpecs
-	}
-	disposition := DispositionSentForApproval
-	out := make([]RequestPairResult, len(specs))
-	for i, ps := range specs {
-		outcome := ps.approvedOutcome
-		if outcome == "" {
-			outcome = PairOutcomeNew
-			if pr.state == RequestPending && s != nil {
-				if held, shortfall := c.requestCoverageLocked(s, ps, now, pr.repoBindings[repoSlug(ps.pair)].id); held != nil || shortfall != nil {
-					outcome = PairOutcomeExtension
-				}
-			}
-		}
-		if pr.state == RequestApproved && ps.approvedGrantID != "" && s != nil {
-			if g := s.grants[ps.approvedGrantID]; g != nil && c.isGrantLiveLocked(g, now) {
-				res := c.liveGrantResultLocked(s, g, ps.pair)
-				res.Disposition = disposition
-				res.Outcome = outcome
-				out[i] = res
-				continue
-			}
-		}
-		res := pairResult(ps)
-		if pb, ok := pr.repoBindings[repoSlug(ps.pair)]; ok && (pb.id > 0 || pb.slug != "") {
-			res.RepoFullName, res.RepoID = pb.slug, pb.id
-		}
-		res.Disposition = disposition
-		res.Outcome = outcome
-		switch pr.state {
-		case RequestPending:
-			res.RemainingRedemptions = c.liveRawRemainingLocked(s, ps.pair, now)
-		case RequestApproved:
-			res.GrantID = ps.approvedGrantID
-		}
-		out[i] = res
-	}
-	return out
-}
-
 func (c *memoryCore) viewPendingLocked(pr *pendingRequest) requestView {
-	s := c.active[pr.principalID]
-	now := c.now().UTC()
-	if s != nil && !now.Before(s.deadline) {
-		s = nil
-	}
 	view := requestView{
 		RequestID:         pr.id,
 		PendingID:         pr.id,
@@ -277,7 +107,6 @@ func (c *memoryCore) viewPendingLocked(pr *pendingRequest) requestView {
 	if pr.state == RequestPending {
 		view.ApprovalURL = c.approvalURLLocked(pr.id)
 	}
-	view.Pairs = c.pendingPairResultsLocked(s, pr, now)
 	return view
 }
 

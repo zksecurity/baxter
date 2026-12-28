@@ -24,6 +24,7 @@ import (
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/logtext"
 	"github.com/zksecurity/baxter/internal/strictjson"
@@ -189,7 +190,12 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 				auth, authErr := s.auth.Authorize(graphCtx, identity, grants.Pair{Permission: githubpolicy.PermGraphQL})
 				if authErr != nil {
 					if decision.RefusedField != "" && errors.Is(authErr, credservice.ErrAccessDenied) {
-						return proxyRefusal(w, http.StatusForbidden, errcode.PermissionDenied, "Policy refused "+doc.Checks.Kind+" "+logtext.EscapeHashed(decision.RefusedField, 300)+".")
+						message := "Policy refused " + doc.Checks.Kind + " " + logtext.EscapeHashed(decision.RefusedField, 300) + "."
+						var missing *credservice.MissingGrantError
+						if errors.As(authErr, &missing) && missing.AdviceFor(0).Ask == grantval.AskPolicy {
+							message += " Submit a Datalog policy with bx request --policy <file>."
+						}
+						return proxyRefusal(w, http.StatusForbidden, errcode.PermissionDenied, message)
 					}
 					return proxyGrantRefusal(w, authErr)
 				}
@@ -284,7 +290,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		if rest.Operation != policy.RunList && len(checked) >= maxRelatedRepositories {
 			return false, nil
 		}
-		companion, err := s.auth.Authorize(relatedCtx, identity, pair)
+		companion, err := s.auth.Authorize(linkedRead(relatedCtx, pair), identity, pair)
 		var missing *credservice.MissingGrantError
 		var identityChange *credservice.RepositoryError
 		if errors.As(err, &missing) || errors.As(err, &identityChange) {

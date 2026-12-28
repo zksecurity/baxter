@@ -3,8 +3,6 @@ package hcloudproxy
 import (
 	"net/http"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/credservice"
 )
 
 func TestHCloudDNSZoneAndRecordLimits(t *testing.T) {
@@ -12,12 +10,12 @@ func TestHCloudDNSZoneAndRecordLimits(t *testing.T) {
 	// Seed a second zone (id 201, name other.example.net) in staging.
 	h.api.seed("staging", "/zones", 201, "other.example.net", map[string]string{"env": "prod"}, nil)
 
-	zoneTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"})
-	recTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
-	apexTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/@"})
+	zoneTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"})
+	recTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+	apexTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/@"})
 	dangerZoneTok, _, _ := h.grantToken(
-		credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"},
-		credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"},
+		fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"},
+		fixturePair{Permission: "hcloud:dangerous", Target: "staging"},
 	)
 
 	t.Run("zone_grant_allows_zone_and_rrsets_blocks_other_zone", func(t *testing.T) {

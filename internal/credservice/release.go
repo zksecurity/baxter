@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/errcode"
-	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 )
@@ -36,16 +35,9 @@ type releaseResult struct {
 }
 
 type releaseSelection struct {
-	grantIDs      []string
 	pairSelectors []grants.Pair
 }
 
-// releaseSelectorsLocked parses the selectors of in. A pair naming a
-// capability resolves strictly to the live grant IDs issued under that
-// capability name and canonical target (across all definition generations),
-// never expanding into pair selectors so unrelated grants are never revoked.
-// The current capability definition is used only to validate target syntax
-// when no live grants match.
 func (c *memoryCore) releaseSelectorsLocked(in releaseInput, s *sessionState, client string, now time.Time) (releaseSelection, error) {
 	n := 0
 	if in.All {
@@ -71,60 +63,12 @@ func (c *memoryCore) releaseSelectorsLocked(in releaseInput, s *sessionState, cl
 	}
 	bad := &batchError{}
 	var sel releaseSelection
-	addGrantID := func(gid string) {
-		if !slices.Contains(sel.grantIDs, gid) {
-			sel.grantIDs = append(sel.grantIDs, gid)
-		}
-	}
 	addPairSel := func(ps grants.Pair) {
 		if !slices.Contains(sel.pairSelectors, ps) {
 			sel.pairSelectors = append(sel.pairSelectors, ps)
 		}
 	}
 	for i, raw := range in.Pairs {
-		var issuedByName []*grantState
-		if s != nil {
-			for _, gid := range s.grantOrder {
-				g := s.grants[gid]
-				if g == nil || g.isStanding() || g.revoked || !c.isGrantLiveLocked(g, now) {
-					continue
-				}
-				if g.capability.Name == raw.Permission {
-					issuedByName = append(issuedByName, g)
-				}
-			}
-		}
-		cfgCap, hasCfgCap := c.cfg.CapabilityFor(raw.Permission, client)
-		if len(issuedByName) > 0 || hasCfgCap {
-			canonTarget := raw.Target
-			if raw.Target != "" {
-				if t, err := githubpolicy.ParseRepoTarget(raw.Target); err == nil {
-					canonTarget = t.String()
-				}
-			}
-			var matchedIssued []*grantState
-			for _, g := range issuedByName {
-				if g.capability.Target == canonTarget {
-					matchedIssued = append(matchedIssued, g)
-				}
-			}
-			// If the agent omitted the target and holds no targetless grants
-			// under this capability name, release every live grant issued under
-			// this capability name across all targets and definition generations.
-			if len(matchedIssued) == 0 && len(issuedByName) > 0 && raw.Target == "" {
-				matchedIssued = issuedByName
-			}
-			if len(matchedIssued) == 0 && hasCfgCap {
-				if _, err := cfgCap.ParseTarget(raw.Target); err != nil {
-					bad.add(i, raw.Permission, errcode.InvalidPair, "The target does not match the capability.", "Use the capability and target from bx caps.")
-					continue
-				}
-			}
-			for _, g := range matchedIssued {
-				addGrantID(g.id)
-			}
-			continue
-		}
 		pair, err := grants.ParsePair(raw.Permission, raw.Target, nil)
 		if err != nil {
 			bad.add(i, raw.Permission, errcode.InvalidPair, "This is not a valid permission and target pair.", "Use an exact permission and target from live_grants.")
@@ -175,7 +119,7 @@ func (c *memoryCore) release(ctx context.Context, identity Identity, in releaseI
 	}
 
 	for _, gid := range in.GrantIDs {
-		if g := s.grants[gid]; g == nil || g.isStanding() {
+		if g := s.grants[gid]; g == nil {
 			return releaseResult{}, ErrGrantNotFound
 		}
 	}
@@ -185,10 +129,7 @@ func (c *memoryCore) release(ctx context.Context, identity Identity, in releaseI
 	releasedRepoIDs := make(map[grants.Pair]int64)
 	for _, gid := range slices.Clone(s.grantOrder) {
 		g := s.grants[gid]
-		if g.isStanding() {
-			continue
-		}
-		if in.All || slices.Contains(in.GrantIDs, gid) || slices.Contains(sel.grantIDs, gid) || slices.ContainsFunc(sel.pairSelectors, func(ps grants.Pair) bool {
+		if in.All || slices.Contains(in.GrantIDs, gid) || slices.ContainsFunc(sel.pairSelectors, func(ps grants.Pair) bool {
 			return slices.Contains(g.pairs, ps)
 		}) {
 			for _, ps := range sel.pairSelectors {
@@ -210,7 +151,7 @@ func (c *memoryCore) release(ctx context.Context, identity Identity, in releaseI
 	if c.pruneSessionLocked(s, now) && !in.All {
 		for _, gid := range s.grantOrder {
 			g := s.grants[gid]
-			if g.isStanding() || !g.allowsCall(toolOperation{}) {
+			if !g.allowsCall(toolOperation{}) {
 				continue
 			}
 			if len(sel.pairSelectors) == 0 || slices.ContainsFunc(sel.pairSelectors, func(ps grants.Pair) bool {

@@ -25,16 +25,12 @@ const clientPolicy = `
 	approval() :- request("ssh.exec", "staging").
 	deny() :- request("git.push", "github.com/acme/widgets", "main").`
 
-// clientPolicyFixture has a client that its policy decides. The access rules would give it everything.
+// clientPolicyFixture has a client that its policy decides.
 // The model writes the policy in answer.
 func clientPolicyFixture(t *testing.T, policy string, answer *atomic.Value) (*Manager, *lockedAuditBuffer, Identity, *atomic.Int64) {
 	t.Helper()
 	var calls atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/decisions" {
-			_, _ = w.Write([]byte(openAIApproveAtJSON("gpt-6-luna", 0.95)))
-			return
-		}
 		calls.Add(1)
 		text, _ := answer.Load().(string)
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{
@@ -43,12 +39,6 @@ func clientPolicyFixture(t *testing.T, policy string, answer *atomic.Value) (*Ma
 	t.Cleanup(srv.Close)
 	cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
 	cfg.Owner = "alice"
-	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: cfg.Decider.APIKey, DeciderPolicy: config.DeciderPolicy{Endpoint: srv.URL + "/v1/responses"}}
-	cfg.CredentialGroups = map[string][]string{"all": {"github:contents:read *", "github:contents:write *", "ssh:staging:readonly:exec staging", "sign:commit"}}
-	cfg.Access = map[string]*config.AccessEntry{
-		config.BuiltinPermRevoke: {Principals: []string{"user:alice"}},
-		"all":                    {None: true},
-	}
 	cfg.Boxes = map[string]sshpolicy.BoxConfig{"staging": {Host: "staging.example", HostKey: "k", Accounts: accountsForTest("readonly")}}
 	client := config.ClientConfig{TokenHash: config.HashClientToken(enrolled.Token)}
 	client.Policy = policy
@@ -106,9 +96,11 @@ func TestClientPolicyAllows(t *testing.T) {
 	if !strings.Contains(log.String(), `"intent":"policy:`+enrolled.Client+`"`) {
 		t.Error("the log does not name the policy of the client")
 	}
-	// The access rules would grant this at once.
-	if _, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: id, Pairs: []PairInput{{Permission: "sign:commit"}}}); err == nil {
-		t.Error("bx add works next to a policy")
+	// Legacy pair requests have no route.
+	peer, _ := enrollTestPeer(t, m)
+	resp := control(m, t.Context(), peer, http.MethodPost, "/gw/v1/requests", `{"pairs":[{"permission":"sign:commit"}]}`)
+	if resp.Code != http.StatusMethodNotAllowed && resp.Code != http.StatusNotFound {
+		t.Errorf("legacy submission: HTTP %d", resp.Code)
 	}
 }
 

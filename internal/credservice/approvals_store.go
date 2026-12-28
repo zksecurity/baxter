@@ -10,13 +10,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/enroll"
-	"github.com/zksecurity/baxter/internal/grants"
 )
 
 // Only human decisions cross restarts. Session IDs, provider leases, bearers,
-// pending requests, automatic grants and decision caches are process-local.
+// pending requests and automatic grants are process-local.
 type approvalStore struct {
 	path string
 	seal cipher.AEAD
@@ -24,7 +22,6 @@ type approvalStore struct {
 type savedSession struct {
 	Leaf     []byte
 	Deadline time.Time
-	Grants   []savedGrant
 	Intents  []savedIntent
 }
 type savedApproval struct {
@@ -34,15 +31,6 @@ type savedApproval struct {
 	Duration, Maximum                    time.Duration
 	Refresh                              bool
 }
-type savedGrant struct {
-	savedApproval
-	Pair                              grants.Pair
-	RepoID                            int64
-	Capability                        config.CapabilityRef
-	Description, Definition, Resource string
-	Members, Scope                    []grants.Pair
-	Limit, Remaining                  int
-}
 type savedIntent struct {
 	savedApproval
 	Request, Text string
@@ -51,24 +39,10 @@ type savedIntent struct {
 	Deadline      time.Time
 }
 
-func (g *grantState) manual() bool {
-	return g.standing == nil && !g.revoked && !g.autoApproved && g.autoIntentID == "" && !g.storedCreator && g.approvedBy != "" && len(g.pairs) == 1
-}
-
 func (c *memoryCore) snapshotLocked() []savedSession {
 	var out []savedSession
 	for _, s := range c.active {
 		row := savedSession{Deadline: s.deadline}
-		for _, id := range s.grantOrder {
-			g := s.grants[id]
-			if g == nil || !g.manual() {
-				continue
-			}
-			row.Grants = append(row.Grants, savedGrant{
-				savedApproval: savedApproval{g.id, g.approvedBy, g.approverIssuer, g.approverSub, g.lifetime, g.approverGroups, g.approvedAt, g.lastUsedAt.at(), g.accessDuration, g.maxLifetime, g.refreshable},
-				Pair:          g.pairs[0], RepoID: g.repoBindings[repoSlug(g.pairs[0])].id, Capability: g.capability, Description: g.capabilityDescription, Definition: g.capabilityDefID, Resource: g.cloudflareResource, Members: g.capabilityPairs, Scope: g.hetznerScope, Limit: g.maxRedemptions, Remaining: g.rawRemaining,
-			})
-		}
 		for _, id := range s.intentOrder {
 			it := s.intents[id]
 			if it.revoked || it.approvedBy == "" || it.approvedCfg == nil || it.approvedCfg.SourceDigest() != c.cfg.SourceDigest() {
@@ -76,7 +50,7 @@ func (c *memoryCore) snapshotLocked() []savedSession {
 			}
 			row.Intents = append(row.Intents, savedIntent{savedApproval{it.id, it.approvedBy, it.approverIssuer, it.approverSub, it.lifetimeLabel, it.approverGroups, it.approvedAt, it.lastUsedAt.at(), it.accessDuration, it.maxLifetime, it.refreshable}, it.requestID, it.text, it.policy, it.createdAt, it.sessionDeadline})
 		}
-		if len(row.Grants)+len(row.Intents) > 0 {
+		if len(row.Intents) > 0 {
 			row.Leaf = s.principal.LeafDER()
 			if obs, ok := c.observedLeaves[s.principal.ID()]; ok && obs.maxExpiry.Equal(s.maxLeafExpiry) {
 				row.Leaf = obs.principal.LeafDER()
@@ -152,9 +126,6 @@ func (c *memoryCore) restoreApprovals(service *enroll.Service) {
 		}
 		s.deadline = earliestDeadline(s.deadline, row.Deadline)
 		c.scheduleSlotExpiryLocked(s, now)
-		for _, v := range row.Grants {
-			c.restoreGrantLocked(s, v, now)
-		}
 		for _, v := range row.Intents {
 			c.restoreIntentLocked(s, v, now)
 		}
@@ -165,50 +136,14 @@ func (c *memoryCore) restoreApprovals(service *enroll.Service) {
 	c.approvalsDirty.Store(true)
 }
 
-func (c *memoryCore) restoreGrantLocked(s *sessionState, v savedGrant, now time.Time) {
-	g := &grantState{id: v.ID, sessionID: s.id, branchPrefix: s.principal.BranchPrefix(), agentName: s.principal.Name(), client: s.client,
-		approvedBy: v.Actor, approverGroups: v.Groups, approverIssuer: v.Issuer, approverSub: v.Subject,
-		pairs: []grants.Pair{v.Pair}, lifetime: v.Lifetime, approvedAt: v.Approved, accessDuration: v.Duration, maxLifetime: v.Maximum, refreshable: v.Refresh,
-		capability: v.Capability, capabilityDescription: v.Description, capabilityPairs: v.Members, capabilityDefID: v.Definition,
-		maxRedemptions: v.Limit, rawRemaining: v.Remaining, hetznerScope: v.Scope, cloudflareResource: v.Resource}
-	if !v.Used.IsZero() {
-		g.lastUsedAt.record(v.Used)
-	}
-	switch v.Pair.Target.Kind {
-	case grants.TargetStoredSecret:
-		if c.stored[v.Pair.Target.Secret] == nil {
-			return
-		}
-	case grants.TargetRepo, grants.TargetRepoBranch, grants.TargetRepoTag:
-		slug := repoSlug(v.Pair)
-		if v.RepoID <= 0 {
-			return
-		}
-		g.repoBindings = map[string]repoBinding{slug: {slug, v.RepoID}}
-	}
-	if !g.manual() || !grantStillAllowed(c.cfg, g) || v.Limit > 0 && v.Remaining <= 0 {
-		return
-	}
-	g.ctx, g.cancel = newGrantContext(s.ctx)
-	if !c.isGrantLiveLocked(g, now) {
-		g.cancel()
-		return
-	}
-	s.grants[g.id] = g
-	s.grantOrder = append(s.grantOrder, g.id)
-	c.indexGrantLocked(s, g)
-	c.scheduleGrantExpiryLocked(g, now)
-}
-
 func (c *memoryCore) restoreIntentLocked(s *sessionState, v savedIntent, now time.Time) {
 	ceiling := ceilingOf(c.cfg, v.Text, v.Policy, s.client, v.Actor, v.Groups)
 	if len(ceiling) == 0 {
 		return
 	}
 	it := &intentState{id: v.ID, requestID: v.Request, sessionID: s.id, principalID: s.principal.ID(), client: s.client, text: v.Text, policy: v.Policy,
-		lifetimeLabel: v.Lifetime, accessDuration: v.Duration, maxLifetime: v.Maximum, refreshable: v.Refresh, createdAt: v.Created, approvedAt: v.Approved, sessionDeadline: earliestDeadline(v.Deadline, s.deadline),
-		approvedBy: v.Actor, approverGroups: v.Groups, approverIssuer: v.Issuer, approverSub: v.Subject, approvedCfg: c.cfg, approvedCeiling: ceiling, ceiling: ceiling,
-		cache: make(map[decisionCacheKey]cachedDecision), denyCache: make(map[decisionCacheKey]cachedDenial), inflight: make(map[decisionCacheKey]*inflightDecision)}
+		lifetimeLabel: v.Lifetime, accessDuration: v.Duration, maxLifetime: v.Maximum, refreshable: v.Refresh, createdAt: v.Created, approvedAt: v.Approved, sessionDeadline: earliestDeadline(v.Deadline, c.identityDeadlineLocked(s.principal, now)),
+		approvedBy: v.Actor, approverGroups: v.Groups, approverIssuer: v.Issuer, approverSub: v.Subject, approvedCfg: c.cfg, approvedCeiling: ceiling, ceiling: ceiling}
 	if !v.Used.IsZero() {
 		it.lastUsedAt.record(v.Used)
 	}

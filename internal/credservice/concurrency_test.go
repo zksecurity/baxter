@@ -79,8 +79,9 @@ func concConfig(t *testing.T) *config.Config {
 		Destinations: []string{concSecretDest},
 		Inject:       secretpolicy.InjectConfig{Header: "Authorization: Bearer {}"},
 	}
-	cfg.CredentialGroups["auto-read"] = []string{"github:contents:read " + concAutoRepo, "github:contents:write " + concAutoRepo + "@*"}
-	cfg.Access["auto-read"] = &config.AccessEntry{None: true}
+	testPolicy(cfg, `allow() :- request("gh.read","example/auto-repo").
+allow() :- request("git.push","github.com/example/auto-repo").
+approval() :- request(_).`)
 	return cfg
 }
 
@@ -124,23 +125,26 @@ type concSession struct {
 	identity Identity
 	id       string
 	grantID  string
-	grants   []string
+	policyID string
 }
 
 func concApprovedSession(t *testing.T, mgr *Manager) concSession {
 	t.Helper()
 	ctx := t.Context()
 	identity := newTestIdentity(t, mgr)
-	req, err := mgr.RequestAccess(ctx, RequestAccessInput{Identity: identity, Pairs: []PairInput{
-		{Permission: "github:contents:read", Target: concRepo},
-		{Permission: "token:use", Target: concSecret + "@" + concSecretDest},
-		{Permission: "sign:commit"},
-	}})
-	if err != nil || req.Status != RequestPending {
-		t.Fatalf("RequestAccess: res=%+v err=%v", req, err)
+	policyID := approveRules(t, mgr, identity, readPolicy+"\n"+signPolicy+"\n"+`allow() :- request("secret.use","test-api").`)
+	read, err := mgr.Authorize(ctx, identity, timingPair(t))
+	if err != nil {
+		t.Fatal(err)
 	}
-	res := approveRequest(t, mgr, req.RequestID)
-	return concSession{identity: identity, id: req.SessionID, grantID: res.GrantIDs[1], grants: res.GrantIDs}
+	sign, err := mgr.Authorize(ctx, identity, concPair(t, "sign:commit", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Authorize(WithRequest(ctx, "GET", "/"), identity, concPair(t, "token:use", concSecret+"@"+concSecretDest)); err != nil {
+		t.Fatal(err)
+	}
+	return concSession{identity: identity, id: read.SessionID, grantID: sign.GrantID, policyID: policyID}
 }
 
 // concCheck is one credential-use call. A nil error means the call
@@ -205,11 +209,8 @@ func concNoise(mgr *Manager, s concSession) []func() {
 		func() { _, _ = mgr.Capabilities(ctx, s.identity) },
 		func() { _, _ = mgr.StatusSnapshot(ctx) },
 		func() {
-			// Approval-free grant on a different pair in the same session.
-			_, _ = mgr.RequestAccess(ctx, RequestAccessInput{
-				Identity: s.identity,
-				Pairs:    []PairInput{{Permission: "github:contents:read", Target: concAutoRepo}},
-			})
+			pair, _ := grants.ParsePair("github:contents:read", concAutoRepo, nil)
+			_, _ = mgr.Authorize(ctx, s.identity, pair)
 		},
 	}
 }
@@ -311,7 +312,7 @@ func runRevocationRace(t *testing.T, checks []concCheck, noise []func(), revoke 
 	}
 }
 
-func TestConcurrencyRevokeGrantStopsAuthorization(t *testing.T) {
+func TestConcurrencyRevokePolicyStopsAuthorization(t *testing.T) {
 	cfg := concConfig(t)
 	mgr := newConcManager(t, cfg, WithClock(time.Now))
 	readPair := concPair(t, "github:contents:read", concRepo)
@@ -320,10 +321,8 @@ func TestConcurrencyRevokeGrantStopsAuthorization(t *testing.T) {
 	for range concN(50, 5) {
 		s := concApprovedSession(t, mgr)
 		runRevocationRace(t, concGrantChecks(mgr, s, readPair), nil, func() {
-			for _, id := range s.grants {
-				if err := mgr.RevokeGrant(ctx, s.id, id, concApprover, nil); err != nil {
-					t.Errorf("RevokeGrant: %v", err)
-				}
+			if err := mgr.RevokeIntent(ctx, s.id, s.policyID, concApprover, nil); err != nil {
+				t.Errorf("RevokeIntent: %v", err)
 			}
 		})
 		// The last grant was removed, so the slot is released.
@@ -463,10 +462,8 @@ func TestConcurrencyApproveRequestOnce(t *testing.T) {
 	mgr := newConcManager(t, concConfig(t))
 	for range concN(16, 3) {
 		identity := newTestIdentity(t, mgr)
-		req, err := mgr.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-			{Permission: "github:contents:read", Target: concRepo},
-			{Permission: "token:use", Target: concSecret + "@" + concSecretDest},
-		}})
+		req := propose(t, mgr, identity, readPolicy+"\n"+signPolicy)
+		view, err := mgr.ApprovePageView(t.Context(), req.RequestID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -496,7 +493,13 @@ func TestConcurrencyApproveRequestOnce(t *testing.T) {
 		}
 		close(start)
 		waitTimeout(t, &calls, 5*time.Second, "approvals")
-		if grants := concGrantCount(t, mgr, req.SessionID); wins.Load() != 1 || grants != 2 {
+		if _, err := mgr.Authorize(ctx, identity, timingPair(t)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mgr.Authorize(ctx, identity, concPair(t, "sign:commit", "")); err != nil {
+			t.Fatal(err)
+		}
+		if grants := concGrantCount(t, mgr, view.SessionID); wins.Load() != 1 || grants != 2 {
 			t.Fatalf("got %d approval wins and %d grants, want one win and two grants", wins.Load(), grants)
 		}
 	}
@@ -643,10 +646,8 @@ func TestConcurrencyApproveDeclineRaceSessionEnd(t *testing.T) {
 	mgr := newConcManager(t, concConfig(t))
 	for round := range concN(30, 5) {
 		identity := newTestIdentity(t, mgr)
-		held, err := mgr.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Lifetime: "never",
-			Pairs: []PairInput{{Permission: "github:contents:read", Target: concAutoRepo}},
-		})
-		if err != nil || !held.GrantedImmediately {
+		held, err := mgr.Authorize(t.Context(), identity, concPair(t, "github:contents:read", concAutoRepo))
+		if err != nil || held == nil {
 			t.Fatalf("establish authority: %+v, %v", held, err)
 		}
 		req := timingRequest(t, mgr, identity, "", nil)

@@ -18,6 +18,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -234,6 +236,9 @@ func (f *concFakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // permission repo-wide, except merge which is narrowed to the main branch
 // so pr_merge takes its multi-call (fetch, re-fetch, merge) path.
 var concAllPairs = [][2]string{
+	{"github:issues:read", "acme/widgets"},
+	{"github:pull-requests:read", "acme/widgets"},
+	{"github:actions:read", "acme/widgets"},
 	{"github:contents:read", "acme/widgets"},
 	{"github:pull-requests:write", "acme/widgets"},
 	{"github:issues:write", "acme/widgets"},
@@ -536,7 +541,7 @@ func TestConcurrencyToolsRacingRevoke(t *testing.T) {
 			baseline := runtime.NumGoroutine()
 			mgr := newLiveManager(t)
 			g := grantLive(t, mgr, credservice.Identity{},
-				[2]string{"github:issues:write", "acme/widgets"},
+				[2]string{"github:issues:read", "acme/widgets"}, [2]string{"github:issues:write", "acme/widgets"},
 			)
 			fake, srv := newConcFakeGitHub(t, g.identity)
 
@@ -835,24 +840,8 @@ func TestTimingGrantExpiryCancelsInFlightCall(t *testing.T) {
 		mgr := newLiveManager(t)
 		defer mgr.Close() // stop the sweeper inside the bubble
 		noRefresh := false
-		ctx := context.Background()
 		identity := enrollGitHub(t, mgr)
-		req, err := mgr.RequestAccess(ctx, credservice.RequestAccessInput{
-			Identity: identity,
-			Pairs:    []credservice.PairInput{{Permission: "github:issues:read", Target: "acme/widgets"}},
-			Refresh:  &noRefresh,
-		})
-		if err != nil {
-			t.Fatalf("RequestAccess: %v", err)
-		}
-		view, err := mgr.ApprovePageView(ctx, req.RequestID)
-		if err != nil {
-			t.Fatalf("ApprovePageView: %v", err)
-		}
-		if _, err := mgr.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce), req.RequestID, liveApprover, nil); err != nil {
-			t.Fatalf("ApproveRequest: %v", err)
-		}
-
+		policytest.Submit(t, mgr, identity, credservice.CreateIntentInput{Policy: `allow() :- request("gh.read","acme/widgets").`, Refresh: &noRefresh})
 		var calls atomic.Int32
 		rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			calls.Add(1)

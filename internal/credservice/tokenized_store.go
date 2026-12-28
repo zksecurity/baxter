@@ -169,7 +169,6 @@ func (c *memoryCore) updateStoredLocked(add *storedSecret, remove []*storedSecre
 		c.storedNumbers = numbers
 		if add != nil {
 			c.addStoredLocked(add)
-			c.forgetStoredDecisionsLocked(add.id)
 		}
 		for _, sec := range remove {
 			c.removeStoredLocked(sec, now)

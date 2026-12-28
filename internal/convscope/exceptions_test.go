@@ -44,13 +44,17 @@ func TestExceptions(t *testing.T) {
 		// A rule for modeled actions does not grant requests on the separate API role.
 		{`allow() :- request("aws").`, requestinfo.RequestInfo{Permission: "aws:api", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/", AWSAction: "GetItem"}, false},
 		{`allow() :- request("aws.api", "dynamodb", _, "POST", "/", "GetItem").`, requestinfo.RequestInfo{Permission: "aws:api", AWSService: "dynamodb", AWSRegion: "eu-west-1", Method: "POST", Path: "/"}, false},
-		// An operation that can do what another one can.
+		// Denials propagate to broader requests. Allowances stay on the named operation.
 		{`allow() :- request("ssh.exec", "staging", "deploy"). deny() :- request("ssh.sftp", "staging").`, perm("ssh:staging:deploy:exec", "staging"), false},
-		{`allow() :- request("ssh.exec", "staging", "deploy").`, perm("ssh:staging:deploy:sftp", "staging"), true},
+		{`allow() :- request("ssh.exec", "staging", "deploy").`, perm("ssh:staging:deploy:sftp", "staging"), false},
+		{`allow() :- request("secret.raw","token").`, requestinfo.RequestInfo{Permission: "token:use", Target: "token@https://example.com", Method: "GET", Path: "/x"}, false},
+		{`allow() :- request("secret.use","token").`, perm("token:raw", "token"), false},
+		{`allow() :- request("gh.project.write","acme/1").`, perm("github:projects:read", "acme/1"), false},
+		{`allow() :- request("gh.project.write","acme/1"). deny() :- request("gh.project.read","acme/1").`, perm("github:projects:write", "acme/1"), false},
 		{`allow() :- request("ssh.exec", "staging", "deploy", "uptime").`, perm("ssh:staging:deploy:sftp", "staging"), false},
 		{`allow() :- request("hcloud", "prod").`, perm("hcloud:read", "prod"), true},
 		{`allow() :- request("hcloud", "prod", "POST").`, perm("hcloud:read", "prod"), false},
-		{`allow() :- request("cloudflare", "account").`, requestinfo.RequestInfo{Permission: "cloudflare:dns", Target: "acme.dev", Method: "GET", Path: "/client/v4/x"}, true},
+		{`allow() :- request("cloudflare", "account").`, requestinfo.RequestInfo{Permission: "cloudflare:dns", Target: "acme.dev", Method: "GET", Path: "/client/v4/x"}, false},
 
 		// Baxter has these names in lower case.
 		{`allow() :- request(_, "github.com/acme/widgets"). deny() :- request("git.push", "github.com/Acme/Widgets", "main").`, request("git.push", "github.com/acme/widgets", "main", ""), false},

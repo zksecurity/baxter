@@ -3,16 +3,11 @@ package credservice
 import (
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/zksecurity/baxter/internal/agentpki"
-	"github.com/zksecurity/baxter/internal/config"
-	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
-	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
 	"github.com/zksecurity/baxter/internal/termtext"
-	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
 
 // PairAdvice says what an agent can do about a pair it lacks.
@@ -71,41 +66,8 @@ func NeedFor(pair grants.Pair, advice PairAdvice) GrantNeed {
 	return need
 }
 
-// AdviceText says what to do about n, for Baxter messages shown to the
-// agent: the gw add command, or, when policy refuses the pair, to ask the
-// human and the allowed alternative if there is one.
-func (n GrantNeed) AdviceText() string {
-	if n.Ask != "" {
-		return n.Ask.Text()
-	}
-	if !n.Refused {
-		if n.RequiresIntent {
-			return grantval.IntentHint
-		}
-		return grantval.FormatRequestHint([]grantval.HintPair{n.hintPair()})
-	}
-	msg := "Baxter policy does not allow it: ask the human"
-	if alt := n.Alternative; alt != nil {
-		msg += ", or use " + termtext.EscapeDisplayName(alt.Permission+"="+alt.Target) + " instead (" + alt.useText() + ")"
-	}
-	return msg
-}
-
-// useText says how to get the allowed alternative n: nothing to add for
-// standing access, otherwise its gw add command.
-func (n GrantNeed) useText() string {
-	if n.Standing {
-		return standingUseText
-	}
-	return grantval.FormatRequestHint([]grantval.HintPair{n.hintPair()})
-}
-
-// standingUseText says that a pair is standing access, usable at once.
-const standingUseText = "standing access: no bx add needed"
-
-func (n GrantNeed) hintPair() grantval.HintPair {
-	return grantval.HintPair{Permission: n.Permission, Target: n.Target, MaxRedemptions: n.MaxRedemptions}
-}
+// AdviceText describes the only remediation the policy permits.
+func (n GrantNeed) AdviceText() string { return n.Ask.Text() }
 
 // Needs returns the wire form of every pair e names, with its advice.
 func (e *MissingGrantError) Needs() []GrantNeed {
@@ -120,114 +82,11 @@ func (e *MissingGrantError) Needs() []GrantNeed {
 // adviseLocked returns the advice for one pair the principal lacks under
 // the current config. Callers hold c.mu.
 func (c *memoryCore) adviseLocked(p agentpki.SealedPrincipal, pair grants.Pair) PairAdvice {
-	terms := config.ApprovalPair{Pair: pair, AgentName: p.Name(), BranchPrefix: p.BranchPrefix(), Client: p.Client()}
-	if c.cfg.ClientPolicy(p.Client()) != "" {
-		ask := grantval.AskNobody
-		if s := c.active[p.ID()]; s != nil && s.asks[pair] != "" {
-			ask = s.asks[pair]
-		}
-		return PairAdvice{Refused: true, Ask: ask}
+	ask := grantval.AskNobody
+	if s := c.active[p.ID()]; s != nil && s.asks[pair] != "" {
+		ask = s.asks[pair]
 	}
-	var advice PairAdvice
-	if pair.Permission == secretpolicy.PermTokenRaw && c.cfg != nil {
-		budget, ok := rawBudget(c.cfg, terms)
-		advice = PairAdvice{Refused: !ok, MaxRedemptions: budget}
-		terms.MaxRedemptions = budget
-	} else {
-		advice = advisePair(c.cfg, terms)
-	}
-	if !advice.Refused && c.cfg != nil && isAutoOnlyTerms(c.cfg, terms) && !c.hasLiveIntentForPairLocked(p.ID(), terms, c.now().UTC()) {
-		advice.RequiresIntent = true
-	}
-	return advice
-}
-
-func isAutoOnlyTerms(cfg *config.Config, terms config.ApprovalPair) bool {
-	if _, ok := cfg.StandingAccess(terms); ok {
-		return false
-	}
-	if cfg.IsAutoApproved(terms) || cfg.HasApprover([]config.ApprovalPair{terms}) {
-		return false
-	}
-	return cfg.HasAutoPolicy(terms)
-}
-
-func (c *memoryCore) hasLiveIntentForPairLocked(principalID string, terms config.ApprovalPair, now time.Time) bool {
-	s := c.active[principalID]
-	if s == nil || len(s.intentOrder) == 0 {
-		return false
-	}
-	for _, id := range s.intentOrder {
-		it := s.intents[id]
-		if !it.isLive(now) {
-			continue
-		}
-		if _, ok := c.autoPolicyForIntentLocked(it, terms); ok {
-			return true
-		}
-	}
-	return false
-}
-
-// rawBudget returns the redemption budget a request for the raw secret in
-// terms needs under cfg, preferring the path that approves it at once:
-// zero when a path takes a request without a budget, otherwise the
-// max-redemptions of the access entry on that path that would grant it
-// (the largest when several would). ok is false when policy refuses every
-// budget.
-func rawBudget(cfg *config.Config, terms config.ApprovalPair) (budget int, ok bool) {
-	for _, path := range []struct {
-		approvalFree bool
-		admits       func(config.ApprovalPair) bool
-	}{
-		{true, cfg.IsAutoApproved},
-		{false, func(t config.ApprovalPair) bool {
-			return cfg.HasApprover([]config.ApprovalPair{t}) || cfg.HasAutoPolicy(t)
-		}},
-	} {
-		for _, n := range append([]int{0}, cfg.RawRedemptionCaps(terms, path.approvalFree)...) {
-			terms.MaxRedemptions = n
-			if path.admits(terms) {
-				return n, true
-			}
-		}
-	}
-	return 0, false
-}
-
-// refusedLocked reports whether policy refuses the principal a request for
-// permission on target. Callers hold c.mu.
-func (c *memoryCore) refusedLocked(p agentpki.SealedPrincipal, permission, target string) bool {
-	pair, err := grants.ParsePair(permission, target, nil)
-	return err == nil && c.adviseLocked(p, pair).Refused
-}
-
-// hetznerMarksLocked returns what policy allows the principal on the
-// Hetzner project: the permissions it refuses on the whole project, in
-// hetznerpolicy.ProjectPermissions order, and the narrower grants a rule on
-// any access path allows (label-restricted targets for a permission
-// refused on the whole project, with only the project's scope label keys,
-// and DNS zones or records). Callers hold c.mu.
-func (c *memoryCore) hetznerMarksLocked(p agentpki.SealedPrincipal, project string) (refused, allowed []string) {
-	for _, perm := range hetznerpolicy.ProjectPermissions() {
-		if c.refusedLocked(p, perm, project) {
-			refused = append(refused, perm)
-		}
-	}
-	for _, rule := range c.cfg.PolicyRules(p.Client()) {
-		if !hetznerpolicy.IsRulePermission(rule.Permission) {
-			continue
-		}
-		for _, grant := range rule.ProjectRule.GrantsOn(rule.Permission, rule.Target, project, c.catalog.HetznerProjects[project]) {
-			perm, target, _ := strings.Cut(grant, "=")
-			if target == project || perm != hetznerpolicy.PermHCloudDNS && !slices.Contains(refused, perm) {
-				continue
-			}
-			allowed = append(allowed, grant)
-		}
-	}
-	slices.Sort(allowed)
-	return refused, slices.Compact(allowed)
+	return PairAdvice{Refused: ask == grantval.AskNobody, Ask: ask}
 }
 
 // needLocked returns the wire form of a pair the principal lacks, with
@@ -268,87 +127,9 @@ func (c *memoryCore) principalMissingGrantLocked(principal agentpki.SealedPrinci
 	return e
 }
 
-// advisePair reports whether policy refuses a request with terms and, if it
-// does, an allowed alternative: the same raw secret with the budget a
-// configured rule admits, or a branch under the agent's own prefix for
-// Contents write on another branch of the same repository.
-func advisePair(cfg *config.Config, terms config.ApprovalPair) PairAdvice {
-	if cfg == nil || requestable(cfg, terms) {
-		return PairAdvice{}
-	}
-	advice := PairAdvice{Refused: true}
-	pair := terms.Pair
-	if pair.Permission == secretpolicy.PermTokenRaw {
-		if budget, ok := rawBudget(cfg, terms); ok && budget != terms.MaxRedemptions {
-			advice.Alternative, advice.AlternativeMaxRedemptions = pair, budget
-		}
-		return advice
-	}
-	if alt, ok := ownBranchPair(pair, terms.BranchPrefix); ok {
-		own := terms
-		own.Pair = alt
-		if requestable(cfg, own) {
-			advice.Alternative = alt
-			_, advice.AlternativeStanding = cfg.StandingAccess(own)
-		}
-	}
-	return advice
-}
-
-// requestable reports whether the agent can have terms: by standing access,
-// at once by an approval-free rule, by some approver, or by an automatic
-// decision policy.
-func requestable(cfg *config.Config, terms config.ApprovalPair) bool {
-	if _, ok := cfg.StandingAccess(terms); ok {
-		return true
-	}
-	return cfg.IsAutoApproved(terms) || cfg.HasApprover([]config.ApprovalPair{terms}) || cfg.HasAutoPolicy(terms)
-}
-
-// ownBranchPair returns Contents write on the agent's own branches of the
-// repository pair names, if pair is Contents write on a branch outside them.
-func ownBranchPair(pair grants.Pair, prefix agentpki.BranchPrefix) (grants.Pair, bool) {
-	t := pair.Target
-	if pair.Permission != githubpolicy.PermContentsWrite || t.Kind != grants.TargetRepoBranch || prefix.IsZero() ||
-		strings.HasPrefix(t.Branch, prefix.String()) {
-		return grants.Pair{}, false
-	}
-	return grants.Pair{
-		Permission: pair.Permission,
-		Target: grants.Target{
-			Kind:        grants.TargetRepoBranch,
-			Owner:       t.Owner,
-			Repo:        t.Repo,
-			Branch:      prefix.String() + "*",
-			AllowDelete: t.AllowDelete,
-		},
-	}, true
-}
-
-// MissingGrantMessage formats Baxter's stderr line for a pair an agent
-// lacks on an SSH channel (git push or fetch, box exec, signing): the exact
-// gw add command, or, when policy refuses the pair, that the agent must ask
-// the human and the allowed alternative if there is one.
+// MissingGrantMessage names the denied target and the policy's next step.
 func MissingGrantMessage(pair grants.Pair, advice PairAdvice) string {
-	msg := "Baxter: access denied: missing " + termtext.EscapeDisplayName(pair.String())
-	switch {
-	case advice.Ask != "":
-		return msg + "; " + advice.Ask.Text()
-	case !advice.Refused && advice.RequiresIntent:
-		return msg + "; " + grantval.IntentHint
-	case !advice.Refused:
-		return msg + "; " + pair.RequestHint()
-	case advice.HasAlternative():
-		alt := advice.Alternative
-		use := alt.RequestHint()
-		if advice.AlternativeStanding {
-			use = standingUseText
-		}
-		return msg + "; Baxter policy does not allow it: ask the human, or use " +
-			termtext.EscapeDisplayName(alt.String()) + " instead (" + use + ")"
-	default:
-		return msg + "; Baxter policy does not allow it: ask the human"
-	}
+	return "Baxter: access denied for " + termtext.EscapeDisplayName(pair.String()) + ". " + advice.Ask.Text()
 }
 
 // WithoutAlternatives returns a copy of e naming no alternative pairs, for

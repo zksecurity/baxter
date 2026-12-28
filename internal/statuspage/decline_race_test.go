@@ -48,11 +48,7 @@ func TestDeclineHoldsSessionLockThroughCommit(t *testing.T) {
 		c := newConcHarness(svc, log)
 		h = c.h
 		cookie := c.mustLogin(t)
-		res, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-			Identity: newUIIdentity(t, svc),
-			Pairs:    []credservice.PairInput{{Permission: "token:use", Target: "https://api.openai.com"}},
-			Lifetime: "1h",
-		})
+		res, err := submitReview(t.Context(), svc, newUIIdentity(t, svc), exampleTokenPolicy, "1h")
 		if err != nil {
 			t.Fatal(err)
 		}

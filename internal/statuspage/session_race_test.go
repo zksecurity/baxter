@@ -12,6 +12,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
+
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
@@ -160,10 +162,10 @@ func TestConcurrencyPageRenderRacesLogout(t *testing.T) {
 			t.Fatalf("POST approve with session logged out mid-request = %d %q, want 401", r.Code, r.Body)
 		}
 		// The approval itself went through exactly once.
-		if n := countAudit(log, "grant_approved", res.RequestID); n != 1 {
-			t.Fatalf("grant_approved logged %d times, want 1", n)
+		if n := countAudit(log, "intent_approved", res.RequestID); n != 1 {
+			t.Fatalf("intent_approved logged %d times, want 1", n)
 		}
-		if _, err := svc.AuthorizeSession(context.Background(), res.SessionID, res.Pairs[0]); err != nil {
+		if _, err := svc.AuthorizeSession(context.Background(), res.SessionID, exampleReadPair("example/test-repo")); err != nil {
 			t.Fatalf("AuthorizeSession after approval: %v", err)
 		}
 	})
@@ -232,38 +234,17 @@ func (a *groupSwitchAuth) ExchangeAndVerifyUser(ctx context.Context, code, redir
 	return u, nil
 }
 
-// TestApproveEvictedSessionDuringLookup blocks the approval POST's provider
-// lookup while the approver logs in again with the approval group removed
-// (evicting the earlier UI session). Releasing the lookup must refuse the
-// approval with 401 and install no grant.
-func TestApproveEvictedSessionDuringLookup(t *testing.T) {
+// Block the approval after the page is checked and before committing the policy.
+// An intervening login with changed claims must retire the original session.
+func TestApproveEvictedSessionBeforeCommit(t *testing.T) {
 	cfg := testStatusConfig()
-	cfg.Access = map[string]*config.AccessEntry{
-		config.BuiltinPermSessions: {Principals: []string{"idp:viewers"}},
-		config.BuiltinPermRevoke:   {Principals: []string{"idp:approvers"}},
-		"all-github":               {Principals: []string{"idp:approvers"}},
-	}
+	cfg.Owner = "alice"
 
-	var blockNext atomic.Bool
-	lookupEntered := make(chan struct{})
-	lookupRelease := make(chan struct{})
-	resolver := func(ctx context.Context, slug string) (githubpolicy.RepoIdentity, error) {
-		if blockNext.CompareAndSwap(true, false) {
-			close(lookupEntered)
-			select {
-			case <-lookupRelease:
-			case <-ctx.Done():
-				return githubpolicy.RepoIdentity{}, ctx.Err()
-			}
-		}
-		return githubpolicy.RepoIdentity{ID: 42, DefaultBranch: "main"}, nil
-	}
-
+	entered, release := make(chan struct{}), make(chan struct{})
 	log := auditlog.New(io.Discard, 200)
 	svc, err := credservice.NewUnlocked(
 		enrolled.Config(t, cfg, time.Now()),
 		log,
-		credservice.WithGitHubRepoIdentityResolver(resolver),
 	)
 	if err != nil {
 		t.Fatalf("NewUnlocked: %v", err)
@@ -275,7 +256,8 @@ func TestApproveEvictedSessionDuringLookup(t *testing.T) {
 		Username: "alice",
 		Groups:   []string{"viewers", "approvers"},
 	})
-	h := NewHandler(svc, auth, log, "gw1", WithBaseURL(concOrigin))
+	hooked := &raceHookService{Service: svc}
+	h := NewHandler(hooked, auth, log, "gw1", WithBaseURL(concOrigin))
 	c := &concHarness{h: h, auth: auth.base}
 
 	sess1 := c.mustLogin(t)
@@ -283,22 +265,30 @@ func TestApproveEvictedSessionDuringLookup(t *testing.T) {
 	path := "/approve/" + res.RequestID
 	form := c.approvalForms(t, sess1, path, 1)[0]
 
-	blockNext.Store(true)
+	pause := func() { close(entered); <-release }
+	hooked.onBeforeApprove.Store(&pause)
 	respCh := make(chan concResp, 1)
 	go func() {
 		respCh <- c.do(http.MethodPost, path+"/continue", sess1, form)
 	}()
 
-	<-lookupEntered
+	select {
+	case <-entered:
+	case r := <-respCh:
+		t.Fatalf("approval reached %d before hook", r.Code)
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("approval hook did not run")
+	}
 
 	// Approver logs in again after losing the approvers group; this evicts sess1.
 	auth.setGroups([]string{"viewers"})
 	if _, err := c.login(); err != nil {
-		close(lookupRelease)
+		close(release)
 		t.Fatalf("second login: %v", err)
 	}
 
-	close(lookupRelease)
+	close(release)
 	resp := <-respCh
 
 	if resp.Code != http.StatusUnauthorized {
@@ -307,10 +297,10 @@ func TestApproveEvictedSessionDuringLookup(t *testing.T) {
 	if !strings.Contains(resp.Body, "Sign in again and reopen the page to continue.") {
 		t.Fatalf("POST approve body = %q, want normal session-ended message", resp.Body)
 	}
-	if n := countAudit(log, "grant_approved", res.RequestID); n != 0 {
-		t.Fatalf("grant_approved logged %d times, want 0", n)
+	if n := countAudit(log, "intent_approved", res.RequestID); n != 0 {
+		t.Fatalf("intent_approved logged %d times, want 0", n)
 	}
-	if _, err := svc.AuthorizeSession(context.Background(), res.SessionID, res.Pairs[0]); err == nil {
+	if _, err := svc.AuthorizeSession(context.Background(), res.SessionID, exampleReadPair("example/test-repo")); err == nil {
 		t.Fatalf("AuthorizeSession succeeded; evicted session must not install a grant")
 	}
 }
@@ -322,11 +312,7 @@ func TestRevokeEvictedSessionRefused(t *testing.T) {
 	newEnv := func(t *testing.T) (*credservice.Manager, *raceHookService, *concHarness, *groupSwitchAuth, *auditlog.Logger) {
 		t.Helper()
 		cfg := testStatusConfig()
-		cfg.Access = map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"idp:viewers"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"idp:approvers"}},
-			"all-github":               {Principals: []string{"idp:approvers"}},
-		}
+		cfg.Owner = "alice"
 		log := auditlog.New(io.Discard, 200)
 		svc, err := credservice.NewUnlocked(
 			enrolled.Config(t, cfg, time.Now()),
@@ -351,13 +337,16 @@ func TestRevokeEvictedSessionRefused(t *testing.T) {
 		return svc, hooked, c, auth, log
 	}
 
-	approveGrant := func(t *testing.T, svc *credservice.Manager, c *concHarness, sess *http.Cookie) (*credservice.RequestAccessResult, string, string) {
+	approveGrant := func(t *testing.T, svc *credservice.Manager, c *concHarness, sess *http.Cookie) (*reviewFixture, string, string) {
 		t.Helper()
 		res := newPendingRequest(t, svc)
 		path := "/approve/" + res.RequestID
 		form := c.approvalForms(t, sess, path, 1)[0]
 		if r := c.do(http.MethodPost, path+"/continue", sess, form); r.Code != http.StatusOK {
 			t.Fatalf("approve request: %d %q", r.Code, r.Body)
+		}
+		if _, err := svc.AuthorizeSession(t.Context(), res.SessionID, exampleReadPair("example/test-repo")); err != nil {
+			t.Fatal(err)
 		}
 		snap, err := svc.StatusSnapshot(context.Background())
 		if err != nil {
@@ -411,7 +400,7 @@ func TestRevokeEvictedSessionRefused(t *testing.T) {
 			if hooked.onBeforeRevoke.Load() != nil {
 				t.Fatalf("POST %s: eviction hook did not run", path)
 			}
-			if _, err := svc.AuthorizeSession(context.Background(), res.SessionID, res.Pairs[0]); err != nil {
+			if _, err := svc.AuthorizeSession(context.Background(), res.SessionID, exampleReadPair("example/test-repo")); err != nil {
 				t.Fatalf("AuthorizeSession after refused revoke %s: %v (grant must stay live)", kind, err)
 			}
 			for _, ev := range []string{"grant_revoked", "session_revoked", "all_revoked"} {
@@ -464,7 +453,7 @@ func TestApproveHoldsSessionLockThroughCommit(t *testing.T) {
 		}
 		log := auditlog.New(io.Discard, 200)
 		svc, err := credservice.NewUnlocked(
-			enrolled.Config(t, testStatusConfig(), time.Now()), log, credservice.WithClock(clock),
+			enrolled.Config(t, testStatusConfig(), time.Now()), log, credservice.WithClock(clock), credservice.WithGitHubRepoResolver(githubrepo.Resolve),
 		)
 		if err != nil {
 			t.Fatal(err)
@@ -475,11 +464,7 @@ func TestApproveHoldsSessionLockThroughCommit(t *testing.T) {
 		c := newConcHarness(hooked, log)
 		h = c.h
 		sess := c.mustLogin(t)
-		res, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-			Identity: newUIIdentity(t, svc),
-			Pairs:    []credservice.PairInput{{Permission: "token:use", Target: "https://api.openai.com"}},
-			Lifetime: "1h",
-		})
+		res, err := submitReview(t.Context(), svc, newUIIdentity(t, svc), exampleReadPolicy, "1h")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -495,7 +480,7 @@ func TestApproveHoldsSessionLockThroughCommit(t *testing.T) {
 		if !held.Load() {
 			t.Fatal("session lock was free at the final approval clock sample")
 		}
-		if _, err := svc.AuthorizeSession(t.Context(), res.SessionID, res.Pairs[0]); err != nil {
+		if _, err := svc.AuthorizeSession(t.Context(), res.SessionID, exampleReadPair("example/test-repo")); err != nil {
 			t.Fatalf("approved grant is unusable: %v", err)
 		}
 	})

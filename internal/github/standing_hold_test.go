@@ -25,10 +25,7 @@ func TestStandingEvictionKeepsInFlightAPICall(t *testing.T) {
 	cfg := &config.Config{
 		Instance:  "test-gw",
 		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-		CredentialGroups: map[string][]string{
-			"standing": {"github:contents:read acme/*", "github:issues:write acme/*"},
-		},
-		Access: map[string]*config.AccessEntry{"standing": {None: true}},
+		Owner:     liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `allow() :- request("gh.read"). allow() :- request("gh.issue.create").`}},
 		GitHub: githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
 	}
 	mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), nil, credservice.WithGitHubRepoResolver(func(context.Context, string) (int64, error) {

@@ -24,13 +24,13 @@ func TestAskingForLess(t *testing.T) {
 	// Each request, and parts of it.
 	parts := [][]requestinfo.RequestInfo{
 		{with("aws:s3:GetObject", "", "", "", "", ""), with("aws:s3:GetObject", "", "b", "", "", ""), with("aws:s3:GetObject", "", "c", "", "", "")},
-		{with("cloudflare:a", "account", "", "GET", "/a", ""), with("cloudflare:a", "b", "", "GET", "/a", "")},
+		{with("cloudflare:a", "account", "", "GET", "", ""), with("cloudflare:a", "account", "", "GET", "/a", "")},
 		{with("hcloud:write", "a", "", "", "", ""), with("hcloud:write", "a", "", "GET", "/a", ""), with("hcloud:write", "a[b=c]", "", "POST", "/b", ""),
 			with("hcloud:read", "a", "", "", "", ""), with("hcloud:read", "a", "", "GET", "/a", "")},
 		{with("hcloud:write", "a", "", "GET", "/a", ""), with("hcloud:write", "a[b=c]", "", "GET", "/a", ""), with("hcloud:read", "a", "", "GET", "/a", "")},
 		{with("hcloud:dns", "a/b", "", "", "", ""), with("hcloud:dns", "a/b/c", "", "POST", "", ""), with("hcloud:dns", "a/b", "", "POST", "", "")},
-		{with("ssh:a:b:exec", "a", "", "", "", ""), with("ssh:a:b:exec", "a", "", "", "", "c"), with("ssh:a:b:sftp", "a", "", "", "", "")},
-		{with("token:raw", "a", "", "", "", ""), with("token:use", "a@https://b", "", "", "", ""), with("token:use", "a@https://b", "", "GET", "/a", "")},
+		{with("ssh:a:b:exec", "a", "", "", "", ""), with("ssh:a:b:exec", "a", "", "", "", "c")},
+		{with("token:use", "a@https://b", "", "", "", ""), with("token:use", "a@https://b", "", "GET", "/a", "")},
 	}
 	pick := func(from []string) string { return from[rand.IntN(len(from))] }
 	values := []string{`"a"`, `"b"`, `"c"`, `"b=c"`, `"GET"`, `"POST"`, `"/a"`, `"https://b"`, `"account"`, `"s3"`, `"GetObject"`, `""`}

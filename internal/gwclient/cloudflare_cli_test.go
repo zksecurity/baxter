@@ -21,17 +21,13 @@ func TestSelectCloudflareGrant(t *testing.T) {
 	workers := RequestPairResult{Permission: "cloudflare:workers", Target: "account"}
 	expired := RequestPairResult{Permission: "cloudflare:dns", Target: "example.org", ExpiresAt: &past}
 	other := RequestPairResult{Permission: "hcloud:read", Target: "fixture"}
-	standingDNS := RuleSummary{Permission: "cloudflare:dns", Target: "example.net"}
-	standingZones := RuleSummary{Permission: "cloudflare:dns", Target: "*"}
-	standingAll := RuleSummary{Permission: "cloudflare:*", Target: "account"}
-	notCF := RuleSummary{Permission: "github:contents:read", Target: "o/r"}
 	for _, tc := range []struct {
 		name     string
 		selected string
 		live     []RequestPairResult
-		standing []RuleSummary
-		want     string
-		err      error
+
+		want string
+		err  error
 	}{
 		{name: "only live grant", live: []RequestPairResult{dns, expired, other}, want: "dns@example.com"},
 		{name: "explicit", selected: "workers@account", live: []RequestPairResult{dns, workers}, want: "workers@account"},
@@ -39,22 +35,13 @@ func TestSelectCloudflareGrant(t *testing.T) {
 		// No selectable grant: cf runs with CloudflareNoGrantToken.
 		{name: "several", live: []RequestPairResult{workers, dns}},
 		{name: "none", live: []RequestPairResult{expired, other}},
-		{name: "selected missing", selected: "dns@example.org", live: []RequestPairResult{dns, expired}},
+		{name: "selected missing", selected: "dns@example.org", live: []RequestPairResult{dns, expired}, want: "dns@example.org"},
 		{name: "malformed", selected: "dns", live: []RequestPairResult{dns}, err: ErrCloudflareUsage},
 		{name: "wildcard", selected: "dns@*.example.com", live: []RequestPairResult{dns}, err: ErrCloudflareUsage},
-		// Standing access needs no grant: a rule naming one scope and one
-		// target is a candidate like a live grant; one with a wildcard
-		// covers an explicit selection.
-		{name: "only standing", standing: []RuleSummary{notCF, standingDNS}, want: "dns@example.net"},
-		{name: "standing and live", live: []RequestPairResult{dns}, standing: []RuleSummary{standingDNS}},
-		{name: "standing selected", selected: "dns@example.net", live: []RequestPairResult{dns}, standing: []RuleSummary{standingDNS}, want: "dns@example.net"},
-		{name: "standing zones unselected", standing: []RuleSummary{standingZones}},
-		{name: "standing zones selected", selected: "dns@Example.ORG", standing: []RuleSummary{standingZones}, want: "dns@example.org"},
-		{name: "standing zones not account", selected: "dns@account", standing: []RuleSummary{standingZones}},
-		{name: "standing scopes selected", selected: "workers@account", standing: []RuleSummary{standingAll}, want: "workers@account"},
+		{name: "explicit scope before first call", selected: "dns@Example.ORG", want: "dns@example.org"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok, err := selectCloudflareGrant(tc.selected, tc.live, tc.standing, now)
+			got, ok, err := selectCloudflareGrant(tc.selected, tc.live, now)
 			switch {
 			case tc.err != nil:
 				if !errors.Is(err, tc.err) {

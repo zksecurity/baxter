@@ -76,7 +76,7 @@ func TestCoversProjects(t *testing.T) {
 		held, req grantval.Pair
 		want      bool
 	}{
-		{pair(PermProjectsWrite, "acme/1"), pair(PermProjectsRead, "acme/1"), true},
+		{pair(PermProjectsWrite, "acme/1"), pair(PermProjectsRead, "acme/1"), false},
 		{pair(PermProjectsWrite, "acme/1"), pair(PermProjectsWrite, "Acme/1"), true},
 		{pair(PermProjectsRead, "acme/1"), pair(PermProjectsRead, "acme/1"), true},
 		{pair(PermProjectsRead, "acme/1"), pair(PermProjectsWrite, "acme/1"), false},

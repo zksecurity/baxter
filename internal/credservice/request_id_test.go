@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,19 +24,16 @@ func TestRequestIDFormatAndCollisionRetry(t *testing.T) {
 		m := newConcManager(t, concConfig(t))
 		_, id := enrollTestPeer(t, m)
 
-		res, err := m.RequestAccess(ctx, RequestAccessInput{
-			Identity: id,
-			Pairs:    []PairInput{{Permission: "sign:commit"}},
-		})
+		res, err := m.CreateIntent(ctx, id, CreateIntentInput{Policy: signPolicy})
 		if err != nil {
-			t.Fatalf("RequestAccess: %v", err)
+			t.Fatalf("CreateIntent: %v", err)
 		}
 		if !requestid.Valid(res.RequestID) {
 			t.Fatalf("RequestID = %q, want valid 8-char lowercase base32 ID", res.RequestID)
 		}
 		wantURL := m.Config().StatusPage.EffectiveBaseURL() + "/approve/" + res.RequestID
-		if res.ApproveURL != wantURL {
-			t.Fatalf("ApproveURL = %q, want %q", res.ApproveURL, wantURL)
+		if res.ApprovalURL != wantURL {
+			t.Fatalf("ApprovalURL = %q, want %q", res.ApprovalURL, wantURL)
 		}
 	})
 
@@ -64,14 +62,11 @@ func TestRequestIDFormatAndCollisionRetry(t *testing.T) {
 		}
 		m.core.mu.Unlock()
 
-		submit := func(id Identity) *RequestAccessResult {
+		submit := func(id Identity) *CreateIntentResult {
 			t.Helper()
-			res, err := m.RequestAccess(ctx, RequestAccessInput{
-				Identity: id,
-				Pairs:    []PairInput{{Permission: "sign:commit"}},
-			})
+			res, err := m.CreateIntent(ctx, id, CreateIntentInput{Policy: signPolicy})
 			if err != nil {
-				t.Fatalf("RequestAccess: %v", err)
+				t.Fatalf("CreateIntent: %v", err)
 			}
 			return res
 		}
@@ -105,19 +100,13 @@ func TestRequestIDFormatAndCollisionRetry(t *testing.T) {
 		m.core.newRequestID = func() (string, error) { return "aaaaaaaa", nil }
 		m.core.mu.Unlock()
 
-		first, err := m.RequestAccess(ctx, RequestAccessInput{
-			Identity: id1,
-			Pairs:    []PairInput{{Permission: "sign:commit"}},
-		})
+		first, err := m.CreateIntent(ctx, id1, CreateIntentInput{Policy: signPolicy})
 		if err != nil || first.RequestID != "aaaaaaaa" {
-			t.Fatalf("first RequestAccess = %+v, %v", first, err)
+			t.Fatalf("first CreateIntent = %+v, %v", first, err)
 		}
 
-		if _, err := m.RequestAccess(ctx, RequestAccessInput{
-			Identity: id2,
-			Pairs:    []PairInput{{Permission: "sign:commit"}},
-		}); !errors.Is(err, errRequestIDCollision) {
-			t.Fatalf("colliding RequestAccess err = %v, want %v", err, errRequestIDCollision)
+		if _, err := m.CreateIntent(ctx, id2, CreateIntentInput{Policy: signPolicy}); !errors.Is(err, errRequestIDCollision) {
+			t.Fatalf("colliding CreateIntent err = %v, want %v", err, errRequestIDCollision)
 		}
 		m.core.mu.Lock()
 		known := len(m.core.pendingByID)
@@ -176,10 +165,7 @@ func TestStaleRequestNonceRejectedOnReusedID(t *testing.T) {
 		m.core.newRequestID = func() (string, error) { return reusedID, nil }
 		m.core.mu.Unlock()
 
-		reqX, err := m.RequestAccess(ctx, RequestAccessInput{
-			Identity: id,
-			Pairs:    []PairInput{{Permission: "github:contents:read", Target: concRepo}},
-		})
+		reqX, err := m.CreateIntent(ctx, id, CreateIntentInput{Policy: readPolicy})
 		if err != nil || reqX.RequestID != reusedID {
 			t.Fatalf("reqX = %+v, %v", reqX, err)
 		}
@@ -197,10 +183,7 @@ func TestStaleRequestNonceRejectedOnReusedID(t *testing.T) {
 			t.Fatalf("X still present after grace: %v", err)
 		}
 
-		reqY, err := m.RequestAccess(ctx, RequestAccessInput{
-			Identity: id,
-			Pairs:    []PairInput{{Permission: "sign:commit"}},
-		})
+		reqY, err := m.CreateIntent(ctx, id, CreateIntentInput{Policy: signPolicy})
 		if err != nil || reqY.RequestID != reusedID {
 			t.Fatalf("reqY = %+v, %v", reqY, err)
 		}
@@ -243,7 +226,7 @@ func TestStaleRequestNonceRejectedOnReusedID(t *testing.T) {
 		if err != nil || after.State != RequestPending || after.RequestNonce != viewY.RequestNonce {
 			t.Fatalf("Y state changed after stale X actions: %+v, %v", after, err)
 		}
-		if grants := concGrantCount(t, m, reqY.SessionID); grants != 0 {
+		if grants := concGrantCount(t, m, viewY.SessionID); grants != 0 {
 			t.Fatalf("stale X action installed %d grants", grants)
 		}
 		if _, err := m.ApproveRequest(viewApproveCtx(ctx, viewY), reusedID, concApprover, nil); err != nil {
@@ -271,10 +254,7 @@ func TestStaleRequestNonceRejectedOnReusedID(t *testing.T) {
 		}
 		m.core.mu.Unlock()
 
-		reqX, err := m.RequestAccess(ctx, RequestAccessInput{
-			Identity: id,
-			Pairs:    []PairInput{{Permission: "sign:commit"}},
-		})
+		reqX, err := m.CreateIntent(ctx, id, CreateIntentInput{Policy: signPolicy})
 		if err != nil || reqX.RequestID != reusedID {
 			t.Fatalf("reqX = %+v, %v", reqX, err)
 		}
@@ -289,12 +269,9 @@ func TestStaleRequestNonceRejectedOnReusedID(t *testing.T) {
 		// Fill and overflow maxTerminalPerIdentity at the exact same clock timestamp to evict X.
 		nextID.Store("")
 		for range maxTerminalPerIdentity {
-			r, err := m.RequestAccess(ctx, RequestAccessInput{
-				Identity: id,
-				Pairs:    []PairInput{{Permission: "sign:commit"}},
-			})
+			r, err := m.CreateIntent(ctx, id, CreateIntentInput{Policy: signPolicy})
 			if err != nil {
-				t.Fatalf("filler RequestAccess: %v", err)
+				t.Fatalf("filler CreateIntent: %v", err)
 			}
 			if err := m.DeclineRequest(requestNonceCtx(ctx, m, r.RequestID), r.RequestID, concApprover, nil); err != nil {
 				t.Fatalf("filler DeclineRequest: %v", err)
@@ -303,10 +280,7 @@ func TestStaleRequestNonceRejectedOnReusedID(t *testing.T) {
 
 		// Recreate Y with the reused ID at the exact same fixedNow timestamp.
 		nextID.Store(reusedID)
-		reqY, err := m.RequestAccess(ctx, RequestAccessInput{
-			Identity: id,
-			Pairs:    []PairInput{{Permission: "sign:commit"}},
-		})
+		reqY, err := m.CreateIntent(ctx, id, CreateIntentInput{Policy: signPolicy})
 		if err != nil || reqY.RequestID != reusedID {
 			t.Fatalf("reqY = %+v, %v", reqY, err)
 		}
@@ -362,10 +336,7 @@ func TestLongPollRejectsReusedRequestIDAfterEviction(t *testing.T) {
 				}
 				m.core.mu.Unlock()
 
-				reqX, err := m.RequestAccess(ctx, RequestAccessInput{
-					Identity: idA,
-					Pairs:    []PairInput{{Permission: "sign:commit"}},
-				})
+				reqX, err := m.CreateIntent(ctx, idA, CreateIntentInput{Policy: signPolicy})
 				if err != nil || reqX.RequestID != reusedID {
 					t.Fatalf("reqX = %+v, %v", reqX, err)
 				}
@@ -379,10 +350,7 @@ func TestLongPollRejectsReusedRequestIDAfterEviction(t *testing.T) {
 				// Create a genuine second request Y on idB, then atomically end and evict X
 				// and place Y under the reused ID (owned by ownerY) while the waiter is waking
 				// up to re-acquire core.mu, directly exercising the pr != orig re-check.
-				reqY, err := m.RequestAccess(ctx, RequestAccessInput{
-					Identity: idB,
-					Pairs:    []PairInput{{Permission: "github:contents:read", Target: concRepo}},
-				})
+				reqY, err := m.CreateIntent(ctx, idB, CreateIntentInput{Policy: readPolicy})
 				if err != nil || reqY.RequestID != "bbbbbbbb" {
 					t.Fatalf("reqY = %+v, %v", reqY, err)
 				}
@@ -425,13 +393,13 @@ func TestLongPollRejectsReusedRequestIDAfterEviction(t *testing.T) {
 				m.core.mu.Unlock()
 
 				waited := controlResult[requestView](t, <-waiter, http.StatusOK)
-				if waited.RequestID != reusedID || waited.Status != RequestDeclined || len(waited.Pairs) != 1 || waited.Pairs[0].Permission != "sign:commit" {
+				if waited.RequestID != reusedID || waited.Status != RequestDeclined || waited.IntentID != reqX.IntentID {
 					t.Fatalf("waiter after ID reuse returned %+v, want original declined sign:commit request X", waited)
 				}
 				if sameIdentity {
 					// Confirm a fresh poll sees Y, proving the waiter rendered its own held record X rather than Y.
 					got := controlResult[requestView](t, control(m, ctx, peerA, http.MethodGet, routeRequests+"/"+reusedID, ""), http.StatusOK)
-					if got.Status != RequestPending || len(got.Pairs) != 1 || got.Pairs[0].Permission != "github:contents:read" {
+					if got.Status != RequestPending || got.IntentID != reqY.IntentID {
 						t.Fatalf("fresh poll for reused ID = %+v, want pending replacement request Y", got)
 					}
 				}
@@ -450,9 +418,8 @@ func TestPendingStatusRejectsReusedIDBetweenPolls(t *testing.T) {
 		m.core.newRequestID = func() (string, error) { return reusedID, nil }
 		m.core.mu.Unlock()
 
-		first := controlResult[submission](t, control(m, ctx, peer, http.MethodPost, routeRequests,
-			`{"pairs":[{"permission":"sign:commit"}]}`), http.StatusOK)
-		findPollPath := func(add submission) string {
+		first := controlResult[CreateIntentResult](t, control(m, ctx, peer, http.MethodPost, routeIntents, fmt.Sprintf(`{"policy":%q}`, signPolicy)), http.StatusOK)
+		findPollPath := func(add CreateIntentResult) string {
 			t.Helper()
 			// Read directly from the wire so the same test can exercise a
 			// server whose list schema predates pending generations.
@@ -480,8 +447,7 @@ func TestPendingStatusRejectsReusedIDBetweenPolls(t *testing.T) {
 			t.Fatal(err)
 		}
 		time.Sleep(m.core.terminalGrace + time.Second)
-		replacement := controlResult[submission](t, control(m, ctx, peer, http.MethodPost, routeRequests,
-			`{"pairs":[{"permission":"github:contents:read","target":"`+concRepo+`"}]}`), http.StatusOK)
+		replacement := controlResult[CreateIntentResult](t, control(m, ctx, peer, http.MethodPost, routeIntents, fmt.Sprintf(`{"policy":%q}`, readPolicy)), http.StatusOK)
 		if replacement.PendingID != reusedID {
 			t.Fatalf("replacement pending ID = %q, want reuse of %q", replacement.PendingID, reusedID)
 		}
@@ -491,7 +457,7 @@ func TestPendingStatusRejectsReusedIDBetweenPolls(t *testing.T) {
 			t.Fatalf("old poll error = %+v, want pending_request_gone", problem)
 		}
 		view = controlResult[requestView](t, control(m, ctx, peer, http.MethodGet, findPollPath(replacement), ""), http.StatusOK)
-		if view.Status != RequestPending || len(view.Pairs) != 1 || view.Pairs[0].Permission != "github:contents:read" {
+		if view.Status != RequestPending || view.IntentID != replacement.IntentID {
 			t.Fatalf("fresh poll = %+v, want pending replacement", view)
 		}
 	})

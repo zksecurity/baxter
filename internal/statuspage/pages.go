@@ -2,7 +2,6 @@ package statuspage
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -429,6 +428,8 @@ var permissionActions = map[string]string{
 	githubpolicy.PermIssuesWrite:       "GitHub Issues:Write",
 	githubpolicy.PermActionsRead:       "GitHub Actions:Read",
 	githubpolicy.PermActionsWrite:      "GitHub Actions:Write",
+	githubpolicy.PermProjectsList:      "GitHub Projects:List",
+	githubpolicy.PermProjectsResolve:   "GitHub Projects:Resolve",
 	githubpolicy.PermProjectsRead:      "GitHub Projects:Read",
 	githubpolicy.PermProjectsWrite:     "GitHub Projects:Write",
 	"hcloud:read":                      "Hetzner Cloud:Read",
@@ -503,36 +504,10 @@ func newPermissionRow(pair grants.Pair, repoName string, scope []grants.Pair) (p
 }
 
 type intentApproveView struct {
-	Policy string // in Datalog, or empty
-	Text   string
-	Term   grantTerm
-	Rules  []policyRule // of Policy
-}
-
-// policyRule is a rule of a policy in words. One that Baxter cannot put in words has only Code.
-type policyRule struct {
-	Deny        bool
-	Words, Code string
-}
-
-func policyRules(policy, agent string) []policyRule {
-	if policy == "" {
-		return nil
-	}
-	lines, err := convscope.Describe(policy, "agent/"+agent+"/")
-	if err != nil {
-		return nil // the policy itself is on the page
-	}
-	var out []policyRule
-	for _, l := range lines {
-		rule := policyRule{Deny: l.Deny, Code: l.Rule}
-		if l.Known() {
-			parts := []string{l.Service, cmp.Or(l.Target, l.Any), l.Action, l.Object}
-			rule.Words = strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), ", ")
-		}
-		out = append(out, rule)
-	}
-	return out
+	Policy  string // in Datalog, or empty
+	Text    string
+	Term    grantTerm
+	Display *convscope.PolicyView
 }
 
 type approveViewData struct {
@@ -620,9 +595,14 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		data.Intent = &intentApproveView{
 			Text:   view.Intent.Text,
 			Policy: view.Intent.Policy,
-			Rules:  policyRules(view.Intent.Policy, view.Identity.Name),
-			Term:   term,
+
+			Term: term,
 		}
+		if view.Intent.Policy != "" {
+			p := convscope.PolicyPage{Library: view.Library, Agent: identity.Name, Prefix: "agent/" + identity.Name + "/", Policy: view.Intent.Policy}.View()
+			data.Intent.Display = &p
+		}
+
 	}
 	if len(view.Pairs) == 0 {
 		data.CanDecide = view.State == credservice.RequestPending
@@ -1162,18 +1142,17 @@ func (h *Handler) writeReview(w http.ResponseWriter, r *http.Request, sess *uiSe
 }
 
 type activeIntentView struct {
-	PolicyVersion   int
-	Anchor          string
-	RequestID       string
-	AuthorityID     string
-	ID              string
-	Text            string
-	Lifetime        string
-	Term            grantTerm
-	ApprovedBy      string
-	ExpiresAt       string
-	CachedDecisions int
-	CanManage       bool
+	PolicyVersion int
+	Anchor        string
+	RequestID     string
+	AuthorityID   string
+	ID            string
+	Text          string
+	Lifetime      string
+	Term          grantTerm
+	ApprovedBy    string
+	ExpiresAt     string
+	CanManage     bool
 }
 
 type activeAgent struct {
@@ -1468,18 +1447,17 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				requestID = it.RequestID
 			}
 			activeIntents = append(activeIntents, activeIntentView{
-				Anchor:          fmt.Sprintf("intent-%d-%d", agentIdx, intentIdx),
-				RequestID:       requestID,
-				AuthorityID:     identity.ID,
-				ID:              it.ID,
-				Text:            it.Text,
-				PolicyVersion:   it.PolicyVersion,
-				Lifetime:        it.Lifetime,
-				Term:            term,
-				ApprovedBy:      it.ApprovedBy,
-				ExpiresAt:       displayDate(it.ExpiresAt),
-				CachedDecisions: it.CachedDecisions,
-				CanManage:       data.CanRevokeAll || it.OwnedByActor,
+				Anchor:        fmt.Sprintf("intent-%d-%d", agentIdx, intentIdx),
+				RequestID:     requestID,
+				AuthorityID:   identity.ID,
+				ID:            it.ID,
+				Text:          it.Text,
+				PolicyVersion: it.PolicyVersion,
+				Lifetime:      it.Lifetime,
+				Term:          term,
+				ApprovedBy:    it.ApprovedBy,
+				ExpiresAt:     displayDate(it.ExpiresAt),
+				CanManage:     data.CanRevokeAll || it.OwnedByActor,
 			})
 		}
 		agent := activeAgent{Label: label,

@@ -15,18 +15,15 @@ import (
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 )
 
-// policyFixture has rules that Alice approves, one that only Bob does, and no model that answers.
+// policyFixture has rules that the owner can approve, others the client forbids, and no model that answers.
 func policyFixture(t *testing.T, change func(*config.Config)) (*Manager, *lockedAuditBuffer, Identity, *fakeDeciderState) {
 	t.Helper()
 	srv, model := newFakeDeciderServer(t, func(*http.Request, []byte) (int, string) { return http.StatusInternalServerError, "" })
 	cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
-	cfg.CredentialGroups["work"] = []string{"github:contents:read acme/*", "github:contents:write acme/*@*", "ssh:staging:readonly:exec staging", "sign:commit"}
-	cfg.CredentialGroups["bobs"] = []string{"github:contents:read bobs/*"}
-	cfg.Access = map[string]*config.AccessEntry{
-		config.BuiltinPermRevoke: {Principals: []string{"user:alice"}},
-		"work":                   {Principals: []string{"user:alice"}},
-		"bobs":                   {Principals: []string{"user:bob"}},
-	}
+	testPolicy(cfg, `approval() :- request("gh.read",R), matches(R,"acme/.*").
+approval() :- request("git.push",R), matches(R,"github[.]com/acme/.*").
+approval() :- request("ssh.exec","staging","readonly").
+approval() :- request("sign.commit").`)
 	cfg.Boxes = map[string]sshpolicy.BoxConfig{"staging": {Host: "staging.example", HostKey: "k", Accounts: accountsForTest("readonly")}}
 	if change != nil {
 		change(cfg)
@@ -74,7 +71,7 @@ func TestApprovedPolicyGives(t *testing.T) {
 		t.Errorf("a stranger reviews it: %v", err)
 	}
 	view, err := m.ReviewRequest(t.Context(), created.RequestID, "alice", nil)
-	if err != nil || view.Intent.Policy != readAndPush || len(view.Intent.Ceiling) != 4 {
+	if err != nil || view.Intent.Policy != readAndPush || len(view.Intent.Ceiling) != 1 {
 		t.Fatalf("what Alice sees: %+v, %v", view.Intent, err)
 	}
 	approveIntentForTest(t, m, created.RequestID, "alice")
@@ -161,7 +158,7 @@ func TestBadPolicyRefused(t *testing.T) {
 
 // Each command is decided, and works without a decider in the configuration.
 func TestApprovedPolicyForCommands(t *testing.T) {
-	m, _, id, _ := policyFixture(t, func(cfg *config.Config) { cfg.Decider = nil })
+	m, _, id, _ := policyFixture(t, func(cfg *config.Config) { cfg.PolicyAgent = nil })
 	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("ssh.exec", "staging", "readonly", "uptime").`})
 	pair := concPair(t, "ssh:staging:readonly:exec", "staging")
 	for command, want := range map[string]bool{"uptime": true, "reboot": false, "": false} {
@@ -174,8 +171,8 @@ func TestApprovedPolicyForCommands(t *testing.T) {
 // github:api is the whole account. A policy that allows one request to the API gives only that one.
 func TestApprovedPolicyForGitHubAPI(t *testing.T) {
 	m, _, id, _ := policyFixture(t, func(cfg *config.Config) {
-		cfg.Decider = nil
-		cfg.CredentialGroups["work"] = append(cfg.CredentialGroups["work"], "github:api")
+		cfg.PolicyAgent = nil
+		testPolicy(cfg, `approval() :- request("gh.api").`)
 	})
 	askPolicy(t, m, id, CreateIntentInput{Policy: `allow() :- request("gh.api", "GET", "api.github.com/user/keys").`})
 	try := func(request string, want bool) {
@@ -198,7 +195,9 @@ func TestApprovedPolicyForGitHubAPI(t *testing.T) {
 
 // Approving another message leaves the approved policies and previous messages in place.
 func TestPolicyNextToIntent(t *testing.T) {
-	m, _, id, _ := policyFixture(t, func(cfg *config.Config) { cfg.Access["work"].Auto = true })
+	m, _, id, _ := policyFixture(t, func(cfg *config.Config) {
+		testPolicy(cfg, `approval() :- request("gh.read"). auto() :- request("gh.read").`)
+	})
 	can := func(target string) bool {
 		_, err := authorizeTool(t, m, id, "github:contents:read", target)
 		return err == nil

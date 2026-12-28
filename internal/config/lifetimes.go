@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -104,38 +103,6 @@ func (e *LifetimesError) Error() string {
 
 func (e *LifetimesError) Unwrap() error { return ErrInvalidLifetimes }
 
-// decodeRuleLifetimes decodes the lifetimes mapping of an access entry at
-// path: only idle and max, each once.
-func decodeRuleLifetimes(node *yaml.Node, path string) (LifetimeBounds, error) {
-	var b LifetimeBounds
-	if node.Kind != yaml.MappingNode {
-		return b, &LifetimesError{Reason: LifetimesInvalidType, Path: path}
-	}
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		field, value := node.Content[i].Value, node.Content[i+1]
-		var dst **Lifetime
-		switch field {
-		case "idle":
-			dst = &b.Idle
-		case "max":
-			dst = &b.Max
-		default:
-			return b, &LifetimesError{Reason: LifetimesUnknownField, Path: path, Field: field}
-		}
-		if *dst != nil {
-			return b, &LifetimesError{Reason: LifetimesDuplicateField, Path: path, Field: field}
-		}
-		var l Lifetime
-		if err := l.UnmarshalYAML(value); err != nil {
-			return b, &LifetimesError{Reason: LifetimesInvalidValue, Path: path, Field: field}
-		}
-		*dst = &l
-	}
-	return b, nil
-}
-
-// validate checks that an idle timeout set alongside a maximum lifetime
-// does not exceed it. Values are range-checked when decoded.
 func (b LifetimeBounds) validate(path string) error {
 	if b.Idle != nil && b.Max != nil && b.Idle.Std() > b.Max.Std() {
 		return &LifetimesError{Reason: LifetimesIdleExceedsMax, Path: path}
@@ -175,165 +142,45 @@ func (g GrantLifetime) Default() (d time.Duration, refresh bool) {
 // looser reports whether g is a looser choice than than: a larger maximum
 // (none counts as the largest), or the same maximum with a longer idle
 // timeout (none, a fixed grant for the maximum, counts as the longest).
-// Used to pick the tightest of several covering entries.
-func (g GrantLifetime) looser(than GrantLifetime) bool {
-	inf := grantval.MaxLifetime + 1
-	orInf := func(d time.Duration) time.Duration {
-		if d == 0 {
-			return inf
-		}
-		return d
-	}
-	if gm, tm := orInf(g.Max), orInf(than.Max); gm != tm {
-		return gm > tm
-	}
-	return orInf(g.Idle) > orInf(than.Idle)
-}
 
-// entryLifetime is the lifetime of grants made by entry: its own idle and
-// max where set, Baxter-wide ones otherwise. An idle timeout at or
-// above the maximum is dropped: the grant is fixed and ends at the maximum.
-func (c *Config) entryLifetime(entry *AccessEntry) GrantLifetime {
+func (c *Config) GatewayLifetime() GrantLifetime {
 	lt := GrantLifetime{Idle: c.Lifetimes.Idle.Std(), Max: c.Lifetimes.Max.Std()}
-	if entry != nil {
-		if entry.Lifetimes.Idle != nil {
-			lt.Idle = entry.Lifetimes.Idle.Std()
-		}
-		if entry.Lifetimes.Max != nil {
-			lt.Max = entry.Lifetimes.Max.Std()
-		}
-	}
 	if lt.HasMax() && lt.Idle >= lt.Max {
 		lt.Idle = 0
 	}
 	return lt
 }
 
-// GrantLifetime returns the effective idle timeout and maximum lifetime of
-// a grant for terms. Every access entry whose rules cover terms counts,
-// with approvers or approval-free: of their lifetimes (each its own values,
-// or Baxter-wide ones where unset) the one with the smallest maximum
-// applies with its idle timeout, and among equal maximums the shortest
-// idle timeout. Without a covering entry Baxter-wide values apply.
-func (c *Config) GrantLifetime(terms ApprovalPair) GrantLifetime {
-	var best GrantLifetime
-	found := false
-	for _, p := range c.groupPaths() {
-		if !c.matchesAccess(p, terms) {
-			continue
-		}
-		if lt := c.entryLifetime(p.entry); !found || best.looser(lt) {
-			best, found = lt, true
-		}
+func (c *Config) GrantLifetime(_ ApprovalPair) GrantLifetime { return c.GatewayLifetime() }
+func (c *Config) IntentLifetime(_ string) GrantLifetime      { return c.GatewayLifetime() }
+
+func decodeRuleLifetimes(node *yaml.Node, path string) (LifetimeBounds, error) {
+	var b LifetimeBounds
+	if node.Kind != yaml.MappingNode {
+		return b, &LifetimesError{Reason: LifetimesInvalidType, Path: path}
 	}
-	if !found {
-		return c.entryLifetime(nil)
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		field, value := node.Content[i].Value, node.Content[i+1]
+		var dst **Lifetime
+		switch field {
+		case "idle":
+			dst = &b.Idle
+		case "max":
+			dst = &b.Max
+		default:
+			return b, &LifetimesError{Reason: LifetimesUnknownField, Path: path, Field: field}
+		}
+		if *dst != nil {
+			return b, &LifetimesError{Reason: LifetimesDuplicateField, Path: path, Field: field}
+		}
+		var l Lifetime
+		if err := l.UnmarshalYAML(value); err != nil {
+			return b, &LifetimesError{Reason: LifetimesInvalidValue, Path: path, Field: field}
+		}
+		*dst = &l
 	}
-	return best
+	return b, nil
 }
 
-// StandingIdle is how long a record of standing access lasts without use:
-// Baxter-wide idle timeout, or the maximum lifetime without one.
-// Standing access is not a grant, so no rule's lifetimes apply to it.
-func (l LifetimesConfig) StandingIdle() time.Duration {
-	if d := l.Idle.Std(); d > 0 {
-		return d
-	}
-	return l.Max.Std()
-}
-
-// RuleLifetime is a credential rule whose access entry sets its own
-// lifetimes, with the entry's effective idle timeout (zero for a fixed
-// grant) and maximum lifetime (zero for none). Group names and approvers
-// are not included.
-type RuleLifetime struct {
-	Permission string
-	Target     string
-	Idle       time.Duration
-	Max        time.Duration
-}
-
-// RuleLifetimes returns the rules of the access mappings for client that
-// set their own lifetimes, sorted by permission, target, then the tighter
-// terms first, without duplicates. Every other rule has Baxter-wide
-// lifetimes.
-func (c *Config) RuleLifetimes(client string) []RuleLifetime {
-	var out []RuleLifetime
-	for _, p := range c.clientPaths(client) {
-		if p.entry.Lifetimes == (LifetimeBounds{}) {
-			continue
-		}
-		lt := c.entryLifetime(p.entry)
-		for _, r := range c.rulesForGroup(p.group) {
-			out = append(out, RuleLifetime{Permission: r.Permission, Target: r.Target, Idle: lt.Idle, Max: lt.Max})
-		}
-	}
-	slices.SortFunc(out, func(a, b RuleLifetime) int {
-		if n := strings.Compare(a.Permission, b.Permission); n != 0 {
-			return n
-		}
-		if n := strings.Compare(a.Target, b.Target); n != 0 {
-			return n
-		}
-		ag, bg := GrantLifetime{a.Idle, a.Max}, GrantLifetime{b.Idle, b.Max}
-		switch {
-		case ag.looser(bg):
-			return 1
-		case bg.looser(ag):
-			return -1
-		}
-		return 0
-	})
-	return slices.Compact(out)
-}
-
-// GatewayLifetime returns Baxter-wide idle timeout and maximum
-// lifetime, which apply to pairs no entry with its own lifetimes covers.
-func (c *Config) GatewayLifetime() GrantLifetime { return c.entryLifetime(nil) }
-
-// IntentLifetime returns the effective idle timeout and maximum lifetime for
-// intents created by client. Every decider-enabled access entry available to
-// client counts: of their effective lifetimes (each entry's own lifetimes, or
-// Baxter-wide values where unset) the tightest applies — smallest maximum
-// lifetime, and among equal maximums the shortest idle timeout. When no auto
-// entry matches client, Baxter-wide lifetimes apply.
-func (c *Config) IntentLifetime(client string) GrantLifetime {
-	var best GrantLifetime
-	found := false
-	for _, p := range c.clientPaths(client) {
-		if p.entry == nil || !p.entry.Auto {
-			continue
-		}
-		if lt := c.entryLifetime(p.entry); !found || best.looser(lt) {
-			best, found = lt, true
-		}
-	}
-	if !found {
-		return c.GatewayLifetime()
-	}
-	return best
-}
-
-// DefaultStoredCreatorIdle is the idle timeout of the grants bx tokenize
-// gives the agent that stores a secret, unless tokenize.lifetimes.idle sets
-// another: long, so a secret an agent keeps using stays usable, and
-// restarted by every redemption, so one it stops using does not keep a
-// grant forever.
-const DefaultStoredCreatorIdle = 30 * 24 * time.Hour
-
-// StoredCreatorLifetime returns the effective terms of the grants bx
-// tokenize gives the storing agent. An idle timeout at or above the maximum
-// is dropped: the grants are fixed and end at the maximum.
-func (c *Config) StoredCreatorLifetime() GrantLifetime {
-	lt := GrantLifetime{Idle: DefaultStoredCreatorIdle, Max: c.Lifetimes.Max.Std()}
-	if c.Tokenize.Lifetimes.Idle != nil {
-		lt.Idle = c.Tokenize.Lifetimes.Idle.Std()
-	}
-	if c.Tokenize.Lifetimes.Max != nil {
-		lt.Max = c.Tokenize.Lifetimes.Max.Std()
-	}
-	if lt.HasMax() && lt.Idle >= lt.Max {
-		lt.Idle = 0
-	}
-	return lt
-}
+// validate checks that an idle timeout set alongside a maximum lifetime
+// does not exceed it. Values are range-checked when decoded.

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"golang.org/x/crypto/ssh"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
@@ -65,13 +67,9 @@ func TestRevokeBeforeSendStopsGit(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s/connected=%t", tc.command, tc.connected), func(t *testing.T) {
 			cfg := &config.Config{
-				Instance:         "git-revoke-before-send",
-				Lifetimes:        config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-				CredentialGroups: map[string][]string{"git": {tc.permission + " " + tc.target}},
-				Access: map[string]*config.AccessEntry{
-					config.BuiltinPermRevoke: {Principals: []string{"user:approver"}},
-					"git":                    {None: true},
-				},
+				Instance:  "git-revoke-before-send",
+				Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
+				Owner:     "approver", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 			}
 			mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(io.Discard, 50), credservice.WithGitHubRepoResolver(githubrepo.Resolve))
 			if err != nil {
@@ -83,18 +81,12 @@ func TestRevokeBeforeSendStopsGit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			grant, err := mgr.RequestAccess(t.Context(), credservice.RequestAccessInput{Identity: identity, Pairs: []credservice.PairInput{
-				{Permission: tc.permission, Target: tc.target, Lifetime: "1h"},
-			}})
-			if err != nil || !grant.GrantedImmediately {
-				t.Fatalf("grant: %+v, %v", grant, err)
-			}
-
+			grant := policytest.Approve(t, mgr, identity, gitCommandPolicy(tc.command))
 			e := newConcEnvWithAuthorizer(t, heldWatchAuth{mgr})
 			dials := 0
 			closeUpstream := func() {}
 			revoke := func() {
-				if err := mgr.RevokeGrant(t.Context(), grant.SessionID, grant.GrantID, "approver", nil); err != nil {
+				if err := mgr.RevokeIntent(t.Context(), grant.SessionID, grant.IntentID, "approver", nil); err != nil {
 					t.Errorf("revoke: %v", err)
 				}
 			}

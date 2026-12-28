@@ -4,19 +4,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/credservice"
 )
 
 func TestStorageBoxClassesPermissionsAndLabels(t *testing.T) {
 	h := newTestHarness(t)
 
-	readTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:read", Target: "staging"})
-	writeAllTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging"})
-	writeDevTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging[env=dev]"})
-	dangerDevTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:dangerous", Target: "staging[env=dev]"})
-	dangerAllTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:dangerous", Target: "staging"})
-	cloudWriteTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+	readTok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:read", Target: "staging"})
+	writeAllTok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:write", Target: "staging"})
+	writeDevTok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:write", Target: "staging[env=dev]"})
+	dangerDevTok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:dangerous", Target: "staging[env=dev]"})
+	dangerAllTok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:dangerous", Target: "staging"})
+	cloudWriteTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 
 	t.Run("read_grant", func(t *testing.T) {
 		for _, path := range []string{
@@ -212,10 +210,10 @@ func TestStorageBoxClassesPermissionsAndLabels(t *testing.T) {
 
 	t.Run("inference_routes_always_refused", func(t *testing.T) {
 		allGrantsTok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging"},
-			credservice.PairInput{Permission: "hetzner:storage:dangerous", Target: "staging"},
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"},
+			fixturePair{Permission: "hetzner:storage:write", Target: "staging"},
+			fixturePair{Permission: "hetzner:storage:dangerous", Target: "staging"},
+			fixturePair{Permission: "hcloud:write", Target: "staging"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging"},
 		)
 		inferenceCalls := []struct {
 			method string

@@ -128,6 +128,8 @@ func TestReloadRejectsGitUpstreamChanges(t *testing.T) {
 	}
 }
 
+const forwardPolicy = `allow() :- request("secret.use","openai","https://api.openai.com","GET","/").`
+
 func TestReloadForwardingChangeExpiresPendingRequest(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -141,12 +143,7 @@ func TestReloadForwardingChangeExpiresPendingRequest(t *testing.T) {
 			cfg := testConfig()
 			mgr, core := reloadTestCore(t, cfg, WithGitHubRepoResolver(githubrepo.Resolve))
 			ctx := t.Context()
-			r, err := mgr.RequestAccess(ctx, RequestAccessInput{Identity: newTestIdentity(t, mgr), Pairs: []PairInput{
-				{Permission: "token:use", Target: "https://api.openai.com", Lifetime: "1h"},
-			}})
-			if err != nil || r.Status != RequestPending {
-				t.Fatalf("request: %+v, %v", r, err)
-			}
+			r := propose(t, mgr, newTestIdentity(t, mgr), forwardPolicy)
 			next := *cfg
 			next.Secrets = maps.Clone(cfg.Secrets)
 			sec := next.Secrets["openai"]
@@ -164,25 +161,15 @@ func TestReloadForwardingChangeExpiresPendingRequest(t *testing.T) {
 }
 
 func TestAWSRoleChangeRetiresOnlyAWSAuthority(t *testing.T) {
-	cfg := testConfig()
+	cfg := concConfig(t)
 	cfg.AWS.RoleARN = "arn:aws:iam::123456789012:role/first"
-	cfg.CredentialGroups = map[string][]string{
-		"aws-auto": {"aws:ec2:DescribeInstances us-east-1", "sign:commit"}, "aws-manual": {"aws:ec2:DescribeVpcs us-east-1"},
-	}
-	cfg.Access = map[string]*config.AccessEntry{
-		"aws-auto": {None: true}, "aws-manual": {Principals: []string{"user:alice"}},
-	}
+	testPolicy(cfg, `allow() :- request("aws","ec2","DescribeInstances").
+allow() :- request("sign.commit").
+approval() :- request("aws","ec2","DescribeVpcs").`)
 	mgr, core := reloadTestCore(t, cfg)
 	peer, identity := enrollTestPeer(t, mgr)
 	ctx := t.Context()
-	res, err := mgr.RequestAccess(ctx, RequestAccessInput{Identity: identity, Lifetime: "default", Pairs: []PairInput{
-		{Permission: "aws:ec2:DescribeInstances", Target: "us-east-1"},
-		{Permission: "sign:commit"},
-		{Permission: "aws:ec2:DescribeVpcs", Target: "us-east-1"},
-	}})
-	if err != nil || len(res.AutoGrantedPairs) != 2 || res.RequestID == "" {
-		t.Fatalf("initial AWS request: %+v, %v", res, err)
-	}
+	res := propose(t, mgr, identity, `allow() :- request("aws","ec2","DescribeVpcs").`)
 	regionPair, err := grants.ParsePair("aws:ec2:DescribeInstances", "us-east-1", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -211,7 +198,7 @@ func TestAWSRoleChangeRetiresOnlyAWSAuthority(t *testing.T) {
 	}
 	fresh := admitTestPeer(t, mgr, peer)
 	if renewed, err := mgr.Authorize(ctx, fresh, regionPair); err != nil || renewed.GrantID == regionUse.GrantID {
-		t.Fatalf("expected new standing authority under the new role: %+v, %v", renewed, err)
+		t.Fatalf("expected new client authority under the new role: %+v, %v", renewed, err)
 	}
 	after, err := mgr.Authorize(ctx, fresh, keepPair)
 	if err != nil || after.GrantID != keepUse.GrantID {
@@ -222,8 +209,7 @@ func TestAWSRoleChangeRetiresOnlyAWSAuthority(t *testing.T) {
 func TestCloudflareReloadRetiresManagerAndKeepsUnchangedScope(t *testing.T) {
 	fake := cffake.New(t, false)
 	cfg := testConfig()
-	cfg.CredentialGroups = map[string][]string{"cf": {"cloudflare:workers account"}}
-	cfg.Access = map[string]*config.AccessEntry{"cf": {None: true}}
+	testPolicy(cfg, `allow() :- request("cloudflare","account").`)
 	cfg.Cloudflare = &cloudflare.Config{
 		AccountID: cffake.AccountID, APIToken: secret.New(cffake.AdminToken), EgressIPs: []string{"127.0.0.1"},
 		Scopes: map[string]cloudflare.Scope{"workers": {PermissionGroups: []string{cffake.WorkersID}}},
@@ -231,13 +217,8 @@ func TestCloudflareReloadRetiresManagerAndKeepsUnchangedScope(t *testing.T) {
 	mgr, core := reloadTestCore(t, cfg, WithCloudflareOptions(cloudflare.WithBaseURL(fake.BaseURL()), cloudflare.WithUpstreamCA(fake.CAPEM), cloudflare.WithSweepInterval(10*time.Millisecond)))
 	peer, identity := enrollTestPeer(t, mgr)
 	ctx := t.Context()
-	res, err := mgr.RequestAccess(ctx, RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []PairInput{
-		{Permission: "cloudflare:workers", Target: "account"},
-	}})
-	if err != nil || !res.GrantedImmediately {
-		t.Fatalf("Cloudflare grant: %+v, %v", res, err)
-	}
-	pair := res.Pairs[0]
+	pair := concPair(t, "cloudflare:workers", "account")
+	ctx = WithRequest(ctx, "GET", "/client/v4/accounts")
 	before, err := mgr.Authorize(ctx, identity, pair)
 	if err != nil {
 		t.Fatal(err)
@@ -302,8 +283,8 @@ func TestCloudflareReloadTokenLifetimeAppliesToNextMintAndExtension(t *testing.T
 	fake.SetClock(clock)
 
 	cfg := testConfig()
-	cfg.CredentialGroups = map[string][]string{"cf": {"cloudflare:workers account", "cloudflare:dns *"}}
-	cfg.Access = map[string]*config.AccessEntry{"cf": {None: true}}
+	testPolicy(cfg, `allow() :- request("cloudflare","account").
+allow() :- request("cloudflare","example.com").`)
 	cfg.Cloudflare = &cloudflare.Config{
 		AccountID: cffake.AccountID, APIToken: secret.New(cffake.AdminToken), EgressIPs: []string{"127.0.0.1"},
 		Scopes: map[string]cloudflare.Scope{
@@ -321,14 +302,8 @@ func TestCloudflareReloadTokenLifetimeAppliesToNextMintAndExtension(t *testing.T
 	)
 	peer, identity := enrollTestPeer(t, mgr)
 	ctx := t.Context()
-	res, err := mgr.RequestAccess(ctx, RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []PairInput{
-		{Permission: "cloudflare:workers", Target: "account"},
-		{Permission: "cloudflare:dns", Target: "example.com"},
-	}})
-	if err != nil || !res.GrantedImmediately {
-		t.Fatalf("Cloudflare grant: %+v, %v", res, err)
-	}
-	workersAuth, err := mgr.Authorize(ctx, identity, res.Pairs[0])
+	ctx = WithRequest(ctx, "GET", "/client/v4/accounts")
+	workersAuth, err := mgr.Authorize(ctx, identity, concPair(t, "cloudflare:workers", "account"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +354,7 @@ func TestCloudflareReloadTokenLifetimeAppliesToNextMintAndExtension(t *testing.T
 	}
 
 	// Next mint uses the reloaded 4m cap.
-	dnsAuth, err := mgr.Authorize(ctx, admitTestPeer(t, mgr, peer), res.Pairs[1])
+	dnsAuth, err := mgr.Authorize(ctx, admitTestPeer(t, mgr, peer), concPair(t, "cloudflare:dns", "example.com"))
 	if err != nil {
 		t.Fatalf("DNS grant did not survive token_lifetime reload: %v", err)
 	}
@@ -424,15 +399,10 @@ func TestReloadForwardingChangeRequiresFreshHumanApproval(t *testing.T) {
 	mgr, core := reloadTestCore(t, cfg)
 	peer, identity := enrollTestPeer(t, mgr)
 	ctx := t.Context()
-	input := RequestAccessInput{Identity: identity, Pairs: []PairInput{
-		{Permission: "token:use", Target: "openai@https://api.openai.com", Lifetime: "never"},
-	}}
-	req, err := mgr.RequestAccess(ctx, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	approveRequest(t, mgr, req.RequestID)
-	use, err := mgr.Authorize(ctx, identity, req.Pairs[0])
+	ctx = WithRequest(ctx, "GET", "/")
+	pair := concPair(t, "token:use", "openai@https://api.openai.com")
+	approveRules(t, mgr, identity, forwardPolicy)
+	use, err := mgr.Authorize(ctx, identity, pair)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,16 +417,13 @@ func TestReloadForwardingChangeRequiresFreshHumanApproval(t *testing.T) {
 	if !isClosed(use.Done) {
 		t.Fatal("changed forwarding policy left the existing grant active")
 	}
-	input.Identity = admitTestPeer(t, mgr, peer)
-	if _, err := mgr.Authorize(ctx, input.Identity, req.Pairs[0]); err == nil {
+	identity = admitTestPeer(t, mgr, peer)
+	if _, err := mgr.Authorize(ctx, identity, pair); err == nil {
 		t.Fatal("existing approval authorized changed forwarding policy")
 	}
-	request, err := mgr.RequestAccess(ctx, input)
-	if err != nil || request.Status != RequestPending {
-		t.Fatalf("changed forwarding policy did not require a new approval: %+v, %v", request, err)
-	}
+	request := propose(t, mgr, identity, forwardPolicy)
 	approveRequest(t, mgr, request.RequestID)
-	if _, err := mgr.Authorize(ctx, input.Identity, req.Pairs[0]); err != nil {
+	if _, err := mgr.Authorize(ctx, identity, pair); err != nil {
 		t.Fatalf("new approval did not authorize changed forwarding policy: %v", err)
 	}
 }
@@ -597,26 +564,21 @@ func TestReloadRevokesGitHubTokenAuthority(t *testing.T) {
 		{"API base", func(g *githubpolicy.GitHubConfig) { g.APIBaseURL = "https://api.example.invalid" }},
 	} {
 		t.Run(change.name, func(t *testing.T) {
-			for _, kind := range []string{"grant", "standing"} {
+			for _, kind := range []string{"grant", "client"} {
 				t.Run(kind, func(t *testing.T) {
 					cfg := testConfig()
 					cfg.GitHub.Token = secret.New("original")
-					cfg.CredentialGroups = map[string][]string{"native": {githubpolicy.PermAPI}}
-					access := &config.AccessEntry{Principals: []string{"user:approver-1"}}
-					if kind == "standing" {
-						access = &config.AccessEntry{None: true}
+					const rule = `allow() :- request("gh.api","GET","api.github.com/emojis").`
+					if kind == "client" {
+						testPolicy(cfg, rule)
 					}
-					cfg.Access = map[string]*config.AccessEntry{"native": access}
 					mgr, core := reloadTestCore(t, cfg)
 					peer, identity := enrollTestPeer(t, mgr)
 					ctx := t.Context()
+					ctx = WithGitHubRequest(ctx, "GET api.github.com/emojis")
 					pair := grants.Pair{Permission: githubpolicy.PermAPI}
 					if kind == "grant" {
-						pending, err := mgr.RequestAccess(ctx, RequestAccessInput{Identity: identity, Pairs: []PairInput{{Permission: pair.Permission}}})
-						if err != nil || pending.RequestID == "" {
-							t.Fatalf("request GitHub token: %+v, %v", pending, err)
-						}
-						approveRequest(t, mgr, pending.RequestID)
+						approveRules(t, mgr, identity, rule)
 					}
 					use, err := mgr.Authorize(ctx, identity, pair)
 					if err != nil {
@@ -637,7 +599,7 @@ func TestReloadRevokesGitHubTokenAuthority(t *testing.T) {
 							t.Fatalf("old approval still usable after reload: %+v, %v", after, err)
 						}
 					} else if err != nil || after.GrantID == use.GrantID {
-						t.Fatalf("standing rule did not create a fresh record: %+v, %v", after, err)
+						t.Fatalf("client policy did not create a fresh record: %+v, %v", after, err)
 					}
 				})
 			}

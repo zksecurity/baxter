@@ -2,12 +2,12 @@ package credservice
 
 import (
 	"bytes"
+	"maps"
 	"net/http"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
@@ -16,9 +16,12 @@ import (
 func TestHumanApprovalsAcrossRestart(t *testing.T) {
 	for _, mode := range []string{"live", "revoked", "expired", "disabled", "damaged"} {
 		t.Run(mode, func(t *testing.T) {
-			srv, calls := newFakeDeciderServer(t, func(*http.Request, []byte) (int, string) { return 200, openAIApproveAtJSON("gpt-6-luna", 0.95) })
+			const text = "Inspect repository state for the release"
+			srv, calls := newFakeDeciderServer(t, func(*http.Request, []byte) (int, string) {
+				return 200, policyResponse(text, `allow() :- request("gh.read","acme/implicit").`)
+			})
 			now, advance := reviewTestClock()
-			cfg := enrolled.Config(t, intentTestConfig(t, srv.URL+"/v1/decisions"), now())
+			cfg := enrolled.Config(t, intentTestConfig(t, srv.URL+"/v1/responses"), now())
 			open := func() *Manager {
 				m, err := NewUnlocked(cfg, nil, WithClock(now), WithDeciderHTTPClient(srv.Client()), WithGitHubRepoResolver(githubrepo.Resolve))
 				if err != nil {
@@ -29,9 +32,7 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 			}
 			m := open()
 			req, id := enrollTestPeer(t, m)
-			const text = "Inspect repository state for the release"
-			input := RequestAccessInput{Identity: id, Intent: &CreateIntentInput{Text: text, Lifetime: "1h", Refresh: new(false)}, Pairs: []PairInput{{Permission: "github:contents:read", Target: "acme/manual"}}, Lifetime: "1h", Refresh: new(false), public: true}
-			pending, err := m.RequestAccess(t.Context(), input)
+			pending, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text, Lifetime: "1h", Refresh: new(false)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -59,10 +60,7 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 			}
 			if mode == "revoked" {
 				ctx := WithActorIdentity(t.Context(), "https://idp.example.com", "alice")
-				if err := m.RevokeGrant(ctx, pending.SessionID, approved.GrantID, "alice", nil); err != nil {
-					t.Fatal(err)
-				}
-				if err := m.RevokeIntent(ctx, pending.SessionID, approved.IntentID, "alice", nil); err != nil {
+				if err := m.RevokeIntent(ctx, automatic.SessionID, approved.IntentID, "alice", nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -73,7 +71,8 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 			case "expired":
 				advance(time.Hour)
 			case "disabled":
-				cfg.Intents = new(false)
+				cfg.PolicyAgent = nil
+				testPolicy(cfg, `approval() :- request("gh.read",R), matches(R,"acme/.*").`)
 			case "damaged":
 				data[len(data)-1] ^= 1
 				if err := os.WriteFile(path, data, 0600); err != nil {
@@ -98,14 +97,6 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 			} else if len(list.Intents) != 0 {
 				t.Fatal("unexpected restored intent")
 			}
-			manual, err := authorizeTool(t, m, id, "github:contents:read", "acme/manual")
-			if mode == "live" || mode == "disabled" {
-				if err != nil || manual.GrantID != approved.GrantID || !manual.ExpiresAt.Equal(approved.ExpiresAt) {
-					t.Fatalf("manual: %+v %v", manual, err)
-				}
-			} else if err == nil {
-				t.Fatal("invalid manual grant restored")
-			}
 			fresh, err := authorizeTool(t, m, id, "github:contents:read", "acme/implicit")
 			if mode == "live" {
 				if err != nil || fresh.GrantID == automatic.GrantID || calls.callCount() != 2 {
@@ -118,32 +109,43 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestExplicitAddBypassesIntent(t *testing.T) {
-	srv, calls := newFakeDeciderServer(t, func(*http.Request, []byte) (int, string) { return 200, openAIApproveAtJSON("gpt-6-luna", 0.95) })
-	cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
-	m, _, id := newIntentTestManager(t, cfg, srv.Client(), nil)
-	request, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Read acme/app"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	approveIntentForTest(t, m, request.RequestID, "alice")
-	add := func(wantCalls int) {
-		res, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: id, Pairs: []PairInput{{Permission: "github:contents:read", Target: "acme/app"}}, Lifetime: "5m", public: true})
-		if err != nil || res.Status != RequestPending || calls.callCount() != wantCalls {
-			t.Fatalf("explicit request: %+v %v calls=%d", res, err, calls.callCount())
+func TestApprovedPolicySurvivesRestartWithoutReusingDecisions(t *testing.T) {
+	cfg := enrolled.Config(t, testConfig(), time.Now())
+	open := func() *Manager {
+		m, err := NewUnlocked(cfg, nil, WithGitHubRepoResolver(githubrepo.Resolve))
+		if err != nil {
+			t.Fatal(err)
 		}
-		clearPendingForTest(t, m, id)
+		t.Cleanup(func() { _ = m.Close() })
+		return m
 	}
-	add(0)
-	grant, err := authorizeTool(t, m, id, "github:contents:read", "acme/app")
+	m := open()
+	peer, id := enrollTestPeer(t, m)
+	intent := approveRules(t, m, id, readPolicy)
+	first, err := m.Authorize(t.Context(), id, timingPair(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	add(1)
-	if _, err := m.core.release(t.Context(), id, releaseInput{GrantIDs: []string{grant.GrantID}}); err != nil {
+	if err := m.Close(); err != nil {
 		t.Fatal(err)
 	}
-	add(1)
+	m = open()
+	id = admitTestPeer(t, m, peer)
+	fresh, err := m.Authorize(t.Context(), id, timingPair(t))
+	if err != nil || first.GrantID == fresh.GrantID {
+		t.Fatalf("restored policy: %v", err)
+	}
+	if _, err := m.DeleteIntent(t.Context(), id, intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m = open()
+	id = admitTestPeer(t, m, peer)
+	if _, err := m.Authorize(t.Context(), id, timingPair(t)); err == nil {
+		t.Fatal("withdrawn policy was restored")
+	}
 }
 
 func TestDisableIntentsDuringDecision(t *testing.T) {
@@ -151,9 +153,9 @@ func TestDisableIntentsDuringDecision(t *testing.T) {
 	srv, _ := newFakeDeciderServer(t, func(*http.Request, []byte) (int, string) {
 		close(started)
 		<-finish
-		return 200, openAIApproveAtJSON("gpt-6-luna", 0.95)
+		return 200, policyResponse("Read acme/app", `allow() :- request("gh.read","acme/app").`)
 	})
-	cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
+	cfg := intentTestConfig(t, srv.URL+"/v1/responses")
 	m, _, _ := newIntentTestManager(t, cfg, srv.Client(), nil)
 	peer, id := enrollTestPeer(t, m)
 	first, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Read acme/app"})
@@ -179,7 +181,9 @@ func TestDisableIntentsDuringDecision(t *testing.T) {
 		t.Fatal("decision timed out")
 	}
 	next := *m.core.cfg
-	next.Intents = new(false)
+	next.PolicyAgent = nil
+	next.Clients = maps.Clone(next.Clients)
+	testPolicy(&next, `approval() :- request("gh.read").`)
 	err = m.applyConfig(m.core, &next, nil)
 	close(finish)
 	if err != nil {
@@ -189,10 +193,11 @@ func TestDisableIntentsDuringDecision(t *testing.T) {
 		t.Fatal("decision survived policy change")
 	}
 	id = admitTestPeer(t, m, peer)
-	if _, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: id, Intent: &CreateIntentInput{Text: "Denied"}, Pairs: []PairInput{{Permission: pair.Permission, Target: pair.Target.String()}}}); err == nil {
-		t.Fatal("combined request accepted")
+	if _, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Denied"}); err == nil {
+		t.Fatal("disabled source accepted a message")
 	}
-	next.Intents = nil
+	next.PolicyAgent = cfg.PolicyAgent
+	next.Clients = cfg.Clients
 	if err := m.applyConfig(m.core, &next, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -201,30 +206,4 @@ func TestDisableIntentsDuringDecision(t *testing.T) {
 	if err != nil || len(list.Intents) != 0 {
 		t.Fatalf("intent revived: %+v %v", list, err)
 	}
-}
-
-func TestRestartPreservesRemainingRedemptions(t *testing.T) {
-	cfg := enrolled.Config(t, rawConfig(), time.Now())
-	cfg.Access["raw-auto"] = &config.AccessEntry{Principals: []string{"user:approver-1"}, MaxRedemptions: new(int32(2))}
-	open := func() *Manager {
-		m, err := NewUnlocked(cfg, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = m.Close() })
-		return m
-	}
-	m := open()
-	peer, _ := enrollTestPeer(t, m)
-	pending := rawRequest(t, m, peer, `{"permission":"token:raw","target":"deploy","max_redemptions":2}`, http.StatusOK)
-	approveRequest(t, m, pending.RequestID)
-	const item = `{"secret":"deploy","max_value_bytes":1024}`
-	for range 2 {
-		redeemItems(t, m, peer, item, false, 1024, http.StatusOK)
-		if err := m.Close(); err != nil {
-			t.Fatal(err)
-		}
-		m = open()
-	}
-	redeemItems(t, m, peer, item, false, 1024, http.StatusForbidden)
 }

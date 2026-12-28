@@ -316,7 +316,7 @@ func TestForwardCompatibleServerJSONDecoding(t *testing.T) {
 				p.NotAfter().Format(time.RFC3339Nano),
 				p.EnrolledAt().Add(30*24*time.Hour).Format(time.RFC3339Nano))
 			return
-		case RouteRequests:
+		case RouteIntents:
 			if _, apiErr := gw.svc.AuthenticateRequest(r); apiErr != nil {
 				w.WriteHeader(apiErr.Status)
 				return
@@ -369,10 +369,8 @@ func TestForwardCompatibleServerJSONDecoding(t *testing.T) {
 	if _, err := sess.GetCapabilities(context.Background()); err != nil {
 		t.Fatalf("GetCapabilities rejected additive server fields: %v", err)
 	}
-	if _, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{{Permission: "token:raw", Target: "s"}},
-	}); err != nil {
-		t.Fatalf("SubmitRequest rejected additive server fields: %v", err)
+	if _, err := sess.CreateIntent(t.Context(), CreateIntentInput{Policy: `allow() :- request("sign.commit").`}); err != nil {
+		t.Fatalf("forward-compatible policy response: %v", err)
 	}
 	if _, err := sess.GetRequestStatus(context.Background(), reqID, 0); err != nil {
 		t.Fatalf("GetRequestStatus rejected additive server fields: %v", err)
@@ -829,22 +827,12 @@ func startRealAPITestServerWith(t *testing.T, baseNow time.Time, configure func(
 				"staging": {Token: secret.New("hetzner-secret-tok"), ScopeLabelKeys: []string{"env"}},
 			},
 		},
-		CredentialGroups: map[string][]string{
-			"auto-read":   {"github:contents:read example/auto-repo", "github:contents:read example/missing", "github:contents:write example/auto-repo@*"},
-			"auto-aws":    {"aws:ec2:DescribeInstances us-east-1"},
-			"auto-hcloud": {"hcloud:write staging*", "hcloud:dangerous staging*"},
-			"manual-gh":   {"github:contents:write example/*@*", "github:contents:read example/manual-repo", "sign:commit"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:" + approver}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:" + approver}},
-			"auto-read":                {None: true},
-			"auto-aws":                 {None: true},
-			"auto-hcloud":              {None: true},
-			"manual-gh":                {Principals: []string{"user:" + approver}},
-		},
+		Owner: approver,
 		Clients: map[string]config.ClientConfig{
 			"dev-client": {
+				Policy: `allow() :- request("baxter.catalog").
+allow() :- request("gh.read","example/auto-repo").
+approval() :- request(_).`,
 				TokenHash: config.HashClientToken(token),
 			},
 		},
@@ -944,7 +932,7 @@ func (rt *realAPITestServer) envNoToken(gwDir string) GetenvFunc {
 	})
 }
 
-func TestE2ERealRequestAPIAutoPendingRejectReleaseAndWait(t *testing.T) {
+func TestPolicyReviewRejectReleaseAndWaitOverQUIC(t *testing.T) {
 	baseNow := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 	rt := startRealAPITestServer(t, baseNow)
 
@@ -990,7 +978,7 @@ func TestE2ERealRequestAPIAutoPendingRejectReleaseAndWait(t *testing.T) {
 	if caps.PrincipalID != initRes.PrincipalID || caps.Name != initRes.Name || caps.Client != "dev-client" {
 		t.Fatalf("unexpected capabilities identity: %+v", caps)
 	}
-	if caps.CommitIdentity == nil || caps.SigningPublicKey == "" || len(caps.Permissions) == 0 {
+	if caps.CommitIdentity == nil || caps.SigningPublicKey == "" || caps.Policy == "" {
 		t.Fatalf("expected populated signing and permission catalog: %+v", caps)
 	}
 	for _, topic := range []string{"", "overview", "enrollment", "requests"} {
@@ -1010,199 +998,85 @@ func TestE2ERealRequestAPIAutoPendingRejectReleaseAndWait(t *testing.T) {
 		}
 	}
 
-	// 3. SubmitRequestRaw reaches the server's strict JSON v2 decoder unchanged:
-	// duplicate keys and mis-cased keys are rejected with 400 invalid_json and
-	// create zero grants.
-	for _, badRaw := range []string{
-		`{"pairs":[{"permission":"github:contents:read","target":"example/auto-repo","lifetime":"1h","lifetime":"2h"}]}`,
-		`{"Pairs":[{"permission":"github:contents:read","target":"example/auto-repo"}]}`,
-	} {
-		_, rawErr := sess.SubmitRequestRaw(context.Background(), []byte(badRaw))
+	ctx := t.Context()
+	// Duplicate and mis-cased keys must fail the strict decoder on the new submission endpoint.
+	for _, raw := range []string{`{"policy":"deny().","policy":"allow()."}`, `{"Policy":"allow()."}`} {
+		var out CreateIntentResult
+		err := sess.doJSONRequest(ctx, sess.HTTPClient, http.MethodPost, sess.Endpoint.Origin.Canonical+RouteIntents, rawJSONBody(raw), maxAuthenticatedResponseBytes, &out)
 		var apiErr *RemoteAPIError
-		if !errors.As(rawErr, &apiErr) || apiErr.Status != http.StatusBadRequest || apiErr.Code != errcode.InvalidJSON {
-			t.Fatalf("SubmitRequestRaw(%s) err = %v, want 400 invalid_json", badRaw, rawErr)
+		if !errors.As(err, &apiErr) || apiErr.Status != 400 {
+			t.Fatalf("invalid input accepted: %v", err)
 		}
 	}
-
-	// 4. Rejection: mixed valid auto pair + invalid pairs + unapprovable pair
-	// commits nothing and returns structured PairIssues without echoing secrets.
-	_, err = sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{
-			{Permission: "github:contents:read", Target: "example/auto-repo"},
-			{Permission: "gwc_pasted_secret_9999", Target: "foo"},
-			{Permission: "github:contents:read", Target: "example/auto-repo", Lifetime: "0s"},
-			{Permission: "token:use", Target: "api-token@https://api.example.com"},
-		},
-	})
-	var rejErr *RemoteAPIError
-	if !errors.As(err, &rejErr) || rejErr.Status != http.StatusBadRequest || len(rejErr.Pairs) != 3 {
-		t.Fatalf("expected 400 with 3 PairIssues, got %v (%+v)", err, rejErr)
+	if _, err := sess.CreateIntent(ctx, CreateIntentInput{Policy: "bad\xffpolicy"}); !errors.Is(err, ErrInvalidUTF8) {
+		t.Fatalf("invalid UTF-8: %v", err)
 	}
-	for _, issue := range rejErr.Pairs {
-		if issue.Message == "" || issue.Suggestion == "" || issue.Usage == "" {
-			t.Fatalf("incomplete PairIssue: %+v", issue)
+	if _, err := sess.CreateIntent(ctx, CreateIntentInput{Policy: `allow() :- request("unknown").`}); err == nil {
+		t.Fatal("accepted unknown operation")
+	}
+	if list, err := sess.ListAllRequests(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("invalid submissions created requests: %+v %v", list, err)
+	}
+	submit := func(program string) CreateIntentResult {
+		t.Helper()
+		r, err := sess.CreateIntent(ctx, CreateIntentInput{Policy: program})
+		if err != nil || r.Status != RequestStatePending || r.RequestID == "" || r.ApprovalURL == "" {
+			t.Fatalf("submit policy: %+v, %v", r, err)
 		}
-		if strings.Contains(issue.Message, "gwc_pasted_secret_9999") || strings.Contains(issue.Suggestion, "gwc_pasted_secret_9999") {
-			t.Fatalf("PairIssue echoed pasted secret: %+v", issue)
+		return r
+	}
+	const program = `allow() :- request("gh.read","example/manual-repo").`
+	first := submit(program)
+	// A retry never changes the approved text or adds a new instruction.
+	if dup := submit(program); dup.PendingID != first.PendingID {
+		t.Fatal("identical retry created a second request")
+	}
+	act := func(sub CreateIntentResult, approve bool, want RequestState) {
+		t.Helper()
+		result := make(chan error, 1)
+		rt.onFirstWait(sub.RequestID, func() {
+			view, e := rt.mgr.ReviewRequest(ctx, sub.PendingID, rt.approver, nil)
+			if e != nil {
+				result <- e
+				return
+			}
+			bound := credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce)
+			if approve {
+				_, e = rt.mgr.ApproveRequest(bound, sub.PendingID, rt.approver, nil)
+			} else {
+				e = rt.mgr.DeclineRequest(bound, sub.PendingID, rt.approver, nil)
+			}
+			result <- e
+		})
+		wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		view, e := sess.WaitRequestStatus(wait, sub.RequestID, 3)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e := <-result; e != nil || view.Status != want {
+			t.Fatalf("wait: %+v %v", view, e)
 		}
 	}
-	capsAfterRej, err := sess.GetCapabilities(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	act(first, true, RequestStateApproved)
+	second := submit(`allow() :- request("sign.commit").`)
+	act(second, false, RequestStateDeclined)
+	live, err := sess.ListIntents(ctx)
+	if err != nil || len(live.Intents) != 1 || live.Intents[0].Policy != program {
+		t.Fatalf("active policy: %+v %v", live, err)
 	}
-	if len(capsAfterRej.LiveGrants) != 0 {
-		t.Fatalf("rejected batch created live grants: %+v", capsAfterRej.LiveGrants)
+	pending3 := submit(`allow() :- request("sign.tag").`)
+	all, err := sess.ListAllRequests(ctx)
+	if err != nil || len(all) != 4 || all[0].RequestID != pending3.RequestID {
+		t.Fatalf("history: %+v %v", all, err)
 	}
-
-	// 5. Auto-approved new -> held -> extension -> regional AWS -> release.
-	falseVal := false
-	subNew, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{
-			{Permission: "github:contents:write", Target: "example/auto-repo@*", Lifetime: "1h", Refresh: &falseVal},
-			{Permission: "aws:ec2:DescribeInstances", Target: "us-east-1", Lifetime: "1h", Refresh: &falseVal},
-		},
-	})
-	if err != nil {
-		t.Fatalf("SubmitRequest auto: %v", err)
+	page, err := sess.ListRequests(ctx, 1, "")
+	if err != nil || page.NextCursor == "" || len(page.Requests) != 1 {
+		t.Fatalf("first page: %+v %v", page, err)
 	}
-	if subNew.Status != RequestStateApproved || subNew.ApprovalURL != "" || len(subNew.Pairs) != 2 {
-		t.Fatalf("unexpected auto submission: %+v", subNew)
-	}
-	if subNew.Pairs[0].Outcome != "new" || subNew.Pairs[1].Outcome != "new" || subNew.Pairs[0].GrantID == "" {
-		t.Fatalf("expected new outcomes with grant IDs: %+v", subNew.Pairs)
-	}
-
-	subHeld, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{
-			{Permission: "github:contents:write", Target: "example/auto-repo@topic", Lifetime: "30m", Refresh: &falseVal},
-		},
-	})
-	if err != nil {
-		t.Fatalf("SubmitRequest held: %v", err)
-	}
-	if subHeld.Pairs[0].Outcome != "held" || subHeld.Pairs[0].GrantID != subNew.Pairs[0].GrantID {
-		t.Fatalf("expected held outcome reusing grant %s, got %+v", subNew.Pairs[0].GrantID, subHeld.Pairs[0])
-	}
-
-	subExt, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{
-			{Permission: "github:contents:write", Target: "example/auto-repo@topic", Lifetime: "2h", Refresh: &falseVal},
-		},
-	})
-	if err != nil {
-		t.Fatalf("SubmitRequest extension: %v", err)
-	}
-	if subExt.Pairs[0].Outcome != "extension" || subExt.Pairs[0].GrantID == subNew.Pairs[0].GrantID {
-		t.Fatalf("expected extension with distinct grant ID, got %+v", subExt.Pairs[0])
-	}
-
-	relBranch, err := sess.Release(context.Background(), ReleaseInput{
-		Pairs: []ReleasePair{{Permission: "github:contents:write", Target: "example/auto-repo@topic"}},
-	})
-	if err != nil {
-		t.Fatalf("Release branch pair: %v", err)
-	}
-	if len(relBranch.ReleasedGrantIDs) != 1 || relBranch.ReleasedGrantIDs[0] != subExt.Pairs[0].GrantID ||
-		len(relBranch.Remaining) != 1 || relBranch.Remaining[0].GrantID != subNew.Pairs[0].GrantID {
-		t.Fatalf("unexpected branch release result: %+v", relBranch)
-	}
-
-	// 6. Pending manual requests submitted through the real POST /gw/v1/requests
-	// route on mgr.AgentHandler(): append to single pending request, long-poll
-	// approve, decline, paginate across pending and terminal requests, and cancel
-	// via ClearPending and Release with deterministic ?wait= synchronization.
-	pending1, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{{Permission: "github:contents:write", Target: "example/test-repo"}},
-	})
-	if err != nil || pending1.Status != RequestStatePending || pending1.RequestID == "" || pending1.ApprovalURL == "" {
-		t.Fatalf("SubmitRequest pending1: %+v, err=%v", pending1, err)
-	}
-	// Appending another manual pair creates its own record linked to the single pending request's approval URL.
-	appended1, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{{Permission: "github:contents:read", Target: "example/manual-repo"}},
-	})
-	if err != nil || appended1.RequestID == "" || appended1.RequestID == pending1.RequestID || appended1.ApprovalURL != pending1.ApprovalURL || len(appended1.Pairs) != 1 {
-		t.Fatalf("SubmitRequest append to pending1: %+v, err=%v", appended1, err)
-	}
-
-	// Deterministic approve triggered once server receives ?wait= for appended1.
-	approveDone := make(chan error, 1)
-	rt.onFirstWait(appended1.RequestID, func() {
-		view, vErr := rt.mgr.ReviewRequest(context.Background(), pending1.RequestID, rt.approver, nil)
-		if vErr != nil {
-			approveDone <- vErr
-			return
-		}
-		_, aErr := rt.mgr.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(context.Background(), view.Terms), view.RequestNonce), pending1.RequestID, rt.approver, nil)
-		approveDone <- aErr
-	})
-	waited1, err := sess.WaitRequestStatus(context.Background(), appended1.RequestID, 60)
-	if err != nil {
-		t.Fatalf("WaitRequestStatus approve: %v", err)
-	}
-	if aErr := <-approveDone; aErr != nil {
-		t.Fatalf("ApproveRequest: %v", aErr)
-	}
-	if waited1.Status != RequestStateApproved || len(waited1.Pairs) != 1 || waited1.Pairs[0].GrantID == "" {
-		t.Fatalf("expected approved status with grant ID, got %+v", waited1)
-	}
-	firstView, err := sess.GetRequestStatus(context.Background(), pending1.RequestID, 0)
-	if err != nil || firstView.Status != RequestStateApproved || len(firstView.Pairs) != 1 || firstView.Pairs[0].GrantID == "" {
-		t.Fatalf("expected first record approved with grant ID, got %+v, err=%v", firstView, err)
-	}
-
-	// After approval, the next submission starts a new pending request with a new ID.
-	pending2, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{{Permission: "sign:commit"}},
-	})
-	if err != nil || pending2.Status != RequestStatePending || pending2.RequestID == pending1.RequestID {
-		t.Fatalf("SubmitRequest pending2: %+v, err=%v", pending2, err)
-	}
-
-	// Deterministic decline triggered once server receives ?wait= for pending2.
-	declineDone := make(chan error, 1)
-	rt.onFirstWait(pending2.RequestID, func() {
-		view, vErr := rt.mgr.ReviewRequest(context.Background(), pending2.RequestID, rt.approver, nil)
-		if vErr != nil {
-			declineDone <- vErr
-			return
-		}
-		declineDone <- rt.mgr.DeclineRequest(credservice.WithRequestNonce(context.Background(), view.RequestNonce), pending2.RequestID, rt.approver, nil)
-	})
-	waited2, err := sess.WaitRequestStatus(context.Background(), pending2.RequestID, 60)
-	if err != nil {
-		t.Fatalf("WaitRequestStatus decline: %v", err)
-	}
-	if dErr := <-declineDone; dErr != nil {
-		t.Fatalf("DeclineRequest: %v", dErr)
-	}
-	if waited2.Status != RequestStateDeclined || waited2.TerminalReason != "request_declined" {
-		t.Fatalf("expected declined status, got %+v", waited2)
-	}
-
-	// After decline, the next submission starts a third pending request.
-	pending3, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{{Permission: "github:contents:write", Target: "example/manual-repo"}},
-	})
-	if err != nil || pending3.Status != RequestStatePending || pending3.RequestID == pending2.RequestID {
-		t.Fatalf("SubmitRequest pending3: %+v, err=%v", pending3, err)
-	}
-
-	allReqs, err := sess.ListAllRequests(context.Background())
-	if err != nil {
-		t.Fatalf("ListAllRequests: %v", err)
-	}
-	if len(allReqs) != 7 || allReqs[0].RequestID != pending3.RequestID || allReqs[1].RequestID != pending2.RequestID || allReqs[2].RequestID != appended1.RequestID || allReqs[3].RequestID != pending1.RequestID {
-		t.Fatalf("allReqs = %d entries (%+v), want 7 newest-first", len(allReqs), allReqs)
-	}
-
-	p1, err := sess.ListRequests(context.Background(), 1, "")
-	if err != nil || len(p1.Requests) != 1 || p1.NextCursor == "" {
-		t.Fatalf("page 1: %+v, err=%v", p1, err)
-	}
-	p2, err := sess.ListRequests(context.Background(), 1, p1.NextCursor)
-	if err != nil || len(p2.Requests) != 1 || p2.Requests[0].RequestID == p1.Requests[0].RequestID {
-		t.Fatalf("page 2: %+v, err=%v", p2, err)
+	next, err := sess.ListRequests(ctx, 1, page.NextCursor)
+	if err != nil || len(next.Requests) != 1 || next.Requests[0].RequestID == page.Requests[0].RequestID {
+		t.Fatalf("next page: %+v %v", next, err)
 	}
 
 	// Deterministic clear cancellation once server receives ?wait= for pending3.
@@ -1237,77 +1111,17 @@ func TestE2ERealRequestAPIAutoPendingRejectReleaseAndWait(t *testing.T) {
 		}
 	}
 
-	// Release --all clears all remaining live grants.
-	relAll, err := sess.Release(context.Background(), ReleaseInput{All: true})
-	if err != nil {
-		t.Fatalf("Release all: %v", err)
+	if _, err := sess.Release(ctx, ReleaseInput{All: true}); err != nil {
+		t.Fatal(err)
 	}
-	if len(relAll.ReleasedGrantIDs) != 4 || len(relAll.Remaining) != 0 {
-		t.Fatalf("expected 4 grants released (auto-repo, ip-role, approved test-repo, approved manual-repo), got %+v", relAll)
+	if active, err := sess.ListIntents(ctx); err != nil || len(active.Intents) != 1 {
+		t.Fatalf("ending operations changed the approved policy: %+v %v", active, err)
 	}
-}
-
-func TestSubmitRequestAndReleaseRejectInvalidUTF8Target(t *testing.T) {
-	baseNow := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
-	rt := startRealAPITestServer(t, baseNow)
-
-	workDir := t.TempDir()
-	gwDir := filepath.Join(workDir, ".bx")
-	if _, err := Init(context.Background(), InitOptions{
-		Cwd:    workDir,
-		Getenv: rt.env(gwDir),
-		Now:    rt.Now,
-	}); err != nil {
-		t.Fatalf("Init: %v", err)
+	if _, err := sess.DeleteIntent(ctx, live.Intents[0].ID); err != nil {
+		t.Fatal(err)
 	}
-	sess, err := OpenGatewaySession(context.Background(), SessionOptions{
-		Cwd:    workDir,
-		Mode:   CallModeControl,
-		Getenv: rt.envNoToken(gwDir),
-		Now:    rt.Now,
-	})
-	if err != nil {
-		t.Fatalf("OpenGatewaySession: %v", err)
-	}
-	defer sess.Close()
-
-	// Create a live grant whose branch name legitimately ends with U+FFFD.
-	fffdTarget := "example/auto-repo@work-\ufffd"
-	badTarget := "example/auto-repo@work-\xff"
-	sub, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{{Permission: "github:contents:write", Target: fffdTarget, Lifetime: "default"}},
-	})
-	if err != nil || sub.Status != RequestStateApproved || len(sub.Pairs) != 1 {
-		t.Fatalf("SubmitRequest(U+FFFD target) = (%+v, %v), want approved", sub, err)
-	}
-	grantID := sub.Pairs[0].GrantID
-
-	beforeReqs := rt.reqs.Load()
-
-	// SubmitRequest with raw 0xff must fail locally with typed ErrInvalidUTF8.
-	if _, err := sess.SubmitRequest(context.Background(), RequestSubmissionInput{
-		Pairs: []PairInput{{Permission: "github:contents:write", Target: badTarget}},
-	}); !errors.Is(err, ErrInvalidUTF8) || errors.Is(err, ErrInvalidJSON) {
-		t.Fatalf("SubmitRequest(0xff target) err = %v, want ErrInvalidUTF8 only", err)
-	}
-
-	// Release with raw 0xff must fail locally and MUST NOT revoke the U+FFFD grant.
-	if _, err := sess.Release(context.Background(), ReleaseInput{
-		Pairs: []ReleasePair{{Permission: "github:contents:write", Target: badTarget}},
-	}); !errors.Is(err, ErrInvalidUTF8) || errors.Is(err, ErrInvalidJSON) {
-		t.Fatalf("Release(0xff target) err = %v, want ErrInvalidUTF8 only", err)
-	}
-
-	if gotReqs := rt.reqs.Load(); gotReqs != beforeReqs {
-		t.Fatalf("expected 0 HTTP requests for invalid UTF-8 targets, got %d", gotReqs-beforeReqs)
-	}
-
-	caps, err := sess.GetCapabilities(context.Background())
-	if err != nil {
-		t.Fatalf("GetCapabilities: %v", err)
-	}
-	if len(caps.LiveGrants) != 1 || caps.LiveGrants[0].GrantID != grantID || caps.LiveGrants[0].Target != fffdTarget {
-		t.Fatalf("U+FFFD grant was disturbed: %+v", caps.LiveGrants)
+	if active, err := sess.ListIntents(ctx); err != nil || len(active.Intents) != 0 {
+		t.Fatalf("policy still active after revocation: %+v %v", active, err)
 	}
 }
 

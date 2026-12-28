@@ -4,13 +4,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/credservice"
 )
 
 func TestHCloudMismatchAuditLogsOnlyKnownMethods(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 	const method = "UNCONFIRMED-METHOD"
 	rec := h.do(method, "/hcloud/prod/v1/servers", tok, "")
 	got := h.logBuf.String()

@@ -4,37 +4,19 @@ import (
 	"context"
 	"errors"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/config"
 )
 
 func TestApprovalRequiresTermsInCore(t *testing.T) {
 	cfg := testConfig()
-	cfg.CredentialGroups = map[string][]string{
-		"all": {"sign:commit", "aws:ec2:DescribeInstances us-east-1"},
-	}
-	cfg.Access = map[string]*config.AccessEntry{
-		"all": {Principals: []string{"user:alice"}},
-	}
+	cfg.Owner = "alice"
 	cfg.AWS.RoleARN = "arn:aws:iam::123456789012:role/reader"
 	mgr, _ := reloadTestCore(t, cfg)
 	ctx := context.Background()
 
-	cases := []struct {
-		name  string
-		pairs []PairInput
-	}{
-		{"sign", []PairInput{{Permission: "sign:commit"}}},
-		{"regional AWS", []PairInput{{Permission: "aws:ec2:DescribeInstances", Target: "us-east-1"}}},
-		{"signing and AWS", []PairInput{
-			{Permission: "sign:commit"},
-			{Permission: "aws:ec2:DescribeInstances", Target: "us-east-1"},
-		}},
-	}
-
-	for _, tc := range cases {
+	const aws = `allow() :- request("aws","ec2","DescribeInstances","us-east-1").`
+	for _, tc := range []struct{ name, policy string }{{"sign", signPolicy}, {"regional AWS", aws}, {"signing and AWS", signPolicy + "\n" + aws}} {
 		t.Run(tc.name, func(t *testing.T) {
-			req, err := mgr.RequestAccess(ctx, RequestAccessInput{Identity: newTestIdentity(t, mgr), Pairs: tc.pairs})
+			req, err := mgr.CreateIntent(ctx, newTestIdentity(t, mgr), CreateIntentInput{Policy: tc.policy})
 			if err != nil || req.Status != RequestPending {
 				t.Fatalf("RequestAccess: %+v, %v", req, err)
 			}

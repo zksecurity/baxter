@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,6 +46,7 @@ func TestTokenizedSnapshot(t *testing.T) {
 	cfg.Tokenize.EncryptionKey = secret.New(" \n\t" + enrolled.TokenizeKey.Reveal() + " \n")
 	m, c := reloadTestCore(t, cfg)
 	peer, owner := enrollTestPeer(t, m)
+	approveRules(t, m, owner, ownStored)
 	const description = "private staging account"
 	id, ref := storeSecret(t, m, peer, storedCanary, description)
 	path := c.tokenized.path
@@ -124,7 +124,7 @@ func TestTokenizedSnapshot(t *testing.T) {
 	refuse("truncated file", cfg)
 	setFile(saved)
 	cfg.Tokenize.EncryptionKey = enrolled.TokenizeKey
-	cfg.Access = nil
+	testPolicy(cfg, storageRules)
 	restored := reopenStore(t, cfg)
 	view := listStored(t, restored, peer)
 	if len(view) != 1 || view[0].Ref != ref.Ref || view[0].Description != description {
@@ -138,8 +138,9 @@ func TestTokenizedStoreWriteFailures(t *testing.T) {
 	peer, owner := enrollTestPeer(t, m)
 	id, _ := storeSecret(t, m, peer, storedCanary, "")
 	reader, _ := enrollTestPeer(t, m)
-	sub := rawRequest(t, m, reader, fmt.Sprintf(`{"permission":"token:redeem","target":"bxref:stored/%s"}`, id), http.StatusOK)
-	approveRequest(t, m, sub.PendingID)
+	approveRules(t, m, owner, ownStored)
+	redeemStored(t, m, peer, id)
+	approveStored(t, m, reader, "redeem", id)
 	c.mu.Lock()
 	path := c.tokenized.path
 	c.tokenized.path = filepath.Join(t.TempDir(), "missing", "tokenized.v1")

@@ -42,6 +42,7 @@ const (
 	TargetHetznerProject = grantval.TargetHetznerProject
 	TargetHCloudDNS      = grantval.TargetHCloudDNS
 	TargetProject        = grantval.TargetProject
+	TargetProjectOwner   = grantval.TargetProjectOwner
 )
 
 // ErrUnknownPermission reports a permission name Baxter does not know.

@@ -61,8 +61,6 @@ func proxyGrantRefusal(w http.ResponseWriter, err error) int {
 	case errors.As(err, &autoRL):
 		w.Header().Set("Retry-After", strconv.Itoa(autoRL.RetryAfterSeconds()))
 		return proxyRefusal(w, http.StatusTooManyRequests, errcode.LimitReached, autoRL.Error())
-	case errors.Is(err, credservice.ErrStandingLimit):
-		return proxyRefusal(w, http.StatusTooManyRequests, errcode.LimitReached, "Standing access limit reached: all 512 of this identity's standing access records are in use by running operations or bearers. Try again when one ends.")
 	case errors.Is(err, credservice.ErrActiveIdentityLimit):
 		return proxyRefusal(w, http.StatusTooManyRequests, errcode.LimitReached, "This client has too many active identities. Release unused access and try again.")
 	case errors.Is(err, credservice.ErrConfigChanged):

@@ -19,6 +19,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/grants"
+
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
@@ -282,21 +284,47 @@ func newConcService(t *testing.T) (*credservice.Manager, *auditlog.Logger) {
 	return svc, log
 }
 
-func newPendingRequest(t *testing.T, svc *credservice.Manager) *credservice.RequestAccessResult {
-	t.Helper()
-	res, err := svc.RequestAccess(context.Background(), credservice.RequestAccessInput{Identity: newUIIdentity(t, svc),
-		Pairs: []credservice.PairInput{{Permission: "github:contents:read", Target: "example/test-repo"}},
-	})
+// A review gives an approved policy. Access materializes only when a
+// matching request is made, so keep the two identifiers distinct.
+type reviewFixture struct {
+	*credservice.CreateIntentResult
+	SessionID string
+}
+
+const exampleReadPolicy = `allow() :- request("gh.read","example/test-repo").`
+const exampleTokenPolicy = `allow() :- request("secret.use","openai","https://api.openai.com").`
+
+func exampleReadPair(repo string) grants.Pair {
+	pair, err := grants.ParsePair("github:issues:read", repo, nil)
 	if err != nil {
-		t.Fatalf("RequestAccess: %v", err)
+		panic(err)
 	}
-	if res.Status != credservice.RequestPending || res.RequestID == "" || len(res.Pairs) != 1 {
-		t.Fatalf("RequestAccess = %+v, want one pending pair", res)
+	return pair
+}
+func submitReview(ctx context.Context, svc *credservice.Manager, identity credservice.Identity, policy, lifetime string) (*reviewFixture, error) {
+	res, err := svc.CreateIntent(ctx, identity, credservice.CreateIntentInput{Policy: policy, Lifetime: lifetime})
+	if err != nil {
+		return nil, err
+	}
+	view, err := svc.ApprovePageView(ctx, res.PendingID)
+	if err != nil {
+		return nil, err
+	}
+	return &reviewFixture{CreateIntentResult: res, SessionID: view.SessionID}, nil
+}
+
+func newPendingRequest(t *testing.T, svc *credservice.Manager) *reviewFixture {
+	t.Helper()
+	res, err := submitReview(t.Context(), svc, newUIIdentity(t, svc), exampleReadPolicy, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != credservice.RequestPending || res.RequestID == "" || res.IntentID == "" {
+		t.Fatalf("expected a pending policy, got %+v", res)
 	}
 	return res
 }
-
-func sessionGrantCount(t *testing.T, svc credservice.Service, sessionID string) (int, bool) {
+func sessionPolicyCount(t *testing.T, svc credservice.Service, sessionID string) (int, bool) {
 	t.Helper()
 	snap, err := svc.StatusSnapshot(context.Background())
 	if err != nil {
@@ -304,7 +332,7 @@ func sessionGrantCount(t *testing.T, svc credservice.Service, sessionID string) 
 	}
 	for _, s := range snap.Sessions {
 		if s.ID == sessionID {
-			return len(s.Grants), true
+			return len(s.Intents), true
 		}
 	}
 	return 0, false
@@ -406,25 +434,25 @@ func TestConcurrencyApproveDeclineSingleWinner(t *testing.T) {
 		if err != nil || view.State != want {
 			t.Fatalf("round %d: request state = %v (err %v), want %q", round, view, err, want)
 		}
-		grantsN, ok := sessionGrantCount(t, svc, res.SessionID)
-		_, authErr := svc.AuthorizeSession(context.Background(), res.SessionID, res.Pairs[0])
-		approvedLogs := countAudit(log, "grant_approved", res.RequestID)
+		grantsN, ok := sessionPolicyCount(t, svc, res.SessionID)
+		_, authErr := svc.AuthorizeSession(context.Background(), res.SessionID, exampleReadPair("example/test-repo"))
+		approvedLogs := countAudit(log, "intent_approved", res.RequestID)
 		if want == credservice.RequestApproved {
 			if !ok || grantsN != 1 || authErr != nil || approvedLogs != 1 {
-				t.Fatalf("round %d: approved: grants=%d (session %t) authorize=%v grant_approved=%d, want 1/nil/1",
+				t.Fatalf("round %d: approved: grants=%d (session %t) authorize=%v intent_approved=%d, want 1/nil/1",
 					round, grantsN, ok, authErr, approvedLogs)
 			}
 		} else if grantsN != 0 || authErr == nil || approvedLogs != 0 {
-			t.Fatalf("round %d: declined: grants=%d authorize=%v grant_approved=%d, want 0/error/0",
+			t.Fatalf("round %d: declined: grants=%d authorize=%v intent_approved=%d, want 0/error/0",
 				round, grantsN, authErr, approvedLogs)
 		}
 	}
 }
 
-// TestConcurrencyManyApprovesSingleGrant has many approvers, spread over
+// TestConcurrencyManyApprovesSinglePolicy has many approvers, spread over
 // several UI sessions, approve the same request at once: exactly one POST
 // succeeds and exactly one grant exists afterwards.
-func TestConcurrencyManyApprovesSingleGrant(t *testing.T) {
+func TestConcurrencyManyApprovesSinglePolicy(t *testing.T) {
 	rounds := concSize(8, 2)
 	const uiSessions, perSession = 4, 8
 
@@ -469,11 +497,11 @@ func TestConcurrencyManyApprovesSingleGrant(t *testing.T) {
 			t.Fatalf("round %d: ok=%d notPending=%d other=%d, want 1/%d/0",
 				round, ok.Load(), notPending.Load(), other.Load(), uiSessions*perSession-1)
 		}
-		if n, _ := sessionGrantCount(t, svc, res.SessionID); n != 1 {
+		if n, _ := sessionPolicyCount(t, svc, res.SessionID); n != 1 {
 			t.Fatalf("round %d: session has %d grants, want exactly 1", round, n)
 		}
-		if n := countAudit(log, "grant_approved", res.RequestID); n != 1 {
-			t.Fatalf("round %d: grant_approved logged %d times, want 1", round, n)
+		if n := countAudit(log, "intent_approved", res.RequestID); n != 1 {
+			t.Fatalf("round %d: intent_approved logged %d times, want 1", round, n)
 		}
 	}
 }
@@ -740,8 +768,8 @@ func TestConcurrencyRevokeThenAuthorizeFails(t *testing.T) {
 	ctx := context.Background()
 
 	for round := range rounds {
-		reqs := make([]*credservice.RequestAccessResult, agents)
-		grantIDs := make([]string, agents)
+		reqs := make([]*reviewFixture, agents)
+		intentIDs := make([]string, agents)
 		principalIDs := make([]string, agents)
 		for i := range reqs {
 			reqs[i] = newPendingRequest(t, svc)
@@ -753,8 +781,8 @@ func TestConcurrencyRevokeThenAuthorizeFails(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ApproveRequest: %v", err)
 			}
-			grantIDs[i] = ar.GrantID
-			if _, err := svc.AuthorizeSession(ctx, reqs[i].SessionID, reqs[i].Pairs[0]); err != nil {
+			intentIDs[i] = ar.IntentID
+			if _, err := svc.AuthorizeSession(ctx, reqs[i].SessionID, exampleReadPair("example/test-repo")); err != nil {
 				t.Fatalf("AuthorizeSession before revoke: %v", err)
 			}
 		}
@@ -799,8 +827,8 @@ func TestConcurrencyRevokeThenAuthorizeFails(t *testing.T) {
 				form := url.Values{"csrf_token": {toks[i]}, "principal_id": {principalIDs[i]}}
 				path := "/revoke/identity"
 				if i%2 == 0 {
-					path = "/revoke/grant"
-					form = url.Values{"csrf_token": {toks[i]}, "authority_id": {reqs[i].SessionID}, "grant_id": {grantIDs[i]}}
+					path = "/revoke/intent"
+					form = url.Values{"csrf_token": {toks[i]}, "authority_id": {reqs[i].SessionID}, "intent_id": {intentIDs[i]}}
 				}
 				if r := c.do(http.MethodPost, path, ui, form); r.Code != http.StatusSeeOther {
 					t.Errorf("POST %s = %d %q, want 303", path, r.Code, r.Body)
@@ -818,7 +846,7 @@ func TestConcurrencyRevokeThenAuthorizeFails(t *testing.T) {
 					for i := range agents {
 						done := isClosed(finished[i])
 						all = all && done
-						_, err := svc.AuthorizeSession(ctx, reqs[i].SessionID, reqs[i].Pairs[0])
+						_, err := svc.AuthorizeSession(ctx, reqs[i].SessionID, exampleReadPair("example/test-repo"))
 						if done && revokedOK[i].Load() {
 							postRevokeChecks.Add(1)
 							if err == nil {
@@ -847,10 +875,10 @@ func TestConcurrencyRevokeThenAuthorizeFails(t *testing.T) {
 			t.Fatalf("round %d: only %d post-revoke checks ran", round, postRevokeChecks.Load())
 		}
 		for i := range agents {
-			if _, err := svc.AuthorizeSession(ctx, reqs[i].SessionID, reqs[i].Pairs[0]); err == nil {
+			if _, err := svc.AuthorizeSession(ctx, reqs[i].SessionID, exampleReadPair("example/test-repo")); err == nil {
 				t.Fatalf("round %d: agent %d still authorized after revoke", round, i)
 			}
-			n, live := sessionGrantCount(t, svc, reqs[i].SessionID)
+			n, live := sessionPolicyCount(t, svc, reqs[i].SessionID)
 			if i%2 == 1 && live {
 				t.Fatalf("round %d: revoked session %d still listed", round, i)
 			}
@@ -874,7 +902,7 @@ func TestConcurrencyRevokeAllRacesApprovals(t *testing.T) {
 	ctx := context.Background()
 
 	for round := range rounds {
-		reqs := make([]*credservice.RequestAccessResult, pending)
+		reqs := make([]*reviewFixture, pending)
 		forms := make([]url.Values, pending)
 		for i := range reqs {
 			reqs[i] = newPendingRequest(t, svc)
@@ -912,20 +940,20 @@ func TestConcurrencyRevokeAllRacesApprovals(t *testing.T) {
 		}
 		for i := range reqs {
 			// A terminal request retained after revoke-all can no longer be approved.
-			n := countAudit(log, "grant_approved", reqs[i].RequestID)
+			n := countAudit(log, "intent_approved", reqs[i].RequestID)
 			switch codes[i] {
 			case http.StatusOK:
 				if n != 1 {
-					t.Fatalf("round %d: approve #%d = 200 but grant_approved logged %d times", round, i, n)
+					t.Fatalf("round %d: approve #%d = 200 but intent_approved logged %d times", round, i, n)
 				}
 			case http.StatusConflict, http.StatusNotFound:
 				if n > 1 {
-					t.Fatalf("round %d: approve #%d: grant_approved logged %d times", round, i, n)
+					t.Fatalf("round %d: approve #%d: intent_approved logged %d times", round, i, n)
 				}
 			default:
 				t.Fatalf("round %d: approve #%d = %d, want 200, 409, or 404", round, i, codes[i])
 			}
-			if _, err := svc.AuthorizeSession(ctx, reqs[i].SessionID, reqs[i].Pairs[0]); err == nil {
+			if _, err := svc.AuthorizeSession(ctx, reqs[i].SessionID, exampleReadPair("example/test-repo")); err == nil {
 				t.Fatalf("round %d: agent %d authorized after revoke-all", round, i)
 			}
 		}

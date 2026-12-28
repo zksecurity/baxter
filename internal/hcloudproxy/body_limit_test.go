@@ -6,8 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/credservice"
 )
 
 // countingReader counts what a handler reads of a body.
@@ -26,7 +24,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // many that it does not finish.
 func TestBodyMemory(t *testing.T) {
 	h := newTestHarness(t)
-	token, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+	token, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 	send := func(method string, body io.Reader) int {
 		r := httptest.NewRequest(method, "https://baxter.invalid/hcloud/staging/v1/servers", body)
 		r.Header.Set("Authorization", "Bearer "+token)

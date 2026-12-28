@@ -58,6 +58,18 @@ var browserRestoreVars = []savedBrowserEnvVar{
 type NativeGitHubProxy struct {
 	*ghproxy.Invocation
 	sessionErr atomic.Pointer[error]
+	release    atomic.Pointer[func()]
+}
+
+// Close waits for the session to close before a short-lived CLI exits.
+// A cancellation callback alone can leave a QUIC connection open on the
+// server until its idle timeout, exhausting the agent's connection limit.
+func (p *NativeGitHubProxy) Close() error {
+	err := p.Invocation.Close()
+	if release := p.release.Load(); release != nil {
+		(*release)()
+	}
+	return err
 }
 
 // SessionError returns the error opening the Baxter session, if attempted.
@@ -87,9 +99,9 @@ func StartNativeGitHubProxy(ctx context.Context, opts SessionOptions, scopedRead
 			timer := time.AfterFunc(time.Until(session.generation().NotAfter), cancel)
 			context.AfterFunc(ctx, func() { timer.Stop() })
 		}
-		context.AfterFunc(ctx, func() {
-			_ = session.Close()
-		})
+		release := sync.OnceFunc(func() { _ = session.Close() })
+		proxy.release.Store(&release)
+		context.AfterFunc(ctx, release)
 		return relay, nil
 	})
 	p, err := ghproxy.Start(ctx, time.Now().Add(24*time.Hour), func(ctx context.Context, host string, inner *http.Request) (*http.Response, error) {

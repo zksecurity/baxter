@@ -100,10 +100,10 @@ func loadExampleBootstrapRule(t *testing.T, recipient string) sops.Metadata {
 // cleartextPolicyRegex leaves policy, the agent identity CA key and the
 // bootstrap sections unencrypted: SOPS encrypts only what an operator asks
 // it to, and Baxter forces nothing (rule 80).
-const cleartextPolicyRegex = "^(instance|listen|status-page|idp|owner|age-identity|ca-cert|lifetimes|access|credential-groups|ca-key)$"
+const cleartextPolicyRegex = "^(instance|listen|status-page|idp|owner|age-identity|ca-cert|lifetimes|policy|ca-key)$"
 
-// TestCleartextConfigLoads loads a SOPS config whose lifetimes, access,
-// credential-groups and agent-identity.ca-key are cleartext on every path
+// TestCleartextConfigLoads loads a SOPS config whose lifetimes, client policy
+// and agent-identity.ca-key are cleartext on every path
 // that reads it: locked startup (metadata and bootstrap parsing),
 // unattended load, and reload.
 func TestCleartextConfigLoads(t *testing.T) {
@@ -126,7 +126,7 @@ func testCleartextConfigLoads(t *testing.T, meta sops.Metadata) {
 	if meta.MACOnlyEncrypted && !bytes.Contains(enc, []byte("mac_only_encrypted: true")) {
 		t.Fatal("encrypted config does not set mac_only_encrypted")
 	}
-	for _, cleartext := range []string{"\nlifetimes:\n", "\naccess:\n", "\ncredential-groups:\n", "  ca-key: |"} {
+	for _, cleartext := range []string{"\nlifetimes:\n", "    policy: |", "  ca-key: |"} {
 		i := bytes.Index(enc, []byte(cleartext))
 		if i < 0 {
 			t.Fatalf("encrypted config has no cleartext %q", cleartext)

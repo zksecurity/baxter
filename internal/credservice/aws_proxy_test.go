@@ -2,6 +2,7 @@ package credservice
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -62,16 +63,10 @@ func TestAWSRevokeInFlight(t *testing.T) {
 			cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/fixture", Region: "us-east-1",
 				STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
 			const role = "arn:aws:iam::123456789012:role/worker"
-			cfg.CredentialGroups["reports"] = []string{
-				"aws:s3:GetObject us-east-1@arn:aws:s3:::example-bucket/reports/*",
-				"aws:lambda:UpdateFunctionConfiguration us-east-1@arn:aws:lambda:us-east-1:123456789012:function:worker",
-				"aws:iam:PassRole us-east-1@" + role,
-			}
-			cfg.Access["reports"] = &config.AccessEntry{Principals: []string{"user:" + concApprover}}
 			m := newConcManager(t, cfg)
 			peer, id := enrollTestPeer(t, m)
 			other, _ := enrollTestPeer(t, m)
-			granted := PairInput{Permission: "aws:s3:GetObject", Target: "us-east-1@arn:aws:s3:::example-bucket/reports/one"}
+			granted := `allow() :- request("aws","s3","GetObject","us-east-1","arn:aws:s3:::example-bucket/reports/one").`
 			h := m.AgentHandler(map[string]AgentOperation{aws.ProxyRoute: m.AWSOperation(provider)})
 			request := func(agent *http.Request) int {
 				r := httptest.NewRequestWithContext(ctx, http.MethodGet, enrolled.Origin+aws.ProxyRoute+"s3/us-east-1/example-bucket/reports/one", nil)
@@ -86,18 +81,14 @@ func TestAWSRevokeInFlight(t *testing.T) {
 			}
 			if stage == "PassRole" {
 				// A live function grant alone cannot convey the execution role.
-				input := PairInput{Permission: "aws:lambda:UpdateFunctionConfiguration", Target: "us-east-1@arn:aws:lambda:us-east-1:123456789012:function:worker"}
-				pending, err := m.RequestAccess(ctx, RequestAccessInput{Identity: id, Pairs: []PairInput{input}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				approveRequest(t, m, pending.RequestID)
+				approveRules(t, m, id, `allow() :- request("aws","lambda","UpdateFunctionConfiguration","us-east-1","arn:aws:lambda:us-east-1:123456789012:function:worker").`)
 				if code := request(peer); code != http.StatusForbidden || roles.Load() != 0 {
 					t.Fatalf("missing PassRole: HTTP %d and %d role requests", code, roles.Load())
 				}
-				granted = PairInput{Permission: "aws:iam:PassRole", Target: "us-east-1@" + role}
+				granted = fmt.Sprintf(`allow() :- request("aws","iam","PassRole","us-east-1",%q).`, role)
 			}
-			pending, err := m.RequestAccess(ctx, RequestAccessInput{Identity: id, Pairs: []PairInput{granted}})
+			pending := propose(t, m, id, granted)
+			view, err := m.ApprovePageView(ctx, pending.RequestID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -114,7 +105,7 @@ func TestAWSRevokeInFlight(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("request did not reach provider")
 			}
-			if err := m.RevokeGrant(ctx, pending.SessionID, grant.GrantID, concApprover, nil); err != nil {
+			if err := m.RevokeIntent(ctx, view.SessionID, grant.IntentID, concApprover, nil); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -193,7 +184,7 @@ func TestRefusedAWSRequestIsNotWidened(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}, Body: http.NoBody}, nil
 	})
 	cfg := intentTestConfig(t, "https://model.invalid/v1/decisions")
-	cfg.Decider = nil
+	cfg.PolicyAgent = nil
 	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", APIRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1",
 		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
 	awsTestPolicy(cfg, `allow() :- request("aws.api").
@@ -236,7 +227,7 @@ deny() :- request("aws","s3","DeleteObject").`)
 
 func awsTestPolicy(cfg *config.Config, policy string) {
 	cfg.Owner = "alice"
-	cfg.Access, cfg.CredentialGroups, cfg.Capabilities = nil, nil, nil
+
 	cfg.Clients = map[string]config.ClientConfig{
 		enrolled.Client: {TokenHash: config.HashClientToken(enrolled.Token), Policy: policy},
 	}
@@ -255,8 +246,7 @@ func TestAWSRequestLimits(t *testing.T) {
 	cfg := concConfig(t)
 	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/fixture", Region: "us-east-1",
 		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
-	cfg.CredentialGroups["reports"] = []string{"aws:s3:GetObject us-east-1@arn:aws:s3:::example-bucket/*"}
-	cfg.Access["reports"] = &config.AccessEntry{None: true}
+	testPolicy(cfg, `allow() :- request("aws","s3","GetObject","us-east-1",R),matches(R,"arn:aws:s3:::example-bucket/.*").`)
 	m := newConcManager(t, cfg)
 	peer, _ := enrollTestPeer(t, m)
 	var w *deadlines
@@ -332,7 +322,7 @@ func TestAWSRequestLimits(t *testing.T) {
 // Over the limit for decisions, an AWS client has to try again. It would give up on a refusal.
 func TestAWSDecisionLimit(t *testing.T) {
 	judge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, openAIApproveAtJSON("gpt-6-luna", 0.99))
+		_, _ = io.WriteString(w, policyResponse("Read all reports in example-bucket: example-bucket/one and example-bucket/two", `allow() :- request("aws","s3","GetObject","us-east-1","arn:aws:s3:::example-bucket/one").`))
 	}))
 	defer judge.Close()
 	issuer := stsfake.NewServer(t, time.Now, func(*http.Request, stsfake.Call) bool { return true })
@@ -341,11 +331,10 @@ func TestAWSDecisionLimit(t *testing.T) {
 	})
 	cfg := intentTestConfig(t, judge.URL+"/v1/decisions")
 	limit := 1
-	cfg.Decider.MaxCallsPerMinute = &limit
+	cfg.PolicyAgent.MaxCallsPerMinute = &limit
 	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", Region: "us-east-1",
 		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
-	cfg.CredentialGroups["aws"] = []string{"aws:s3:GetObject us-east-1@arn:aws:s3:::example-bucket/*"}
-	cfg.Access["aws"] = &config.AccessEntry{Principals: []string{"user:alice"}, Auto: true}
+	testPolicy(cfg, `auto() :- request("aws","s3","GetObject","us-east-1").`)
 	m, _, _ := newIntentTestManager(t, cfg, judge.Client(), nil)
 	peer, id := enrollTestPeer(t, m)
 	intent, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Read all reports in example-bucket: example-bucket/one and example-bucket/two"})
@@ -383,7 +372,7 @@ func TestAWSPolicyForAnyService(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}, nil
 	})
 	cfg := intentTestConfig(t, "https://model.invalid/v1/decisions")
-	cfg.Decider = nil
+	cfg.PolicyAgent = nil
 	cfg.AWS = aws.Config{RoleARN: "arn:aws:iam::123456789012:role/some", APIRoleARN: "arn:aws:iam::123456789012:role/all", Region: "us-east-1",
 		STSEndpointURL: issuer.URL, AccessKeyID: "test-issuer", SecretAccessKey: secret.New("test-issuer-key")}
 	awsTestPolicy(cfg, `allow() :- request("aws.api", "dynamodb", "us-east-1", "POST", "/", "GetItem").

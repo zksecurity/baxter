@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/zksecurity/baxter/internal/gitident"
-	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwclient"
 )
 
@@ -80,39 +79,6 @@ func sanitizeIssueCode(code string) string {
 	return code
 }
 
-func printRequestSubmission(w io.Writer, res gwclient.RequestSubmission) {
-	fmt.Fprintf(w, "status: %s\n", gwclient.SanitizeDisplayText(string(res.Status)))
-	if res.IntentID != "" {
-		fmt.Fprintf(w, "intent_id: %s\n", gwclient.SanitizeDisplayText(res.IntentID))
-	}
-	if res.RequestID != "" {
-		fmt.Fprintf(w, "request_id: %s\n", gwclient.SanitizeDisplayText(res.RequestID))
-	}
-	if res.PendingID != "" {
-		fmt.Fprintf(w, "pending_id: %s\n", gwclient.SanitizeDisplayText(res.PendingID))
-	}
-	if res.Status == gwclient.RequestStatePending && res.ApprovalURL != "" {
-		fmt.Fprintf(w, "approval_url: %s\n", gwclient.SanitizeDisplayText(res.ApprovalURL))
-	}
-	if res.IntentID != "" {
-		if res.IntentLifetime != "" {
-			fmt.Fprintf(w, "intent_lifetime: %s\n", gwclient.SanitizeDisplayText(res.IntentLifetime))
-		}
-		if res.IntentRefresh != nil {
-			fmt.Fprintf(w, "intent_refresh: %t\n", *res.IntentRefresh)
-		}
-		if res.IntentMaxLifetime != "" {
-			fmt.Fprintf(w, "intent_max_lifetime: %s\n", gwclient.SanitizeDisplayText(res.IntentMaxLifetime))
-		}
-	}
-	if res.Status == gwclient.RequestStatePending && !res.ExpiresAt.IsZero() {
-		fmt.Fprintf(w, "expires_at: %s\n", res.ExpiresAt.UTC().Format(time.RFC3339))
-	}
-	for _, p := range res.Pairs {
-		fmt.Fprintln(w, formatPairOutcomeLine(p, res.Status))
-	}
-}
-
 func printRequestView(w io.Writer, view gwclient.RequestView, includeID bool) {
 	if includeID {
 		fmt.Fprintf(w, "request_id: %s\n", gwclient.SanitizeDisplayText(view.RequestID))
@@ -139,32 +105,7 @@ func printRequestView(w io.Writer, view gwclient.RequestView, includeID bool) {
 	if view.TerminalReason != "" {
 		fmt.Fprintf(w, "terminal_reason: %s\n", gwclient.SanitizeDisplayText(view.TerminalReason))
 	}
-	for _, p := range view.Pairs {
-		fmt.Fprintln(w, formatPairOutcomeLine(p, view.Status))
-	}
 }
-
-func formatPairOutcomeLine(p gwclient.RequestPairResult, reqStatus gwclient.RequestState) string {
-	if p.Disposition == gwclient.DispositionStanding {
-		// Standing access has no grant, so no grant terms.
-		return strings.Join(appendGrantDescriptor([]string{string(gwclient.DispositionStanding)}, p), " ")
-	}
-	outcome := gwclient.SanitizeDisplayText(string(p.Outcome))
-	if outcome == "" {
-		outcome = "grant"
-	}
-	parts := appendGrantDescriptor([]string{outcome}, p)
-	if p.GrantID != "" {
-		parts = append(parts, "grant_id="+gwclient.SanitizeDisplayText(p.GrantID))
-	} else if reqStatus == gwclient.RequestStatePending {
-		parts = append(parts, "pending")
-	}
-	if p.Disposition != "" {
-		parts = append(parts, "disposition="+gwclient.SanitizeDisplayText(string(p.Disposition)))
-	}
-	return strings.Join(appendGrantTerms(parts, p), " ")
-}
-
 func formatLiveGrantLine(g gwclient.RequestPairResult) string {
 	var parts []string
 	if g.GrantID != "" {
@@ -172,9 +113,6 @@ func formatLiveGrantLine(g gwclient.RequestPairResult) string {
 	}
 	parts = appendGrantDescriptor(parts, g)
 	parts = appendGrantTerms(parts, g)
-	if g.Capability != nil {
-		parts = append(parts, "capability="+formatCapabilityName(g.Capability.Name, g.Capability.Target))
-	}
 	return strings.Join(parts, " ")
 }
 
@@ -233,26 +171,15 @@ func printOverallStatus(w io.Writer, caps gwclient.CapabilitiesResponse, reqs []
 		fmt.Fprintf(w, "enrollment_expires_at: %s\n", caps.EnrollmentExpiresAt.UTC().Format(time.RFC3339))
 	}
 
-	printRuleSummaries(w, "standing", caps.Standing)
 	if full {
-		fmt.Fprintf(w, "live_grants: %d\n", len(caps.LiveGrants))
-		for _, g := range caps.LiveGrants {
-			fmt.Fprintf(w, "  %s\n", formatLiveGrantLine(g))
-		}
-		if len(caps.CapabilityAccess) > 0 {
-			printAccess(w, gwclient.CapabilitiesResponse{CapabilityAccess: caps.CapabilityAccess}, true)
-		}
-	} else {
-		printAccess(w, caps, false)
+		printClientPolicy(w, caps.Policy)
 	}
-
 	fmt.Fprintf(w, "requests: %d\n", len(reqs))
 	for _, r := range reqs {
 		var parts []string
 		parts = append(parts,
 			gwclient.SanitizeDisplayText(r.RequestID),
 			gwclient.SanitizeDisplayText(string(r.Status)),
-			fmt.Sprintf("pairs=%d", len(r.Pairs)),
 		)
 		if r.IntentID != "" {
 			parts = append(parts, "intent_id="+gwclient.SanitizeDisplayText(r.IntentID))
@@ -282,10 +209,10 @@ func printReleaseResponse(w io.Writer, res gwclient.ReleaseResponse) {
 }
 
 func printCapabilities(w io.Writer, caps gwclient.CapabilitiesResponse) {
+	fmt.Fprintf(w, "services: %s\n", gwclient.SanitizeDisplayText(strings.Join(caps.Services, ", ")))
 	fmt.Fprintf(w, "name: %s\n", gwclient.SanitizeDisplayText(caps.Name))
 	fmt.Fprintf(w, "client: %s\n", gwclient.SanitizeDisplayText(caps.Client))
 	printClientPolicy(w, caps.Policy)
-	printCapabilityList(w, caps.Capabilities, true)
 	fmt.Fprintf(w, "principal_id: %s\n", gwclient.SanitizeDisplayText(caps.PrincipalID))
 	if caps.BranchPrefix != "" {
 		fmt.Fprintf(w, "branch_prefix: %s\n", gwclient.SanitizeDisplayText(caps.BranchPrefix))
@@ -314,7 +241,7 @@ func printCapabilities(w io.Writer, caps gwclient.CapabilitiesResponse) {
 	}
 	if caps.SigningPublicKey != "" {
 		fmt.Fprintf(w, "signing_public_key: %s\n", gwclient.SanitizeDisplayText(caps.SigningPublicKey))
-		if !caps.SignCommitRefused && caps.CommitIdentity != nil && gitident.Valid(caps.CommitIdentity.Name, caps.CommitIdentity.Email) == nil {
+		if caps.CommitIdentity != nil && gitident.Valid(caps.CommitIdentity.Name, caps.CommitIdentity.Email) == nil {
 			fmt.Fprintf(w, "git_signing_config: git config --global gpg.format ssh && git config --global user.signingKey %s\n", gwclient.GitSigningKeySentinel)
 			if isSafeShellIdentity(caps.CommitIdentity.Name) && isSafeShellIdentity(caps.CommitIdentity.Email) {
 				fmt.Fprintf(w, "git_signing_oneshot: bx git -c gpg.format=ssh -c user.signingKey=%s -c user.name=%s -c user.email=%s commit -S -m \"...\"\n",
@@ -325,176 +252,25 @@ func printCapabilities(w io.Writer, caps gwclient.CapabilitiesResponse) {
 			}
 		}
 	}
-	if caps.SignCommitRefused {
-		fmt.Fprintln(w, "sign_commit_refused: true")
-	}
-	if caps.SignTagRefused {
-		fmt.Fprintln(w, "sign_tag_refused: true")
-	}
 
-	fmt.Fprintf(w, "lifetimes: %s\n", lifetimeTerms(caps.Lifetimes.Idle, caps.Lifetimes.Max))
-	if len(caps.Lifetimes.Rules) > 0 {
-		fmt.Fprintf(w, "rule_lifetimes: %d\n", len(caps.Lifetimes.Rules))
-		for _, r := range caps.Lifetimes.Rules {
-			line := gwclient.SanitizeDisplayText(r.Permission)
-			if r.Target != "" {
-				line += " " + gwclient.EscapeDisplayName(r.Target)
-			}
-			fmt.Fprintf(w, "  %s %s\n", line, lifetimeTerms(r.Idle, r.Max))
-		}
+	for _, box := range caps.Boxes {
+		fmt.Fprintf(w, "box: %s (%s)\n", gwclient.SanitizeDisplayText(box.Name), gwclient.SanitizeDisplayText(strings.Join(box.Accounts, ", ")))
 	}
-	if caps.GitHubScope != "" {
-		fmt.Fprintf(w, "github_scope: %s\n", gwclient.SanitizeDisplayText(caps.GitHubScope))
+	for _, project := range caps.HetznerProjects {
+		fmt.Fprintf(w, "hetzner_project: %s\n", gwclient.SanitizeDisplayText(project.Name))
 	}
-
-	fmt.Fprintf(w, "permissions: %d\n", len(caps.Permissions))
-	for _, p := range caps.Permissions {
-		fmt.Fprintf(w, "  %s\n", formatPermissionCapability(p))
+	for _, repo := range caps.RepoPolicies {
+		fmt.Fprintf(w, "github_repo: %s\n", gwclient.SanitizeDisplayText(repo.Repo))
 	}
-
-	if len(caps.RepoPolicies) > 0 {
-		fmt.Fprintf(w, "repo_policies: %d\n", len(caps.RepoPolicies))
-		for _, rp := range caps.RepoPolicies {
-			var parts []string
-			parts = append(parts, gwclient.EscapeDisplayName(rp.Repo))
-			if len(rp.AllowedBases) > 0 {
-				bases := make([]string, len(rp.AllowedBases))
-				for i, b := range rp.AllowedBases {
-					bases[i] = gwclient.EscapeDisplayName(b)
-				}
-				parts = append(parts, "allowed_bases="+strings.Join(bases, ","))
-			}
-			fmt.Fprintf(w, "  %s\n", strings.Join(parts, " "))
-		}
+	for _, secret := range caps.Secrets {
+		fmt.Fprintf(w, "secret: %s\n", gwclient.SanitizeDisplayText(secret.Name))
 	}
-
-	if len(caps.Boxes) > 0 {
-		fmt.Fprintf(w, "boxes: %d\n", len(caps.Boxes))
-		for _, b := range caps.Boxes {
-			var parts []string
-			boxName := gwclient.SanitizeDisplayText(b.Name)
-			parts = append(parts, boxName)
-			if len(b.Accounts) > 0 {
-				parts = append(parts, "accounts="+gwclient.SanitizeDisplayText(strings.Join(b.Accounts, ",")))
-				dests := make([]string, len(b.Accounts))
-				for i, acct := range b.Accounts {
-					dests[i] = gwclient.SanitizeDisplayText(acct) + "@" + boxName
-				}
-				parts = append(parts, "ssh="+strings.Join(dests, ","))
-			}
-			if b.Host != "" {
-				parts = append(parts, "host="+gwclient.SanitizeDisplayText(b.Host))
-			}
-			if b.Description != "" {
-				parts = append(parts, "- "+gwclient.SanitizeDisplayText(b.Description))
-			}
-			fmt.Fprintf(w, "  %s\n", strings.Join(parts, " "))
-		}
-	}
-
-	if len(caps.Secrets) > 0 {
-		fmt.Fprintf(w, "secrets: %d\n", len(caps.Secrets))
-		for _, sec := range caps.Secrets {
-			var parts []string
-			parts = append(parts, gwclient.SanitizeDisplayText(sec.Name))
-			if sec.Raw {
-				parts = append(parts, "raw=true")
-			}
-			if len(sec.Destinations) > 0 {
-				parts = append(parts, "destinations="+gwclient.SanitizeDisplayText(strings.Join(sec.Destinations, ",")))
-			}
-			if sec.Upgrade {
-				parts = append(parts, "upgrade=true")
-			}
-			if sec.Description != "" {
-				parts = append(parts, "- "+gwclient.SanitizeDisplayText(sec.Description))
-			}
-			fmt.Fprintf(w, "  %s\n", strings.Join(parts, " "))
-		}
-	}
-
-	if len(caps.HetznerProjects) > 0 {
-		fmt.Fprintf(w, "hetzner_projects: %d\n", len(caps.HetznerProjects))
-		for _, hp := range caps.HetznerProjects {
-			var parts []string
-			parts = append(parts, gwclient.SanitizeDisplayText(hp.Name))
-			if len(hp.ScopeLabelKeys) > 0 {
-				parts = append(parts, "scope_label_keys="+gwclient.SanitizeDisplayText(strings.Join(hp.ScopeLabelKeys, ",")))
-			}
-			if len(hp.AgentLabelKeys) > 0 {
-				parts = append(parts, "agent_label_keys="+gwclient.SanitizeDisplayText(strings.Join(hp.AgentLabelKeys, ",")))
-			}
-			if len(hp.RefusedPermissions) > 0 {
-				parts = append(parts, "refused="+gwclient.SanitizeDisplayText(strings.Join(hp.RefusedPermissions, ",")))
-			}
-			if len(hp.AllowedGrants) > 0 {
-				parts = append(parts, "allowed="+gwclient.SanitizeDisplayText(strings.Join(hp.AllowedGrants, ",")))
-			}
-			if len(hp.Standing) > 0 {
-				standing := make([]string, len(hp.Standing))
-				for i, pair := range hp.Standing {
-					standing[i] = gwclient.EscapeDisplayName(pair)
-				}
-				parts = append(parts, "standing="+strings.Join(standing, ","))
-			}
-			if hp.Description != "" {
-				parts = append(parts, "- "+gwclient.SanitizeDisplayText(hp.Description))
-			}
-			fmt.Fprintf(w, "  %s\n", strings.Join(parts, " "))
-		}
-	}
-
 	if caps.Cloudflare != nil {
-		fmt.Fprintf(w, "cloudflare: destination=%s api_base_url=%s\n",
-			gwclient.SanitizeDisplayText(caps.Cloudflare.Destination),
-			gwclient.SanitizeDisplayText(caps.Cloudflare.APIBaseURL),
-		)
-		for _, sc := range caps.Cloudflare.Scopes {
-			line := gwclient.SanitizeDisplayText(sc.Name)
-			if sc.Description != "" {
-				line += " - " + gwclient.SanitizeDisplayText(sc.Description)
-			}
-			fmt.Fprintf(w, "  %s\n", line)
+		for _, scope := range caps.Cloudflare.Scopes {
+			fmt.Fprintf(w, "cloudflare_scope: %s\n", gwclient.SanitizeDisplayText(scope.Name))
 		}
 	}
-
-	printRuleSummaries(w, "standing", caps.Standing)
-	printRuleSummaries(w, "instant", caps.Instant)
-
-	fmt.Fprintf(w, "live_grants: %d\n", len(caps.LiveGrants))
-	for _, g := range caps.LiveGrants {
-		fmt.Fprintf(w, "  %s\n", formatLiveGrantLine(g))
-	}
-	if len(caps.CapabilityAccess) > 0 {
-		printAccess(w, gwclient.CapabilitiesResponse{CapabilityAccess: caps.CapabilityAccess}, true)
-	}
 }
-
-// printRuleSummaries lists approval-free rules: "standing" rules give access
-// without a request or grant; "instant" rules are granted at once by bx add.
-func printRuleSummaries(w io.Writer, label string, rules []gwclient.RuleSummary) {
-	if len(rules) == 0 {
-		return
-	}
-	fmt.Fprintf(w, "%s: %d\n", label, len(rules))
-	for _, r := range rules {
-		line := gwclient.SanitizeDisplayText(r.Permission)
-		if r.Target != "" {
-			line += " " + gwclient.EscapeDisplayName(r.Target)
-		}
-		fmt.Fprintf(w, "  %s\n", line)
-	}
-}
-
-// lifetimeTerms formats an idle timeout and maximum lifetime from bx caps:
-// "idle=<d> max=<d>", or "fixed max=<d>" when grants have no idle timeout.
-func lifetimeTerms(idle, max string) string {
-	if idle == "" {
-		return "fixed max=" + gwclient.SanitizeDisplayText(max)
-	}
-	return "idle=" + gwclient.SanitizeDisplayText(idle) + " max=" + gwclient.SanitizeDisplayText(max)
-}
-
 func shellSingleQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
@@ -519,106 +295,4 @@ func isSafeShellIdentity(s string) bool {
 		}
 	}
 	return true
-}
-
-// formatPermissionCapability renders one row under `permissions:` with a
-// single-argument `permission=<placeholder>` form (or bare `permission` for
-// targetless permissions), keeping any extra target grammar and description
-// separate. Concrete working targets live in `standing:` rather than here.
-func formatPermissionCapability(p gwclient.PermissionCapability) string {
-	spec, note := permissionCapabilitySyntax(p)
-	line := spec
-	if note != "" {
-		line += " (" + note + ")"
-	}
-	if p.Label != "" {
-		line += " — " + gwclient.SanitizeDisplayText(p.Label)
-	}
-	if p.Dangerous {
-		line += " (Dangerous)"
-	}
-	if p.Description != "" {
-		line += " - " + gwclient.SanitizeDisplayText(p.Description)
-	}
-	return line
-}
-
-// catalogPlaceholderTokens lists the angle-bracket placeholders shown by
-// `bx caps` in permission specifications and target-format notes. bx add
-// refuses any pair that still contains one of these tokens so a partially
-// filled placeholder (such as acme/widgets@<branch-pattern>) cannot be sent
-// to Baxter as a literal target.
-var catalogPlaceholderTokens = []string{
-	"<name>",
-	"<owner>",
-	"<repo>",
-	"<project-number>",
-	"<branch-pattern>",
-	"<tag-pattern>",
-	"<secret>",
-	"<stored-secret-id>",
-	"<host>",
-	"<box>",
-	"<account>",
-	"<project>",
-	"<zone>",
-	"<record-name>",
-	"<label>",
-	"<value>",
-	"<region>",
-	"<arn>",
-	"<zone or account>",
-	"<target>",
-}
-
-func findCatalogPlaceholder(s string) (string, bool) {
-	if !strings.ContainsRune(s, '<') {
-		return "", false
-	}
-	bestIdx := -1
-	bestTok := ""
-	for _, tok := range catalogPlaceholderTokens {
-		if idx := strings.Index(s, tok); idx >= 0 && (bestIdx < 0 || idx < bestIdx) {
-			bestIdx = idx
-			bestTok = tok
-		}
-	}
-	return bestTok, bestIdx >= 0
-}
-
-func validatePairsNoCatalogPlaceholders(pairs []gwclient.PairInput) string {
-	for _, p := range pairs {
-		if tok, found := findCatalogPlaceholder(p.Permission); found {
-			return fmt.Sprintf("placeholder %s must be replaced with a real value", tok)
-		}
-		if tok, found := findCatalogPlaceholder(p.Target); found {
-			return fmt.Sprintf("placeholder %s must be replaced with a real value", tok)
-		}
-	}
-	return ""
-}
-
-func permissionCapabilitySyntax(p gwclient.PermissionCapability) (spec, note string) {
-	perm := gwclient.SanitizeDisplayText(p.Permission)
-	switch p.TargetKind {
-	case grantval.CapabilityTargetKindNone:
-		return perm, gwclient.SanitizeDisplayText(p.TargetNote)
-	case grantval.CapabilityTargetKindRequired:
-		syntax := gwclient.SanitizeDisplayText(p.TargetSyntax)
-		if syntax == "" {
-			syntax = "<target>"
-		}
-		var outNote string
-		if n := gwclient.SanitizeDisplayText(p.TargetNote); n != "" {
-			outNote = "target: " + n
-		}
-		return perm + "=" + syntax, outNote
-	default:
-		// Fallback for older servers or hand-crafted fixtures that omit
-		// TargetKind: display TargetFormat verbatim without parsing its prose.
-		if tf := gwclient.SanitizeDisplayText(p.TargetFormat); tf != "" {
-			return perm + "=<target>", "target: " + tf
-		}
-		return perm, ""
-	}
 }

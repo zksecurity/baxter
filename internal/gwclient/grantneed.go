@@ -4,12 +4,12 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
-	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
 
@@ -66,62 +66,17 @@ func isValidGrantNeed(n GrantNeed) bool {
 	return true
 }
 
-func (n GrantNeed) hintPair() grantval.HintPair {
-	return grantval.HintPair{Permission: n.Permission, Target: n.Target, MaxRedemptions: n.MaxRedemptions}
-}
-
-// standingUseText says that a pair is standing access, usable at once.
-const standingUseText = "standing access: no bx add needed"
-
-// formatGrantHintNeeds says what to do about sanitized needs: one `gw add`
-// command for the pairs policy allows, and for each pair policy refuses,
-// to ask the human and the allowed alternative if there is one. A pair
-// standing access covers is named as such, never with gw add. It is
-// terminal-safe and must not be sanitized again.
 func formatGrantHintNeeds(needs []GrantNeed) string {
-	var add []grantval.HintPair
-	var intentOnly []string
-	var parts []string
+	var out []string
 	for _, n := range needs {
-		switch {
-		case n.Ask != "":
-			parts = append(parts, EscapeDisplayName(n.Permission+"="+n.Target)+": "+n.Ask.Text())
-			continue
-		case !n.Refused && (n.Standing || n.RequiresIntent):
-			label := n.Permission
-			if n.Target != "" {
-				label += "=" + n.Target
-			}
-			if n.Standing {
-				parts = append(parts, EscapeDisplayName(label)+" ("+standingUseText+")")
-			} else {
-				intentOnly = append(intentOnly, EscapeDisplayName(label))
-			}
-			continue
-		case !n.Refused:
-			add = append(add, n.hintPair())
-			continue
+		text := n.Ask.Text()
+		if !slices.Contains(out, text) {
+			out = append(out, text)
 		}
-		msg := "Baxter policy does not allow " + EscapeDisplayName(n.Permission+"="+n.Target) + ": ask the human"
-		if alt := n.Alternative; alt != nil {
-			use := standingUseText
-			if !alt.Standing {
-				use = grantval.FormatRequestHint([]grantval.HintPair{alt.hintPair()})
-			}
-			msg += ", or use " + EscapeDisplayName(alt.Permission+"="+alt.Target) + " instead (" + use + ")"
-		}
-		parts = append(parts, msg)
 	}
-	if len(intentOnly) > 0 {
-		parts = append([]string{strings.Join(intentOnly, ", ") + ": " + grantval.IntentHint}, parts...)
-	}
-	if len(add) > 0 {
-		parts = append([]string{grantval.FormatRequestHint(add)}, parts...)
-	}
-	return strings.Join(parts, "; ")
+	return strings.Join(out, ". ")
 }
 
-// isMissingGrant reports whether e is a Baxter 403 grant_missing denial.
 func (e *RemoteAPIError) isMissingGrant() bool {
 	return e != nil && e.Status == http.StatusForbidden && e.Code == errcode.GrantMissing
 }

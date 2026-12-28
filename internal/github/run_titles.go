@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -73,6 +74,26 @@ func mayReadHead(head *ghRunRepo, slug string, id int64, authorize policy.Relate
 	return authorize(grants.Pair{Permission: githubpolicy.PermContentsRead, Target: target}, head.ID)
 }
 
+// Link previews, fork metadata and run titles require an independent
+// decision on the referenced repository. Give operation(Name) the resource
+// being disclosed instead of reusing the root request's operation.
+func linkedRead(ctx context.Context, pair grants.Pair) context.Context {
+	var name string
+	switch pair.Permission {
+	case githubpolicy.PermIssuesRead:
+		name = "gh.issue.linked"
+	case githubpolicy.PermPullRequestsRead:
+		name = "gh.pr.linked"
+	case githubpolicy.PermContentsRead:
+		name = "gh.repo.linked"
+	case githubpolicy.PermActionsRead:
+		name = "gh.run.linked"
+	default:
+		return ctx
+	}
+	return credservice.WithGitHubOperation(ctx, name, nil)
+}
+
 // relatedReads reports what else the caller of an operation on root may read.
 // It never triggers a grant.
 func (r *projectReader) relatedReads(root *credservice.AuthorizationResult, slug string) policy.RelatedAuthorizer {
@@ -87,7 +108,7 @@ func (r *projectReader) relatedReads(root *credservice.AuthorizationResult, slug
 		if allowed, ok := checked[key]; ok {
 			return allowed, nil
 		}
-		auth, err := r.service.auth.Authorize(ctx, r.identity, pair)
+		auth, err := r.service.auth.Authorize(linkedRead(ctx, pair), r.identity, pair)
 		var missing *credservice.MissingGrantError
 		var repoErr *credservice.RepositoryError
 		if err != nil && !errors.As(err, &missing) && !errors.As(err, &repoErr) {

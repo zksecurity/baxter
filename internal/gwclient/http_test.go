@@ -216,7 +216,7 @@ func TestDoJSONRequestDistinguishesUTF8FromSyntaxErrors(t *testing.T) {
 		in   any
 	}{
 		{name: "invalid_utf8_ref", in: githubapi.PRCreateInput{Repo: "Acme/widgets", Head: "feat\xff"}},
-		{name: "invalid_utf8_target", in: RequestSubmissionInput{Pairs: []PairInput{{Permission: "github:contents:write", Target: "Acme/widgets@feat\xff"}}}},
+		{name: "invalid_utf8_target", in: CreateIntentInput{Policy: "Acme/widgets@feat\xff"}},
 		{name: "invalid_utf8_raw_message", in: json.RawMessage("\"bad\xff\"")},
 		{name: "invalid_utf8_jsontext_value", in: jsontext.Value("\"bad\xff\"")},
 	} {

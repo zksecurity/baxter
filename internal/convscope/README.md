@@ -225,18 +225,18 @@ Cloudflare and secrets, the command for SSH. It is for one thing, so `agent/*` o
 For AWS it is one IAM action, in one region and on one resource, as Baxter signs these requests
 itself.
 
-### Asking for less
+### Operation Boundaries
 
-A policy that allows a request allows each part of it (`exceptions.go`). So
+A rule can leave out trailing arguments to cover all values of those arguments.
+For example, a rule for a Git repository may cover every branch in it.
+`TestAskingForLess` checks this property with random policies.
 
-- an exception counts for wider requests too: who denies one bucket also stops a
-  request for everything in AWS, and the agent has to ask for the buckets it needs;
-- who denies reading one repository also stops requests to the API of GitHub that can return
-  data of several, such as a search or the events of a user;
-- who may run any command may also copy files.
-
-`TestAskingForLess` checks this with random policies. The other direction does not hold: a
-narrow rule never allows a wide request.
+Each operation needs its own allowance. A rule for `ssh.exec` does not
+grant `ssh.sftp`, and a rule for `secret.raw` does not grant `secret.use`.
+A Cloudflare rule for `"account"` does not apply to a named zone.
+An explicit denial can also block a broader operation that would perform
+the denied action. For example, denying access to one repository can
+block a GitHub search across repositories.
 
 ### How well it works
 

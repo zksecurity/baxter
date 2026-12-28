@@ -18,9 +18,11 @@ import (
 // reference.
 const PermTokenRedeem = "token:redeem"
 
-// PermTokenDelete is the permission to delete a secret stored with bx
-// tokenize. Its target is the bxref:stored/<id> reference. It never allows
-// redemption, and token:redeem never allows deletion.
+// Separate checks for storing a value, listing visible metadata and
+// accessing an individual reference. Storing never grants access to it.
+const PermTokenStore = "token:store"
+const PermTokenList = "token:list"
+
 const PermTokenDelete = "token:delete"
 
 // IsStoredPermission reports whether permission targets a stored secret.

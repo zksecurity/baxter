@@ -10,8 +10,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 )
 
-// A client with a policy in the configuration is decided by it alone, request by request. The rules
-// under access: are not for it.
+// Every request is checked against the client's Datalog policy.
 //
 //   - allow() gives a grant for the request.
 //   - approval() lets a policy that the owner approved give one, see policies.go.
@@ -23,8 +22,7 @@ type verdict struct {
 	denied  bool
 	allowed bool         // by the policy of the client
 	by      *intentState // the approved policy that allows it, or nil
-	// intent reports whether the permission agent may decide from the current intent. Only for a
-	// client with a policy, as for others the access rules say it.
+	// intent lets the policy agent decide from approved messages or a trusted conversation.
 	intent bool
 }
 
@@ -42,8 +40,8 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 			policies = append(policies, it)
 		}
 	}
-	if client == "" && len(policies) == 0 {
-		return verdict{}, nil
+	if client == "" {
+		return verdict{denied: true}, nil
 	}
 	ps := pairWithSpec{operation: operationFrom(ctx), pair: pair, cloudflareResource: cloudflareResource,
 		branchPrefix: s.principal.BranchPrefix(), agentName: s.principal.Name(), client: s.client}
@@ -58,13 +56,11 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	var allowing []*intentState
 	var denying *intentState
 	if _, _, _, err := convscope.NameRequest(request); err != nil {
-		own.Deny = client != "" // no policy can say anything about it
+		own.Deny = true // no policy can say anything about it
 	} else {
-		if client != "" {
-			own = convscope.Policies{Client: client}.Decide(ctx, facts, request)
-			if field != nil && !own.Auto && !own.Approval {
-				field.RefusedField = own.RefusedField
-			}
+		own = convscope.Policies{Client: client}.Decide(ctx, facts, request)
+		if field != nil && !own.Auto {
+			field.RefusedField = own.RefusedField
 		}
 		for _, it := range policies {
 			switch d := (convscope.Policies{Manual: it.policy}).Decide(ctx, facts, request); {
@@ -96,9 +92,7 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	if err := c.checkStreamStartLocked(ctx, now); err != nil {
 		return verdict{}, err
 	}
-	if client != "" {
-		s.rememberAsk(pair, own, now, cfg.HasIntentApprover(s.client))
-	}
+	s.rememberAsk(pair, own, now, cfg.HasIntentApprover(s.client))
 	if own.Deny || denying != nil && denying.isLive(now) {
 		id := "policy:" + s.client
 		if !own.Deny {
@@ -109,21 +103,17 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	}
 	v := verdict{allowed: own.Allow}
 	for _, it := range allowing {
-		reaches := client != "" && own.Approval && cfg.IsOwner(it.approvedBy) && pair.Target.Kind != grants.TargetStoredSecret &&
-			it.approvedCfg != nil && !pairReachChanged(pair, it.approvedCfg, cfg) ||
-			client == "" && c.policyReachesLocked(it, termsFor(s, pair))
+		reaches := own.Approval && cfg.IsOwner(it.approvedBy) && it.approvedCfg != nil && !pairReachChanged(pair, it.approvedCfg, cfg)
 		if s.intents[it.id] == it && it.isLive(now) && reaches {
 			v.by = it
 			break
 		}
 	}
-	if client != "" {
-		v.intent = own.Auto && (cfg.HasConversation() || cfg.HasIntentApprover(s.client) && slices.ContainsFunc(s.intentOrder, func(id string) bool {
-			it := s.intents[id]
-			return it.isLive(now) && it.text != "" && cfg.IsOwner(it.approvedBy)
-		}))
-		v.denied = !v.gives()
-	}
+	v.intent = own.Auto && (cfg.HasConversation() || cfg.HasIntentApprover(s.client) && slices.ContainsFunc(s.intentOrder, func(id string) bool {
+		it := s.intents[id]
+		return it.isLive(now) && it.text != "" && cfg.IsOwner(it.approvedBy)
+	}))
+	v.denied = !v.gives()
 	return v, nil
 }
 
@@ -151,12 +141,15 @@ func (s *sessionState) rememberAsk(pair grants.Pair, own convscope.Decision, now
 
 // admitsPushLocked reports whether the policy of the client can allow any push to a repository, before the
 // branches are known. Each of them is decided later.
-func (c *memoryCore) admitsPushLocked(ctx context.Context, s *sessionState, pair grants.Pair) (bool, error) {
+func (c *memoryCore) admitsPushLocked(ctx context.Context, s *sessionState, pair grants.Pair) (verdict, error) {
 	policies := []string{c.cfg.ClientPolicy(s.client)}
 	for _, it := range s.intents {
 		policies = append(policies, it.policy)
 	}
 	refs := convscope.Refs(s.principal.Name(), policies...)
+	// Ref names are unknown at admission. Use the repository for the
+	// refusal and offer a review only if a candidate could be reviewed.
+	ask := grantval.AskNobody
 	ctx = WithGitHubOperation(ctx, "git.push", nil)
 	for _, kind := range []struct {
 		target         grants.TargetKind
@@ -171,11 +164,17 @@ func (c *memoryCore) admitsPushLocked(ctx context.Context, s *sessionState, pair
 				try.Target.Branch = ref
 			}
 			if v, err := c.judgeLocked(ctx, s, try, ""); err != nil || v.gives() {
-				return err == nil, err
+				return v, err
+			}
+			if next := s.asks[try]; next != "" && next != grantval.AskNobody {
+				ask = next
 			}
 		}
 	}
-	return false, nil
+	if s.asks != nil {
+		s.asks[pair] = ask
+	}
+	return verdict{denied: true}, nil
 }
 
 // slotForPolicyLocked starts the authority of an agent whose client has a policy, as the policy can give

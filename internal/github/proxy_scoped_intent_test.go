@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
@@ -29,62 +31,9 @@ import (
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 )
 
-// decisionsApprove and decisionsDeny are answers of the fake Decisions API.
-// Their confidence, the probability of the choice minus that of the other
-// one, is 0.9: above the decider-min-confidence of the rules in these tests.
-const (
-	decisionsApprove = `{"model":"gpt-6-luna","answers":[{"type":"choice","name":"decision","choice":"approve","confidence":0.9,"probabilities":[{"value":"approve","probability":0.95},{"value":"deny","probability":0.05}]},{"type":"predicate","name":"injection","probability":0.01}]}`
-	decisionsDeny    = `{"model":"gpt-6-luna","answers":[{"type":"choice","name":"decision","choice":"deny","confidence":0.9,"probabilities":[{"value":"approve","probability":0.05},{"value":"deny","probability":0.95}]},{"type":"predicate","name":"injection","probability":0.01}]}`
-)
-
-// decisionRequest is a request to the fake Decisions API, taken apart: the
-// step, the named fields and the effect of the request text Baxter wrote.
-type decisionRequest struct {
-	Operation string
-	Authority string
-	Details   struct {
-		Permission string `json:"permission"`
-		Repository string `json:"repository"`
-		Head       string `json:"head"`
-		Base       string `json:"base"`
-		Workflow   *struct {
-			ID     string            `json:"id"`
-			Ref    string            `json:"ref"`
-			Inputs map[string]string `json:"inputs"`
-		} `json:"workflow"`
-	}
-}
-
-// parseDecisionRequest reads the request text from the body of a Decisions
-// API call. The text has the lines "Approved task", "Step", "Details" and
-// "Effect", and sometimes a "Baxter check" line after them.
-func parseDecisionRequest(body []byte) (decisionRequest, error) {
-	var req decisionRequest
-	var call struct {
-		Input     string            `json:"input"`
-		Questions []json.RawMessage `json:"questions"`
-	}
-	if err := json.Unmarshal(body, &call); err != nil {
-		return req, err
-	}
-	lines := strings.Split(call.Input, "\n")
-	if len(call.Questions) != 2 || len(lines) < 4 || len(lines) > 5 || !strings.HasPrefix(lines[0], "Approved task: ") {
-		return req, fmt.Errorf("unexpected decision request: %s", body)
-	}
-	step, okStep := strings.CutPrefix(lines[1], "Step: ")
-	details, okDetails := strings.CutPrefix(lines[2], "Details: ")
-	effect, okEffect := strings.CutPrefix(lines[3], "Effect: ")
-	if !okStep || !okDetails || !okEffect {
-		return req, fmt.Errorf("unexpected decision request text: %q", call.Input)
-	}
-	var err error
-	if req.Operation, err = strconv.Unquote(step); err != nil {
-		return req, err
-	}
-	if req.Authority, err = strconv.Unquote(effect); err != nil {
-		return req, err
-	}
-	return req, json.Unmarshal([]byte(details), &req.Details)
+func answerPolicy(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "output": []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": text}}}}})
 }
 
 func newScopedIntentProxy(t *testing.T, slug string) (*Service, *credservice.Manager, credservice.Identity, *atomic.Int32) {
@@ -427,20 +376,22 @@ func TestScopedProxyCompanionRedactionNeverCallsDecider(t *testing.T) {
 		var calls atomic.Int32
 		decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			body, _ := io.ReadAll(r.Body)
-			req, err := parseDecisionRequest(body)
-			if err != nil {
-				t.Error(err)
+			repo := slug
+			if bytes.Contains(body, []byte("acme/fresh")) {
+				repo = "acme/fresh"
 			}
 			calls.Add(1)
 			mu.Lock()
-			asked[req.Details.Repository]++
+			asked[repo]++
 			mu.Unlock()
-			answer := decisionsDeny
-			if approveAll || req.Details.Repository == slug {
-				answer = decisionsApprove
+			answer := `# @goal: work on the issue
+# @quote user: Fix the crash in acme/widgets issue 1.
+allow() :- request("gh.read","acme/widgets").`
+			if approveAll && repo != slug {
+				answer += `
+allow() :- request("gh.read","acme/fresh").`
 			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, answer)
+			answerPolicy(w, answer)
 		}))
 		t.Cleanup(decSrv.Close)
 
@@ -449,23 +400,16 @@ func TestScopedProxyCompanionRedactionNeverCallsDecider(t *testing.T) {
 		clock := func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
 		advance := func(d time.Duration) { clockMu.Lock(); now = now.Add(d); clockMu.Unlock() }
 
-		minConf := 0.85
+		initial := ""
+		if len(preGrantRepos) > 0 {
+			initial = `allow() :- request("gh.read","acme/r0"), operation("gh.issue.linked").`
+		}
 		cfg := &config.Config{
-			Instance: "gw1",
-			Decider: &config.DeciderConfig{
-				FastCheck:         &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"},
-				APIKey:            secret.New("luna-key"),
-				MaxCallsPerMinute: &maxCalls,
-			},
-			CredentialGroups: map[string][]string{
-				"auto-issues":   {"github:issues:read acme/*"},
-				"auto-projects": {"github:projects:read acme/*"},
-			},
-			Access: map[string]*config.AccessEntry{
-				config.BuiltinPermRevoke: {Principals: []string{"user:" + liveApprover}},
-				"auto-issues":            {Principals: []string{"user:" + liveApprover}, Auto: true, AutoMinConfidence: &minConf},
-				"auto-projects":          {Principals: []string{"user:" + liveApprover}, Auto: true, AutoMinConfidence: &minConf},
-			},
+			Instance:    "gw1",
+			Owner:       liveApprover,
+			PolicyAgent: &config.PolicyAgentConfig{Intents: true, MaxCallsPerMinute: &maxCalls, DeciderPolicy: config.DeciderPolicy{Endpoint: decSrv.URL + "/v1/responses"}, APIKey: secret.New("fixture")},
+			Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: initial + `
+auto() :- request("gh.read"). auto() :- request("gh.project.read").`}},
 			Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(10 * time.Minute))}},
 			GitHub:    githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
 			LoadedAt:  now,
@@ -484,8 +428,12 @@ func TestScopedProxyCompanionRedactionNeverCallsDecider(t *testing.T) {
 		identity := enrollGitHub(t, mgr)
 		var preGrantIDs []string
 		for _, repo := range preGrantRepos {
-			lg := grantLive(t, mgr, identity, [2]string{githubpolicy.PermIssuesRead, repo})
-			preGrantIDs = append(preGrantIDs, lg.grantIDs...)
+			owner, name, _ := strings.Cut(repo, "/")
+			a, err := mgr.Authorize(credservice.WithGitHubOperation(t.Context(), "gh.issue.linked", nil), identity, grants.Pair{Permission: githubpolicy.PermIssuesRead, Target: grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: name}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			preGrantIDs = append(preGrantIDs, a.GrantID)
 		}
 		created, err := mgr.CreateIntent(t.Context(), identity, credservice.CreateIntentInput{
 			Text:     "Fix the crash in acme/widgets issue 1.",
@@ -743,21 +691,23 @@ func TestScopedProxyCompanionRedactionNeverCallsDecider(t *testing.T) {
 	})
 }
 
-func TestScopedStandingBeforeFull(t *testing.T) {
+func TestFullHelperStillUsesScopedOperation(t *testing.T) {
 	const slug = "acme/widgets"
 	cfg := &config.Config{
-		Instance:         "gw1",
-		CredentialGroups: map[string][]string{"both": {githubpolicy.PermAPI, "github:actions:write " + slug}},
-		Access:           map[string]*config.AccessEntry{"both": {None: true}},
-		GitHub:           githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
-		Lifetimes:        config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
+		Instance: "gw1",
+		Owner:    liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
+		GitHub:    githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
+		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
 	}
-	mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(io.Discard, 10), credservice.WithGitHubRepoResolver(githubrepo.Resolve))
+	cfg = enrolled.Config(t, cfg, time.Now())
+
+	mgr, err := credservice.NewUnlocked(cfg, auditlog.New(io.Discard, 10), credservice.WithGitHubRepoResolver(githubrepo.Resolve))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
 	id := enrollGitHub(t, mgr)
+	policytest.Approve(t, mgr, id, `gh_full().`)
 	calls := 0
 	svc := NewService(mgr, auditlog.New(io.Discard, 10), WithBaseURL(liveAPIBase), WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls++

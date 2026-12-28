@@ -34,11 +34,14 @@ func TestNoGrowingStrings(t *testing.T) {
 	}
 }
 
-// Who can change a project can read it.
-func TestProjectWriteReads(t *testing.T) {
+func TestProjectReadAndWrite(t *testing.T) {
 	write := requestinfo.RequestInfo{Permission: "github:projects:write", Target: "acme/7"}
 	read := requestinfo.RequestInfo{Permission: "github:projects:read", Target: "acme/7"}
-	const both = `allow() :- request("gh.project.write", "acme/7"). `
+	const modify = `allow() :- request("gh.project.write", "acme/7"). `
+	if run := Evaluate(t.Context(), modify, Facts{}, read); run.Allow {
+		t.Fatal("write granted read")
+	}
+	const both = modify + `allow() :- request("gh.project.read", "acme/7"). `
 	for _, req := range []requestinfo.RequestInfo{write, read} {
 		if run := Evaluate(t.Context(), both, Facts{}, req); !run.Allow {
 			t.Errorf("%s: %+v", req.Permission, run)

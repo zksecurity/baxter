@@ -130,10 +130,6 @@ func submitIntent(ctx context.Context, name string, pf parsedFlags, in gwclient.
 	}
 	defer sess.Close()
 
-	if caps, capErr := sess.GetCapabilities(ctx); in.Text != "" && capErr == nil && !caps.HasAutoRules {
-		fmt.Fprintln(opts.stderr, name+`: notice: no automatic access rules apply to this client; this intent will not grant anything automatically — use "bx add" to request each permission`)
-	}
-
 	in.Lifetime, in.Refresh = lifetime, refreshPtr
 	res, err := sess.CreateIntent(ctx, in)
 	if err != nil {
@@ -218,9 +214,6 @@ func runIntentList(ctx context.Context, args []string, opts cliOptions) exitCode
 			}
 			if it.Policy != "" {
 				line += " policy=true"
-			}
-			if it.Status == gwclient.RequestStateApproved {
-				line += fmt.Sprintf(" cached=%d", it.CachedDecisions)
 			}
 			fmt.Fprintln(&outBuf, line)
 		}

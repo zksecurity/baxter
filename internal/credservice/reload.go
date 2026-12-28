@@ -349,10 +349,10 @@ func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
 			return !slices.Equal(before.Repos[repo].AllowedBases, after.Repos[repo].AllowedBases)
 		}
 		return false
-	case grants.TargetProject:
+	case grants.TargetProject, grants.TargetProjectOwner:
 		return githubBackingChanged(old, next)
 	case grants.TargetNone:
-		if pair.Permission == githubpolicy.PermAPI || pair.Permission == githubpolicy.PermGraphQL {
+		if pair.Permission == githubpolicy.PermAPI || pair.Permission == githubpolicy.PermGraphQL || pair.Permission == githubpolicy.PermProjectsResolve {
 			return githubBackingChanged(old, next)
 		}
 		return sshpolicy.IsSignPermission(pair.Permission) &&
@@ -404,13 +404,15 @@ func pairReachChanged(pair grants.Pair, old, next *config.Config) bool {
 		return true
 	}
 	switch pair.Permission {
-	case githubpolicy.PermActionsWrite:
+	case githubpolicy.PermAPI, githubpolicy.PermGraphQL, githubpolicy.PermActionsWrite, sshpolicy.PermSignCommit, sshpolicy.PermSignTag:
 		return pairBackingChanged(pair, old, next)
 	case githubpolicy.PermPullRequestsWrite:
 		repo := repoSlug(pair)
 		return !slices.Equal(old.GitHub.Repos[repo].AllowedBases, next.GitHub.Repos[repo].AllowedBases)
 	}
 	switch pair.Target.Kind {
+	case grants.TargetDestination, grants.TargetRawSecret:
+		return pairBackingChanged(pair, old, next)
 	case grants.TargetBox:
 		box, _, _, err := sshpolicy.ParsePermission(pair.Permission, nil)
 		before, after := old.Boxes[box], next.Boxes[box]
@@ -424,40 +426,38 @@ func pairReachChanged(pair grants.Pair, old, next *config.Config) bool {
 	return false
 }
 
-func grantStillAllowed(next *config.Config, g *grantState) bool {
-	if g.storedCreator {
-		// gw tokenize gave it to the agent that stored the secret; no
-		// access rule is involved.
+// A policy can mention multiple services and variables. Invalidate an
+// outstanding review if the destinations it could authorize have changed.
+// A published approval is checked for each concrete request by pairReachChanged.
+func reviewScopeChanged(old, next *config.Config) bool {
+	if !reflect.DeepEqual(old.AWS, next.AWS) || !reflect.DeepEqual(old.GitHub, next.GitHub) ||
+		!reflect.DeepEqual(old.Git, next.Git) || !reflect.DeepEqual(old.Signing, next.Signing) ||
+		!reflect.DeepEqual(old.Boxes, next.Boxes) || !reflect.DeepEqual(old.Hetzner, next.Hetzner) ||
+		!reflect.DeepEqual(old.Cloudflare, next.Cloudflare) || len(old.Secrets) != len(next.Secrets) {
 		return true
 	}
-	if g.standing != nil {
-		return next.StandingStillAllowed(*g.standing, config.ApprovalPair{
-			Pair: g.pairs[0], BranchPrefix: g.branchPrefix, AgentName: g.agentName, Client: g.client,
-		})
+	for name, before := range old.Secrets {
+		after, ok := next.Secrets[name]
+		if !ok || before.Raw != after.Raw || len(before.Destinations) != len(after.Destinations) ||
+			before.Raw && secretpolicy.RawBackingChanged(old.Secrets, next.Secrets, name) {
+			return true
+		}
+		for _, dest := range before.Destinations {
+			if secretpolicy.ForwardingChanged(old.Secrets, next.Secrets, name, dest) {
+				return true
+			}
+		}
 	}
-	if g.byManualPolicy && next.ClientPolicy(g.client) != "" {
-		return g.intentApprover == "" || next.PolicyApprover(g.client, g.intentApprover, g.approverGroups)
-	}
-	if g.byManualPolicy {
-		return next.CanApprove(g.intentApprover, g.approverGroups, g.approval().terms)
-	}
-	if g.autoIntentID != "" && next.ClientPolicy(g.client) != "" {
-		return false
-	}
-	if g.autoIntentID != "" {
-		return next.AutoGrantStillAllowed(g.approval().terms, g.intentApprover, g.approverGroups)
-	}
-	return approvalStillAllowed(next, g.approval())
+	return false
 }
 
-func approvalStillAllowed(next *config.Config, p grantApproval) bool {
-	if p.auto {
-		return next.IsAutoApproved(p.terms)
-	}
-	return next.CanApprove(p.username, p.groups, p.terms)
+func grantStillAllowed(next *config.Config, g *grantState) bool {
+	// Model decisions are derived again from the trusted sources after reload.
+	return g.byManualPolicy && next.ClientPolicy(g.client) != "" &&
+		(g.intentApprover == "" || next.PolicyApprover(g.client, g.intentApprover, nil))
 }
-
 func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
+	scopeChanged := reviewScopeChanged(old, next)
 	for _, s := range c.sessionsByID {
 		deadline := c.identityDeadlineLocked(s.principal, now)
 		if !now.Before(deadline) {
@@ -466,7 +466,8 @@ func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
 		}
 		s.deadline = earliestDeadline(s.maxLeafExpiry, deadline)
 		for _, g := range s.grants {
-			if old.ClientPolicy(s.client) != next.ClientPolicy(s.client) && !g.storedCreator || !grantStillAllowed(next, g) || pairBackingChanged(g.pairs[0], old, next) {
+
+			if old.ClientPolicy(s.client) != next.ClientPolicy(s.client) || old.Owner != next.Owner || !grantStillAllowed(next, g) || pairBackingChanged(g.pairs[0], old, next) {
 				c.revokeGrantLocked(g)
 				c.queueWarnLocked("grant_revoked_policy_change", "session", s.id, "grant", g.id, "client", s.client, "reason", reasonConfigChanged.String())
 			}
@@ -475,38 +476,20 @@ func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
 			if pr.state != RequestPending {
 				continue
 			}
-			terms := make([]config.ApprovalPair, 0, len(pr.pairSpecs))
-			for _, ps := range pr.pairSpecs {
-				terms = append(terms, ps.approvalPair())
-			}
-			approverOK := next.HasApprover(terms)
-			intentLifetimeInvalid := false
-			if pr.intent != nil {
-				approverOK = hasApproverFor(next, pr.intent, s.client, terms)
-				lt := next.IntentLifetime(s.client)
-				if pr.intent.spec.lifetimeLabel != "default" && lt.HasMax() && !lt.Admits(pr.intent.spec.accessDur) {
-					intentLifetimeInvalid = true
-				}
-			}
-			if !approverOK || intentLifetimeInvalid || slices.ContainsFunc(pr.pairs, func(p grants.Pair) bool {
-				return pairBackingChanged(p, old, next)
-			}) || slices.ContainsFunc(pr.pairSpecs, func(ps pairWithSpec) bool {
-				// The maximum is never lowered into an explicit lifetime.
-				return ps.spec.lifetimeLabel != "default" &&
-					!next.GrantLifetime(ps.approvalPair()).Admits(ps.spec.accessDur)
-			}) {
+
+			lt := next.GatewayLifetime()
+			if pr.intent == nil || scopeChanged || old.ClientPolicy(s.client) != next.ClientPolicy(s.client) || old.Owner != next.Owner ||
+				len(ceilingOf(next, pr.intent.text, pr.intent.policy, s.client, "", nil)) == 0 ||
+				pr.intent.spec.lifetimeLabel != "default" && lt.HasMax() && !lt.Admits(pr.intent.spec.accessDur) {
 				c.markPendingTerminalLocked(pr, RequestExpired, reasonConfigChanged, now)
 				c.queueInfoLocked("request_cancelled", "session", s.id, "request", pr.id, "reason", reasonConfigChanged.String())
 				continue
 			}
-			if pr.intent != nil {
-				if lt := next.IntentLifetime(s.client); lt.Idle > 0 || lt.Max > 0 {
-					pr.intent.spec.resolve(lt)
-					if len(pr.pairSpecs) == 0 {
-						pr.lifetime = grantval.FormatLifetime(pr.intent.spec.accessDur)
-						pr.refresh = pr.intent.spec.refresh
-					}
-				}
+
+			if lt.Idle > 0 || lt.Max > 0 {
+				pr.intent.spec.resolve(lt)
+				pr.lifetime = grantval.FormatLifetime(pr.intent.spec.accessDur)
+				pr.refresh = pr.intent.spec.refresh
 			}
 		}
 		if c.pruneSessionLocked(s, now) {

@@ -10,11 +10,11 @@ import (
 
 // GitHub Projects (v2) permissions. A project belongs to a user or an
 // organization, not to a repository, so their target is OWNER/NUMBER.
-// Write implies read on the same project, as on GitHub. The github:*
-// rule wildcard covers repository permissions.
 const (
-	PermProjectsRead  = "github:projects:read"
-	PermProjectsWrite = "github:projects:write"
+	PermProjectsList    = "github:projects:list"
+	PermProjectsResolve = "github:projects:resolve"
+	PermProjectsRead    = "github:projects:read"
+	PermProjectsWrite   = "github:projects:write"
 )
 
 // IsProjectPermission reports whether perm is one of the two GitHub project
@@ -133,21 +133,14 @@ func (r RepoRule) matchesProject(rulePerm string, pair grantval.Pair) bool {
 }
 
 // coversProject reports whether a held project pair covers req: the same
-// project, with write covering read.
+// project and the same operation.
 func coversProject(held, req grantval.Pair) bool {
 	if held.Target.Kind != grantval.TargetProject || req.Target.Kind != grantval.TargetProject ||
 		held.Target.Owner == "" || held.Target.ProjectNumber <= 0 ||
 		held.Target.Owner != req.Target.Owner || held.Target.ProjectNumber != req.Target.ProjectNumber {
 		return false
 	}
-	switch held.Permission {
-	case PermProjectsWrite:
-		return req.Permission == PermProjectsWrite || req.Permission == PermProjectsRead
-	case PermProjectsRead:
-		return req.Permission == PermProjectsRead
-	default:
-		return false
-	}
+	return IsProjectPermission(held.Permission) && held.Permission == req.Permission
 }
 
 // ProjectRuleCoversOwner reports whether a project credential group rule

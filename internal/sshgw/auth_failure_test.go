@@ -15,12 +15,11 @@ func TestSSHAuthorizationRefusalsAreTyped(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"standing limit", credservice.ErrStandingLimit, "Baxter: standing access limit reached"},
 		{"auto decide rate limit", &credservice.AutoDecideRateLimitError{RetryAfter: 15 * time.Second}, "Baxter: Automatic decider is rate limited, retry after 15 s."},
 		{"max sessions", credservice.ErrActiveIdentityLimit, "Baxter: this client has too many active identities"},
 		{"config changed", credservice.ErrConfigChanged, "Baxter: configuration changed; retry"},
 		{"interrupted", context.DeadlineExceeded, "Baxter: access check interrupted; retry"},
-		{"missing grant", &credservice.MissingGrantError{}, "Baxter: access denied: missing "},
+		{"missing grant", &credservice.MissingGrantError{}, "Baxter: access denied for "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pair := sshBoxPair("build", "alice", "exec")

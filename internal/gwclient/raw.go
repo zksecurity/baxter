@@ -25,11 +25,11 @@ const (
 )
 
 var (
-	ErrRawGrant      = errors.New("raw grant is missing or exhausted")
+	ErrRawGrant      = errors.New("raw access denied")
 	ErrStoredMissing = errors.New("no stored secret matches this reference")
 	ErrStoredGrant   = errors.New("you have no token:redeem grant on this reference, or no stored secret has it")
 	ErrStoredDelete  = errors.New("you have no token:delete grant on this reference, or no stored secret has it")
-	errRawReply      = errors.New("could not confirm raw redemption. Check remaining redemptions with \"bx status\" before trying again")
+	errRawReply      = errors.New("could not confirm raw redemption")
 	errStoredReply   = errors.New("could not redeem stored secret")
 )
 

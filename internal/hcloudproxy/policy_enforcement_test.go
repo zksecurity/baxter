@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
@@ -30,10 +29,10 @@ func (h *testHarness) assertDenied(t *testing.T, method, path, tok, body string,
 // assignees, and request query/header hardening.
 func TestCloudPolicyEnforcement(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
-	writeAllTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
-	dangerDevTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
-	dangerAllTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	writeAllTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
+	dangerDevTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	dangerAllTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
 
 	// Server create & rebuild image scope + SSH keys.
 	t.Run("images_and_ssh_keys", func(t *testing.T) {
@@ -69,8 +68,8 @@ func TestCloudPolicyEnforcement(t *testing.T) {
 		// With write + dangerous on the same label: in-scope snapshot (80, by
 		// name "dev-img") allowed and rewritten to immutable ID 80.
 		writeDangerTok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
 		h.api.resetRequests()
 		if rec := h.do(http.MethodPost, "/hcloud/staging/v1/servers", writeDangerTok,
 			`{"name":"snap","server_type":"cx22","image":"dev-img"}`); rec.Code != http.StatusCreated {
@@ -175,15 +174,15 @@ func TestCloudPolicyEnforcement(t *testing.T) {
 		h.assertDenied(t, http.MethodPut, "/hcloud/staging/v1/networks/60", writeAllTok, `{"expose_routes_to_vswitch":true}`, http.StatusForbidden)
 
 		writeAndDangerDevTok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"},
 		)
 		h.assertDenied(t, http.MethodPost, "/hcloud/staging/v1/networks", writeAndDangerDevTok, vswitchCreateBody, http.StatusForbidden)
 
 		// Allowed with unscoped write + unscoped dangerous.
 		writeAndDangerAllTok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"},
+			fixturePair{Permission: "hcloud:write", Target: "staging"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging"},
 		)
 		if rec := h.do(http.MethodPost, "/hcloud/staging/v1/networks", writeAndDangerAllTok, vswitchCreateBody); rec.Code != http.StatusCreated {
 			t.Fatalf("unscoped write+dangerous vswitch create = %d (%s), want 201", rec.Code, rec.Body.String())
@@ -300,8 +299,8 @@ func TestCloudPolicyEnforcement(t *testing.T) {
 	// Unlabelled hcloud:dangerous is intersected with accompanying label-scoped write.
 	t.Run("dangerous_intersected_with_write_scope", func(t *testing.T) {
 		mixedTok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"},
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging"},
 		)
 		// Prod server 12 must be DENIED despite unlabelled dangerous.
 		h.assertDenied(t, http.MethodPost, "/hcloud/staging/v1/servers/12/actions/reset_password", mixedTok, "", http.StatusForbidden)
@@ -459,9 +458,9 @@ func TestDNSPolicyEnforcement(t *testing.T) {
 	})
 	h.api.seed("staging", "/zones", 201, "other.example.net", map[string]string{"env": "prod"}, nil)
 
-	zoneTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"})
-	recTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
-	readTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+	zoneTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"})
+	recTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+	readTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 
 	// Zone create and delete are dangerous (refused under plain zone hcloud:dns).
 	t.Run("zone_create_and_delete_require_dangerous", func(t *testing.T) {
@@ -479,8 +478,8 @@ func TestDNSPolicyEnforcement(t *testing.T) {
 		// write + zone-wide DNS on example.com covers login.example.com and *.example.com,
 		// but NOT other.example.net.
 		writeWithZoneDNS, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"},
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"},
 		)
 		if rec := h.do(http.MethodPost, "/hcloud/staging/v1/certificates", writeWithZoneDNS,
 			`{"name":"c1","type":"managed","domain_names":["example.com","login.example.com","*.example.com"]}`); rec.Code != http.StatusCreated {
@@ -491,8 +490,8 @@ func TestDNSPolicyEnforcement(t *testing.T) {
 
 		// Record-scoped DNS on staging/example.com/www covers www.example.com only (not login.example.com, not *.example.com).
 		writeWithRecDNS, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"},
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"},
 		)
 		if rec := h.do(http.MethodPost, "/hcloud/staging/v1/certificates", writeWithRecDNS,
 			`{"name":"c3","type":"managed","domain_names":["www.example.com"]}`); rec.Code != http.StatusCreated {
@@ -521,15 +520,15 @@ func TestDNSPolicyEnforcement(t *testing.T) {
 	// Unlabelled hcloud:dangerous without covering hcloud:dns cannot run DNS dangerous ops.
 	t.Run("dns_dangerous_requires_covering_dns_scope", func(t *testing.T) {
 		mixedTok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"},
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging"},
 		)
 		h.assertDenied(t, http.MethodPost, "/hcloud/staging/v1/zones/example.com/actions/import_zonefile", mixedTok,
 			`{"zonefile":"$ORIGIN example.com.\n@ 60 IN A 203.0.113.9\n"}`, http.StatusForbidden)
 		h.assertDenied(t, http.MethodDelete, "/hcloud/staging/v1/zones/example.com", mixedTok, "", http.StatusForbidden)
 
 		// Standalone hcloud:dangerous without hcloud:dns also cannot run DNS dangerous ops.
-		dangerOnlyTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+		dangerOnlyTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
 		h.assertDenied(t, http.MethodPost, "/hcloud/staging/v1/zones/example.com/actions/import_zonefile", dangerOnlyTok,
 			`{"zonefile":"$ORIGIN example.com.\n"}`, http.StatusForbidden)
 	})
@@ -606,9 +605,9 @@ func TestDNSPolicyEnforcement(t *testing.T) {
 // rules, request body key allowlists, and dangerous/write scope intersection.
 func TestStorageBoxPolicyEnforcement(t *testing.T) {
 	h := newTestHarness(t)
-	writeDevTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging[env=dev]"})
-	writeAllTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging"})
-	dangerDevTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:dangerous", Target: "staging[env=dev]"})
+	writeDevTok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:write", Target: "staging[env=dev]"})
+	writeAllTok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:write", Target: "staging"})
+	dangerDevTok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:dangerous", Target: "staging[env=dev]"})
 
 	// Subaccount create and Storage Box create require hetzner:storage:dangerous.
 	t.Run("subaccount_and_box_create_dangerous", func(t *testing.T) {
@@ -640,8 +639,8 @@ func TestStorageBoxPolicyEnforcement(t *testing.T) {
 	// Unlabelled hetzner:storage:dangerous intersected with label-scoped write.
 	t.Run("storage_dangerous_intersected_with_write", func(t *testing.T) {
 		mixedTok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hetzner:storage:dangerous", Target: "staging"},
+			fixturePair{Permission: "hetzner:storage:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hetzner:storage:dangerous", Target: "staging"},
 		)
 		h.assertDenied(t, http.MethodPost, "/hetzner/staging/v1/storage_boxes/302/actions/reset_password", mixedTok,
 			`{"password":"ExamplePassword123!"}`, http.StatusForbidden)

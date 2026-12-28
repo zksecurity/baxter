@@ -13,11 +13,11 @@ import (
 func TestRevokeIntentEndsItsGrants(t *testing.T) {
 	decider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, openAIApproveAtJSON("gpt-6-luna", 0.95))
+		_, _ = io.WriteString(w, policyResponse("Read acme/app", `allow() :- request("gh.read","acme/app").`))
 	}))
 	defer decider.Close()
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	mgr, _, id := newIntentTestManager(t, intentTestConfig(t, decider.URL+"/v1/decisions"), decider.Client(), func() time.Time { return now })
+	mgr, _, id := newIntentTestManager(t, intentTestConfig(t, decider.URL+"/v1/responses"), decider.Client(), func() time.Time { return now })
 	core, err := mgr.getCore()
 	if err != nil {
 		t.Fatal(err)
@@ -95,16 +95,15 @@ func TestRevokeIntentEndsItsGrants(t *testing.T) {
 func TestReloadEndsTheGrantsOfAnIntent(t *testing.T) {
 	decider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, openAIApproveAtJSON("gpt-6-luna", 0.95))
+		_, _ = io.WriteString(w, policyResponse("Read acme/app", `allow() :- request("gh.read","acme/app").`))
 	}))
 	defer decider.Close()
 	configure := func(rule string) *config.Config {
-		cfg := intentTestConfig(t, decider.URL+"/v1/decisions")
-		cfg.CredentialGroups = map[string][]string{"auto-read": {rule}}
-		cfg.Access = map[string]*config.AccessEntry{"auto-read": cfg.Access["auto-read"]}
+		cfg := intentTestConfig(t, decider.URL+"/v1/responses")
+		testPolicy(cfg, rule)
 		return cfg
 	}
-	mgr, _, id := newIntentTestManager(t, configure("github:contents:read acme/app"), decider.Client(), nil)
+	mgr, _, id := newIntentTestManager(t, configure(`auto() :- request("gh.read","acme/app").`), decider.Client(), nil)
 	it, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Read acme/app"})
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +122,7 @@ func TestReloadEndsTheGrantsOfAnIntent(t *testing.T) {
 	if len(s.grants) != 1 {
 		t.Fatalf("%d grants", len(s.grants))
 	}
-	next := configure("github:contents:read acme/*")
+	next := configure(`auto() :- request("gh.read",Repo), matches(Repo,"acme/.*").`)
 	core.reconcileIntentsLocked(core.cfg, next, core.now())
 	if len(s.intents) != 0 || len(s.grants) != 0 {
 		t.Errorf("%d intents and %d grants are left", len(s.intents), len(s.grants))

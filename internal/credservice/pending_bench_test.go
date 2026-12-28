@@ -20,9 +20,7 @@ func BenchmarkIdentityLookupWithPending10K(b *testing.B) {
 	}
 	b.Cleanup(func() { _ = mgr.Close() })
 	identity := newTestIdentity(b, mgr)
-	if _, err := mgr.RequestAccess(b.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-		{Permission: "github:contents:read", Target: "acme/widgets"},
-	}}); err != nil {
+	if _, err := mgr.CreateIntent(b.Context(), identity, CreateIntentInput{Policy: readWidgets}); err != nil {
 		b.Fatal(err)
 	}
 	c := mgr.core

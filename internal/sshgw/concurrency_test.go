@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
 
 	"github.com/zksecurity/baxter/internal/sshgw"
 	"github.com/zksecurity/baxter/internal/sshwire"
@@ -259,15 +262,7 @@ func concConfig(boxAddr, boxHostKey, boxAcctKeyPEM string, access time.Duration)
 			Issuer:   "https://idp.example.com",
 			ClientID: "gateway-gw1",
 		},
-		CredentialGroups: map[string][]string{
-			"box1": {"ssh:" + concBox + ":" + concAccount},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:approver-1"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:approver-1"}},
-			// Approved grants, not standing access: these tests revoke them.
-			"box1": {Principals: []string{"user:approver-1"}},
-		},
+		Owner: "approver-1", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(access))},
 		},
@@ -313,25 +308,7 @@ func allowBox(t *testing.T, svc *credservice.Manager, mode string) (*tls.Certifi
 
 func grantBox(t *testing.T, svc *credservice.Manager, identity credservice.Identity, mode string) string {
 	t.Helper()
-	ctx := t.Context()
-	input := credservice.RequestAccessInput{
-		Identity: identity, Pairs: []credservice.PairInput{{
-			Permission: "ssh:" + concBox + ":" + concAccount + ":" + mode, Target: concBox,
-		}},
-	}
-	req, err := svc.RequestAccess(ctx, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, err := svc.ApprovePageView(ctx, req.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	approval := credservice.WithApprovalTerms(credservice.WithRequestNonce(ctx, v.RequestNonce), v.Terms)
-	if _, err = svc.ApproveRequest(approval, req.RequestID, "approver-1", nil); err != nil {
-		t.Fatal(err)
-	}
-	return req.SessionID
+	return policytest.Approve(t, svc, identity, fmt.Sprintf(`allow() :- request("ssh.%s",%q,%q).`, mode, concBox, concAccount)).SessionID
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {

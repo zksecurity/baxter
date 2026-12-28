@@ -7,15 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
-	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -37,8 +34,6 @@ func storedPageService(t *testing.T) (*credservice.Manager, *http.Request, strin
 			Inject:       secretpolicy.InjectConfig{Header: "Authorization: Bearer {}"},
 		},
 	}
-	cfg.CredentialGroups["stored"] = []string{"token:redeem", "token:delete"}
-	cfg.Access["stored"] = &config.AccessEntry{Principals: []string{"user:approver-1"}}
 	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(io.Discard, 50))
 	if err != nil {
 		t.Fatal(err)
@@ -207,54 +202,3 @@ func TestStoredSecretsDeleteConfirmation(t *testing.T) {
 // A share an approval-free rule made is the agent's doing: it is logged to
 // the agent's client ring, never the operator ring, so an agent looping
 // bx add and bx rm cannot evict operator entries from /log.
-func TestStoredAutoShareLoggedToClientRing(t *testing.T) {
-	if _, ok := operatorUILogEvents["stored_secret_auto_shared"]; ok {
-		t.Fatal("stored_secret_auto_shared is in the operator ring")
-	}
-	if _, ok := unattributedUILogEvents["stored_secret_auto_shared"]; ok {
-		t.Fatal("stored_secret_auto_shared is unattributed")
-	}
-	fields, ok := uiLogFields["stored_secret_auto_shared"]
-	if !ok || !slices.Equal(fields, []string{"session", "grant", "principal_id", "actor", "ref", "owner", "intent"}) {
-		t.Fatalf("/log fields = %v, %t", fields, ok)
-	}
-}
-
-// The approval page escapes the agent-supplied description and says when
-// the secret has been deleted.
-func TestApprovalPageStoredSecretRows(t *testing.T) {
-	pair := grants.Pair{Permission: "token:redeem", Target: grants.Target{Kind: grants.TargetStoredSecret, Secret: "0123456789abcdef0123456789abcdef"}}
-	for _, tc := range []struct {
-		pv     credservice.ApprovePairView
-		want   []string
-		absent []string
-	}{
-		{credservice.ApprovePairView{Pair: pair, AccessDuration: time.Hour, StoredBy: "storer", StoredDescription: storedPageDescription},
-			[]string{"Stored by agent <code><bdi>storer</bdi></code>", html.EscapeString(storedPageDescription)}, []string{"<script>"}},
-		{credservice.ApprovePairView{Pair: pair, AccessDuration: time.Hour, StoredBy: "storer"},
-			[]string{"No description given.", `type="submit">Approve</button>`}, []string{"Description from"}},
-		// A deleted secret cannot be approved: no Approve button, only
-		// Decline.
-		{credservice.ApprovePairView{Pair: pair, AccessDuration: time.Hour, StoredGone: true},
-			[]string{"This stored secret has been deleted.", "Approval is blocked", `type="submit">Decline</button>`},
-			[]string{"Stored by agent", `type="submit">Approve</button>`, "identity could not be verified"}},
-		{credservice.ApprovePairView{Pair: pair, AccessDuration: time.Hour, StoredGone: true, StoredMissing: true},
-			[]string{"No stored secret had this reference when the agent asked for it.", "Approval is blocked", `type="submit">Decline</button>`},
-			[]string{"has been deleted", "Stored by agent", `type="submit">Approve</button>`, "identity could not be verified"}},
-	} {
-		svc := &approvalTargetService{pair: pair}
-		h, cookie := newApprovalTargetHandler(t, svc)
-		svc.override = &tc.pv
-		got := getApprovalTargetPage(h, cookie)
-		for _, want := range tc.want {
-			if !strings.Contains(got.Body.String(), want) {
-				t.Fatalf("approval page lacks %q:\n%s", want, got.Body)
-			}
-		}
-		for _, absent := range tc.absent {
-			if strings.Contains(got.Body.String(), absent) {
-				t.Fatalf("approval page contains %q:\n%s", absent, got.Body)
-			}
-		}
-	}
-}

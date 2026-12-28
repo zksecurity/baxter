@@ -3,15 +3,13 @@ package hcloudproxy
 import (
 	"strings"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/credservice"
 )
 
 const hz = "/hetzner/staging/v1"
 
 func TestStorageBoxWriteAndDangerousScope(t *testing.T) {
 	h := newTestHarness(t)
-	w, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging[env=dev]"})
+	w, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:write", Target: "staging[env=dev]"})
 	runProbes(t, h, w, []probe{
 		{"subaccount create", "POST", hz + "/storage_boxes/300/subaccounts", `{"home_directory":"/","password":"Attacker-Chosen-1!"}`, "deny"},
 		{"box create", "POST", hz + "/storage_boxes", `{"name":"b","storage_box_type":"bx11","location":"fsn1","password":"x"}`, "deny"},
@@ -25,8 +23,8 @@ func TestStorageBoxWriteAndDangerousScope(t *testing.T) {
 		{"snapshot ok", "POST", hz + "/storage_boxes/300/snapshots", `{}`, "allow"},
 	})
 	mixed, _, _ := h.grantToken(
-		credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging[env=dev]"},
-		credservice.PairInput{Permission: "hetzner:storage:dangerous", Target: "staging"})
+		fixturePair{Permission: "hetzner:storage:write", Target: "staging[env=dev]"},
+		fixturePair{Permission: "hetzner:storage:dangerous", Target: "staging"})
 	runProbes(t, h, mixed, []probe{
 		{"storage dangerous prod", "POST", hz + "/storage_boxes/302/actions/reset_password", `{"password":"x"}`, "deny"},
 		{"subaccount on prod box", "POST", hz + "/storage_boxes/302/subaccounts", `{"home_directory":"/","password":"x"}`, "deny"},
@@ -34,8 +32,8 @@ func TestStorageBoxWriteAndDangerousScope(t *testing.T) {
 	})
 	// A Cloud dangerous grant must not unlock Storage Box dangerous routes.
 	cross, _, _ := h.grantToken(
-		credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging"},
-		credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+		fixturePair{Permission: "hetzner:storage:write", Target: "staging"},
+		fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
 	runProbes(t, h, cross, []probe{
 		{"cross-api dangerous", "POST", hz + "/storage_boxes/300/actions/reset_password", `{"password":"x"}`, "deny"},
 	})
@@ -49,7 +47,7 @@ func TestStorageChildLabelUpdates(t *testing.T) {
 	h.api.seed("staging", "/storage_boxes/303/snapshots", 7, "snap", map[string]string{"env": "dev", "retention": "legal-hold"}, nil)
 	h.api.seed("staging", "/storage_boxes/303/subaccounts", 9, "sub", map[string]string{"team": "a"}, nil)
 	h.api.seed("staging", "/storage_boxes/302/snapshots", 8, "prod-snap", map[string]string{"env": "dev"}, nil)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:write", Target: "staging[env=dev]"})
 
 	runProbes(t, h, tok, []probe{
 		// Replacing the child's labels with the parent's drops a label set by someone else.
@@ -73,7 +71,7 @@ func TestStorageChildLabelUpdates(t *testing.T) {
 // collection create route, and every forwarded body matches the route allowlist.
 func TestSubaccountActionBodiesNotRewritten(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hetzner:storage:dangerous", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hetzner:storage:dangerous", Target: "staging[env=dev]"})
 	for _, tc := range []struct{ path, body string }{
 		{"/storage_boxes/300/subaccounts/1/actions/change_home_directory", `{"home_directory":"/data"}`},
 		{"/storage_boxes/300/subaccounts/1/actions/reset_subaccount_password", `{"password":"Example-Password-1!"}`},

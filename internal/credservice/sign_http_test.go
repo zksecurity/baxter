@@ -1,21 +1,20 @@
 package credservice
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 )
 
 func TestSigningRoutes(t *testing.T) {
 	cfg := concConfig(t)
-	cfg.CredentialGroups["tags"] = []string{"sign:tag"}
-	cfg.Access["tags"] = &config.AccessEntry{Principals: []string{"user:" + concApprover}}
+
 	m := newConcManager(t, cfg)
 	peer, id := enrollTestPeer(t, m)
 	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(m.SigningPublicKey()))
@@ -25,7 +24,7 @@ func TestSigningRoutes(t *testing.T) {
 	ctx := t.Context()
 	grant := func(permission string) {
 		t.Helper()
-		req, err := m.RequestAccess(ctx, RequestAccessInput{Identity: id, Pairs: []PairInput{{Permission: permission}}})
+		req, err := m.CreateIntent(ctx, id, CreateIntentInput{Policy: fmt.Sprintf(`allow() :- request(%q).`, strings.Replace(permission, ":", ".", 1))})
 		if err != nil || req.Status != RequestPending {
 			t.Fatalf("request %s: %v, %v", permission, req, err)
 		}

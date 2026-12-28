@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -74,6 +75,11 @@ func TestQUICRelay(t *testing.T) {
 	}
 	_, _, other := enrolled.ClientCertificate(t, svc.AgentHandler(), enrolled.Origin, enrolled.Token)
 	denied(exec, &other, "ssh:"+concBox+":"+concAccount+":exec")
+	sftpPair := sshPairForTest()
+	sftpPair.Permission = "ssh:" + concBox + ":" + concAccount + ":sftp"
+	if _, err := svc.AuthorizeSession(ctx, sessionID, sftpPair); !errors.Is(err, credservice.ErrAccessDenied) {
+		t.Fatalf("sftp check: %v", err)
+	}
 	denied(sftp, &cert, ":sftp")
 	for _, invalid := range []sshwire.Open{
 		{Operation: "git", Command: fetch.Command, Box: concBox},
@@ -120,7 +126,7 @@ func TestQUICRelay(t *testing.T) {
 		env.target.waitBlockStarts(t, 1)
 		pair := sshPairForTest()
 		pair.Permission = "ssh:" + concBox + ":" + concAccount + ":" + open.Operation
-		auth, err := svc.AuthorizeSession(ctx, sessionID, pair)
+		auth, err := svc.AuthorizeSession(credservice.WithCommand(ctx, open.Command), sessionID, pair)
 		if err != nil {
 			t.Fatal(err)
 		}

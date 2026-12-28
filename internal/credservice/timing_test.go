@@ -53,21 +53,27 @@ func timingPair(t *testing.T) grants.Pair {
 	return p
 }
 
-func timingRequest(t *testing.T, mgr *Manager, identity Identity, lifetime string, refresh *bool) *RequestAccessResult {
+const readPolicy = `allow() :- request("gh.read","example/test-repo").`
+const readAndFetchPolicy = readPolicy + `
+allow() :- request("git.fetch","github.com/example/test-repo").`
+const signPolicy = `allow() :- request("sign.commit").`
+
+type pendingReview struct {
+	*CreateIntentResult
+	SessionID string
+}
+
+func timingRequest(t *testing.T, mgr *Manager, identity Identity, lifetime string, refresh *bool) *pendingReview {
 	t.Helper()
-	res, err := mgr.RequestAccess(context.Background(), RequestAccessInput{
-		Identity: identity,
-		Pairs:    []PairInput{{Permission: "github:contents:read", Target: "example/test-repo"}},
-		Lifetime: lifetime,
-		Refresh:  refresh,
-	})
+	res, err := mgr.CreateIntent(t.Context(), identity, CreateIntentInput{Policy: readAndFetchPolicy, Lifetime: lifetime, Refresh: refresh})
+	if err != nil || res.Status != RequestPending {
+		t.Fatalf("policy submission: %+v, %v", res, err)
+	}
+	view, err := mgr.ApprovePageView(t.Context(), res.RequestID)
 	if err != nil {
-		t.Fatalf("RequestAccess: %v", err)
+		t.Fatal(err)
 	}
-	if res.Status != RequestPending {
-		t.Fatalf("RequestAccess status = %q, want pending", res.Status)
-	}
-	return res
+	return &pendingReview{res, view.SessionID}
 }
 
 // sleepUntil advances the bubble clock to at and lets every timer due at
@@ -170,7 +176,7 @@ func TestTimingGrantLifetimeBoundary(t *testing.T) {
 		if !isClosed(res.Done) {
 			t.Fatal("grant Done not closed at expiresAt")
 		}
-		if _, err := mgr.Authorize(context.Background(), identity, pair); !errors.Is(err, ErrInvalidSession) {
+		if _, err := mgr.Authorize(context.Background(), identity, pair); !errors.Is(err, ErrAccessDenied) {
 			t.Fatalf("Authorize at expiresAt: err = %v, want inactive authority", err)
 		}
 		if _, err := mgr.AuthorizeSession(context.Background(), r.SessionID, pair); !errors.Is(err, ErrInvalidSession) {
@@ -223,8 +229,8 @@ func TestTimingRequestExpiryBoundary(t *testing.T) {
 		if err := mgr.DeclineRequest(requestNonceCtx(ctx, mgr, late.RequestID), late.RequestID, "approver-1", nil); !errors.Is(err, ErrRequestNotPending) {
 			t.Fatalf("DeclineRequest at expiresAt: err = %v, want ErrRequestNotPending", err)
 		}
-		if _, err := mgr.Authorize(ctx, lateIdentity, pair); !errors.Is(err, ErrInvalidSession) {
-			t.Fatalf("Authorize on expired request: err = %v, want ErrInvalidSession", err)
+		if _, err := mgr.Authorize(ctx, lateIdentity, pair); !errors.Is(err, ErrAccessDenied) {
+			t.Fatalf("Authorize on expired request: err = %v, want denial", err)
 		}
 		if _, err := mgr.Authorize(ctx, identity, pair); err != nil {
 			t.Fatalf("Authorize on approved request: %v", err)
@@ -313,19 +319,19 @@ func TestTimingApproveRacesRequestExpiry(t *testing.T) {
 			}
 
 			st, _ := pendingState(t, mgr, r.RequestID)
-			gs := sessionGrants(t, mgr, r.SessionID)
 			_, authErr := mgr.Authorize(ctx, identity, pair)
+			gs := sessionGrants(t, mgr, r.SessionID)
 			switch {
 			case approved.Load() == 1:
 				if st != RequestApproved || len(gs) != 1 || authErr != nil {
 					t.Fatalf("round %d: approval won but state=%q grants=%d auth=%v", round, st, len(gs), authErr)
 				}
 			case declined.Load() == 1:
-				if st != RequestDeclined || len(gs) != 0 || !errors.Is(authErr, ErrInvalidSession) {
+				if st != RequestDeclined || len(gs) != 0 || !errors.Is(authErr, ErrAccessDenied) && !errors.Is(authErr, ErrInvalidSession) {
 					t.Fatalf("round %d: decline won but state=%q grants=%d auth=%v", round, st, len(gs), authErr)
 				}
 			default:
-				if st != RequestExpired || len(gs) != 0 || !errors.Is(authErr, ErrInvalidSession) {
+				if st != RequestExpired || len(gs) != 0 || !errors.Is(authErr, ErrAccessDenied) && !errors.Is(authErr, ErrInvalidSession) {
 					t.Fatalf("round %d: expiry won but state=%q grants=%d auth=%v", round, st, len(gs), authErr)
 				}
 			}

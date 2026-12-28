@@ -44,11 +44,20 @@ var operations = []Operation{
 	{"git.delete_tag", []string{"GitRepository", "Tag"}, "Git", "Delete Tag", "Delete the tag.", true},
 	{"gh.pr.create", []string{"Repository", "Head", "Base"}, "GitHub", "Open PR", "Open a pull request from the branch Head into Base.", false},
 	{"gh.pr.comment", []string{"Repository", "Number"}, "GitHub", "Comment on PR", "Comment on the pull request.", false},
-	{"gh.pr.edit", []string{"Repository", "Number"}, "GitHub", "Edit PR", "Change the title or description of the pull request.", false},
+	{"gh.pr.edit", []string{"Repository", "Number"}, "GitHub", "Edit PR", "Change pull request text or its projects. Changing a project also needs project access.", false},
+	{"gh.pr.approve", []string{"Repository", "Number"}, "GitHub", "Approve PR", "Submit an approving review on this pull request.", true},
+	{"gh.pr.request_changes", []string{"Repository", "Number"}, "GitHub", "Request Changes", "Submit a review requesting changes on this pull request.", false},
+	{"gh.pr.review", []string{"Repository", "Number"}, "GitHub", "Review PR", "Submit a comment-only pull request review.", false},
+	{"gh.pr.merge", []string{"Repository", "Number"}, "GitHub", "Merge PR", "Merge the pull request. Also requires git.push to its base branch.", true},
+	{"gh.pr.state", []string{"Repository", "Number"}, "GitHub", "Change PR State", "Close, reopen or change draft status on the pull request.", false},
+	{"gh.issue.edit", []string{"Repository", "Number"}, "GitHub", "Edit Issue Projects", "Change the projects of an issue. Also needs project access.", false},
+	{"gh.issue.state", []string{"Repository", "Number"}, "GitHub", "Change Issue State", "Close or reopen the issue.", false},
 	{"gh.issue.create", []string{"Repository"}, "GitHub", "Open Issue", "Open an issue.", false},
 	{"gh.issue.comment", []string{"Repository", "Number"}, "GitHub", "Comment on Issue", "Comment on the issue.", false},
 	{"gh.run.rerun", []string{"Repository", "Number", "Jobs"}, "GitHub", "Rerun Workflow", `Rerun a workflow run. Jobs is "failed" for only the failed ones.`, false},
 	{"gh.workflow.dispatch", []string{"Repository", "Workflow", "Ref", "Inputs"}, "GitHub", "Start Workflow", `Start the workflow on a branch or tag. It can deploy or publish. Inputs is "none" or all of them, sorted and encoded as in a URL, such as "deploy=false&suite=unit". They can change what it does, so name them in a rule.`, true},
+	{"gh.project.list", []string{"Owner"}, "GitHub Project", "List Projects", "Discover project numbers under an owner. Only projects allowed by gh.project.read are returned and counted.", false},
+	{"gh.project.resolve", nil, "GitHub Project", "Resolve Project", "Look up an opaque project or draft ID for a change. The change needs gh.project.write on the resolved project.", false},
 	{"gh.project.read", []string{"Project"}, "GitHub Project", "Read", "Read the GitHub project owner/number.", false},
 	{"gh.project.write", []string{"Project"}, "GitHub Project", "Change", "Change the GitHub project owner/number and its items.", true},
 	{"gh.graphql", []string{"Kind", "Field"}, "GitHub GraphQL", "Select", "One GitHub GraphQL field. Kind is query or mutation. Every returned field and each top-level mutation needs permission. Field is the full path without aliases, such as viewer.repositories.nodes.nameWithOwner. graphql_arg(Path, Name, Value) gives arguments on this path as JSON.", true},
@@ -64,8 +73,11 @@ var operations = []Operation{
 	{"storage", []string{"Project", "Method", "Path"}, "Hetzner Storage", "API", "Send this request to the API of Hetzner Storage, such as GET /v1/storage_boxes. Without a method: every request.", true},
 	{"secret.use", []string{"Secret", "Destination", "Method", "Path"}, "Secret", "Use", "Use the secret against the destination, a URL. The agent does not see it. Method and Path are of the request.", true},
 	{"secret.raw", []string{"Secret"}, "Secret", "Get Value", "Hand the value of the secret itself to the agent.", true},
+	{"secret.store", nil, "Stored Secret", "Store", "Store a secret and return its reference. Access to the value requires a separate rule.", false},
+	{"secret.list", nil, "Stored Secret", "List", "List metadata for stored secrets the agent created or has accessed.", false},
 	{"secret.redeem", []string{"Reference"}, "Stored Secret", "Get Value", "Hand the agent the value of a secret that an agent stored. That agent wrote its description.", true},
 	{"secret.delete", []string{"Reference"}, "Stored Secret", "Delete", "Delete a secret that an agent stored. That agent wrote its description.", true},
+	{"baxter.catalog", nil, "Baxter", "List Configured Resources", "Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes and Hetzner projects in bx caps. This does not allow using them.", false},
 	{"baxter.logs", nil, "Baxter", "Read Logs", "Read Baxter's log, of all agents.", false},
 }
 
@@ -287,6 +299,10 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return c("gh.read", target)
 	case githubpolicy.PermPullRequestsWrite, githubpolicy.PermIssuesWrite, githubpolicy.PermActionsWrite:
 		return call{}, errOneThing
+	case githubpolicy.PermProjectsList:
+		return c("gh.project.list", strings.ToLower(target))
+	case githubpolicy.PermProjectsResolve:
+		return c("gh.project.resolve")
 	case githubpolicy.PermProjectsRead:
 		return c("gh.project.read", target)
 	case githubpolicy.PermProjectsWrite:
@@ -295,6 +311,8 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return c("sign.commit")
 	case sshpolicy.PermSignTag:
 		return c("sign.tag")
+	case PermCatalog:
+		return c("baxter.catalog")
 	case logpolicy.PermLogs:
 		return c("baxter.logs")
 	case aws.PermAPI:
@@ -310,6 +328,10 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return c("secret.use", "", target, req.Method, req.Path)
 	case secretpolicy.PermTokenRaw:
 		return c("secret.raw", target)
+	case secretpolicy.PermTokenStore:
+		return c("secret.store")
+	case secretpolicy.PermTokenList:
+		return c("secret.list")
 	case secretpolicy.PermTokenRedeem:
 		return c("secret.redeem", target)
 	case secretpolicy.PermTokenDelete:
@@ -397,6 +419,7 @@ func plainPath(route string) bool {
 
 // readOperations are the ways to read a repository, for operation(Name).
 var readOperations = []string{
+	"gh.pr.diff", "gh.run.log", "gh.issue.linked", "gh.pr.linked", "gh.repo.linked", "gh.run.linked",
 	"gh.repo.view", "gh.repo.readme", "gh.release.view", "gh.issue.view", "gh.issue.list", "gh.pr.view", "gh.pr.list",
 	"gh.run.view", "gh.run.list", "gh.run.jobs", "gh.run.job", "gh.run.annotations", "gh.run.artifacts", "gh.workflow.view", "gh.workflow.list",
 }
@@ -442,3 +465,6 @@ func NameRequest(req requestinfo.RequestInfo) (op string, args []string, risky b
 	}
 	return c.op, slices.Clone(c.args), operationByName[c.op].Risky, nil
 }
+
+// PermCatalog is the policy input for the optional name inventory in bx caps.
+const PermCatalog = "gateway:catalog"

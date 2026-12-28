@@ -30,6 +30,9 @@ allow() :- request("gh.pr.create", "acme/widgets", H, "main"), matches(H, "agent
 Ask for the least access that fits the task. The server checks rules and
 imports before presenting the policy for approval. Use `bx intent list`
 to see existing approvals and `bx intent rm <intent_id>` to revoke one.
+Each approval has a lifetime. Baxter shows the terms before approval.
+When refresh is enabled, use extends the idle deadline up to the maximum
+lifetime. Revoking the approval ends the access it provided immediately.
 
 When intents are enabled, `bx intent "Fix the failing relay test"` drafts
 a message. If the owner approves, it becomes a user instruction to the
@@ -104,11 +107,20 @@ enabled by the operator. Stored values have their own `secret.redeem` and
 - `request("git.delete_tag", GitRepository, Tag)`: Delete the tag.
 - `request("gh.pr.create", Repository, Head, Base)`: Open a pull request from the branch Head into Base.
 - `request("gh.pr.comment", Repository, Number)`: Comment on the pull request.
-- `request("gh.pr.edit", Repository, Number)`: Change the title or description of the pull request.
+- `request("gh.pr.edit", Repository, Number)`: Change pull request text or its projects. Changing a project also needs project access.
+- `request("gh.pr.approve", Repository, Number)`: Submit an approving review on this pull request.
+- `request("gh.pr.request_changes", Repository, Number)`: Submit a review requesting changes on this pull request.
+- `request("gh.pr.review", Repository, Number)`: Submit a comment-only pull request review.
+- `request("gh.pr.merge", Repository, Number)`: Merge the pull request. Also requires git.push to its base branch.
+- `request("gh.pr.state", Repository, Number)`: Close, reopen or change draft status on the pull request.
+- `request("gh.issue.edit", Repository, Number)`: Change the projects of an issue. Also needs project access.
+- `request("gh.issue.state", Repository, Number)`: Close or reopen the issue.
 - `request("gh.issue.create", Repository)`: Open an issue.
 - `request("gh.issue.comment", Repository, Number)`: Comment on the issue.
 - `request("gh.run.rerun", Repository, Number, Jobs)`: Rerun a workflow run. Jobs is "failed" for only the failed ones.
 - `request("gh.workflow.dispatch", Repository, Workflow, Ref, Inputs)`: Start the workflow on a branch or tag. It can deploy or publish. Inputs is "none" or all of them, sorted and encoded as in a URL, such as "deploy=false&suite=unit". They can change what it does, so name them in a rule.
+- `request("gh.project.list", Owner)`: Discover project numbers under an owner. Only projects allowed by gh.project.read are returned and counted.
+- `request("gh.project.resolve")`: Look up an opaque project or draft ID for a change. The change needs gh.project.write on the resolved project.
 - `request("gh.project.read", Project)`: Read the GitHub project owner/number.
 - `request("gh.project.write", Project)`: Change the GitHub project owner/number and its items.
 - `request("gh.graphql", Kind, Field)`: One GitHub GraphQL field. Kind is query or mutation. Every returned field and each top-level mutation needs permission. Field is the full path without aliases, such as viewer.repositories.nodes.nameWithOwner. graphql_arg(Path, Name, Value) gives arguments on this path as JSON.
@@ -124,6 +136,9 @@ enabled by the operator. Stored values have their own `secret.redeem` and
 - `request("storage", Project, Method, Path)`: Send this request to the API of Hetzner Storage, such as GET /v1/storage_boxes. Without a method: every request.
 - `request("secret.use", Secret, Destination, Method, Path)`: Use the secret against the destination, a URL. The agent does not see it. Method and Path are of the request.
 - `request("secret.raw", Secret)`: Hand the value of the secret itself to the agent.
+- `request("secret.store")`: Store a secret and return its reference. Access to the value requires a separate rule.
+- `request("secret.list")`: List metadata for stored secrets the agent created or has accessed.
 - `request("secret.redeem", Reference)`: Hand the agent the value of a secret that an agent stored. That agent wrote its description.
 - `request("secret.delete", Reference)`: Delete a secret that an agent stored. That agent wrote its description.
+- `request("baxter.catalog")`: Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes and Hetzner projects in bx caps. This does not allow using them.
 - `request("baxter.logs")`: Read Baxter's log, of all agents.

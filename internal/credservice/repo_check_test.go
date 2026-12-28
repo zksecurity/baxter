@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 )
@@ -32,8 +31,7 @@ func TestRepositoryCheckCauses(t *testing.T) {
 		return githubpolicy.RepoIdentity{ID: current.id}, current.err
 	}
 	cfg := testConfig()
-	cfg.CredentialGroups["standing"] = []string{"github:contents:read standing-owner/*"}
-	cfg.Access["standing"] = &config.AccessEntry{None: true}
+	testPolicy(cfg, `allow() :- request("gh.read",R),matches(R,"client-owner/.*"). approval() :- request("gh.read").`)
 	var logs bytes.Buffer
 	mgr, err := newTestManager(t, cfg, auditlog.New(&logs, 100), WithGitHubRepoIdentityResolver(resolver))
 	if err != nil {
@@ -41,9 +39,7 @@ func TestRepositoryCheckCauses(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = mgr.Close() })
 	identity := newTestIdentity(t, mgr)
-	req, err := mgr.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-		{Permission: "github:contents:read", Target: "granted-owner/granted-repo"},
-	}})
+	req, err := mgr.CreateIntent(t.Context(), identity, CreateIntentInput{Policy: `allow() :- request("gh.read","granted-owner/granted-repo").`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +59,7 @@ func TestRepositoryCheckCauses(t *testing.T) {
 		{"transport failure", answer{err: githubpolicy.ErrRepoLookupFailed}, RepositoryLookupFailed, `"upstream":"transport"`},
 		{"no repository ID", answer{}, RepositoryLookupFailed, `"upstream":"invalid_response"`},
 	} {
-		for _, target := range []grants.Pair{pair("granted-owner", "granted-repo"), pair("standing-owner", "standing-repo")} {
+		for _, target := range []grants.Pair{pair("granted-owner", "granted-repo"), pair("client-owner", "client-repo")} {
 			t.Run(tc.name+" "+target.Target.Owner, func(t *testing.T) {
 				logs.Reset()
 				set(tc.answer)
@@ -82,6 +78,9 @@ func TestRepositoryCheckCauses(t *testing.T) {
 	}
 
 	t.Run("identity changed under a grant", func(t *testing.T) {
+		if _, err := mgr.Authorize(t.Context(), identity, pair("granted-owner", "granted-repo")); err != nil {
+			t.Fatal(err)
+		}
 		set(answer{id: 22})
 		defer set(answer{id: 11})
 		_, err := mgr.Authorize(t.Context(), identity, pair("granted-owner", "granted-repo"))
@@ -90,14 +89,14 @@ func TestRepositoryCheckCauses(t *testing.T) {
 			t.Fatalf("Authorize = %v, want identity_changed with the pair to grant again", err)
 		}
 	})
-	t.Run("standing access follows a replaced repository", func(t *testing.T) {
-		if _, err := mgr.Authorize(t.Context(), identity, pair("standing-owner", "standing-repo")); err != nil {
+	t.Run("client policy pins a repository on first use", func(t *testing.T) {
+		if _, err := mgr.Authorize(t.Context(), identity, pair("client-owner", "client-repo")); err != nil {
 			t.Fatal(err)
 		}
 		set(answer{id: 22})
 		defer set(answer{id: 11})
-		if _, err := mgr.Authorize(t.Context(), identity, pair("standing-owner", "standing-repo")); err != nil {
-			t.Fatalf("standing access after the repository was replaced: %v", err)
+		if _, err := mgr.Authorize(t.Context(), identity, pair("client-owner", "client-repo")); !errors.Is(err, &RepositoryError{Cause: RepositoryIdentityChanged}) {
+			t.Fatalf("repository replacement went unnoticed: %v", err)
 		}
 	})
 }

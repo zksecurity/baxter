@@ -1304,14 +1304,10 @@ func TestGitEndToEndGatewayMirror(t *testing.T) {
 				"octo/widgets": {},
 			},
 		},
-		CredentialGroups: map[string][]string{
-			"widgets-auto": {"github:contents:read octo/widgets", "github:contents:write octo/widgets@agent/{agent}/*"},
-		},
-		Access: map[string]*config.AccessEntry{
-			"widgets-auto": {None: true},
-		},
+		Owner: "approver",
 		Clients: map[string]config.ClientConfig{
-			"dev": {TokenHash: config.HashClientToken(token)},
+			"dev": {Policy: `allow() :- request("git.fetch","github.com/octo/widgets").
+allow() :- request("git.push","github.com/octo/widgets",B),matches(B,"agent/{agent}/.+").`, TokenHash: config.HashClientToken(token)},
 		},
 		AgentIdentity: &config.AgentIdentityConfig{
 			NameStateDir: nsDir,
@@ -1371,11 +1367,6 @@ func TestGitEndToEndGatewayMirror(t *testing.T) {
 		t.Fatalf("bx init failed: %s", errOut)
 	}
 	agentName := initOutputName(t, string(initOut))
-
-	code, _, errOut = runSubprocess(t, wsDir, env, nil, gwBin, "add", "github:contents:read=octo/widgets", "github:contents:write=octo/widgets@agent/"+agentName+"/*")
-	if code != 0 {
-		t.Fatalf("bx add failed (code=%d): %s", code, errOut)
-	}
 
 	// Transient `bx git clone` with --filter=blob:none persists nothing in repo config.
 	cloneDir := filepath.Join(wsDir, "widgets")
@@ -1448,21 +1439,18 @@ func TestGitEndToEndGatewayMirror(t *testing.T) {
 		t.Fatalf("upstream %s = %q, want %q", ownBranch, got, featOID)
 	}
 
-	// Push to a non-agent branch with only own-prefix grant MUST be refused.
-	// Policy allows only the agent's own branches, so the refusal says to
-	// ask the human and names them as the alternative, which is standing
-	// access: no bx add.
+	// A different branch has no derivation under this policy.
 	if code, _, errOut := runGitMirrorSubprocess(t, cloneDir, env, gwBin, "git", "push", "origin", "HEAD:refs/heads/main"); code == 0 {
 		t.Fatalf("disallowed push to refs/heads/main unexpectedly succeeded")
-	} else if wantHint := "Baxter policy does not allow it: ask the human, or use github:contents:write octo/widgets@agent/" + agentName + "/* instead (standing access: no bx add needed)"; !strings.Contains(string(errOut), wantHint) {
-		t.Fatalf("refused push to refs/heads/main missing alternative %q:\n%s", wantHint, errOut)
+	} else if wantHint := "Baxter policy denies this request. Tell the user"; !strings.Contains(string(errOut), wantHint) {
+		t.Fatalf("refused push to refs/heads/main missing denial %q:\n%s", wantHint, errOut)
 	}
 
 	// Push to another agent's prefix without a matching grant MUST be refused.
 	if code, _, errOut := runGitMirrorSubprocess(t, cloneDir, env, gwBin, "git", "push", "origin", "HEAD:refs/heads/agent/other/feature"); code == 0 {
 		t.Fatalf("disallowed push to foreign agent prefix unexpectedly succeeded")
-	} else if wantHint := "missing github:contents:write octo/widgets@agent/other/feature; Baxter policy does not allow it: ask the human, or use github:contents:write octo/widgets@agent/" + agentName + "/* instead"; !strings.Contains(string(errOut), wantHint) {
-		t.Fatalf("refused push to foreign agent prefix missing alternative %q:\n%s", wantHint, errOut)
+	} else if wantHint := "Baxter policy denies this request. Tell the user"; !strings.Contains(string(errOut), wantHint) {
+		t.Fatalf("refused push to foreign agent prefix missing denial %q:\n%s", wantHint, errOut)
 	}
 
 	// Existing repo with explicit HTTPS pushurl works under `bx git` without writing config.

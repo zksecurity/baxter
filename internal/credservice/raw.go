@@ -191,19 +191,7 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 				g = nil
 			}
 		} else if g == nil && raw && item.Grant == nil {
-			// An approval-free raw rule without a redemption budget is
-			// standing access.
-			if st, ok := c.cfg.StandingAccess(standingTerms(identity.principal(), pair)); ok {
-				var err error
-				if s == nil {
-					if s, err = c.startSlotLocked(identity, now, slotForGrant); err != nil {
-						return nil, nil, apiProblem{}, 0, err
-					}
-				}
-				if g, err = c.addStandingLocked(s, st, repoBinding{}, "", now); err != nil {
-					return nil, nil, apiProblem{}, 0, err
-				}
-			} else if s != nil {
+			if s != nil {
 				if err := gwcompat.Check(ctx); err != nil {
 					return nil, nil, apiProblem{}, 0, err
 				}

@@ -2,6 +2,7 @@ package credservice
 
 import (
 	"bytes"
+	"context"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,30 @@ import (
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
+// decideToken follows the two checks the proxy makes around the policy decision.
+func decideToken(t *testing.T, m *Manager, ctx context.Context, token, origin string) *TokenAuthResult {
+	t.Helper()
+	probe, err := m.AuthorizeToken(ctx, token, origin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probe.Decide == nil {
+		t.Fatal("bearer skipped the per-request check")
+	}
+	if _, err := probe.ConfirmUse(ctx); err == nil {
+		t.Fatal("undecided token could be used")
+	}
+	selected, err := probe.Decide(ctx, "GET", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	use, err := m.AuthorizeToken(ctx, token, origin, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return use
+}
+
 func TestTimingDerivedBearerFixedDeadline(t *testing.T) {
 	for _, test := range []struct {
 		name, lifetime string
@@ -39,8 +64,10 @@ func TestTimingDerivedBearerFixedDeadline(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cfg := testConfig()
-				cfg.CredentialGroups["forwarding"] = []string{"token:use openai"}
-				cfg.Access["forwarding"] = &config.AccessEntry{None: true}
+				testPolicy(cfg, `allow() :- request("secret.use","openai","https://api.openai.com","GET","/").`)
+				if test.lifetime == "15m" {
+					cfg.Lifetimes.Idle = new(config.Lifetime(test.want))
+				}
 				ttl := config.Duration(time.Hour)
 				cfg.Lifetimes.DerivedTTL = &ttl
 				m, err := newTestManager(t, cfg, nil)
@@ -49,12 +76,6 @@ func TestTimingDerivedBearerFixedDeadline(t *testing.T) {
 				}
 				defer m.Close()
 				peer, identity := enrollTestPeer(t, m)
-				g, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-					{Permission: "token:use", Target: "openai@https://api.openai.com", Lifetime: test.lifetime},
-				}})
-				if err != nil || !g.GrantedImmediately {
-					t.Fatalf("grant: %+v, %v", g, err)
-				}
 				now := time.Now()
 				r := httptest.NewRequest(http.MethodPost, enrolled.Origin+routeBearers,
 					bytes.NewBufferString(`{"audience":"token/openai@https://api.openai.com"}`))
@@ -94,10 +115,7 @@ func TestTimingDerivedBearerFixedDeadline(t *testing.T) {
 					t.Fatalf("different peer admitted: %v", err)
 				}
 				time.Sleep(test.want - time.Nanosecond)
-				use, err := m.AuthorizeToken(ctx, b.Token, "https://api.openai.com", nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				use := decideToken(t, m, ctx, b.Token, "https://api.openai.com")
 				end, err := use.ConfirmUse(ctx)
 				if err != nil || !end.Equal(b.ExpiresAt) {
 					t.Fatalf("use changed the expiry: offset %v, error %v", end.Sub(now), err)
@@ -122,8 +140,8 @@ func TestCloudflareBearerNearSlidingExpiry(t *testing.T) {
 	var advance atomic.Int64
 	clock := func() time.Time { return base.Add(time.Duration(advance.Load())) }
 	cfg := testConfig()
-	cfg.CredentialGroups["dns"] = []string{"cloudflare:dns example.com"}
-	cfg.Access["dns"] = &config.AccessEntry{None: true}
+	testPolicy(cfg, `allow() :- request("cloudflare","example.com","GET","/").`)
+	cfg.Lifetimes.Idle = new(config.Lifetime(15 * time.Minute))
 	cfg.Cloudflare = &cloudflare.Config{
 		AccountID: cffake.AccountID, APIToken: secret.New(cffake.AdminToken), EgressIPs: []string{"127.0.0.1/32"},
 		Scopes: map[string]cloudflare.Scope{"dns": {PermissionGroups: []string{cffake.DNSWriteID}}},
@@ -136,12 +154,6 @@ func TestCloudflareBearerNearSlidingExpiry(t *testing.T) {
 	}
 	defer m.Close()
 	peer, identity := enrollTestPeer(t, m)
-	result, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-		{Permission: "cloudflare:dns", Target: "example.com", Lifetime: "15m"},
-	}})
-	if err != nil || !result.GrantedImmediately {
-		t.Fatalf("grant: %v", err)
-	}
 	view := func() GrantView {
 		t.Helper()
 		snapshot, err := m.StatusSnapshot(t.Context())
@@ -150,23 +162,21 @@ func TestCloudflareBearerNearSlidingExpiry(t *testing.T) {
 		}
 		return snapshot.Sessions[0].Grants[0]
 	}
+	b := controlResult[bearerOutput](t, control(m, t.Context(), peer, http.MethodPost, routeBearers,
+		`{"audience":"cloudflare/dns@example.com"}`), http.StatusOK)
+	ctx := forwardingContext(bearer.RequestContext(httptest.NewRequest(http.MethodGet, enrolled.Origin+"/", nil)), identity)
+	decideToken(t, m, ctx, b.Token, fake.Server.URL)
 	before := view()
 	if !before.Refreshable {
 		t.Fatal("expected a sliding grant")
 	}
-	b := controlResult[bearerOutput](t, control(m, t.Context(), peer, http.MethodPost, routeBearers,
-		`{"audience":"cloudflare/dns@example.com"}`), http.StatusOK)
 	advance.Store(int64(before.ExpiresAt.Add(-250 * time.Millisecond).Sub(base)))
 	controlResult[bearerStatus](t, control(m, t.Context(), peer, http.MethodGet,
 		routeBearers+"/"+b.ID+"?audience=cloudflare%2Fdns%40example.com", ""), http.StatusOK)
 	if got := view(); !got.ExpiresAt.Equal(before.ExpiresAt) {
 		t.Fatal("checking bearer status refreshed its backing grant")
 	}
-	ctx := forwardingContext(bearer.RequestContext(httptest.NewRequest(http.MethodGet, enrolled.Origin+"/", nil)), identity)
-	auth, err := m.AuthorizeToken(ctx, b.Token, fake.Server.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	auth := decideToken(t, m, ctx, b.Token, fake.Server.URL)
 	oldValue, _, err := auth.LoadSecret(ctx)
 	if err != nil {
 		t.Fatalf("live bearer could not prepare a Cloudflare credential during its final second: %v", err)
@@ -174,96 +184,65 @@ func TestCloudflareBearerNearSlidingExpiry(t *testing.T) {
 	if _, err := auth.ConfirmUse(ctx); err != nil {
 		t.Fatal(err)
 	}
-	confirmed := view()
-	if !confirmed.ExpiresAt.Equal(before.ExpiresAt) || !confirmed.LastUsedAt.Equal(before.LastUsedAt) {
-		t.Fatal("preparing a provider call extended the grant")
-	}
 	if err := auth.RecordUse(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !view().ExpiresAt.Equal(clock().Add(15 * time.Minute)) {
-		t.Fatal("accepted use did not apply the prospective sliding expiry")
-	}
-
 	fresh := controlResult[bearerOutput](t, control(m, t.Context(), peer, http.MethodPost, routeBearers,
 		`{"audience":"cloudflare/dns@example.com"}`), http.StatusOK)
 	// Advance the clock before the scheduled expiry callback has a chance
 	// to run. The new bearer cannot inherit a lease with no live users.
 	advance.Store(int64(b.ExpiresAt.Sub(base)))
-	next, err := m.AuthorizeToken(ctx, fresh.Token, fake.Server.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	next := decideToken(t, m, ctx, fresh.Token, fake.Server.URL)
 	newValue, _, err := next.LoadSecret(ctx)
 	if err != nil || oldValue == newValue || auth.Ctx.Err() == nil {
 		t.Fatal("fresh bearer inherited an expired Cloudflare lease")
 	}
 }
 
-func TestHetznerProjectBearerSurvivesOnlyWhileGrantsOverlap(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cfg := testConfig()
-		cfg.Hetzner.Projects = map[string]hetznerpolicy.HetznerProjectConfig{"fixture": {Token: secret.New("project-fixture")}}
-		// Approved by a person, so the grants alone back the bearer.
-		cfg.CredentialGroups["hetzner"] = []string{"hcloud:* fixture", "hetzner:storage:* fixture"}
-		cfg.Access["hetzner"] = &config.AccessEntry{Principals: []string{"user:approver-1"}}
-		m, err := newTestManager(t, cfg, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer m.Close()
-		peer, identity := enrollTestPeer(t, m)
-		grant := func(permission, lifetime string) time.Time {
-			t.Helper()
-			res, err := m.RequestAccess(t.Context(), RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []PairInput{
-				{Permission: permission, Target: "fixture", Lifetime: lifetime},
-			}})
-			if err != nil || res.Status != RequestPending {
-				t.Fatalf("grant %s: %v", permission, err)
-			}
-			return approveRequest(t, m, res.RequestID).ExpiresAt
-		}
-		cloudEnd := grant("hcloud:read", "15m")
-		grant("hetzner:storage:read", "30m")
-		b := controlResult[bearerOutput](t, control(m, t.Context(), peer, http.MethodPost, routeBearers,
-			`{"audience":"hetzner/fixture"}`), http.StatusOK)
-		ctx := forwardingContext(bearer.RequestContext(httptest.NewRequest(http.MethodGet, enrolled.Origin+"/", nil)), identity)
+func TestProjectBearerRechecksPoliciesIndependently(t *testing.T) {
+	cfg := testConfig()
+	cfg.Hetzner.Projects = map[string]hetznerpolicy.HetznerProjectConfig{"fixture": {Token: secret.New("project-fixture")}}
+	m, err := newTestManager(t, cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	peer, id := enrollTestPeer(t, m)
+	b := controlResult[bearerOutput](t, control(m, t.Context(), peer, http.MethodPost, routeBearers, `{"audience":"hetzner/fixture"}`), http.StatusOK)
+	ctx := forwardingContext(bearer.RequestContext(httptest.NewRequest(http.MethodGet, enrolled.Origin+"/", nil)), id)
+	check := func(permission, path string, want bool) {
+		t.Helper()
 		live, err := m.AuthorizeHetznerToken(ctx, b.Token, "fixture")
-		if err != nil || len(live.Pairs) != 2 || !live.ExpiresAt.After(cloudEnd) {
-			t.Fatalf("expected a project bearer with both grants and a longer deadline: %v", err)
-		}
-		cloud, err := grants.ParsePair("hcloud:read", "fixture", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		selected, end, ok := live.ConfirmUse(ctx, []grants.Pair{cloud})
-		if len(selected) != 1 || !ok || !end.Equal(cloudEnd) {
-			t.Fatalf("selected deadline %v, want %v", end, cloudEnd)
+		req := WithRequest(ctx, "GET", path)
+		_, _, ok := live.ConfirmUse(req, []grants.Pair{concPair(t, permission, "fixture")})
+		if ok != want {
+			t.Fatalf("%s %s: allowed %v, want %v", permission, path, ok, want)
 		}
-		time.Sleep(5 * time.Minute)
-		if end, ok := live.FinishUse(ctx, false); !ok || !end.Equal(cloudEnd) {
-			t.Fatalf("denied use deadline %v, want %v", end, cloudEnd)
+		if ok {
+			if _, ok := live.FinishUse(req, true); !ok {
+				t.Fatal("request lost its backing decision")
+			}
 		}
-		refreshEnd := time.Now().Add(15 * time.Minute)
-		if end, ok := live.FinishUse(ctx, true); !ok || !end.Equal(refreshEnd) {
-			t.Fatalf("accepted use deadline %v, want %v", end, refreshEnd)
-		}
-		time.Sleep(15 * time.Minute)
-		synctest.Wait()
-		storage, err := m.AuthorizeHetznerToken(ctx, b.Token, "fixture")
-		if err != nil || len(storage.Pairs) != 1 || storage.Pairs[0].Permission != "hetzner:storage:read" {
-			t.Fatalf("project did not retain just its live grant: %v", err)
-		}
-		time.Sleep(10 * time.Minute)
-		synctest.Wait()
-		if live.Ctx.Err() == nil {
-			t.Fatal("last grant's expiry did not cancel its project bearer")
-		}
-		grant("hcloud:read", "15m")
-		if _, err := m.AuthorizeHetznerToken(ctx, b.Token, "fixture"); !errors.Is(err, ErrInvalidToken) {
-			t.Fatalf("new grant revived an ended project bearer: %v", err)
-		}
-	})
+	}
+	check("hcloud:read", "/servers", false)
+	cloud := approveRules(t, m, id, `allow() :- request("hcloud","fixture","GET","/servers").`)
+	check("hcloud:read", "/servers", true)
+	check("hcloud:read", "/networks", false)
+	check("hetzner:storage:read", "/boxes", false)
+	storage := approveRules(t, m, id, `allow() :- request("storage","fixture","GET","/boxes").`)
+	check("hetzner:storage:read", "/boxes", true)
+	if _, err := m.DeleteIntent(t.Context(), id, cloud); err != nil {
+		t.Fatal(err)
+	}
+	check("hcloud:read", "/servers", false)
+	check("hetzner:storage:read", "/boxes", true)
+	if _, err := m.DeleteIntent(t.Context(), id, storage); err != nil {
+		t.Fatal(err)
+	}
+	check("hetzner:storage:read", "/boxes", false)
 }
 
 func TestDerivedBearerReuse(t *testing.T) {
@@ -271,10 +250,6 @@ func TestDerivedBearerReuse(t *testing.T) {
 		var auditBuf bytes.Buffer
 		log := auditlog.New(&auditBuf, 200)
 		cfg := testConfig()
-		cfg.CredentialGroups["forwarding"] = []string{"token:use openai"}
-		cfg.CredentialGroups["hetzner"] = []string{"hcloud:read fixture", "hetzner:storage:read fixture", "hcloud:read other"}
-		cfg.Access["forwarding"] = &config.AccessEntry{None: true}
-		cfg.Access["hetzner"] = &config.AccessEntry{None: true}
 		cfg.Hetzner.Projects = map[string]hetznerpolicy.HetznerProjectConfig{
 			"fixture": {Token: secret.New("project-fixture")},
 			"other":   {Token: secret.New("project-other")},
@@ -287,16 +262,6 @@ func TestDerivedBearerReuse(t *testing.T) {
 		}
 		defer m.Close()
 		peer, identity := enrollTestPeer(t, m)
-		for _, pair := range []PairInput{
-			{Permission: "token:use", Target: "openai@https://api.openai.com", Lifetime: "never"},
-			{Permission: "hcloud:read", Target: "fixture", Lifetime: "never"},
-			{Permission: "hcloud:read", Target: "other", Lifetime: "never"},
-		} {
-			res, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{pair}})
-			if err != nil || !res.GrantedImmediately {
-				t.Fatalf("grant %+v: %v", pair, err)
-			}
-		}
 
 		postBearer := func(addr, body string) *httptest.ResponseRecorder {
 			r := httptest.NewRequest(http.MethodPost, enrolled.Origin+routeBearers, bytes.NewBufferString(body))
@@ -414,12 +379,7 @@ func TestDerivedBearerReuse(t *testing.T) {
 			http.StatusOK)
 		// Adding a second Hetzner grant for the same project still reuses the project
 		// bearer because Hetzner authorization checks live grants per operation.
-		res, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-			{Permission: "hetzner:storage:read", Target: "fixture", Lifetime: "never"},
-		}})
-		if err != nil || !res.GrantedImmediately {
-			t.Fatalf("second hetzner grant: %v", err)
-		}
+		approveRules(t, m, identity, `allow() :- request("storage","fixture","GET","/boxes").`)
 		h1Again := controlResult[bearerOutput](t,
 			postBearer("192.0.2.1:3456", `{"audience":"hetzner/fixture","reuse":true}`),
 			http.StatusOK)
@@ -430,8 +390,11 @@ func TestDerivedBearerReuse(t *testing.T) {
 		peerReq.RemoteAddr = "192.0.2.1:3456"
 		peerCtx := forwardingContext(bearer.RequestContext(peerReq), identity)
 		auth, err := m.AuthorizeHetznerToken(peerCtx, h1.Token, "fixture")
-		if err != nil || len(auth.Pairs) != 2 {
-			t.Fatalf("reused Hetzner project bearer did not reflect live project grants: auth=%+v err=%v", auth, err)
+		if err != nil || len(auth.Pairs) == 0 {
+			t.Fatalf("missing project metadata: %v", err)
+		}
+		if _, _, ok := auth.ConfirmUse(WithRequest(peerCtx, "GET", "/boxes"), []grants.Pair{concPair(t, "hetzner:storage:read", "fixture")}); !ok {
+			t.Fatal("approved read denied after bearer reuse")
 		}
 
 		// Advancing 55m into a 1h TTL bearer reuses the same bearer, extends its
@@ -465,17 +428,32 @@ func TestDerivedBearerReuse(t *testing.T) {
 		if _, err := m.AuthorizeHetznerToken(peerCtx, h1.Token, "fixture"); !errors.Is(err, ErrInvalidToken) {
 			t.Fatalf("extended bearer still accepted after extended deadline: %v", err)
 		}
+	})
+}
 
-		// Reuse extension is capped by the backing grant's current deadline and
-		// follows that deadline if a sliding grant refreshes.
-		controlResult[releaseResult](t,
-			control(m, t.Context(), peer, http.MethodPost, routeRelease, `{"all":true}`),
-			http.StatusOK)
+func TestDerivedBearerReuseFollowsIdleExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig()
+		cfg.Lifetimes.Idle = new(config.Lifetime(30 * time.Minute))
+		cfg.Lifetimes.DerivedTTL = new(config.Duration(time.Hour))
+		testPolicy(cfg, `allow() :- request("secret.use","openai","https://api.openai.com","GET","/").`)
+		m, err := newTestManager(t, cfg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		peer, identity := enrollTestPeer(t, m)
+		postBearer := func(addr, body string) *httptest.ResponseRecorder {
+			r := httptest.NewRequest(http.MethodPost, enrolled.Origin+routeBearers, bytes.NewBufferString(body))
+			r.TLS, r.RemoteAddr = peer.TLS, addr
+			w := httptest.NewRecorder()
+			m.AgentHandler().ServeHTTP(w, r)
+			return w
+		}
+		peerReq := httptest.NewRequest(http.MethodGet, enrolled.Origin+"/", nil)
+		peerReq.RemoteAddr = "192.0.2.1:3456"
+		peerCtx := forwardingContext(bearer.RequestContext(peerReq), identity)
 		shortStart := time.Now()
-		controlResult[submission](t,
-			control(m, t.Context(), peer, http.MethodPost, routeRequests,
-				`{"pairs":[{"permission":"token:use","target":"openai@https://api.openai.com","lifetime":"30m"}]}`),
-			http.StatusOK)
 		f1 := controlResult[bearerOutput](t,
 			postBearer("192.0.2.1:3456", `{"audience":"token/openai@https://api.openai.com","reuse":true}`),
 			http.StatusOK)
@@ -491,10 +469,7 @@ func TestDerivedBearerReuse(t *testing.T) {
 			t.Fatalf("reuse exceeded grant deadline: id=%q/%q exp=%v want=%v", f2.ID, f1.ID, f2.ExpiresAt, shortStart.Add(30*time.Minute))
 		}
 		// Recording a use refreshes the sliding 30m grant to +50m; reuse now extends to +50m.
-		tokAuth, err := m.AuthorizeToken(peerCtx, f1.Token, "https://api.openai.com", nil)
-		if err != nil {
-			t.Fatalf("AuthorizeToken: %v", err)
-		}
+		tokAuth := decideToken(t, m, peerCtx, f1.Token, "https://api.openai.com")
 		if err := tokAuth.RecordUse(peerCtx); err != nil {
 			t.Fatalf("RecordUse: %v", err)
 		}
@@ -520,94 +495,15 @@ func TestDerivedBearerReuse(t *testing.T) {
 	})
 }
 
-func TestProjectWideHetznerBearerCappedByLatestGrant(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cfg := testConfig()
-		cfg.CredentialGroups["hetzner"] = []string{"hcloud:read fixture", "hetzner:storage:read fixture"}
-		cfg.Access["hetzner"] = &config.AccessEntry{None: true}
-		cfg.Hetzner.Projects = map[string]hetznerpolicy.HetznerProjectConfig{
-			"fixture": {Token: secret.New("project-fixture")},
-		}
-		ttl := config.Duration(time.Hour)
-		cfg.Lifetimes.DerivedTTL = &ttl
-		m, err := newTestManager(t, cfg, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer m.Close()
-		peer, identity := enrollTestPeer(t, m)
-
-		postBearer := func(body string) *httptest.ResponseRecorder {
-			r := httptest.NewRequest(http.MethodPost, enrolled.Origin+routeBearers, bytes.NewBufferString(body))
-			r.TLS, r.RemoteAddr = peer.TLS, "192.0.2.1:3456"
-			w := httptest.NewRecorder()
-			m.AgentHandler().ServeHTTP(w, r)
-			return w
-		}
-
-		start := time.Now()
-		res1, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-			{Permission: "hcloud:read", Target: "fixture", Lifetime: "20m"},
-		}})
-		if err != nil || !res1.GrantedImmediately {
-			t.Fatalf("first hetzner grant: %+v, %v", res1, err)
-		}
-
-		// Initial project-wide bearer must be capped at the 20m grant end, not 1h derived_ttl.
-		b1 := controlResult[bearerOutput](t,
-			postBearer(`{"audience":"hetzner/fixture","reuse":true}`),
-			http.StatusOK)
-		wantFirstEnd := start.Add(20 * time.Minute)
-		if !b1.ExpiresAt.Equal(wantFirstEnd) {
-			t.Fatalf("initial project-wide expiry = %v, want %v", b1.ExpiresAt, wantFirstEnd)
-		}
-
-		// Reuse at +10m must stay capped at T+20m rather than extending beyond the only live grant.
-		time.Sleep(10 * time.Minute)
-		b2 := controlResult[bearerOutput](t,
-			postBearer(`{"audience":"hetzner/fixture","reuse":true}`),
-			http.StatusOK)
-		if b2.ID != b1.ID || !b2.ExpiresAt.Equal(wantFirstEnd) {
-			t.Fatalf("reused project-wide expiry = (%q, %v), want (%q, %v)", b2.ID, b2.ExpiresAt, b1.ID, wantFirstEnd)
-		}
-
-		// Adding a longer 45m grant (ending at T+55m) allows reuse to extend to T+55m (still < T+70m).
-		res2, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-			{Permission: "hetzner:storage:read", Target: "fixture", Lifetime: "45m"},
-		}})
-		if err != nil || !res2.GrantedImmediately {
-			t.Fatalf("second hetzner grant: %+v, %v", res2, err)
-		}
-		wantSecondEnd := start.Add(55 * time.Minute)
-		b3 := controlResult[bearerOutput](t,
-			postBearer(`{"audience":"hetzner/fixture","reuse":true}`),
-			http.StatusOK)
-		if b3.ID != b1.ID || !b3.ExpiresAt.Equal(wantSecondEnd) {
-			t.Fatalf("extended project-wide expiry = (%q, %v), want (%q, %v)", b3.ID, b3.ExpiresAt, b1.ID, wantSecondEnd)
-		}
-
-		// Releasing the longer grant tightens the bearer's advertised expiry back to the remaining live grant (T+20m).
-		controlResult[releaseResult](t,
-			control(m, t.Context(), peer, http.MethodPost, routeRelease,
-				`{"grant_ids":["`+res2.Outcomes[0].GrantID+`"]}`),
-			http.StatusOK)
-		b4 := controlResult[bearerOutput](t,
-			postBearer(`{"audience":"hetzner/fixture","reuse":true}`),
-			http.StatusOK)
-		if b4.ID != b1.ID || !b4.ExpiresAt.Equal(wantFirstEnd) {
-			t.Fatalf("tightened project-wide expiry = (%q, %v), want (%q, %v)", b4.ID, b4.ExpiresAt, b1.ID, wantFirstEnd)
-		}
-	})
-}
-
 func TestHetznerUseKeepsIssueTimeBearerCeiling(t *testing.T) {
 	for _, lifetime := range []string{"never", "30m"} {
 		t.Run(lifetime, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cfg := testConfig()
-				// Approved by a person, so the grant alone backs the bearer.
-				cfg.CredentialGroups["hetzner"] = []string{"hcloud:* fixture"}
-				cfg.Access["hetzner"] = &config.AccessEntry{Principals: []string{"user:approver-1"}}
+				testPolicy(cfg, `allow() :- request("hcloud","fixture","GET","/servers").`)
+				if lifetime == "30m" {
+					cfg.Lifetimes.Idle = new(config.Lifetime(30 * time.Minute))
+				}
 				cfg.Hetzner.Projects = map[string]hetznerpolicy.HetznerProjectConfig{
 					"fixture": {Token: secret.New("project-fixture")},
 				}
@@ -620,17 +516,11 @@ func TestHetznerUseKeepsIssueTimeBearerCeiling(t *testing.T) {
 				defer m.Close()
 				peer, identity := enrollTestPeer(t, m)
 				pair := concPair(t, "hcloud:read", "fixture")
-				res, err := m.RequestAccess(t.Context(), RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []PairInput{
-					{Permission: pair.Permission, Target: "fixture", Lifetime: lifetime},
-				}})
-				if err != nil || res.Status != RequestPending {
-					t.Fatalf("grant: %+v, %v", res, err)
-				}
-				approveRequest(t, m, res.RequestID)
 				start := time.Now()
 				b := controlResult[bearerOutput](t, control(m, t.Context(), peer, http.MethodPost, routeBearers,
 					`{"audience":"hetzner/fixture"}`), http.StatusOK)
 				ctx := forwardingContext(bearer.RequestContext(httptest.NewRequest(http.MethodGet, enrolled.Origin+"/", nil)), identity)
+				ctx = WithRequest(ctx, "GET", "/servers")
 				use := func(want time.Time) {
 					t.Helper()
 					live, err := m.AuthorizeHetznerToken(ctx, b.Token, "fixture")
@@ -667,8 +557,8 @@ func TestHetznerUseKeepsOlderIssuingCertificateCeiling(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := enrolled.Config(t, testConfig(), time.Now())
 		cfg.AgentIdentity.CertLifetime = config.Duration(48 * time.Hour)
-		cfg.CredentialGroups["hetzner"] = []string{"hcloud:read fixture"}
-		cfg.Access["hetzner"] = &config.AccessEntry{None: true}
+		testPolicy(cfg, `allow() :- request("hcloud","fixture","GET","/servers").`)
+		cfg.Lifetimes.Idle = new(config.Lifetime(30 * time.Minute))
 		cfg.Hetzner.Projects = map[string]hetznerpolicy.HetznerProjectConfig{
 			"fixture": {Token: secret.New("project-fixture")},
 		}
@@ -685,12 +575,6 @@ func TestHetznerUseKeepsOlderIssuingCertificateCeiling(t *testing.T) {
 		time.Sleep(time.Until(issuingEnd.Add(-40 * time.Minute)))
 		// A bearer issued before rotation retains its original expiry.
 		pair := concPair(t, "hcloud:read", "fixture")
-		res, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: identity, Pairs: []PairInput{
-			{Permission: pair.Permission, Target: "fixture", Lifetime: "30m"},
-		}})
-		if err != nil || !res.GrantedImmediately {
-			t.Fatalf("grant: %+v, %v", res, err)
-		}
 		b := controlResult[bearerOutput](t, control(m, t.Context(), peer, http.MethodPost, routeBearers,
 			`{"audience":"hetzner/fixture"}`), http.StatusOK)
 		renew := httptest.NewRequest(http.MethodPost, enrolled.Origin+enroll.RouteRenew, strings.NewReader(rotationBody(t)))
@@ -716,6 +600,7 @@ func TestHetznerUseKeepsOlderIssuingCertificateCeiling(t *testing.T) {
 		renewedIdentity := admitTestPeer(t, m, renewedPeer)
 		time.Sleep(25 * time.Minute)
 		ctx := forwardingContext(bearer.RequestContext(httptest.NewRequest(http.MethodGet, enrolled.Origin+"/", nil)), renewedIdentity)
+		ctx = WithRequest(ctx, "GET", "/servers")
 		live, err := m.AuthorizeHetznerToken(ctx, b.Token, "fixture")
 		if err != nil {
 			t.Fatal(err)

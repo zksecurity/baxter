@@ -137,20 +137,7 @@ func newTestHarnessWithConfig(t *testing.T, stagingAgentLabelKeys []string, adju
 			Issuer:   "https://idp.example.com",
 			ClientID: "test-ui",
 		},
-		CredentialGroups: map[string][]string{
-			"all-hcloud":   {"hcloud:* *"},
-			"all-hstorage": {"hetzner:storage:* *"},
-			"all-tokens":   {"token:use *"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:approver"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:approver"}},
-			// Approved by a person, so the narrow grants these tests issue
-			// are never widened by standing access to the whole family.
-			"all-hcloud":   {Principals: []string{"user:approver"}},
-			"all-hstorage": {Principals: []string{"user:approver"}},
-			"all-tokens":   {None: true},
-		},
+		Owner: "approver", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(1 * time.Hour))},
 		},
@@ -199,19 +186,17 @@ func newTestHarnessWithConfig(t *testing.T, stagingAgentLabelKeys []string, adju
 	}
 }
 
-func (h *testHarness) grantToken(pairs ...credservice.PairInput) (token, sessionID, grantID string) {
+func (h *testHarness) grantToken(pairs ...fixturePair) (token, sessionID, grantID string) {
 	h.t.Helper()
 	identity := h.auth.admit(h.t)
-	res, err := approveAccess(h.svc, context.Background(), credservice.RequestAccessInput{Lifetime: "default",
+	res, err := approveAccess(h.svc, h.t, fixtureInput{
 		Identity: identity,
 		Pairs:    pairs,
 	})
 	if err != nil {
 		h.t.Fatalf("RequestAccess(%+v): %v", pairs, err)
 	}
-	if !res.GrantedImmediately {
-		h.t.Fatalf("expected immediate grant, got %+v", res)
-	}
+
 	return h.auth.bind(identity, pairs[0]), res.SessionID, res.GrantID
 }
 
@@ -248,7 +233,7 @@ func TestClassesAndPermissions(t *testing.T) {
 	h := newTestHarness(t)
 
 	// 1. hcloud:read staging -> allows GET (including list & zones), denies create/modify/delete/action/dangerous.
-	readTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+	readTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 
 	for _, path := range []string{
 		"/hcloud/staging/v1/servers",
@@ -287,7 +272,7 @@ func TestClassesAndPermissions(t *testing.T) {
 	}
 
 	// 2. hcloud:write staging -> allows read, create, modify, delete, action:*; denies dangerous & DNS writes.
-	writeTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+	writeTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 
 	if rec := h.do(http.MethodGet, "/hcloud/staging/v1/servers", writeTok, ""); rec.Code != http.StatusOK {
 		t.Errorf("write grant GET /servers = %d, want 200", rec.Code)
@@ -329,7 +314,7 @@ func TestClassesAndPermissions(t *testing.T) {
 
 func TestLabelOwnership(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 
 	// 1. Create without labels -> Baxter injects env=dev.
 	h.api.resetRequests()
@@ -436,7 +421,7 @@ func TestLabelOwnership(t *testing.T) {
 	if len(h.api.nonPreflightRequests()) != 0 {
 		t.Errorf("refused create_image reached upstream")
 	}
-	dangerDevTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	dangerDevTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
 	h.api.resetRequests()
 	if rec := h.do(http.MethodPost, "/hcloud/staging/v1/servers/10/actions/create_image", dangerDevTok, `{"description":"snap"}`); rec.Code != http.StatusCreated {
 		t.Fatalf("create_image with dangerous = %d (%s), want 201", rec.Code, rec.Body.String())
@@ -453,7 +438,7 @@ func TestLabelOwnership(t *testing.T) {
 
 	// 7. Configured agent_label_keys allows only listed extra keys (and rejects others).
 	h2 := newTestHarnessWithAgentLabels(t, []string{"agent/role"})
-	tok2, _, _ := h2.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok2, _, _ := h2.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 	if rec := h2.do(http.MethodPost, "/hcloud/staging/v1/servers", tok2, `{"name":"s1","labels":{"env":"dev","agent/role":"worker"}}`); rec.Code != http.StatusCreated {
 		t.Errorf("create with allowed agent_label_keys = %d (%s), want 201", rec.Code, rec.Body.String())
 	}
@@ -467,7 +452,7 @@ func TestLabelOwnership(t *testing.T) {
 
 func TestCrossResourceEnforcement(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 
 	// Volume attach: in-scope volume (20) -> out-of-scope server (12) refused (both `server` and `assignee`).
 	cases := []struct {
@@ -537,9 +522,9 @@ func TestCrossResourceEnforcement(t *testing.T) {
 func TestDangerousActionsRequireDangerousGrant(t *testing.T) {
 	h := newTestHarness(t)
 
-	writeTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
-	dangerLabelTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
-	dangerAllTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+	writeTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
+	dangerLabelTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	dangerAllTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
 
 	dangerousCases := []struct {
 		name     string
@@ -608,8 +593,8 @@ func TestDangerousActionsRequireDangerousGrant(t *testing.T) {
 
 func TestUnknownRoutesDuplicateJSONAndProjectIsolation(t *testing.T) {
 	h := newTestHarness(t)
-	stagingTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
-	prodTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "prod"})
+	stagingTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
+	prodTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "prod"})
 	secretTok := "gwd_" + strings.Repeat("s", 43)
 
 	// Unknown route & traversal refused.
@@ -664,16 +649,15 @@ func TestUnknownRoutesDuplicateJSONAndProjectIsolation(t *testing.T) {
 func TestRevocationMidRequest(t *testing.T) {
 	h := newTestHarness(t)
 	identity := h.auth.admit(t)
-	ctx := t.Context()
-	projectPair := credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"}
-	project, err := approveAccess(h.svc, ctx, credservice.RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []credservice.PairInput{projectPair}})
-	if err != nil || !project.GrantedImmediately {
+	projectPair := fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"}
+	project, err := approveAccess(h.svc, t, fixtureInput{Identity: identity, Pairs: []fixturePair{projectPair}})
+	if err != nil {
 		t.Fatalf("project grant: %+v, %v", project, err)
 	}
-	unrelated, err := approveAccess(h.svc, ctx, credservice.RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []credservice.PairInput{
+	unrelated, err := approveAccess(h.svc, t, fixtureInput{Identity: identity, Pairs: []fixturePair{
 		{Permission: "token:use", Target: "other-api@https://api.example.com"},
 	}})
-	if err != nil || !unrelated.GrantedImmediately || unrelated.SessionID != project.SessionID {
+	if err != nil || unrelated.SessionID != project.SessionID {
 		t.Fatalf("unrelated grant: %+v, %v", unrelated, err)
 	}
 	tok := h.auth.bind(identity, projectPair)
@@ -732,7 +716,7 @@ func TestRevocationMidRequest(t *testing.T) {
 
 func TestAuditLoggingNeverLeaksSecrets(t *testing.T) {
 	h := newTestHarness(t)
-	tok, sessID, grantID := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+	tok, sessID, grantID := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 	h.api.seed("staging", "/servers", 10, "dev-server", nil, nil)
 	rec := h.do(http.MethodGet, "/hcloud/staging/v1/servers/10", tok, "")
 	if rec.Code != http.StatusOK {
@@ -768,7 +752,7 @@ func (c *countingBodyReader) Close() error { return nil }
 
 func TestHCloudAuditOmitsUnconfirmedResourceID(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 	const resourceID = "901234567890"
 	rec := h.do(http.MethodGet, "/hcloud/staging/v1/servers/"+resourceID, tok, "")
 	if rec.Code != http.StatusNotFound {
@@ -790,7 +774,7 @@ func TestRequestBodyByteCap(t *testing.T) {
 		t.Fatalf("default Handler.maxBodyBytes = %d, want %d", h.proxy.maxBodyBytes, maxRequestBodyBytes)
 	}
 
-	tok, sessID, grantID := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+	tok, sessID, grantID := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 
 	t.Run("exact_at_cap_forwarded", func(t *testing.T) {
 		body := `{"name":"exact-cap-srv"}` + strings.Repeat(" ", 232)
@@ -880,7 +864,7 @@ func TestRequestBodyByteCap(t *testing.T) {
 
 func TestHandlerDoesNotDoubleWrapMaxBytesReader(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 
 	// Simulate the router owning the sole http.MaxBytesReader with a limit
 	// higher than h.proxy.maxBodyBytes. If ServeHTTP wrapped r.Body a second
@@ -1039,7 +1023,7 @@ func TestPolicyLookupResponseByteCap(t *testing.T) {
 	)
 	t.Cleanup(h.proxy.CloseIdleConnections)
 
-	tok, sessID, grantID := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, sessID, grantID := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 
 	t.Run("resource_lookup_cap_enforced", func(t *testing.T) {
 		base := `{"server":{"id":10,"name":"dev-srv","labels":{"env":"dev"}}}`
@@ -1195,10 +1179,10 @@ func TestSharedRequestEvidenceBudget(t *testing.T) {
 	t.Cleanup(h.proxy.CloseIdleConnections)
 
 	tokMulti, _, _ := h.grantToken(
-		credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-		credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"},
+		fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+		fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"},
 	)
-	tokDNS, _, _ := h.grantToken(credservice.PairInput{
+	tokDNS, _, _ := h.grantToken(fixturePair{
 		Permission: "hcloud:dns",
 		Target:     "staging/example.com/www",
 	})
@@ -1287,7 +1271,7 @@ func TestPreflightAndDeferredVerificationShareBudget(t *testing.T) {
 	h.proxy.preflightContext = context.WithCancel
 	t.Cleanup(h.proxy.CloseIdleConnections)
 
-	tok, _, _ := h.grantToken(credservice.PairInput{
+	tok, _, _ := h.grantToken(fixturePair{
 		Permission: "hcloud:write",
 		Target:     "staging[env=dev]",
 	})
@@ -1535,8 +1519,8 @@ func TestRetainedMemoryNearBudgetCap(t *testing.T) {
 		t.Cleanup(h.proxy.CloseIdleConnections)
 
 		tok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"},
+			fixturePair{Permission: "hcloud:write", Target: "staging"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"},
 		)
 
 		// Stream a 12 MiB POST /certificates body through a pipe so req.Body
@@ -1621,7 +1605,7 @@ func TestHCloudAuditDecisionLogsOnlyKnownMethods(t *testing.T) {
 
 func TestHetznerDenialsOmitUnconfirmedProject(t *testing.T) {
 	h := newTestHarness(t)
-	token, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+	token, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 	const project = "unconfirmed-project"
 
 	for _, tc := range []struct {
@@ -1681,21 +1665,3 @@ func TestResetTransportsRebuildsTransport(t *testing.T) {
 
 // approveAccess submits in and, when it needs a person, approves it as the
 // fixture's approver, so the pairs end up as one grant like an instant one.
-func approveAccess(svc *credservice.Manager, ctx context.Context, in credservice.RequestAccessInput) (*credservice.RequestAccessResult, error) {
-	res, err := svc.RequestAccess(ctx, in)
-	if err != nil || res.GrantedImmediately || res.Status != credservice.RequestPending {
-		return res, err
-	}
-	view, err := svc.ApprovePageView(ctx, res.RequestID)
-	if err != nil {
-		return nil, err
-	}
-	approveCtx := credservice.WithApprovalTerms(credservice.WithRequestNonce(ctx, view.RequestNonce), view.Terms)
-	approved, err := svc.ApproveRequest(approveCtx, res.RequestID, "approver", nil)
-	if err != nil {
-		return nil, err
-	}
-	res.GrantedImmediately = approved.Status == credservice.RequestApproved
-	res.Status, res.GrantID, res.ExpiresAt = approved.Status, approved.GrantID, approved.ExpiresAt
-	return res, nil
-}

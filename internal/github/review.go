@@ -30,7 +30,7 @@ type ghReviewResponse struct {
 }
 
 // PRReview submits a pull request review (APPROVE, COMMENT, or REQUEST_CHANGES)
-// using Baxter's main GitHub token (requires github:pull-requests:write).
+// using the operation for the selected review event.
 func (s *Service) PRReview(ctx context.Context, in PRReviewInput) (*PRReviewResult, error) {
 	ctx, endOperation := credservice.WithOperation(ctx)
 	defer endOperation()
@@ -45,10 +45,14 @@ func (s *Service) PRReview(ctx context.Context, in PRReviewInput) (*PRReviewResu
 	if in.Number <= 0 {
 		return nil, fmt.Errorf("%w: pull request number must be a positive integer", ErrInvalidInput)
 	}
+	op := "gh.pr.review"
 	switch in.Event {
 	case api.PRReviewEventApprove:
-		// Body is optional for approvals.
+		op = "gh.pr.approve"
 	case api.PRReviewEventComment, api.PRReviewEventRequestChanges:
+		if in.Event == api.PRReviewEventRequestChanges {
+			op = "gh.pr.request_changes"
+		}
 		// As gh: only an empty body is refused; GitHub judges the rest.
 		if in.Body == "" {
 			return nil, fmt.Errorf("%w: review body is required for %s", ErrInvalidInput, in.Event)
@@ -57,7 +61,7 @@ func (s *Service) PRReview(ctx context.Context, in PRReviewInput) (*PRReviewResu
 		return nil, fmt.Errorf("%w: invalid review event %q", ErrInvalidInput, in.Event)
 	}
 
-	auth, _, err := s.authorizePRWrite(ctx, in.Identity, "pr_review", owner, repo, in.Number)
+	auth, _, err := s.authorizePRWrite(ctx, in.Identity, "pr_review", op, owner, repo, in.Number)
 	if err != nil {
 		return nil, err
 	}

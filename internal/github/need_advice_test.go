@@ -26,12 +26,8 @@ import (
 // prints no bx add command for a pair policy refuses.
 func TestGitHubNeedCarriesPolicyAdvice(t *testing.T) {
 	cfg := &config.Config{
-		Instance:         "gw1",
-		CredentialGroups: map[string][]string{"issues": {"github:issues:write *"}},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermRevoke: {Principals: []string{"user:" + liveApprover}},
-			"issues":                 {Principals: []string{"user:" + liveApprover}},
-		},
+		Instance: "gw1",
+		Owner:    liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request("gh.issue.comment").`}},
 		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(12 * time.Hour))}},
 		GitHub:    githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
 		LoadedAt:  time.Now().UTC(),
@@ -49,11 +45,11 @@ func TestGitHubNeedCarriesPolicyAdvice(t *testing.T) {
 	}{
 		{
 			name: "refused", operation: api.PRReview, body: `{"repo":"Acme/Widgets","number":7,"event":"APPROVE"}`,
-			need: `{"permission":"github:pull-requests:write","target":"Acme/Widgets","refused":true}`,
+			need: `{"permission":"github:pull-requests:write","target":"Acme/Widgets","refused":true,"ask":"nobody"}`,
 		},
 		{
 			name: "requestable", operation: api.IssueComment, body: `{"repo":"Acme/Widgets","number":7,"body":"hi"}`,
-			need: `{"permission":"github:issues:write","target":"Acme/Widgets"}`,
+			need: `{"permission":"github:issues:write","target":"Acme/Widgets","ask":"policy"}`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,14 +70,7 @@ func TestMergeBaseNeedNamesNoAlternative(t *testing.T) {
 	const headSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	cfg := &config.Config{
 		Instance: "gw1",
-		CredentialGroups: map[string][]string{
-			"prs": {"github:pull-requests:write acme/*"},
-			"own": {"github:contents:write acme/*@agent/{agent}/*"},
-		},
-		Access: map[string]*config.AccessEntry{
-			"prs": {Principals: []string{"user:" + liveApprover}},
-			"own": {Principals: []string{"user:" + liveApprover}},
-		},
+		Owner:    liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request("gh.pr.merge").`}},
 		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
 		GitHub:    githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
 	}

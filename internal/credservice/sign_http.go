@@ -57,7 +57,12 @@ func signHTTPError(w http.ResponseWriter, err error) int {
 	switch {
 	case errors.Is(err, sshpolicy.ErrSigningNotConfigured):
 		return writeControlError(w, http.StatusNotFound, errcode.SigningNotConfigured, "Signing is not configured.", nil)
-	case errors.As(err, &missing), errors.Is(err, ErrAccessDenied):
+	case errors.As(err, &missing):
+		return writeControlProblem(w, http.StatusForbidden, apiProblem{
+			Code: errcode.GrantMissing, Message: "No matching signing grant.",
+			Need: []GrantNeed{NeedFor(missing.Pair, missing.AdviceFor(0))},
+		})
+	case errors.Is(err, ErrAccessDenied):
 		return writeControlError(w, http.StatusForbidden, errcode.GrantMissing, "No matching signing grant.", nil)
 	case errors.Is(err, sshpolicy.ErrCommitIdentityMismatch), errors.Is(err, sshpolicy.ErrTagIdentityMismatch):
 		return writeControlError(w, http.StatusForbidden, errcode.SigningIdentityMismatch, "Git identity does not match the configured signer.", nil)

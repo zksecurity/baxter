@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -106,9 +105,14 @@ func invalidCloudflareSelection(grant cloudflareGrant, reason string) error {
 // selectCloudflareGrant picks the grant to use: the explicit selection if a
 // live grant or a standing rule covers it, or else the only candidate among
 // the live Cloudflare grants and the standing rules that name one scope and
-// one target (standing is the capabilities listing's standing rules). ok is
-// false when there is no such grant.
-func selectCloudflareGrant(selected string, live []RequestPairResult, standing []RuleSummary, now time.Time) (grant cloudflareGrant, ok bool, err error) {
+
+// Selection chooses a destination for a scoped bearer. Each use is authorized
+// by the server, including when the client supplies an explicit selection.
+func selectCloudflareGrant(selected string, live []RequestPairResult, now time.Time) (grant cloudflareGrant, ok bool, err error) {
+	if selected != "" {
+		g, err := parseCloudflareGrant(selected)
+		return g, err == nil, err
+	}
 	matches := make(map[cloudflareGrant]struct{})
 	for _, grant := range live {
 		scope, ok := strings.CutPrefix(grant.Permission, cloudflare.PermissionPrefix)
@@ -121,47 +125,17 @@ func selectCloudflareGrant(selected string, live []RequestPairResult, standing [
 		}
 		matches[cloudflareGrant{scope: scope, target: pair.Target.String()}] = struct{}{}
 	}
-	var rules []cloudflare.Rule
-	for _, rule := range standing {
-		if !cloudflare.IsPermission(rule.Permission) {
-			continue
-		}
-		r, err := cloudflare.ParseRule(rule.Permission, rule.Target)
-		if err != nil {
-			return cloudflareGrant{}, false, errors.New("invalid Cloudflare standing rule in Baxter response")
-		}
-		rules = append(rules, r)
-		if r.Scope == "*" || r.Target == "*" {
-			// Names no single scope and target: usable only when selected.
-			continue
-		}
-		g, err := parseCloudflareGrant(r.Scope + "@" + r.Target)
-		if err != nil {
-			return cloudflareGrant{}, false, errors.New("invalid Cloudflare standing rule in Baxter response")
-		}
-		matches[g] = struct{}{}
-	}
-	if selected != "" {
-		g, err := parseCloudflareGrant(selected)
-		if err != nil {
-			return cloudflareGrant{}, false, err
-		}
-		_, ok := matches[g]
-		ok = ok || slices.ContainsFunc(rules, func(r cloudflare.Rule) bool {
-			return r.Matches(cloudflare.PermissionPrefix+g.scope, g.target)
-		})
-		return g, ok, nil
-	}
+
 	if len(matches) != 1 {
 		return cloudflareGrant{}, false, nil
 	}
 	for g := range matches {
-		grant = g
+		return g, true, nil
 	}
-	return grant, true, nil
+	return cloudflareGrant{}, false, nil
 }
 
-// CloudflareWiring is the environment of a cf CLI that reaches the Cloudflare
+// CloudflareWiring is the environment of a client that reaches the Cloudflare
 // API only through Baxter: the API base URL is Baxter's forwarding
 // URL and the API token is a Baxter bearer, which Baxter replaces with
 // the minted Cloudflare token, or CloudflareNoGrantToken. The minted token
@@ -238,7 +212,7 @@ func (relay *ToolRelay) PrepareCloudflare(ctx context.Context, opts SessionOptio
 		w.token = relay.bind(secret.New(CloudflareNoGrantToken), path)
 		return w, nil
 	}
-	grant, ok, err := selectCloudflareGrant(selected, caps.LiveGrants, caps.Standing, s.now())
+	grant, ok, err := selectCloudflareGrant(selected, caps.LiveGrants, s.now())
 	if err != nil {
 		return CloudflareWiring{}, cloudflareGatewayFailure(ctx, err)
 	}

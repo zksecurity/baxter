@@ -6,7 +6,9 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -170,16 +172,9 @@ func startSignTestGateway(t *testing.T, root string) *signTestGateway {
 				Email: "signer@example.com",
 			},
 		},
-		CredentialGroups: map[string][]string{
-			"sign": {"sign:commit"},
-		},
-		Access: map[string]*config.AccessEntry{
-			// An approved grant, not standing access: tests cover signing
-			// refusals without the grant.
-			"sign": {Principals: []string{"user:approver"}},
-		},
+		Owner: "approver",
 		Clients: map[string]config.ClientConfig{
-			"dev": {TokenHash: config.HashClientToken(token)},
+			"dev": {Policy: `approval() :- request("sign.commit").`, TokenHash: config.HashClientToken(token)},
 		},
 		AgentIdentity: &config.AgentIdentityConfig{
 			NameStateDir: nsDir,
@@ -360,7 +355,7 @@ func TestGitCommitSigningConformance(t *testing.T) {
 	//   Baxter is locked or unreachable.
 	// - When git asks to sign (commit.gpgSign=true or -S) without sign:commit,
 	//   signing fails with a descriptive message naming commit signing,
-	//   `bx add sign:commit`, and `--no-gpg-sign` / `commit.gpgSign=false`.
+	//   `bx request --policy`, and `--no-gpg-sign` / `commit.gpgSign=false`.
 	// - Not enrolled and BX_DIR unset remains plain git (personal signer untouched).
 	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("one\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -435,7 +430,7 @@ func TestGitCommitSigningConformance(t *testing.T) {
 		if code == 0 {
 			t.Fatalf("%s without sign:commit unexpectedly succeeded", tc.name)
 		}
-		for _, want := range []string{"commit signing", "bx add sign:commit", "git commit --no-gpg-sign", "commit.gpgSign=false"} {
+		for _, want := range []string{"commit signing", "bx request --policy", "git commit --no-gpg-sign", "commit.gpgSign=false"} {
 			if !strings.Contains(string(errOut), want) {
 				t.Fatalf("%s without sign:commit missing %q in stderr:\n%s", tc.name, want, errOut)
 			}
@@ -601,7 +596,7 @@ func TestGitCommitSigningConformance(t *testing.T) {
 	// 4. `stash`, `notes`, `tag -a` (with tag.gpgSign unset), and `tag -a --no-sign`
 	// (with tag.gpgSign=true) succeed locally with ZERO Baxter contact.
 	// `tag.gpgSign=true` is never silently disabled; without a `sign:tag` grant it
-	// fails with a clear error naming `bx add sign:tag` and `--no-sign` / `tag.gpgSign=false`
+	// fails with a clear error naming `bx request --policy` and `--no-sign` / `tag.gpgSign=false`
 	// without requesting a signature.
 	sg.resetCounts()
 	if err := os.WriteFile(filepath.Join(repo, "alias.txt"), []byte("dirty for stash\n"), 0o600); err != nil {
@@ -639,10 +634,10 @@ func TestGitCommitSigningConformance(t *testing.T) {
 			sg.capsHits.Load(), sg.signHits.Load())
 	}
 	// tag.gpgSign=true without sign:tag (even while sign:commit is held) asks Baxter's sign endpoint
-	// and maps the refusal to missing sign:tag grant (policy refuses sign:tag here, so it must not suggest `bx add sign:tag`).
+	// and maps the refusal to missing sign:tag grant (policy refuses sign:tag here, so it must not suggest `bx request --policy`).
 	if code, _, errOut := runSubprocess(t, repo, tagSignEnv, nil, gwBin, "git", "tag", "-a", "v1.2", "-m", "signed tag"); code == 0 {
 		t.Fatal("bx git tag -a with tag.gpgSign=true unexpectedly succeeded without sign:tag")
-	} else if !strings.Contains(string(errOut), "missing sign:tag grant") || !strings.Contains(string(errOut), "Baxter policy does not allow it: ask the human") || !strings.Contains(string(errOut), "--no-sign") || !strings.Contains(string(errOut), "tag.gpgSign=false") || strings.Contains(string(errOut), "bx add sign:tag") {
+	} else if !strings.Contains(string(errOut), "missing sign:tag grant") || !strings.Contains(string(errOut), "Baxter policy denies this request. Tell the user") || !strings.Contains(string(errOut), "--no-sign") || !strings.Contains(string(errOut), "tag.gpgSign=false") || strings.Contains(string(errOut), "bx request --policy") {
 		t.Fatalf("tag.gpgSign=true failure missing clear diagnostic:\n%s", errOut)
 	}
 	if sg.signHits.Load() != 1 {
@@ -2611,7 +2606,7 @@ func extractCommitSigParts(t *testing.T, raw string) (payload, sig string) {
 	return payBuf.String(), sigBuf.String()
 }
 
-// grantSign requests sign:commit with bx add and approves the request.
+// grantSign requests sign:commit with bx request and approves the request.
 func (sg *signTestGateway) grantSign(t *testing.T, wsDir string, env []string, gwBin string) {
 	t.Helper()
 	sg.grantPermission(t, wsDir, env, gwBin, sshpolicy.PermSignCommit)
@@ -2619,11 +2614,11 @@ func (sg *signTestGateway) grantSign(t *testing.T, wsDir string, env []string, g
 
 func (sg *signTestGateway) grantPermission(t *testing.T, wsDir string, env []string, gwBin, perm string) {
 	t.Helper()
-	code, out, errOut := runSubprocess(t, wsDir, env, nil, gwBin, "add", perm)
+	code, out, errOut := runSubprocess(t, wsDir, env, fmt.Appendf(nil, `allow() :- request(%q).`, strings.ReplaceAll(perm, ":", ".")), gwBin, "request", "--policy", "-")
 	_, rest, _ := strings.Cut(string(out), "request_id: ")
 	id, _, _ := strings.Cut(rest, "\n")
 	if exitCode(code) != exitPending || id == "" {
-		t.Fatalf("bx add %s: code=%d out=%q err=%q", perm, code, out, errOut)
+		t.Fatalf("bx request %s: code=%d out=%q err=%q", perm, code, out, errOut)
 	}
 	approvePending(t, sg.mgr, id, "approver")
 }
@@ -2675,18 +2670,13 @@ func TestGitTagSigningConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Policy refuses sign:tag initially -> bx caps --full reports sign_tag_refused,
-	//    and git tag -s says to ask the human without naming bx add.
-	code, out, errOut = runSubprocess(t, wsDir, baseEnv, nil, gwBin, "caps", "--full")
-	if code != 0 || !strings.Contains(string(out), "\nsign_tag_refused: true\n") {
-		t.Fatalf("bx caps without sign:tag policy: code=%d out=%q err=%q", code, out, errOut)
-	}
+	// 1. A policy refusal comes from the signing endpoint.
 	sg.resetCounts()
 	code, _, errOut = runSubprocess(t, repo, baseEnv, nil, gwBin, "git", "tag", "-s", "v0.0.1", "-m", "refused")
 	if code == 0 {
 		t.Fatal("git tag -s unexpectedly succeeded when policy refuses sign:tag")
 	}
-	if strings.Contains(string(errOut), "bx add") || !strings.Contains(string(errOut), "Baxter policy does not allow it: ask the human") ||
+	if strings.Contains(string(errOut), "bx request") || !strings.Contains(string(errOut), "Baxter policy denies this request. Tell the user") ||
 		!strings.Contains(string(errOut), "git tag --no-sign") || !strings.Contains(string(errOut), "tag.gpgSign=false") {
 		t.Fatalf("refused sign:tag stderr = %q", errOut)
 	}
@@ -2696,18 +2686,11 @@ func TestGitTagSigningConformance(t *testing.T) {
 
 	// 2. Enable manual sign:tag rule in policy.
 	sg.restartWithConfig(t, func(cfg *config.Config) {
-		groups := make(map[string][]string, len(cfg.CredentialGroups)+1)
-		for k, v := range cfg.CredentialGroups {
-			groups[k] = v
-		}
-		groups["sign-tag"] = []string{sshpolicy.PermSignTag}
-		cfg.CredentialGroups = groups
-		access := make(map[string]*config.AccessEntry, len(cfg.Access)+1)
-		for k, v := range cfg.Access {
-			access[k] = v
-		}
-		access["sign-tag"] = &config.AccessEntry{Principals: []string{"user:approver"}}
-		cfg.Access = access
+		cfg.Clients = maps.Clone(cfg.Clients)
+		dev := cfg.Clients["dev"]
+		dev.Policy += `
+ approval() :- request("sign.tag").`
+		cfg.Clients["dev"] = dev
 	})
 
 	// 3. Lightweight and unsigned annotated tags make ZERO Baxter calls.
@@ -2725,14 +2708,14 @@ func TestGitTagSigningConformance(t *testing.T) {
 		t.Fatalf("unsigned tags contacted Baxter: caps=%d signatures=%d", sg.capsHits.Load(), sg.signHits.Load())
 	}
 
-	// 4. Missing sign:tag grant (even when holding sign:commit!) names bx add sign:tag and --no-sign.
+	// 4. Missing sign:tag grant (even when holding sign:commit!) names bx request --policy and --no-sign.
 	sg.grantPermission(t, wsDir, baseEnv, gwBin, sshpolicy.PermSignCommit)
 	sg.resetCounts()
 	code, _, errOut = runSubprocess(t, repo, baseEnv, nil, gwBin, "git", "tag", "-s", "v0.1.0", "-m", "missing grant")
 	if code == 0 {
 		t.Fatal("git tag -s unexpectedly succeeded with only sign:commit grant")
 	}
-	for _, want := range []string{"tag signing", `bx add sign:tag`, `git tag --no-sign`, `tag.gpgSign=false`} {
+	for _, want := range []string{"tag signing", `bx request --policy`, `git tag --no-sign`, `tag.gpgSign=false`} {
 		if !strings.Contains(string(errOut), want) {
 			t.Errorf("missing sign:tag stderr = %q, want %q", errOut, want)
 		}
@@ -2741,9 +2724,17 @@ func TestGitTagSigningConformance(t *testing.T) {
 		t.Fatalf("missing sign:tag should defer grant decision to Baxter signing endpoint: signatures=%d, want 1", sg.signHits.Load())
 	}
 
-	// Release sign:commit and grant ONLY sign:tag.
-	if code, _, errOut := runSubprocess(t, wsDir, baseEnv, nil, gwBin, "rm", "--all"); code != 0 {
-		t.Fatalf("bx rm --all: code=%d err=%s", code, errOut)
+	// Revoke the approved policy before testing a tag-only policy.
+	snap, err := sg.mgr.StatusSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sess := range snap.Sessions {
+		for _, it := range sess.Intents {
+			if err := sg.mgr.RevokeIntent(t.Context(), sess.ID, it.ID, "approver", nil); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	sg.grantPermission(t, wsDir, baseEnv, gwBin, sshpolicy.PermSignTag)
 
@@ -2753,8 +2744,8 @@ func TestGitTagSigningConformance(t *testing.T) {
 	if code == 0 {
 		t.Fatal("git commit -S unexpectedly succeeded with only sign:tag grant")
 	}
-	if !strings.Contains(string(errOut), "bx add sign:commit") {
-		t.Fatalf("commit -S with only sign:tag stderr = %q, want bx add sign:commit", errOut)
+	if !strings.Contains(string(errOut), "bx request --policy") {
+		t.Fatalf("commit -S with only sign:tag stderr = %q, want bx request --policy", errOut)
 	}
 	if sg.signHits.Load() != 1 {
 		t.Fatalf("commit -S with only sign:tag should defer decision to Baxter signing endpoint: signatures=%d, want 1", sg.signHits.Load())
@@ -2862,14 +2853,12 @@ func TestGitTagSigningConformance(t *testing.T) {
 	}
 	mustRunGitBin(t, gitBin, repo, baseEnv, "-c", "gpg.ssh.allowedSignersFile="+personalAllowed, "verify-tag", "v1.3.0")
 
-	// 10. Standing sign:tag rule allows tag signing without bx add.
+	// 10. Standing sign:tag rule allows tag signing without bx request.
 	sg.restartWithConfig(t, func(cfg *config.Config) {
-		access := make(map[string]*config.AccessEntry, len(cfg.Access))
-		for k, v := range cfg.Access {
-			access[k] = v
-		}
-		access["sign-tag"] = &config.AccessEntry{None: true}
-		cfg.Access = access
+		cfg.Clients = maps.Clone(cfg.Clients)
+		dev := cfg.Clients["dev"]
+		dev.Policy = `allow() :- request("sign.tag"). approval() :- request("sign.commit").`
+		cfg.Clients["dev"] = dev
 	})
 	if code, _, errOut := runSubprocess(t, repo, baseEnv, nil, gwBin, "git", "tag", "-s", "v2.0.0", "-m", "standing tag"); code != 0 {
 		t.Fatalf("standing sign:tag failed: code=%d err=%s", code, errOut)
@@ -2954,18 +2943,11 @@ func TestAgentSkillVerifyTagExample(t *testing.T) {
 
 	sg := startSignTestGateway(t, root)
 	sg.restartWithConfig(t, func(cfg *config.Config) {
-		groups := make(map[string][]string, len(cfg.CredentialGroups)+1)
-		for k, v := range cfg.CredentialGroups {
-			groups[k] = v
-		}
-		groups["sign-tag"] = []string{sshpolicy.PermSignTag}
-		cfg.CredentialGroups = groups
-		access := make(map[string]*config.AccessEntry, len(cfg.Access)+1)
-		for k, v := range cfg.Access {
-			access[k] = v
-		}
-		access["sign-tag"] = &config.AccessEntry{None: true}
-		cfg.Access = access
+		cfg.Clients = maps.Clone(cfg.Clients)
+		dev := cfg.Clients["dev"]
+		dev.Policy += `
+ allow() :- request("sign.tag").`
+		cfg.Clients["dev"] = dev
 	})
 
 	setupHome := filepath.Join(root, "setup-home")

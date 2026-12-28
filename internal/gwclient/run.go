@@ -221,7 +221,7 @@ func (relay *ToolRelay) PrepareRun(ctx context.Context, opts SessionOptions, pat
 	if !deadline.IsZero() && !s.now().Before(deadline) {
 		return nil, fmt.Errorf("%s expired before launch", expiring)
 	}
-	// Raw redemption spends quota. Finish every other preparation before
+	// Finish every other preparation before exposing a raw secret to the client by
 	// sending the batch, then hand the values directly to exec.
 	if len(rawRefs) != 0 {
 		if err := ctx.Err(); err != nil {
@@ -238,9 +238,6 @@ func (relay *ToolRelay) PrepareRun(ctx context.Context, opts SessionOptions, pat
 		}
 		env = applyRawValues(env, rawRefs, values)
 		if !deadline.IsZero() && !s.now().Before(deadline) {
-			if hasRawGrantRef(rawRefs) {
-				return nil, fmt.Errorf("%s expired before launch. Check remaining redemptions with \"bx status\"", expiring)
-			}
 			return nil, fmt.Errorf("%s expired before launch", expiring)
 		}
 	}

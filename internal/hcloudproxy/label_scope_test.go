@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
@@ -94,10 +93,10 @@ func TestCloudLabelScopedWriteProbes(t *testing.T) {
 	h.api.seed("staging", "/volumes", 23, "dev-vol-assignee-prod", map[string]string{"env": "dev"}, map[string]any{"assignee": map[string]any{"id": int64(12), "type": "server"}})
 	h.api.seed("staging", "/floating_ips", 32, "dev-fip-on-prod", map[string]string{"env": "dev"}, map[string]any{"server": int64(12)})
 
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 	writeDanger, _, _ := h.grantToken(
-		credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-		credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+		fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+		fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
 
 	t.Run("images", func(t *testing.T) {
 		runProbes(t, h, tok, []probe{
@@ -356,7 +355,7 @@ func (h *testHarness) serve(r *http.Request) *nullWriter {
 func TestCloudDangerousScopeIntersection(t *testing.T) {
 	h := newTestHarness(t)
 
-	dOnly, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	dOnly, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
 	runProbes(t, h, dOnly, []probe{
 		{"rebuild out-of-scope image", "POST", cl + "/servers/10/actions/rebuild", `{"image":81}`, "deny"},
 		{"rebuild image string", "POST", cl + "/servers/10/actions/rebuild", `{"image":"81"}`, "deny"},
@@ -372,8 +371,8 @@ func TestCloudDangerousScopeIntersection(t *testing.T) {
 	})
 
 	mixed, _, _ := h.grantToken(
-		credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-		credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"},
+		fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+		fixturePair{Permission: "hcloud:dangerous", Target: "staging"},
 	)
 	runProbes(t, h, mixed, []probe{
 		{"reset_password prod", "POST", cl + "/servers/12/actions/reset_password", ``, "deny"},
@@ -387,7 +386,7 @@ func TestCloudDangerousScopeIntersection(t *testing.T) {
 		{"server from dev backup", "POST", cl + "/servers", `{"name":"s","image":83}`, "allow"},
 	})
 
-	wAll, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+	wAll, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 	runProbes(t, h, wAll, []probe{
 		{"writeAll vswitch without dangerous", "POST", cl + "/networks", `{"name":"n","ip_range":"10.0.0.0/8","subnets":[{"type":"vswitch","vswitch_id":4711}]}`, "deny"},
 		{"writeAll managed cert without dns", "POST", cl + "/certificates", `{"name":"c","type":"managed","domain_names":["example.com"]}`, "deny"},
@@ -407,35 +406,35 @@ func TestPrivateImageDangerousAndTargetVariants(t *testing.T) {
 	// Disk contents are readable only with hcloud:dangerous.
 	t.Run("disk_contents_need_dangerous", func(t *testing.T) {
 		h := newTestHarness(t)
-		tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+		tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 		mustDeny(t, h, "POST", cl+"/servers/10/actions/create_image", tok, `{"type":"snapshot"}`)
 		mustDeny(t, h, "POST", cl+"/servers/10/actions/enable_backup", tok, ``)
 		mustDeny(t, h, "POST", cl+"/servers", tok, `{"name":"reader","image":83,"ssh_keys":[90]}`)
 		mustDeny(t, h, "POST", cl+"/servers", tok, `{"name":"reader2","image":80,"ssh_keys":[90]}`)
-		all, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+		all, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 		mustDeny(t, h, "POST", cl+"/servers/12/actions/create_image", all, `{}`)
 		mustDeny(t, h, "POST", cl+"/servers/12/actions/enable_backup", all, ``)
 		mustDeny(t, h, "POST", cl+"/servers", all, `{"name":"reader3","image":84}`)
 
 		// With dangerous on the same label the in-scope paths work.
 		wd, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
 		mustForward(t, h, "POST", cl+"/servers/10/actions/enable_backup", wd, ``)
 		mustForward(t, h, "POST", cl+"/servers", wd, `{"name":"reader","image":83,"ssh_keys":[90]}`)
 		mustDeny(t, h, "POST", cl+"/servers", wd, `{"name":"reader","image":84}`)
 		// Unscoped write + unscoped dangerous may use any private image.
 		wdAll, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging"},
-			credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+			fixturePair{Permission: "hcloud:write", Target: "staging"},
+			fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
 		mustForward(t, h, "POST", cl+"/servers", wdAll, `{"name":"reader3","image":84}`)
 	})
 
 	// A target may not carry the object of another variant.
 	t.Run("target_sibling_variant_refused", func(t *testing.T) {
 		h := newTestHarness(t)
-		tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
-		all, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+		tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
+		all, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 		for _, tk := range []string{tok, all} {
 			mustDeny(t, h, "POST", cl+"/load_balancers/70/actions/add_target", tk,
 				`{"type":"server","server":{"id":10},"ip":{"ip":"203.0.113.7"}}`)
@@ -455,7 +454,7 @@ func TestPrivateImageDangerousAndTargetVariants(t *testing.T) {
 // This is the reverse direction of the volume and IP tests.
 func TestServerDeleteChecksAttachedResources(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 	dev := map[string]string{"env": "dev"}
 	srv := func(id int64, extra map[string]any) {
 		h.api.seed("staging", "/servers", id, fmt.Sprintf("srv-%d", id), dev, extra)
@@ -573,11 +572,11 @@ func TestDangerousServerActionsCheckAttachedResources(t *testing.T) {
 		{"enable_backup", ``, false},
 	}
 
-	scoped, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	scoped, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
 	mixed, _, _ := h.grantToken(
-		credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-		credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
-	all, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+		fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+		fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
+	all, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
 	for _, a := range actions {
 		path := func(server int) string { return fmt.Sprintf("%s/servers/%d/actions/%s", cl, server, a.name) }
 		want := "allow"
@@ -626,7 +625,7 @@ func TestScopedWritesCheckAttachedResources(t *testing.T) {
 	seed("/load_balancers", 1751, foreignIP)
 	seed("/load_balancers", 1752, map[string]any{"targets": []any{map[string]any{"type": "server", "server": map[string]any{"id": int64(12)}}}})
 
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 	var probes []probe
 	for _, n := range []struct {
 		name, id, want string
@@ -670,7 +669,7 @@ func TestScopedWritesCheckAttachedResources(t *testing.T) {
 		{"rename shared network", "PUT", cl + "/networks/1701", `{"name":"n"}`, "allow"},
 	}...))
 
-	danger, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	danger, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
 	inNetwork := func(id, network int64) {
 		seed("/servers", id, map[string]any{"private_net": []any{map[string]any{"network": network}}})
 	}
@@ -706,10 +705,10 @@ func TestJoiningVSwitchNetworkNeedsDangerous(t *testing.T) {
 			{"lb detach", "POST", cl + "/load_balancers/71/actions/detach_from_network", body, "allow"},
 		}
 	}
-	write := credservice.PairInput{Permission: "hcloud:write", Target: "staging"}
+	write := fixturePair{Permission: "hcloud:write", Target: "staging"}
 	all, _, _ := h.grantToken(write)
-	scoped, _, _ := h.grantToken(write, credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
-	danger, _, _ := h.grantToken(write, credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+	scoped, _, _ := h.grantToken(write, fixturePair{Permission: "hcloud:dangerous", Target: "staging[env=dev]"})
+	danger, _, _ := h.grantToken(write, fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
 	runProbes(t, h, all, probes("1801", "deny"))
 	runProbes(t, h, scoped, probes("1801", "deny"))
 	runProbes(t, h, danger, probes("1801", "allow"))
@@ -729,7 +728,7 @@ func TestJoiningVSwitchNetworkNeedsDangerous(t *testing.T) {
 // Absent or malformed attachment evidence fails closed.
 func TestIncompleteUpstreamEvidenceFailsClosed(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 	dev := map[string]string{"env": "dev"}
 	strip := func(collection string, id int64, name string, drop ...string) {
 		h.api.seed("staging", collection, id, name, dev, nil)
@@ -780,9 +779,9 @@ func TestAuthorizedReferencesPinnedToIDs(t *testing.T) {
 	h := newTestHarness(t)
 	h.api.seed("staging", "/images", 85, "ubuntu-24.04", map[string]string{}, map[string]any{"type": "system", "architecture": "arm"})
 	h.api.seed("staging", "/images", 86, "debian-12", map[string]string{}, map[string]any{"type": "system"})
-	scoped, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
-	all, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
-	danger, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"})
+	scoped, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	all, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
+	danger, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dangerous", Target: "staging"})
 
 	for _, tc := range []struct {
 		name, tok, path, body, want string
@@ -808,7 +807,7 @@ func TestAuthorizedReferencesPinnedToIDs(t *testing.T) {
 // Plain leaves are scalars and label maps are string maps.
 func TestBodyLeavesRequireExpectedTypes(t *testing.T) {
 	h := newTestHarness(t)
-	all, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+	all, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 	runProbes(t, h, all, []probe{
 		{"object in name", "POST", cl + "/servers", `{"name":{"x":1},"image":82}`, "deny"},
 		{"array in user_data", "POST", cl + "/servers", `{"name":"s","image":82,"user_data":["x"]}`, "deny"},
@@ -826,7 +825,7 @@ func TestBodyLeavesRequireExpectedTypes(t *testing.T) {
 // dispatch.
 func TestProjectLockSerializesPreflightAndDispatch(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -881,7 +880,7 @@ func TestProjectLockSerializesPreflightAndDispatch(t *testing.T) {
 // detected after dispatch and logged as an alert.
 func TestPostDispatchScopeCheckAlerts(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 
 	mustForward(t, h, http.MethodPost, cl+"/volumes/20/actions/attach", tok, `{"server":10}`)
 	if strings.Contains(h.logBuf.String(), "hcloud_post_dispatch_scope_mismatch") {

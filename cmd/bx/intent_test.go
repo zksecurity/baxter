@@ -30,7 +30,7 @@ import (
 func TestBXIntentCLIWorkflow(t *testing.T) {
 	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"model":"gpt-6-luna","answers":[{"type":"choice","name":"decision","choice":"approve","confidence":0.96,"probabilities":[{"value":"approve","probability":0.98},{"value":"deny","probability":0.02}]},{"type":"predicate","name":"injection","probability":0.01}]}`)
+		t.Error("a submission alone should not invoke the model")
 	}))
 	defer decSrv.Close()
 
@@ -57,7 +57,6 @@ func TestBXIntentCLIWorkflow(t *testing.T) {
 	rawLn := quictest.Listen(t)
 	origin := "https://" + rawLn.LocalAddr().String()
 	token := enrolled.Token
-	minConf := 0.85
 	cfg := &config.Config{
 		Instance: "gw1",
 		StatusPage: config.StatusPageConfig{
@@ -74,24 +73,9 @@ func TestBXIntentCLIWorkflow(t *testing.T) {
 				Max:  new(config.Lifetime(8 * time.Hour)),
 			},
 		},
-		Decider: &config.DeciderConfig{
-			FastCheck: &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"},
-			APIKey:    secret.New("luna-key"),
-		},
-		CredentialGroups: map[string][]string{
-			"auto-gh": {"github:contents:read acme/*"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:alice"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:alice"}},
-			"auto-gh": {
-				Principals:        []string{"user:alice"},
-				Auto:              true,
-				AutoMinConfidence: &minConf,
-			},
-		},
+		Owner: "alice", PolicyAgent: &config.PolicyAgentConfig{Intents: true, DeciderPolicy: config.DeciderPolicy{Endpoint: decSrv.URL + "/v1/responses"}, APIKey: secret.New("fixture")},
 		Clients: map[string]config.ClientConfig{
-			"cli-client": {TokenHash: config.HashClientToken(token)},
+			"cli-client": {Policy: `auto() :- request("gh.read"). approval() :- request("gh.read").`, TokenHash: config.HashClientToken(token)},
 		},
 		AgentIdentity: &config.AgentIdentityConfig{
 			NameStateDir:    nsDir,
@@ -234,10 +218,9 @@ func TestBXIntentCLIWorkflow(t *testing.T) {
 		t.Fatalf("bx intent list: code=%d out=%q err=%q", code, listOut, errOut)
 	}
 
-	// 4. Explicit bx add goes to the human even under an approved intent.
-	code, addOut, errOut := execBX(nil, "add", "github:contents:read=acme/app")
+	code, addOut, errOut := execBX(strings.NewReader(`allow() :- request("gh.read","acme/app").`), "request", "--policy", "-")
 	if code != exitPending || errOut != "" || !strings.Contains(addOut, "status: pending") {
-		t.Fatalf("bx add under active intent: code=%d out=%q err=%q", code, addOut, errOut)
+		t.Fatalf("bx request under active intent: code=%d out=%q err=%q", code, addOut, errOut)
 	}
 
 	if c, _, e := execBX(nil, "clear"); c != exitOK {
@@ -271,87 +254,19 @@ func TestBXIntentCLIWorkflow(t *testing.T) {
 		t.Fatalf("bx intent list after rm: code=%d out=%q err=%q", code, listAfter, errOut)
 	}
 
-	// 7. Mixed `bx add --intent ... <pair>` submits one pending request with both intent and pair,
-	//    applying --lifetime / --refresh to every entry (intent and pairs), and `bx wait` returns
-	//    both intent_id and approved grant_id once approved.
-	code, mixedOut, errOut := execBX(nil, "add", "--intent", "Fix flaky integration test", "--lifetime", "2h", "github:contents:read=acme/app")
-	if code != exitPending || errOut != "" || !strings.Contains(mixedOut, "intent_lifetime: 2h") || !strings.Contains(mixedOut, "lifetime=2h") {
-		t.Fatalf("bx add --intent + pair: code=%d out=%q err=%q", code, mixedOut, errOut)
+	// A policy and a supporting instruction can be reviewed together.
+	planPath := filepath.Join(t.TempDir(), "plan.txt")
+	if err := os.WriteFile(planPath, []byte("Read acme/app to fix this bug."), 0600); err != nil {
+		t.Fatal(err)
 	}
-	var mixedIntentID, mixedReqID string
-	for _, line := range strings.Split(mixedOut, "\n") {
-		if v, ok := strings.CutPrefix(line, "intent_id: "); ok {
-			mixedIntentID = strings.TrimSpace(v)
-		}
-		if v, ok := strings.CutPrefix(line, "request_id: "); ok {
-			mixedReqID = strings.TrimSpace(v)
-		}
+	code, both, errOut := execBX(strings.NewReader(`allow() :- request("gh.read","acme/app").`), "request", "--policy", "-", "--intent", planPath)
+	if code != exitPending || !strings.Contains(both, "approval_url: ") {
+		t.Fatalf("combined review: %d %q %q", code, both, errOut)
 	}
-	if !strings.HasPrefix(mixedIntentID, "int_") || mixedReqID == "" || !strings.Contains(mixedOut, "github:contents:read acme/app") {
-		t.Fatalf("unexpected mixed bx add output:\n%s", mixedOut)
-	}
-	mixedView, err := mgr.ReviewRequest(t.Context(), mixedReqID, "alice", nil)
-	if err != nil {
-		t.Fatalf("ReviewRequest mixed: %v", err)
-	}
-	mixedWaitDone := make(chan struct {
-		code   exitCode
-		out    string
-		errOut string
-	}, 1)
-	go func() {
-		c, o, e := execBX(nil, "wait")
-		mixedWaitDone <- struct {
-			code   exitCode
-			out    string
-			errOut string
-		}{c, o, e}
-	}()
-	mixedApproveCtx := credservice.WithActorIdentity(
-		credservice.WithApprovalTerms(credservice.WithRequestNonce(context.Background(), mixedView.RequestNonce), mixedView.Terms),
-		"https://idp.example.com", "alice",
-	)
-	if _, err := mgr.ApproveRequest(mixedApproveCtx, mixedReqID, "alice", nil); err != nil {
-		t.Fatalf("ApproveRequest mixed: %v", err)
-	}
-	mixedWaitRes := <-mixedWaitDone
-	if mixedWaitRes.code != exitOK || !strings.Contains(mixedWaitRes.out, "intent_id: "+mixedIntentID) || !strings.Contains(mixedWaitRes.out, "grant_id=") || !strings.Contains(mixedWaitRes.out, "status: approved") {
-		t.Fatalf("bx wait after mixed approval: %+v", mixedWaitRes)
-	}
-
-	// 8. `bx add --intent-file -` reads intent text from stdin alongside a pair, and `bx clear` cancels it.
-	code, fileOut, errOut := execBX(strings.NewReader("Review docs from stdin\n"), "add", "--intent-file", "-", "github:contents:read=acme/other")
-	if code != exitPending || errOut != "" || !strings.Contains(fileOut, "intent_id: int_") || !strings.Contains(fileOut, "acme/other") {
-		t.Fatalf("bx add --intent-file -: code=%d out=%q err=%q", code, fileOut, errOut)
-	}
-	code, clearOut, errOut := execBX(nil, "clear")
-	if code != exitOK || errOut != "" || !strings.Contains(clearOut, "canceled: ") {
-		t.Fatalf("bx clear mixed pending request: code=%d out=%q err=%q", code, clearOut, errOut)
-	}
-
-	// 8b. `bx add --json -` supports per-entry lifetime/refresh differences between intent and pairs.
-	jsonPayload := `{"intent":{"text":"Per-entry JSON terms","lifetime":"3h","refresh":false},"pairs":[{"permission":"github:contents:read","target":"acme/other","lifetime":"30m"}]}`
-	code, jsonOut, errOut := execBX(strings.NewReader(jsonPayload), "add", "--json", "-")
-	if code != exitPending || errOut != "" || !strings.Contains(jsonOut, "intent_lifetime: 3h") || !strings.Contains(jsonOut, "intent_refresh: false") || !strings.Contains(jsonOut, "lifetime=30m") {
-		t.Fatalf("bx add --json mixed per-entry terms: code=%d out=%q err=%q", code, jsonOut, errOut)
-	}
-	if c, _, e := execBX(nil, "clear"); c != exitOK || e != "" {
-		t.Fatalf("bx clear after --json: code=%d err=%q", c, e)
-	}
-
-	// 9. Usage errors on invalid flag combinations (incl. removed --intent-lifetime / --intent-refresh).
-	for _, badArgs := range [][]string{
-		{"add", "--intent", "a", "--intent-file", "-", "github:contents:read=acme/app"},
-		{"add", "--intent", "a", "--intent-lifetime", "1h", "github:contents:read=acme/app"},
-		{"add", "--intent", "a", "--intent-refresh=false", "github:contents:read=acme/app"},
-		{"add", "--json", "-", "--intent", "a"},
-	} {
-		if c, _, _ := execBX(nil, badArgs...); c != exitUsage {
-			t.Errorf("bx %v = %d, want exitUsage (%d)", badArgs, c, exitUsage)
-		}
+	if c, _, e := execBX(nil, "clear"); c != exitOK {
+		t.Fatal(e)
 	}
 }
-
 func TestBXIntentNoAutoRulesNotice(t *testing.T) {
 	baseNow := time.Now().UTC().Truncate(time.Second)
 	dir := t.TempDir()
@@ -376,13 +291,7 @@ func TestBXIntentNoAutoRulesNotice(t *testing.T) {
 			Issuer:   "https://idp.example.com",
 			ClientID: "gateway-gw1",
 		},
-		CredentialGroups: map[string][]string{
-			"manual-read": {"github:contents:read acme/*"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:alice"}},
-			"manual-read":              {Principals: []string{"user:alice"}},
-		},
+		Owner: "alice", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request("gh.read").`}},
 		Agent: config.AgentConfig{HTTPSOrigin: origin},
 	}
 	cfg = enrolled.Config(t, cfg, baseNow)
@@ -441,8 +350,8 @@ func TestBXIntentNoAutoRulesNotice(t *testing.T) {
 	if code != exitError {
 		t.Fatalf("bx intent without auto rules: code=%d out=%q err=%q, want exitError", code, out, errOut)
 	}
-	if !strings.Contains(errOut, "no automatic access rules apply to this client") || !strings.Contains(errOut, "bx add") {
-		t.Fatalf("expected clear no-auto notice mentioning bx add on stderr, got %q", errOut)
+	if !strings.Contains(errOut, "Approved messages are disabled for this client") || !strings.Contains(errOut, "bx caps") {
+		t.Fatalf("expected clear no-auto notice mentioning bx caps on stderr, got %q", errOut)
 	}
 	if strings.Contains(out, "Then run: bx wait") || strings.Contains(errOut, "Then run: bx wait") {
 		t.Fatalf("bx intent must not print 'Then run: bx wait' (rule 163b): out=%q err=%q", out, errOut)

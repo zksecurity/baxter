@@ -7,14 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,16 +20,12 @@ import (
 	"github.com/zksecurity/baxter/internal/errcode"
 
 	"github.com/zksecurity/baxter/internal/buildinfo"
-	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/enroll"
 	"github.com/zksecurity/baxter/internal/enrollproto"
-	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/gwcompat"
-	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
 	"github.com/zksecurity/baxter/internal/namestore"
 	"github.com/zksecurity/baxter/internal/secret"
-	cffake "github.com/zksecurity/baxter/internal/testfixture/cloudflare"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 )
@@ -242,8 +235,8 @@ func TestAgentCapabilitiesAndDocs(t *testing.T) {
 			t.Fatalf("docs %s: %d %v %s", topic, doc.Code, doc.Header(), doc.Body)
 		}
 	}
-	reqRec := control(m, ctx, peer, http.MethodPost, routeRequests, `{"pairs":[{"permission":"sign:commit","target":""}]}`)
-	sub := controlResult[submission](t, reqRec, http.StatusOK)
+	reqRec := control(m, ctx, peer, http.MethodPost, routeIntents, autoRequestBody)
+	sub := controlResult[CreateIntentResult](t, reqRec, http.StatusOK)
 	if got := reqRec.Header().Get(enrollproto.EnrollmentExpiresHeader); got != enrollment.EnrollmentExpiresAt {
 		t.Fatalf("requests POST %s = %q, want %q", enrollproto.EnrollmentExpiresHeader, got, enrollment.EnrollmentExpiresAt)
 	}
@@ -263,234 +256,15 @@ func TestAgentCapabilitiesAndDocs(t *testing.T) {
 	controlProblem(t, control(m, ctx, peer, http.MethodGet, routeDocs+"../enroll", ""), http.StatusNotFound)
 }
 
-func TestAgentRequestAtomicValidationAndManualApproval(t *testing.T) {
-	lookups := 0
-	cfg := concConfig(t)
-	cfg.CredentialGroups["all-github"] = []string{"github:* example/*"}
-	m := newConcManager(t, cfg, WithGitHubRepoResolver(func(_ context.Context, slug string) (int64, error) {
-		lookups++
-		switch slug {
-		case concAutoRepo:
-			return 19, nil
-		case concRepo:
-			return 23, nil
-		case "example/missing":
-			return 0, githubpolicy.ErrRepoNotFound
-		default:
-			return 0, errors.New("upstream sent gwc_never_print_this")
-		}
-	}))
-	peer, _ := enrollTestPeer(t, m)
-	send := func(body string) *httptest.ResponseRecorder {
-		return control(m, t.Context(), peer, http.MethodPost, routeRequests, body)
-	}
-	for _, bad := range []string{
-		`{"defaults":{"lifetime":"default"},"pairs":[],"check":true}`,
-		`{"defaults":{"lifetime":"default"},"pairs":[{"permission":"sign:commit","permission":"github:contents:read"}]}`,
-		`{"Pairs":[]}`,
-		`{"defaults":{"lifetime":"default"},"pairs":[]} {}`,
-		`{"defaults":{"lifetime":"default"},"pairs":[],"reason":"not allowed"}`,
-		`{"defaults":{"lifetime":"default"},"pairs":[{"permission":"github:contents:read","target":"example/auto-repo"}],"reason":"review the change"}`,
-		`null`,
-	} {
-		if p := controlProblem(t, send(bad), http.StatusBadRequest); p.Code != errcode.InvalidJSON {
-			t.Fatalf("strict JSON returned %+v", p)
-		}
-	}
-	controlProblem(t, send(strings.Repeat(" ", maxControlBody+1)), http.StatusRequestEntityTooLarge)
-
-	body := `{"defaults":{"lifetime":"default"},"pairs":[{"permission":"github:contents:read","target":"example/auto-repo"},
-		{"permission":"gwc_never_print_this","target":"foo"},
-		{"permission":"github:contents:read","target":"example/auto-repo","lifetime":"0s"},
-		{"permission":"github:contents:read","target":"example/auto-repo","max_redemptions":3}]}`
-	r := send(body)
-	p := controlProblem(t, r, http.StatusBadRequest)
-	if len(p.Pairs) != 3 || lookups != 0 || strings.Contains(r.Body.String(), "gwc_never_print_this") {
-		t.Fatalf("bad or echoed errors or lookup before local validation: %+v, lookups %d", p, lookups)
-	}
-	for i, issue := range p.Pairs {
-		if issue.Index != i+1 || issue.Usage == "" || issue.Suggestion == "" {
-			t.Fatalf("missing validation detail: %+v", issue)
-		}
-	}
-	conflict := send(`{"defaults":{"lifetime":"default"},"pairs":[{"permission":"github:contents:read","target":"example/auto-repo","lifetime":"1h"},
-		{"permission":"github:contents:read","target":"example/auto-repo","lifetime":"2h"}]}`)
-	if p := controlProblem(t, conflict, http.StatusBadRequest); len(p.Pairs) != 2 || p.Pairs[0].Code != errcode.ConflictingPair {
-		t.Fatalf("conflicting duplicate: %+v", p)
-	}
-	manual := send(`{"defaults":{"lifetime":"default"},"pairs":[{"permission":"github:contents:read","target":"example/auto-repo"},
-		{"permission":"github:contents:read","target":"private/repo"}]}`)
-	p = controlProblem(t, manual, http.StatusForbidden)
-	if len(p.Pairs) != 1 || p.Pairs[0].Code != errcode.PermissionDenied || lookups != 0 ||
-		strings.Contains(manual.Body.String(), "approval_url") {
-		t.Fatalf("policy denial looked up a repository or produced a URL: %+v", p)
-	}
-	caps := controlResult[CapabilitiesResult](t, control(m, t.Context(), peer, http.MethodGet, routeCapabilities, ""), http.StatusOK)
-	page := controlResult[requestPage](t, control(m, t.Context(), peer, http.MethodGet, routeRequests, ""), http.StatusOK)
-	if len(caps.LiveGrantTerms) != 0 || len(page.Requests) != 0 {
-		t.Fatalf("rejected batch committed grants or requests: %+v, %+v", caps.LiveGrantTerms, page)
-	}
-
-	// Give policy authority to both names but keep the fixture's distinct
-	// permanent and transient lookup failures.
-	next := *m.Config()
-	// Reload via a distinct valid config.
-	next.CredentialGroups = map[string][]string{"auto-read": {"github:contents:read example/*"}, "all-github": {"github:* example/*", "github:contents:write example/*@*"}}
-	if err := m.applyConfig(m.core, &next, nil); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		target string
-		status int
-		code   string
-	}{
-		{"example/missing", http.StatusBadRequest, "repo_not_found"},
-		{"example/unavailable", http.StatusBadGateway, "upstream_unavailable"},
-	} {
-		r := send(fmt.Sprintf(`{"defaults":{"lifetime":"default"},"pairs":[{"permission":"github:contents:read","target":"example/auto-repo"},
-			{"permission":"github:contents:read","target":%q}]}`, tc.target))
-		p := controlProblem(t, r, tc.status)
-		if len(p.Pairs) != 1 || p.Pairs[0].Code.String() != tc.code || strings.Contains(r.Body.String(), "gwc_never_print_this") {
-			t.Fatalf("lookup failure: %+v", p)
-		}
-	}
-	caps = controlResult[CapabilitiesResult](t, control(m, t.Context(), peer, http.MethodGet, routeCapabilities, ""), http.StatusOK)
-	if len(caps.LiveGrantTerms) != 0 {
-		t.Fatalf("upstream failure committed grants: %+v", caps.LiveGrantTerms)
-	}
-
-	valid := controlResult[submission](t, send(`{"defaults":{"lifetime":"default"},"pairs":[
-		{"permission":"github:contents:read","target":"example/auto-repo"},
-		{"permission":"github:contents:write","target":"example/test-repo@feature"}]}`), http.StatusOK)
-	if valid.Status != RequestPending || valid.RequestID == "" || valid.ApprovalURL != cfg.StatusPage.EffectiveBaseURL()+"/approve/"+valid.RequestID ||
-		len(valid.Pairs) != 2 || valid.Pairs[0].GrantID == "" || valid.Pairs[1].GrantID != "" {
-		t.Fatalf("mixed submission = %+v", valid)
-	}
-	view, err := m.ApprovePageView(t.Context(), valid.RequestID)
-	if err != nil || len(view.PairViews) != 1 || view.PairViews[0].RepoID != 23 ||
-		view.Identity.Client != "test-agent" {
-		t.Fatalf("mixed review = %+v, %v", view, err)
-	}
-
-}
-
-func TestAgentCumulativeTermsAndRelease(t *testing.T) {
-	m := newConcManager(t, concConfig(t))
-	firstPeer, first := enrollTestPeer(t, m)
-	secondPeer, _ := enrollTestPeer(t, m)
-	ctx := t.Context()
-	request := func(target, options string) RequestPairResult {
-		t.Helper()
-		res := controlResult[submission](t, control(m, ctx, firstPeer, http.MethodPost, routeRequests,
-			fmt.Sprintf(`{"pairs":[{"permission":"github:contents:write","target":%q}],"defaults":%s}`, target, options)), http.StatusOK)
-		if res.RequestID == "" || res.ApprovalURL != "" || res.Status != RequestApproved || len(res.Pairs) != 1 {
-			t.Fatalf("unexpected submission: %+v", res)
-		}
-		return res.Pairs[0]
-	}
-	r := request(concAutoRepo+"@*", `{"lifetime":"1h","refresh":false}`)
-	held := request(concAutoRepo+"@topic", `{"lifetime":"30m","refresh":false}`)
-	if r.Outcome != "new" || held.Outcome != "held" || held.GrantID != r.GrantID || !held.ExpiresAt.Equal(*r.ExpiresAt) {
-		t.Fatalf("held request changed grant: new=%+v held=%+v", r, held)
-	}
-	extended := request(concAutoRepo+"@topic", `{"lifetime":"2h","refresh":false}`)
-	if extended.Outcome != "extension" || extended.GrantID == r.GrantID || !extended.ExpiresAt.After(*r.ExpiresAt) {
-		t.Fatalf("longer terms not shown as extension: %+v", extended)
-	}
-	narrow := concPair(t, "github:contents:write", concAutoRepo+"@topic")
-	use, err := m.Authorize(WithoutGrantActivity(ctx), first, narrow)
-	if err != nil || use.GrantID != extended.GrantID {
-		t.Fatalf("authorize narrow grant: %+v, %v", use, err)
-	}
-	controlProblem(t, control(m, ctx, secondPeer, http.MethodPost, routeRelease,
-		fmt.Sprintf(`{"grant_ids":[%q]}`, extended.GrantID)), http.StatusNotFound)
-	released := controlResult[releaseResult](t, control(m, ctx, firstPeer, http.MethodPost, routeRelease,
-		fmt.Sprintf(`{"pairs":[{"permission":"github:contents:write","target":%q}]}`, concAutoRepo+"@topic")), http.StatusOK)
-	if len(released.ReleasedGrantIDs) != 1 || released.ReleasedGrantIDs[0] != extended.GrantID ||
-		len(released.Remaining) != 1 || released.Remaining[0].GrantID != r.GrantID || !isClosed(use.Done) {
-		t.Fatalf("exact release did not fence the narrow grant and preserve broader coverage: %+v", released)
-	}
-	if after := request(concAutoRepo+"@topic", `{"lifetime":"30m","refresh":false}`); after.GrantID != r.GrantID || after.Outcome != "held" {
-		t.Fatalf("broader grant no longer held: %+v", after)
-	}
-	released = controlResult[releaseResult](t, control(m, ctx, firstPeer, http.MethodPost, routeRelease, `{"all":true}`), http.StatusOK)
-	if len(released.ReleasedGrantIDs) != 1 || len(released.Remaining) != 0 {
-		t.Fatalf("release all: %+v", released)
-	}
-	if after := request(concAutoRepo+"@*", `{"lifetime":"1h"}`); after.Outcome != "new" || after.GrantID == r.GrantID {
-		t.Fatalf("released certificate identity could not request again: %+v", after)
-	}
-}
-
-func TestAgentReleaseAWSRegionAndID(t *testing.T) {
-	cfg := concConfig(t)
-	cfg.CredentialGroups["aws-auto"] = []string{"aws:ec2:DescribeInstances *"}
-	cfg.Access["aws-auto"] = &config.AccessEntry{None: true}
-	cfg.AWS.RoleARN = "arn:aws:iam::123456789012:role/reader"
-	m := newConcManager(t, cfg)
-	peer, _ := enrollTestPeer(t, m)
-	ctx := t.Context()
-	issue := func(region string) RequestPairResult {
-		return controlResult[submission](t, control(m, ctx, peer, http.MethodPost, routeRequests,
-			fmt.Sprintf(`{"pairs":[{"permission":"aws:ec2:DescribeInstances","target":%q,"lifetime":"1h"}]}`, region)), http.StatusOK).Pairs[0]
-	}
-	a, b, c := issue("us-west-2"), issue("us-east-1"), issue("eu-west-1")
-	if a.Outcome != "new" || b.Outcome != "new" || c.Outcome != "new" {
-		t.Fatalf("expected new authority for each region: %+v %+v %+v", a, b, c)
-	}
-	release := func(body string) releaseResult {
-		return controlResult[releaseResult](t, control(m, ctx, peer, http.MethodPost, routeRelease, body), http.StatusOK)
-	}
-	out := release(fmt.Sprintf(`{"grant_ids":[%q]}`, c.GrantID))
-	if len(out.Remaining) != 2 || len(out.ReleasedGrantIDs) != 1 || out.ReleasedGrantIDs[0] != c.GrantID {
-		t.Fatalf("release ID = %+v", out)
-	}
-	out = release(`{"pairs":[{"permission":"aws:ec2:DescribeInstances","target":"us-west-2"}]}`)
-	if len(out.ReleasedGrantIDs) != 1 || out.ReleasedGrantIDs[0] != a.GrantID || len(out.Remaining) != 0 {
-		t.Fatalf("release region = %+v", out)
-	}
-	out = release(`{"pairs":[{"permission":"aws:ec2:DescribeInstances","target":"us-east-1"}]}`)
-	if len(out.ReleasedGrantIDs) != 1 || out.ReleasedGrantIDs[0] != b.GrantID {
-		t.Fatalf("release pair = %+v", out)
-	}
-}
-
-func TestAgentRevokeFencesPreparingBatch(t *testing.T) {
-	started, unblock := make(chan struct{}), make(chan struct{})
-	m := newConcManager(t, concConfig(t), WithGitHubRepoResolver(func(context.Context, string) (int64, error) {
-		close(started)
-		<-unblock
-		return 123, nil
-	}))
-	peer, owner := enrollTestPeer(t, m)
-	ctx := t.Context()
-	finished := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		finished <- control(m, ctx, peer, http.MethodPost, routeRequests, `{"pairs":[{"permission":"github:contents:read","target":"example/auto-repo"}]}`)
-	}()
-	<-started
-	if err := m.RevokeIdentity(ctx, owner.ID(), concApprover, nil); err != nil {
-		t.Fatalf("RevokeIdentity: %v", err)
-	}
-	close(unblock)
-	controlProblem(t, <-finished, http.StatusConflict)
-	caps := controlResult[CapabilitiesResult](t, control(m, ctx, peer, http.MethodGet, routeCapabilities, ""), http.StatusOK)
-	if len(caps.LiveGrantTerms) != 0 {
-		t.Fatalf("request prepared before revoke installed a grant: %+v", caps.LiveGrantTerms)
-	}
-}
-
 func TestAgentRequestStatusOwnerCursorPollAndCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newConcManager(t, concConfig(t))
 		peer, owner := enrollTestPeer(t, m)
 		other, _ := enrollTestPeer(t, m)
 		ctx := t.Context()
-		makePending := func(target string) *RequestAccessResult {
+		makePending := func(target string) *CreateIntentResult {
 			t.Helper()
-			res, err := m.RequestAccess(ctx, RequestAccessInput{Identity: owner, Pairs: []PairInput{
-				{Permission: "github:contents:read", Target: target}, {Permission: "sign:commit"},
-			}})
+			res, err := m.CreateIntent(ctx, owner, CreateIntentInput{Policy: fmt.Sprintf(`allow() :- request("gh.read",%q).`, target) + "\n" + signPolicy})
 			if err != nil || res.Status != RequestPending {
 				t.Fatalf("seed request: %+v, %v", res, err)
 			}
@@ -533,7 +307,7 @@ func TestAgentRequestStatusOwnerCursorPollAndCancel(t *testing.T) {
 		}
 		for range 2 {
 			v := controlResult[requestView](t, <-waiters, http.StatusOK)
-			if v.Status != RequestCanceled || len(v.Pairs) != 2 || v.TerminalAt == nil ||
+			if v.Status != RequestCanceled || v.IntentID != first.IntentID || v.TerminalAt == nil ||
 				v.TerminalReason != "cleared_by_identity" || v.ApprovalURL != "" {
 				t.Fatalf("poll did not return the full terminal batch: %+v", v)
 			}
@@ -558,154 +332,6 @@ func TestAgentRequestStatusOwnerCursorPollAndCancel(t *testing.T) {
 		time.Sleep(defaultTerminalRequestGrace)
 		controlProblem(t, get(first.RequestID), http.StatusNotFound)
 	})
-}
-
-func TestAgentRepoReplacementRefusedUntilReleased(t *testing.T) {
-	id := int64(11)
-	m := newConcManager(t, concConfig(t), WithGitHubRepoResolver(func(context.Context, string) (int64, error) { return id, nil }))
-	peer, _ := enrollTestPeer(t, m)
-	body := `{"defaults":{"lifetime":"default"},"pairs":[{"permission":"github:contents:read","target":"example/auto-repo"}]}`
-	a := controlResult[submission](t, control(m, t.Context(), peer, http.MethodPost, routeRequests, body), http.StatusOK).Pairs[0]
-	id = 22
-	p := controlProblem(t, control(m, t.Context(), peer, http.MethodPost, routeRequests, body), http.StatusConflict)
-	if p.Code != errcode.RepositoryIdentityChanged {
-		t.Fatalf("replaced repo code = %q, want repository_identity_changed", p.Code)
-	}
-	controlResult[releaseResult](t, control(m, t.Context(), peer, http.MethodPost, routeRelease,
-		fmt.Sprintf(`{"grant_ids":[%q]}`, a.GrantID)), http.StatusOK)
-	b := controlResult[submission](t, control(m, t.Context(), peer, http.MethodPost, routeRequests, body), http.StatusOK).Pairs[0]
-	if a.Outcome != "new" || b.Outcome != "new" || a.GrantID == b.GrantID || a.RepoID != 11 || b.RepoID != 22 {
-		t.Fatalf("replaced repo after release did not grant fresh authority: %+v %+v", a, b)
-	}
-}
-
-func TestAgentApprovalCannotCommitAfterPairRelease(t *testing.T) {
-	entered, unblock := make(chan struct{}), make(chan struct{})
-	calls := 0
-	m := newConcManager(t, concConfig(t), WithGitHubRepoResolver(func(context.Context, string) (int64, error) {
-		calls++
-		if calls == 2 {
-			close(entered)
-			<-unblock
-		}
-		return 11, nil
-	}))
-	peer, owner := enrollTestPeer(t, m)
-	ctx := t.Context()
-	req, err := m.RequestAccess(ctx, RequestAccessInput{Identity: owner, Pairs: []PairInput{
-		{Permission: "github:contents:read", Target: concRepo},
-		{Permission: "sign:commit"},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	view, err := m.ApprovePageView(ctx, req.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	finished := make(chan error, 1)
-	go func() {
-		_, err := m.ApproveRequest(viewApproveCtx(ctx, view), req.RequestID, concApprover, nil)
-		finished <- err
-	}()
-	<-entered
-	out := control(m, ctx, peer, http.MethodDelete, routeRequests, "")
-	close(unblock)
-	r := controlResult[clearPendingResult](t, out, http.StatusOK)
-	if len(r.CanceledRequestIDs) != 1 || r.CanceledRequestIDs[0] != req.RequestID {
-		t.Fatalf("clear: %+v", r)
-	}
-	if err := <-finished; !errors.Is(err, ErrRequestNotPending) {
-		t.Fatalf("released batch was not fenced: %v", err)
-	}
-	caps := controlResult[CapabilitiesResult](t, control(m, ctx, peer, http.MethodGet, routeCapabilities, ""), http.StatusOK)
-	if len(caps.LiveGrantTerms) != 0 {
-		t.Fatalf("release did not fence approval: %+v", caps.LiveGrantTerms)
-	}
-}
-
-func TestAgentCloudflareMissingZoneRejectsBatchWithoutMinting(t *testing.T) {
-	fake := cffake.New(t, false)
-	cfg := concConfig(t)
-	cfg.CredentialGroups["dns-auto"] = []string{"cloudflare:dns *"}
-	cfg.Access["dns-auto"] = &config.AccessEntry{None: true}
-	cfg.Cloudflare = &cloudflare.Config{
-		AccountID: cffake.AccountID, APIToken: secret.New(cffake.AdminToken), EgressIPs: []string{"127.0.0.1"},
-		Scopes: map[string]cloudflare.Scope{"dns": {PermissionGroups: []string{cffake.DNSWriteID}}},
-	}
-	m := newConcManager(t, cfg, WithCloudflareOptions(cloudflare.WithBaseURL(fake.BaseURL()), cloudflare.WithUpstreamCA(fake.CAPEM)))
-	peer, _ := enrollTestPeer(t, m)
-	send := func(zone string) *httptest.ResponseRecorder {
-		return control(m, t.Context(), peer, http.MethodPost, routeRequests,
-			fmt.Sprintf(`{"pairs":[{"permission":"cloudflare:dns","target":"example.com"},{"permission":"cloudflare:dns","target":%q}]}`, zone))
-	}
-	p := controlProblem(t, send("missing.example"), http.StatusBadRequest)
-	if len(p.Pairs) != 1 || p.Pairs[0].Index != 1 {
-		t.Fatalf("missing zone did not reject batch: %+v", p)
-	}
-	caps := controlResult[CapabilitiesResult](t, control(m, t.Context(), peer, http.MethodGet, routeCapabilities, ""), http.StatusOK)
-	if len(caps.LiveGrantTerms) != 0 {
-		t.Fatalf("missing zone left live grants: %+v", caps.LiveGrantTerms)
-	}
-	granted := controlResult[submission](t, send("example.org"), http.StatusOK)
-	if len(granted.Pairs) != 2 || len(fake.Snapshot()) != 0 {
-		t.Fatalf("request should grant but not mint: %+v", granted)
-	}
-}
-
-func TestAgentHetznerScopeUsesFullBatch(t *testing.T) {
-	cfg := concConfig(t)
-	cfg.Hetzner.Projects = map[string]hetznerpolicy.HetznerProjectConfig{"staging": {Token: secret.New("test-key"), ScopeLabelKeys: []string{"env"}}}
-	cfg.CredentialGroups["hetzner-auto"] = []string{"hcloud:write staging*", "hcloud:dangerous staging*"}
-	cfg.Access["hetzner-auto"] = &config.AccessEntry{None: true}
-	m := newConcManager(t, cfg)
-	peer, _ := enrollTestPeer(t, m)
-	ctx := t.Context()
-	pair := `{"permission":"hcloud:dangerous","target":"staging"}`
-	batch := `{"pairs":[` + pair + `,{"permission":"hcloud:write","target":"staging[env=dev]"}]}`
-	send := func(body string) submission {
-		t.Helper()
-		return controlResult[submission](t, control(m, ctx, peer, http.MethodPost, routeRequests, body), http.StatusOK)
-	}
-	before := send(strings.TrimSuffix(batch, "}") + `,"defaults":{"lifetime":"default"}}`).Pairs[0]
-	repeat := send(strings.TrimSuffix(batch, "}") + `,"defaults":{"lifetime":"1h"}}`).Pairs[0]
-	if before.Scope == nil || len(*before.Scope) != 1 || (*before.Scope)[0] != "staging[env=dev]" ||
-		repeat.Outcome != "held" || repeat.GrantID != before.GrantID {
-		t.Fatalf("scoped batch did not remain held: %+v, %+v", before, repeat)
-	}
-	// While the label-scoped write grant is live, dangerous stays restricted to that label.
-	stillScoped := send(`{"pairs":[` + pair + `],"defaults":{"lifetime":"1h"}}`).Pairs[0]
-	if stillScoped.Outcome != "held" || stillScoped.GrantID != before.GrantID ||
-		stillScoped.Scope == nil || !slices.Equal(*stillScoped.Scope, []string{"staging[env=dev]"}) {
-		t.Fatalf("live scoped write did not scope split dangerous request: %+v", stillScoped)
-	}
-	// Once the label-scoped write is released, dangerous requests wide authority and is not held by the scoped grant.
-	controlResult[releaseResult](t, control(m, ctx, peer, http.MethodPost, routeRelease,
-		`{"pairs":[{"permission":"hcloud:write","target":"staging[env=dev]"}]}`), http.StatusOK)
-	broad := send(`{"defaults":{"lifetime":"default"},"pairs":[` + pair + `]}`).Pairs[0]
-	if broad.Outcome != "new" || broad.GrantID == before.GrantID || broad.Scope != nil {
-		t.Fatalf("scoped batch was mistaken for wide authority: %+v", broad)
-	}
-}
-
-type blockingBody struct {
-	data    []byte
-	started chan struct{}
-	unblock chan struct{}
-	once    sync.Once
-}
-
-func (b *blockingBody) Read(p []byte) (int, error) {
-	b.once.Do(func() {
-		close(b.started)
-		<-b.unblock
-	})
-	if len(b.data) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(p, b.data)
-	b.data = b.data[n:]
-	return n, nil
 }
 
 func TestAgentStateRouteRemovedAndLockedStartupRequiresBootstrapCACert(t *testing.T) {

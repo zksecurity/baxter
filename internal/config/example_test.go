@@ -16,12 +16,8 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/zksecurity/baxter/internal/agentpki"
-	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
-	"github.com/zksecurity/baxter/internal/grants"
-	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/testfixture/agekey"
 	"github.com/zksecurity/baxter/internal/testfixture/examplegateway"
-	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
 
 func loadFilledExampleGatewayYAML(t *testing.T) []byte {
@@ -73,117 +69,10 @@ func TestExampleGatewayConfigValid(t *testing.T) {
 		t.Errorf("expected at least 3 example secrets, got %d", len(cfg.Secrets))
 	}
 
-	// Verify example ACL rules: auto-approved blanket read and scoped agent branch write.
-	readPair, err := grants.ParsePair("github:contents:read", "other/repo", nil)
-	if err != nil {
-		t.Fatalf("parse read pair: %v", err)
-	}
-	if !cfg.IsAutoApprovedPair(readPair) {
-		t.Errorf("expected github:contents:read * group to auto-approve other/repo")
-	}
-
-	ownName := "sess1-2"
-	ownPrefix := testBranchPrefix(t, ownName)
-	writePair, err := grants.ParsePair("github:contents:write", "acme/widgets@"+ownPrefix.String()+"fix", nil)
-	if err != nil {
-		t.Fatalf("parse write pair: %v", err)
-	}
-	writeApproval := ApprovalPair{Pair: writePair, AgentName: ownName, BranchPrefix: ownPrefix}
-	if !cfg.IsAutoApproved(writeApproval) {
-		t.Errorf("expected github:contents:write acme/widgets@agent/<own>/... to be auto-approved")
-	}
-	foreignWrite, err := grants.ParsePair("github:contents:write", "acme/widgets@agent/other-2/fix", nil)
-	if err != nil {
-		t.Fatalf("parse foreign write pair: %v", err)
-	}
-	foreignApproval := ApprovalPair{Pair: foreignWrite, AgentName: ownName, BranchPrefix: ownPrefix}
-	if cfg.IsAutoApproved(foreignApproval) || !cfg.CanApprove("alice", nil, foreignApproval) {
-		t.Errorf("example policy should require manual approval by alice for another agent's prefix")
-	}
-	bareWrite, err := grants.ParsePair("github:contents:write", "acme/widgets", nil)
-	if err != nil {
-		t.Fatalf("parse bare write pair: %v", err)
-	}
-	bareApproval := ApprovalPair{Pair: bareWrite, AgentName: ownName, BranchPrefix: ownPrefix}
-	if cfg.IsAutoApproved(bareApproval) || !cfg.CanApprove("alice", nil, bareApproval) {
-		t.Errorf("example policy should require manual approval by alice for bare acme/widgets (@*)")
-	}
-	mainWrite, err := grants.ParsePair("github:contents:write", "acme/widgets@main", nil)
-	if err != nil {
-		t.Fatalf("parse main write pair: %v", err)
-	}
-	mainApproval := ApprovalPair{Pair: mainWrite, AgentName: ownName, BranchPrefix: ownPrefix}
-	if cfg.IsAutoApproved(mainApproval) || !cfg.CanApprove("alice", nil, mainApproval) {
-		t.Errorf("example policy should require manual approval by alice for acme/widgets@main")
-	}
-	tagWrite, err := grants.ParsePair("github:contents:write", "acme/widgets@tag:v1", nil)
-	if err != nil {
-		t.Fatalf("parse tag write pair: %v", err)
-	}
-	if cfg.CanApprove("alice", nil, ApprovalPair{Pair: tagWrite, AgentName: ownName, BranchPrefix: ownPrefix}) {
-		t.Errorf("example policy must not allow approving tags without an explicit @tag: rule")
-	}
-
-	k8sPair, err := grants.ParsePair("token:use", "internal-k8s@https://k8s.example.internal:6443", nil)
-	if err != nil {
-		t.Fatalf("parse internal-k8s pair: %v", err)
-	}
-	if cfg.IsAutoApprovedPair(k8sPair) || !cfg.CanApprovePair("alice", nil, k8sPair) {
-		t.Error("internal-k8s must require approval and allow Alice to approve")
-	}
-
-	// Verify per-project Hetzner Cloud and per-scope Cloudflare ACL rules.
-	hcloudCat := &grants.Catalog{HetznerProjects: map[string][]string{"staging": nil, "prod": nil}}
-	hcloudStagingPair, err := grants.ParsePair("hcloud:read", "staging", hcloudCat)
-	if err != nil {
-		t.Fatalf("parse hcloud-staging pair: %v", err)
-	}
-	if !cfg.IsAutoApprovedPair(hcloudStagingPair) {
-		t.Errorf("expected hcloud:read staging to be auto-approved")
-	}
-
-	hcloudProdPair, err := grants.ParsePair("hcloud:write", "prod", hcloudCat)
-	if err != nil {
-		t.Fatalf("parse hcloud-prod pair: %v", err)
-	}
-	if cfg.IsAutoApprovedPair(hcloudProdPair) {
-		t.Errorf("expected hcloud:write prod to require approval")
-	}
-	if !cfg.CanApprovePair("alice", nil, hcloudProdPair) {
-		t.Errorf("expected user:alice to be allowed to approve hcloud-prod")
-	}
-
-	if cfg.Cloudflare == nil || len(cfg.Cloudflare.Scopes) != 2 || len(cfg.Cloudflare.EgressIPs) == 0 {
-		t.Fatalf("expected a cloudflare section with two scopes, got %+v", cfg.Cloudflare)
-	}
-	cfCat := &grants.Catalog{CloudflareScopes: map[string]struct{}{"dns-edit": {}, "workers": {}}}
-	for _, pair := range [][2]string{
-		{"cloudflare:dns-edit", "example.com"},
-		{"cloudflare:workers", "account"},
-	} {
-		cfPair, err := grants.ParsePair(pair[0], pair[1], cfCat)
-		if err != nil {
-			t.Fatalf("parse %s pair: %v", pair, err)
-		}
-		if cfg.IsAutoApprovedPair(cfPair) {
-			t.Errorf("expected %s to require approval", pair)
-		}
-		if !cfg.CanApprovePair("alice", nil, cfPair) {
-			t.Errorf("expected user:alice to be allowed to approve %s", pair)
-		}
-	}
-	otherZone, err := grants.ParsePair("cloudflare:dns-edit", "example.org", cfCat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.CanApprovePair("alice", nil, otherZone) {
-		t.Errorf("expected cloudflare:dns-edit example.org to be outside every rule")
-	}
-	if cfg.IsAutoApprovedPair(logpolicy.Pair()) || !cfg.CanApprovePair("alice", nil, logpolicy.Pair()) {
-		t.Errorf("expected gateway:logs to need approval by user:alice")
+	if !strings.Contains(cfg.ClientPolicy("codex"), "gh_read_repo") || cfg.ClientPolicy("claude") != "" {
+		t.Fatal("the example should limit the configured client and leave the other denied")
 	}
 }
-
 func TestExampleSOPSRulesBootstrapAndDecrypt(t *testing.T) {
 	// A secret name can collide with a top-level bootstrap key.
 	filled := []byte(strings.NewReplacer(
@@ -304,7 +193,7 @@ func TestExampleSOPSRulesBootstrapAndDecrypt(t *testing.T) {
 		t.Fatalf("armored identity did not survive the example's SOPS rule: %v", err)
 	}
 
-	// 2. Secrets, private keys, client hashes, namespace metadata, and ACLs must be encrypted.
+	// 2. Secrets, private keys, client hashes, namespace metadata, and policies must be encrypted.
 	encText := string(encryptedYAML)
 	mustBeEncrypted := []string{
 		"ghp_REPLACE_ME_GITHUB_TOKEN",
@@ -321,7 +210,7 @@ func TestExampleSOPSRulesBootstrapAndDecrypt(t *testing.T) {
 		"BEGIN PRIVATE KEY",
 		"/var/lib/baxter/names",
 		"ns_0123456789abcdef0123456789abcdef",
-		"github:contents:write acme/*@agent/{agent}/*",
+		`gh_read_repo("acme/widgets").`,
 	}
 	for _, secret := range mustBeEncrypted {
 		if strings.Contains(encText, secret) {
@@ -419,64 +308,4 @@ func TestExampleSOPSRulesBootstrapAndDecrypt(t *testing.T) {
 	defer retained.Close()
 	_, _, err = retained.Reload(misplacedEnc, opts)
 	checkLoads("Reload", err)
-}
-
-// Every pair that the in-binary recipes tell an agent to request must be
-// approvable (or pre-approved) under the shipped example policy; the repo-wide
-// github:contents:write must not be, which is why the push recipe requests the branch.
-func TestExampleRecipePairsAreApprovable(t *testing.T) {
-	cfg, err := ParseStrict(loadFilledExampleGatewayYAML(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Build the catalog from the parsed example, as production does, so that
-	// renaming the template, box account or secret destination breaks this test.
-	cat := &grants.Catalog{
-		Boxes:   sshpolicy.CatalogBoxes(cfg.Boxes),
-		Secrets: secretpolicy.CatalogSecrets(cfg.Secrets),
-	}
-	ownName := "sess1-2"
-	ownPrefix := testBranchPrefix(t, ownName)
-	type pairCase struct {
-		perm, target string
-		auto         bool
-		approvable   bool
-	}
-	for _, tc := range []pairCase{
-		// push a branch and open a PR
-		{"github:contents:read", "acme/widgets", true, true},
-		{"github:pull-requests:read", "acme/widgets", true, true},
-		{"github:issues:read", "acme/widgets", true, true},
-		{"github:actions:read", "acme/widgets", true, true},
-		{"github:contents:write", "acme/widgets@agent/" + ownName + "/*", true, true},
-		{"github:contents:write", "acme/widgets@" + ownPrefix.String() + "fix-typo", true, true},
-		{"github:contents:write", "acme/widgets", false, true},
-		{"github:contents:write", "acme/widgets@release/v1", false, true},
-		{"github:contents:write", "acme/widgets@agent/other-2/fix-typo", false, true},
-		{"github:pull-requests:write", "acme/widgets", false, true},
-		{"github:issues:write", "acme/widgets", false, true},
-		{"github:actions:write", "acme/widgets", false, true},
-		{"github:contents:write", "acme/widgets@main", false, true},
-		{"sign:commit", "", false, true},
-		// run a command on a box, AWS, API through the proxy
-		{"ssh:box1:agent", "box1", false, true},
-		{"ssh:box1:agent:exec", "box1", false, true},
-		{"aws:s3:GetObject", "us-east-1@arn:aws:s3:::example-bucket/config/widgets.json", true, true},
-		{"token:use", "example-api@https://api.example.com", false, true},
-		// deletions and tags are not approvable under the default example policy
-		{"github:contents:write", "acme/widgets@agent/" + ownName + "/fix-typo delete", false, false},
-		{"github:contents:write", "acme/widgets@tag:v1", false, false},
-	} {
-		pair, err := grants.ParsePair(tc.perm, tc.target, cat)
-		if err != nil {
-			t.Errorf("parse %s %q: %v", tc.perm, tc.target, err)
-			continue
-		}
-		ap := ApprovalPair{Pair: pair, AgentName: ownName, BranchPrefix: ownPrefix}
-		auto := cfg.IsAutoApproved(ap)
-		approvable := auto || cfg.CanApprove("alice", []string{"gateway-ops", "gateway-github"}, ap)
-		if auto != tc.auto || approvable != tc.approvable {
-			t.Errorf("%s %q: auto=%v approvable=%v, want auto=%v approvable=%v", tc.perm, tc.target, auto, approvable, tc.auto, tc.approvable)
-		}
-	}
 }

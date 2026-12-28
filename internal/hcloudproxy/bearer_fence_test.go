@@ -38,7 +38,7 @@ func (f hetznerAuth) AuthorizeHetznerToken(ctx context.Context, raw, project str
 
 func TestHetznerPeerGateAndFallbackBacking(t *testing.T) {
 	h := newTestHarness(t)
-	pair := credservice.PairInput{Permission: "hcloud:read", Target: "staging"}
+	pair := fixturePair{Permission: "hcloud:read", Target: "staging"}
 	tok, _, _ := h.grantToken(pair)
 	count := 0
 	proxy := NewHandler(hetznerAuth(func(ctx context.Context, raw, project string) (*hetznerpolicy.HetznerAuthResult, error) {
@@ -81,19 +81,19 @@ func TestConcurrencyHetznerSelectedGrantFencesBufferedResponse(t *testing.T) {
 		t.Run(revoke, func(t *testing.T) {
 			h := newTestHarness(t)
 			identity := h.auth.admit(t)
-			request := func(permission string) *credservice.RequestAccessResult {
+			request := func(permission string) *credservice.AuthorizationResult {
 				t.Helper()
-				res, err := approveAccess(h.svc, t.Context(), credservice.RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []credservice.PairInput{
+				res, err := approveAccess(h.svc, t, fixtureInput{Identity: identity, Pairs: []fixturePair{
 					{Permission: permission, Target: "staging"},
 				}})
-				if err != nil || !res.GrantedImmediately {
+				if err != nil {
 					t.Fatalf("grant: %+v, %v", res, err)
 				}
 				return res
 			}
 			selected := request("hcloud:read")
 			unselected := request("hetzner:storage:read")
-			tok := h.auth.bind(identity, credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+			tok := h.auth.bind(identity, fixturePair{Permission: "hcloud:read", Target: "staging"})
 			up := startStreamingUpstream(t, false)
 			front := newStreamingFront(t, h, up)
 			done := make(chan streamResult, 1)
@@ -176,10 +176,10 @@ func (w *blockedHetznerWriter) SetWriteDeadline(end time.Time) error {
 func TestConcurrencyHetznerRevokesBlockedDownstreamWrite(t *testing.T) {
 	for _, tc := range []struct {
 		path string
-		pair credservice.PairInput
+		pair fixturePair
 	}{
-		{"/hcloud/staging/v1/servers", credservice.PairInput{Permission: "hcloud:read", Target: "staging"}},
-		{"/hcloud/staging/v1/zones/example.com", credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"}},
+		{"/hcloud/staging/v1/servers", fixturePair{Permission: "hcloud:read", Target: "staging"}},
+		{"/hcloud/staging/v1/zones/example.com", fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"}},
 	} {
 		for _, stage := range []string{"write", "flush"} {
 			t.Run(tc.path+"/"+stage, func(t *testing.T) {
@@ -256,10 +256,10 @@ func TestHetznerSelectedGrantDeadlineStopsPendingWrite(t *testing.T) {
 	fixed := false
 	grant := func(permission, lifetime string) time.Time {
 		t.Helper()
-		res, err := approveAccess(h.svc, t.Context(), credservice.RequestAccessInput{Lifetime: "default", Identity: identity, Pairs: []credservice.PairInput{
+		res, err := approveAccess(h.svc, t, fixtureInput{Identity: identity, Pairs: []fixturePair{
 			{Permission: permission, Target: "staging", Lifetime: lifetime, Refresh: &fixed},
 		}})
-		if err != nil || !res.GrantedImmediately || res.ExpiresAt.IsZero() {
+		if err != nil || res.ExpiresAt.IsZero() {
 			t.Fatalf("issue %s grant: %v", permission, err)
 		}
 		return res.ExpiresAt
@@ -344,7 +344,7 @@ func (w *deadlineCallbackWriter) SetWriteDeadline(time.Time) error {
 
 func TestConcurrencyHetznerJoinsSelectedGrantCallback(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 	selected, cancelGrant := context.WithCancel(t.Context())
 	defer cancelGrant()
 	proxy := NewHandler(hetznerAuth(func(ctx context.Context, raw, project string) (*hetznerpolicy.HetznerAuthResult, error) {
@@ -412,10 +412,10 @@ func (c *writeCountingConn) Write(data []byte) (int, error) {
 func TestHetznerFlushesBufferedTLSResponseBeforeReturning(t *testing.T) {
 	for _, tc := range []struct {
 		path string
-		pair credservice.PairInput
+		pair fixturePair
 	}{
-		{"/hcloud/staging/v1/servers", credservice.PairInput{Permission: "hcloud:read", Target: "staging"}},
-		{"/hcloud/staging/v1/zones/example.com", credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"}},
+		{"/hcloud/staging/v1/servers", fixturePair{Permission: "hcloud:read", Target: "staging"}},
+		{"/hcloud/staging/v1/zones/example.com", fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"}},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			h := newTestHarness(t)
@@ -469,11 +469,11 @@ func withForwardingPeer(svc *credservice.Manager, peer *http.Request, next http.
 	}
 }
 
-func issueRealProjectBearer(t *testing.T, svc *credservice.Manager, project string, pairs ...credservice.PairInput) (string, []*credservice.RequestAccessResult, *http.Request) {
+func issueRealProjectBearer(t *testing.T, svc *credservice.Manager, project string, pairs ...fixturePair) (string, []*credservice.AuthorizationResult, *http.Request) {
 	return issueRealProjectBearerFrom(t, svc, project, "", pairs...)
 }
 
-func issueRealProjectBearerFrom(t *testing.T, svc *credservice.Manager, project, remoteAddr string, pairs ...credservice.PairInput) (string, []*credservice.RequestAccessResult, *http.Request) {
+func issueRealProjectBearerFrom(t *testing.T, svc *credservice.Manager, project, remoteAddr string, pairs ...fixturePair) (string, []*credservice.AuthorizationResult, *http.Request) {
 	t.Helper()
 	handler := svc.AgentHandler()
 	peer, _ := enrolled.Request(t, handler, enrolled.Origin, enrolled.Token)
@@ -481,13 +481,13 @@ func issueRealProjectBearerFrom(t *testing.T, svc *credservice.Manager, project,
 	if err != nil {
 		t.Fatal(err)
 	}
-	results := make([]*credservice.RequestAccessResult, 0, len(pairs))
+	results := make([]*credservice.AuthorizationResult, 0, len(pairs))
 	for _, p := range pairs {
-		res, err := approveAccess(svc, t.Context(), credservice.RequestAccessInput{Lifetime: "default",
+		res, err := approveAccess(svc, t, fixtureInput{
 			Identity: identity,
-			Pairs:    []credservice.PairInput{p},
+			Pairs:    []fixturePair{p},
 		})
-		if err != nil || !res.GrantedImmediately {
+		if err != nil {
 			t.Fatalf("grant %+v: %+v, %v", p, res, err)
 		}
 		results = append(results, res)
@@ -517,7 +517,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 		preflightPath  string
 		preflightPage  string
 		seedExtraZones bool
-		pairs          []credservice.PairInput
+		pairs          []fixturePair
 		revokeIdx      int
 		revokeKeepOnly bool
 		wantStatus     int
@@ -527,7 +527,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			method:        http.MethodPost,
 			path:          "/hcloud/staging/v1/servers/10/actions/poweroff",
 			preflightPath: "/v1/servers/10",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:write", Target: "staging[env=dev]"},
 				{Permission: "hcloud:read", Target: "staging"},
 			},
@@ -539,7 +539,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			method:        http.MethodPost,
 			path:          "/hcloud/staging/v1/servers/10/actions/poweroff",
 			preflightPath: "/v1/servers/10",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:write", Target: "staging[env=dev]"},
 				{Permission: "hetzner:storage:read", Target: "staging"},
 			},
@@ -552,7 +552,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			method:        http.MethodGet,
 			path:          "/hcloud/staging/v1/zones/42",
 			preflightPath: "/v1/zones/42",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hetzner:storage:read", Target: "staging"},
 			},
@@ -565,7 +565,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			path:          "/hcloud/staging/v1/zones/example.com/actions/change_ttl",
 			body:          `{"ttl":600}`,
 			preflightPath: "/v1/zones/example.com",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/example.com/www"},
 			},
@@ -578,7 +578,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			path:          "/hcloud/staging/v1/zones/200/actions/change_ttl",
 			body:          `{"ttl":600}`,
 			preflightPath: "/v1/zones/200",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/example.com/www"},
 			},
@@ -591,7 +591,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			path:          "/hcloud/staging/v1/certificates",
 			body:          `{"name":"managed","type":"managed","domain_names":["app.example.com"]}`,
 			preflightPath: "/v1/zones",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:write", Target: "staging"},
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/other.org"},
@@ -605,7 +605,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			path:          "/hcloud/staging/v1/certificates",
 			body:          `{"name":"managed-wild","type":"managed","domain_names":["*.example.com"]}`,
 			preflightPath: "/v1/zones",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:write", Target: "staging"},
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/example.com/@"},
@@ -619,7 +619,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			path:          "/hcloud/staging/v1/certificates",
 			body:          `{"name":"managed","type":"managed","domain_names":["app.example.com"]}`,
 			preflightPath: "/v1/zones",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:write", Target: "staging"},
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/other.org"},
@@ -634,7 +634,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			path:          "/hcloud/staging/v1/zones/200/rrsets/www/NS",
 			body:          `{"labels":{"owner":"y"}}`,
 			preflightPath: "/v1/zones/200/rrsets/www/NS",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/other.org"},
 			},
@@ -647,7 +647,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			path:          "/hcloud/staging/v1/zones/200/rrsets/www/NS",
 			body:          `{"labels":{"owner":"y"}}`,
 			preflightPath: "/v1/zones/200/rrsets/www/NS",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/other.org"},
 			},
@@ -663,7 +663,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			preflightPath:  "/v1/zones",
 			preflightPage:  "2",
 			seedExtraZones: true,
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:write", Target: "staging"},
 				{Permission: "hcloud:dns", Target: "staging/prod.example.com"},
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
@@ -679,7 +679,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			preflightPath:  "/v1/zones",
 			preflightPage:  "2",
 			seedExtraZones: true,
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:write", Target: "staging"},
 				{Permission: "hcloud:dns", Target: "staging/prod.example.com"},
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
@@ -696,7 +696,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			preflightPath:  "/v1/zones",
 			preflightPage:  "2",
 			seedExtraZones: true,
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:write", Target: "staging"},
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/prod.example.com/@"},
@@ -709,7 +709,7 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 			method:        http.MethodPost,
 			path:          "/hcloud/staging/v1/certificates/112/actions/retry",
 			preflightPath: "/v1/zones",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:write", Target: "staging"},
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/other.org"},
@@ -731,11 +731,11 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 				"type":         "managed",
 				"domain_names": []any{"app.example.com"},
 			})
-			proxy := NewHandler(h.svc, nil, WithCloudBaseURL(h.api.cloudBaseURL()), WithUpstreamCA(h.api.caPEM))
+			proxy := NewHandler(scopedTransport(h.svc), nil, WithCloudBaseURL(h.api.cloudBaseURL()), WithUpstreamCA(h.api.caPEM))
 			defer proxy.CloseIdleConnections()
 
 			tok, grants, peer := issueRealProjectBearer(t, h.svc, "staging", tc.pairs...)
-			otherTok, _, otherPeer := issueRealProjectBearer(t, h.svc, "staging", credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+			otherTok, _, otherPeer := issueRealProjectBearer(t, h.svc, "staging", fixturePair{Permission: "hcloud:write", Target: "staging"})
 
 			preflightEntered := make(chan struct{})
 			preflightCanceled := make(chan struct{})
@@ -818,14 +818,14 @@ func TestConcurrencyPreflightRevokeCancelsFetchAndReleasesLock(t *testing.T) {
 func TestConcurrencyDNSReadConfirmUseOnlyBindsAuthorizingZone(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
-		pairs          []credservice.PairInput
+		pairs          []fixturePair
 		revokeIdx      int
 		wantStatus     int
 		wantFullLabels bool
 	}{
 		{
 			name: "zone_A_and_B_revoke_B_succeeds",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/other.org"},
 			},
@@ -835,7 +835,7 @@ func TestConcurrencyDNSReadConfirmUseOnlyBindsAuthorizingZone(t *testing.T) {
 		},
 		{
 			name: "zone_A_and_B_revoke_A_denies",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/other.org"},
 			},
@@ -844,7 +844,7 @@ func TestConcurrencyDNSReadConfirmUseOnlyBindsAuthorizingZone(t *testing.T) {
 		},
 		{
 			name: "record_A_and_zone_B_revoke_B_succeeds",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com/www"},
 				{Permission: "hcloud:dns", Target: "staging/other.org"},
 			},
@@ -854,7 +854,7 @@ func TestConcurrencyDNSReadConfirmUseOnlyBindsAuthorizingZone(t *testing.T) {
 		},
 		{
 			name: "record_A_and_zone_B_revoke_A_denies",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com/www"},
 				{Permission: "hcloud:dns", Target: "staging/other.org"},
 			},
@@ -863,7 +863,7 @@ func TestConcurrencyDNSReadConfirmUseOnlyBindsAuthorizingZone(t *testing.T) {
 		},
 		{
 			name: "zone_wide_A_and_record_A_revoke_record_succeeds",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/example.com/www"},
 			},
@@ -873,7 +873,7 @@ func TestConcurrencyDNSReadConfirmUseOnlyBindsAuthorizingZone(t *testing.T) {
 		},
 		{
 			name: "zone_wide_A_and_record_A_revoke_zone_wide_denies",
-			pairs: []credservice.PairInput{
+			pairs: []fixturePair{
 				{Permission: "hcloud:dns", Target: "staging/example.com"},
 				{Permission: "hcloud:dns", Target: "staging/example.com/www"},
 			},
@@ -884,7 +884,7 @@ func TestConcurrencyDNSReadConfirmUseOnlyBindsAuthorizingZone(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHarness(t)
 			h.api.seed("staging", "/zones", 201, "other.org", map[string]string{}, nil)
-			proxy := NewHandler(h.svc, nil, WithCloudBaseURL(h.api.cloudBaseURL()), WithUpstreamCA(h.api.caPEM))
+			proxy := NewHandler(scopedTransport(h.svc), nil, WithCloudBaseURL(h.api.cloudBaseURL()), WithUpstreamCA(h.api.caPEM))
 			defer proxy.CloseIdleConnections()
 
 			tok, gs, peer := issueRealProjectBearer(t, h.svc, "staging", tc.pairs...)
@@ -967,8 +967,8 @@ func TestPostDispatchAuditUsesConfirmedPairs(t *testing.T) {
 			// Bearer holds two distinct label-scoped write grants; server 10 carries
 			// env=dev during preflight, so ConfirmUse authorizes only env=dev.
 			tok, gs, peer := issueRealProjectBearer(t, h.svc, "staging",
-				credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-				credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=prod]"},
+				fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+				fixturePair{Permission: "hcloud:write", Target: "staging[env=prod]"},
 			)
 
 			var revokeOnce sync.Once

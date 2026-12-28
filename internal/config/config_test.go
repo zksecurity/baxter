@@ -152,16 +152,6 @@ clients:
   claude:
     token-hash: "` + HashClientToken("gwc_sample_config_test_token_0123456789") + `"
 owner: alice
-credential-groups:
-  all-github: ["github:* acme/*"]
-  boxes: ["ssh:box1:agent"]
-  inference: ["token:use openai"]
-access:
-  "gateway:sessions": ["user:alice"]
-  "gateway:revoke": ["user:alice"]
-  all-github: ["user:alice"]
-  boxes: ["user:alice"]
-  inference: ["user:alice"]
 lifetimes:
   idle: 12h
 github:
@@ -795,52 +785,6 @@ func TestDecryptAndLoad_MissingFileIdentityFallsBackToPassphrase(t *testing.T) {
 	}
 }
 
-func TestParseStrict_CredentialGroupsAndAccessList(t *testing.T) {
-	ghKey, _ := testSSHPrivateKeyPEM(t)
-	signKey, _ := testSSHPrivateKeyPEM(t)
-	raw := string(sampleConfigYAML(t, ghKey, signKey))
-	raw = strings.Replace(raw,
-		`credential-groups:
-  all-github: ["github:* acme/*"]
-  boxes: ["ssh:box1:agent"]
-  inference: ["token:use openai"]
-access:
-  "gateway:sessions": ["user:alice"]
-  "gateway:revoke": ["user:alice"]
-  all-github: ["user:alice"]
-  boxes: ["user:alice"]
-  inference: ["user:alice"]`,
-		`credential-groups:
-  github-write: ["github:contents:write acme/*@agent/{agent}/*", "github:pull-requests:write acme/*"]
-  boxes: ["ssh:box1:agent"]
-  inference: ["token:use openai"]
-access:
-  "gateway:sessions": ["user:alice", "idp:gateway-ops"]
-  "gateway:revoke": ["user:alice"]
-  github-write: ["user:alice", "idp:gateway-github"]
-  boxes: ["idp:gateway-ops"]
-  inference: none`,
-		1,
-	)
-
-	cfg, err := ParseStrict([]byte(raw))
-	if err != nil {
-		t.Fatalf("ParseStrict with credential-groups and access failed: %v", err)
-	}
-	if !cfg.HasBuiltinPermission(BuiltinPermSessions, "alice", nil) || cfg.HasBuiltinPermission(BuiltinPermSessions, "bob", []string{"gateway-ops"}) {
-		t.Errorf("only the owner can view sessions")
-	}
-	if cfg.HasBuiltinPermission(BuiltinPermRevoke, "bob", []string{"gateway-ops"}) {
-		t.Errorf("bob in gateway-ops should not have gateway:revoke")
-	}
-	if cfg.CanAccessUI("bob", []string{"gateway-github"}) || cfg.CanAccessUI("stranger", nil) {
-		t.Errorf("unexpected CanAccessUI results")
-	}
-	if cfg.Access["inference"] == nil || !cfg.Access["inference"].None {
-		t.Errorf("expected inference access: none")
-	}
-}
-
 func TestPassphraseIdentityProvider_WipesAndPreservesNewlines(t *testing.T) {
 	ghKey, _ := testSSHPrivateKeyPEM(t)
 	signKey, _ := testSSHPrivateKeyPEM(t)
@@ -908,7 +852,7 @@ func TestEmptyPassphraseUnlockAndRepoCaseDuplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseStrict: %v", err)
 	}
-	if !cfg.CanAccessUI("alice", nil) {
+	if !cfg.IsOwner("alice") {
 		t.Fatalf("user:alice rejected by CanAccessUI")
 	}
 
@@ -1155,7 +1099,7 @@ func TestAWSRoleConfig(t *testing.T) {
 		}
 	}
 }
-func TestUnknownConfigKeysAndRulesRejected(t *testing.T) {
+func TestUnknownConfigKeysRejected(t *testing.T) {
 	ghKey, _ := testSSHPrivateKeyPEM(t)
 	signKey, _ := testSSHPrivateKeyPEM(t)
 	base := string(sampleConfigYAML(t, ghKey, signKey))
@@ -1218,17 +1162,6 @@ func TestUnknownConfigKeysAndRulesRejected(t *testing.T) {
 		})
 	}
 
-	for _, rule := range []string{
-		"github:contents:write acme/*@* force",
-		"github:write acme/*",
-		"github:pr acme/*",
-		"github:workflows:write acme/*",
-	} {
-		mutated := strings.Replace(base, `all-github: ["github:* acme/*"]`, `all-github: ["`+rule+`"]`, 1)
-		if _, err := ParseStrict([]byte(mutated)); err == nil {
-			t.Fatalf("ParseStrict unexpectedly accepted invalid rule %q", rule)
-		}
-	}
 }
 
 func TestConfigCredentialSummariesIncludesAWS(t *testing.T) {

@@ -108,22 +108,22 @@ func TestRelayFetchClonePushAndStaleRef(t *testing.T) {
 			{
 				name:       "branch_delete",
 				args:       []string{"push", e.url(), ":" + ownRef},
-				wantSubstr: "(Baxter: access denied: missing github:contents:write test-owner/test-repo@agent/alice/feature delete",
+				wantSubstr: "(Baxter: access denied for github:contents:write test-owner/test-repo@agent/alice/feature delete",
 			},
 			{
 				name:       "tag_push",
 				args:       []string{"push", e.url(), e.mainOID + ":refs/tags/v2.0.0"},
-				wantSubstr: "(Baxter: access denied: missing github:contents:write test-owner/test-repo@tag:v2.0.0",
+				wantSubstr: "(Baxter: access denied for github:contents:write test-owner/test-repo@tag:v2.0.0",
 			},
 			{
 				name:       "tag_update",
 				args:       []string{"push", "--force", e.url(), e.mainOID + ":refs/tags/v1.0.0"},
-				wantSubstr: "(Baxter: access denied: missing github:contents:write test-owner/test-repo@tag:v1.0.0 update",
+				wantSubstr: "(Baxter: access denied for github:contents:write test-owner/test-repo@tag:v1.0.0 update",
 			},
 			{
 				name:       "foreign_agent_prefix",
 				args:       []string{"push", e.url(), e.mainOID + ":refs/heads/agent/bob/x"},
-				wantSubstr: "(Baxter: access denied: missing github:contents:write test-owner/test-repo@agent/bob/x",
+				wantSubstr: "(Baxter: access denied for github:contents:write test-owner/test-repo@agent/bob/x",
 			},
 			{
 				name:       "notes_namespace",
@@ -279,7 +279,7 @@ func TestRelaySeededUpstreamChurn(t *testing.T) {
 		// Invariant 3: refused push keeps its reason and leaves upstream unchanged.
 		before := refsOf(t, e.upRepo)
 		out, err := concGit(e.local, env, "push", e.url(), ":"+ownBase)
-		if err == nil || !strings.Contains(out, "missing github:contents:write test-owner/test-repo@"+strings.TrimPrefix(ownBase, "refs/heads/")+" delete") {
+		if err == nil || !strings.Contains(out, "access denied for github:contents:write test-owner/test-repo@"+strings.TrimPrefix(ownBase, "refs/heads/")+" delete") {
 			t.Fatalf("step %d delete push unexpected result: err=%v\n%s", step, err, out)
 		}
 		if after := refsOf(t, e.upRepo); fmt.Sprint(after) != fmt.Sprint(before) {
@@ -322,7 +322,7 @@ func TestRefusalDrainSlowPackNoTimeout(t *testing.T) {
 	if elapsed < 2200*time.Millisecond {
 		t.Fatalf("push finished too early (%v), expected > 2.2s delay before pack", elapsed)
 	}
-	if !strings.Contains(out, "[remote rejected]") || !strings.Contains(out, "missing github:contents:write test-owner/test-repo@tag:v-slow-pack") {
+	if !strings.Contains(out, "[remote rejected]") || !strings.Contains(out, "access denied for github:contents:write test-owner/test-repo@tag:v-slow-pack") {
 		t.Fatalf("slow refused push lost clean [remote rejected] output:\n%s", out)
 	}
 	if got := len(e.upstreamPushLog()); got != beforeLog {
@@ -535,7 +535,7 @@ func TestRefusedPushLogsBeforeStreamDrains(t *testing.T) {
 						}
 					case frameStderr:
 						errBuf.Write(payload)
-						if !tc.reportStatus && bytes.Contains(errBuf.Bytes(), []byte("missing github:contents:write")) {
+						if !tc.reportStatus && bytes.Contains(errBuf.Bytes(), []byte("access denied for github:contents:write")) {
 							replyOnce.Do(func() { close(replySeen) })
 						}
 					}

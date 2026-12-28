@@ -236,12 +236,6 @@ clients:
     token-hash: %s
 # baxter-bootstrap
 owner: approver-1
-credential-groups:
-  all-github: ["github:* *"]
-access:
-  "gateway:sessions": ["user:approver-1"]
-  "gateway:revoke": ["user:approver-1"]
-  all-github: ["user:approver-1"]
 lifetimes:
   idle: 12h
 github:
@@ -530,12 +524,6 @@ clients:
   test-agent:
     token-hash: %s
 owner: approver-1
-credential-groups:
-  all-github: ["github:* *"]
-access:
-  "gateway:sessions": ["user:approver-1"]
-  "gateway:revoke": ["user:approver-1"]
-  all-github: ["user:approver-1"]
 lifetimes:
   idle: 12h
 github:
@@ -1182,7 +1170,8 @@ func TestLockedStartupMTLSAllRoutesUnlockAndRelock(t *testing.T) {
 		{http.MethodGet, "/gw/v1/capabilities", ""},
 		{http.MethodGet, "/gw/v1/docs/overview", ""},
 		{http.MethodGet, "/gw/v1/requests", ""},
-		{http.MethodPost, "/gw/v1/requests", `{}`},
+		{http.MethodPost, "/gw/v1/intents", `{}`},
+		{http.MethodGet, "/gw/v1/intents", ""},
 		{http.MethodGet, "/gw/v1/requests/req_00000000000000000000000000000000", ""},
 		{http.MethodPost, "/gw/v1/release", `{}`},
 		{http.MethodPost, "/gw/v1/raw/redeem", `{}`},

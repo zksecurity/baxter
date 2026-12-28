@@ -58,20 +58,14 @@ func TestWireFormatGoldenV2(t *testing.T) {
 		}
 
 		refreshFalse := false
-		gwReq := gwclient.RequestSubmissionInput{
-			Pairs: []gwclient.PairInput{{
-				Permission: "github:pull-requests:write",
-				Target:     "Acme/widgets",
-				Refresh:    &refreshFalse,
-			}},
-		}
+		gwReq := gwclient.CreateIntentInput{Policy: `allow() :- request("gh.pr.create","acme/widgets").`, Refresh: &refreshFalse}
 		gotGWReq, err := strictjson.Marshal(gwReq)
 		if err != nil {
-			t.Fatalf("Marshal(RequestSubmissionInput): %v", err)
+			t.Fatalf("Marshal(CreateIntentInput): %v", err)
 		}
-		wantGWReq := `{"pairs":[{"permission":"github:pull-requests:write","target":"Acme/widgets","refresh":false}]}`
+		wantGWReq := `{"policy":"allow() :- request(\"gh.pr.create\",\"acme/widgets\").","refresh":false}`
 		if string(gotGWReq) != wantGWReq {
-			t.Fatalf("RequestSubmissionInput wire JSON:\n got: %s\nwant: %s", gotGWReq, wantGWReq)
+			t.Fatalf("CreateIntentInput wire JSON:\n got: %s\nwant: %s", gotGWReq, wantGWReq)
 		}
 	})
 

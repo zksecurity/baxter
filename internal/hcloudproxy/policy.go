@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
+
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -116,6 +118,9 @@ type grantCapabilities struct {
 	dangerousAll    bool
 	dangerousLabels []LabelRequirement
 	dnsGrants       []dnsGrant
+	// Only the internal placeholder for a per-request policy has a
+	// project target. A named DNS grant always has a zone target.
+	dnsByRequest bool
 }
 
 func summarizeGrantCapabilities(pairs []grants.Pair, project string, api APIGroup) grantCapabilities {
@@ -149,6 +154,9 @@ func summarizeGrantCapabilities(pairs []grants.Pair, project string, api APIGrou
 					caps.dangerousAll = true
 				}
 			case hetznerpolicy.PermHCloudDNS:
+				if p.Target.Kind == grants.TargetHetznerProject {
+					caps.dnsByRequest = true
+				}
 				if p.Target.Kind == grants.TargetHCloudDNS && p.Target.Zone != "" {
 					caps.dnsGrants = append(caps.dnsGrants, dnsGrant{
 						zone:       p.Target.Zone,
@@ -314,6 +322,16 @@ func decidePolicy(
 
 	switch rt.Class {
 	case ClassRead:
+		// Project-level read access skips resolution, but DNS names still
+		// have to be canonical before forwarding to the provider.
+		if strings.HasPrefix(rt.Template, "/zones/") {
+			if hasASCIIUpper(matched.Params["id_or_name"]) {
+				return nil, &policyError{status: http.StatusBadRequest, reason: auditlog.DenialInvalidDNSZone, message: "DNS zone name must be lowercase"}
+			}
+			if hasASCIIUpper(matched.Params["rr_name"]) {
+				return nil, &policyError{status: http.StatusBadRequest, reason: auditlog.DenialInvalidDNSRecord, message: "DNS record name must be lowercase"}
+			}
+		}
 		if caps.canRead {
 			return nil, nil
 		}

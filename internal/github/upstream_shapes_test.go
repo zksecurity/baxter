@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	api "github.com/zksecurity/baxter/internal/github/githubapi"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 	"github.com/zksecurity/baxter/internal/testfixture/githubscopes"
@@ -32,6 +34,9 @@ func callAgent(t *testing.T, rt roundTripFunc, operation, body string, pairs ...
 	mgr := newLiveManager(t)
 	peer, id := reviewAgent(t, mgr)
 	grantLive(t, mgr, id, pairs...)
+	if strings.Contains(body, `"projectItems"`) {
+		policytest.Approve(t, mgr, id, `allow() :- request("gh.project.read",P),matches(P,"list-page-fixture/[0-9]+").`)
+	}
 	svc := reviewProvider(mgr, nil, rt)
 	w := reviewCall(t, mgr.AgentHandler(svc.AgentOperations()), peer, operation, body)
 	var out struct{ Error struct{ Code string } }

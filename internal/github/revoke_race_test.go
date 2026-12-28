@@ -5,14 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
@@ -38,15 +42,7 @@ func newLiveManager(t *testing.T, opts ...credservice.ManagerOption) *credservic
 	t.Helper()
 	cfg := &config.Config{
 		Instance: "gw1",
-		CredentialGroups: map[string][]string{
-			"all-github":    {"github:* *"},
-			"list-projects": {"github:projects:read list-page-fixture/*"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermRevoke: {Principals: []string{"user:" + liveApprover}},
-			"all-github":             {Principals: []string{"user:" + liveApprover}},
-			"list-projects":          {None: true},
-		},
+		Owner:    liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(12 * time.Hour))},
 		},
@@ -61,39 +57,81 @@ func newLiveManager(t *testing.T, opts ...credservice.ManagerOption) *credservic
 	return mgr
 }
 
-// liveGrant is one approved grant in a real credential service session.
+// liveGrant owns a reviewed policy. Decisions under it are allocated at use.
 type liveGrant struct {
-	mgr       *credservice.Manager
-	identity  credservice.Identity
-	sessionID string
-	grantIDs  []string
+	mgr                 *credservice.Manager
+	identity            credservice.Identity
+	sessionID, policyID string
 }
 
-// grantLive requests and approves pairs for identity (a new session when
-// empty) and returns the resulting grant.
+func livePolicy(t *testing.T, pairs ...[2]string) string {
+	t.Helper()
+	var rules []string
+	for _, p := range pairs {
+		repo, ref, _ := strings.Cut(p[1], "@")
+		repo = strings.ToLower(repo)
+		var ops []string
+		switch p[0] {
+		case "github:issues:read", "github:pull-requests:read", "github:actions:read", "github:contents:read":
+			pattern := map[string]string{"github:issues:read": "issue", "github:pull-requests:read": "pr", "github:actions:read": "(run|workflow)", "github:contents:read": "(repo|release)"}[p[0]]
+			rules = append(rules, fmt.Sprintf(`allow() :- request("gh.read",%q), operation(Op), matches(Op,"gh[.]%s[.].+").`, repo, pattern))
+		case "github:issues:write":
+			ops = []string{"gh.issue.create", "gh.issue.comment", "gh.issue.state", "gh.issue.edit"}
+		case "github:pull-requests:write":
+			ops = []string{"gh.pr.create", "gh.pr.comment", "gh.pr.edit", "gh.pr.state", "gh.pr.merge", "gh.pr.approve", "gh.pr.review", "gh.pr.request_changes"}
+		case "github:actions:write":
+			ops = []string{"gh.run.rerun"}
+		case "github:projects:list":
+			ops = []string{"gh.project.list"}
+		case "github:projects:resolve":
+			rules = append(rules, `allow() :- request("gh.project.resolve").`)
+		case "github:projects:read":
+			ops = []string{"gh.project.read"}
+		case "github:projects:write":
+			ops = []string{"gh.project.write"}
+		case "github:contents:write":
+			if ref == "*" {
+				rules = append(rules, fmt.Sprintf(`allow() :- request("git.push",%q).`, "github.com/"+repo))
+			} else {
+				refText, _ := json.Marshal(ref)
+				rules = append(rules, fmt.Sprintf(`allow() :- request("git.push",%q,%s).`, "github.com/"+repo, refText))
+			}
+		default:
+			t.Fatalf("unmapped test access %v", p)
+		}
+		for _, op := range ops {
+			rule := fmt.Sprintf(`allow() :- request(%q,%q).`, op, repo)
+			if !slices.Contains(rules, rule) {
+				rules = append(rules, rule)
+			}
+		}
+	}
+	return strings.Join(rules, "\n")
+}
+
 func grantLive(t *testing.T, mgr *credservice.Manager, identity credservice.Identity, pairs ...[2]string) liveGrant {
 	t.Helper()
 	if identity.ID() == "" {
 		identity = enrollGitHub(t, mgr)
 	}
-	in := credservice.RequestAccessInput{Identity: identity}
-	for _, p := range pairs {
-		in.Pairs = append(in.Pairs, credservice.PairInput{Permission: p[0], Target: p[1]})
-	}
-	ctx := context.Background()
-	req, err := mgr.RequestAccess(ctx, in)
+	review := policytest.Approve(t, mgr, identity, livePolicy(t, pairs...))
+	return liveGrant{mgr: mgr, identity: identity, sessionID: review.SessionID, policyID: review.IntentID}
+}
+
+// decisionID returns the decision for a single-operation policy after use.
+func (g liveGrant) decisionID(t *testing.T) string {
+	t.Helper()
+	caps, err := g.mgr.Capabilities(t.Context(), g.identity)
 	if err != nil {
-		t.Fatalf("RequestAccess: %v", err)
+		t.Fatal(err)
 	}
-	view, err := mgr.ApprovePageView(ctx, req.RequestID)
-	if err != nil {
-		t.Fatalf("ApprovePageView: %v", err)
+	for _, grant := range caps.LiveGrants {
+		if grant.AutoIntentID == g.policyID {
+			return grant.ID
+		}
 	}
-	ap, err := mgr.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce), req.RequestID, liveApprover, nil)
-	if err != nil {
-		t.Fatalf("ApproveRequest: %v", err)
-	}
-	return liveGrant{mgr: mgr, identity: identity, sessionID: req.SessionID, grantIDs: ap.GrantIDs}
+	t.Fatal("no decision under approved policy")
+	return ""
 }
 
 func enrollGitHub(t *testing.T, mgr *credservice.Manager) credservice.Identity {
@@ -108,12 +146,7 @@ func enrollGitHub(t *testing.T, mgr *credservice.Manager) credservice.Identity {
 }
 
 func (g liveGrant) revokeGrant() error {
-	for _, id := range g.grantIDs {
-		if err := g.mgr.RevokeGrant(context.Background(), g.sessionID, id, liveApprover, nil); err != nil {
-			return err
-		}
-	}
-	return nil
+	return g.mgr.RevokeIntent(context.Background(), g.sessionID, g.policyID, liveApprover, nil)
 }
 
 func (g liveGrant) revokeSession() error {
@@ -291,7 +324,7 @@ func TestConcurrencyRevokeBeforeResponseDeniesResult(t *testing.T) {
 				g := grantLive(t, mgr, credservice.Identity{},
 					[2]string{"github:issues:read", "acme/widgets"},
 					[2]string{"github:pull-requests:read", "acme/widgets"},
-					[2]string{"github:actions:write", "acme/widgets"},
+					[2]string{"github:actions:read", "acme/widgets"}, [2]string{"github:actions:write", "acme/widgets"},
 				)
 				var revoked, after atomic.Bool
 				rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -367,7 +400,7 @@ func TestConcurrencyRevokeDuringFirstCallStopsTool(t *testing.T) {
 			t.Run(tc.name+"/"+rk.name, func(t *testing.T) {
 				mgr := newLiveManager(t)
 				g := grantLive(t, mgr, credservice.Identity{},
-					[2]string{"github:issues:write", "acme/widgets"},
+					[2]string{"github:issues:read", "acme/widgets"}, [2]string{"github:issues:write", "acme/widgets"},
 				)
 				var (
 					calls    atomic.Int32

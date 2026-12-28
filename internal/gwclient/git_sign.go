@@ -164,11 +164,10 @@ func (e *UnsupportedSignPayloadError) hasRemediationHint() bool {
 type MissingSignCommitGrantError struct {
 	Operation string
 	// Refused is set when Baxter policy refuses the agent sign:commit, so
-	// the message says to ask the human instead of naming bx add.
-	Refused bool
-	// RequiresIntent is set when sign:commit is reachable only through an
-	// approvers: decider rule and the session has no live approved intent.
+	// the message describes the policy decision.
+	Refused        bool
 	RequiresIntent bool
+	Ask            grantval.Ask
 }
 
 func (e *MissingSignCommitGrantError) Error() string {
@@ -176,10 +175,11 @@ func (e *MissingSignCommitGrantError) Error() string {
 	if op == "" {
 		op = "commit signing"
 	}
-	request := fmt.Sprintf("run \"bx add %s\" to request it", sshpolicy.PermSignCommit)
+	request := e.Ask.Text()
 	switch {
+	case e.Ask != "":
 	case e.Refused:
-		request = "Baxter policy does not allow it: ask the human"
+		request = grantval.AskNobody.Text()
 	case e.RequiresIntent:
 		request = grantval.IntentHint
 	}
@@ -195,11 +195,10 @@ func (e *MissingSignCommitGrantError) hasRemediationHint() bool { return true }
 type MissingSignTagGrantError struct {
 	Operation string
 	// Refused is set when Baxter policy refuses the agent sign:tag, so
-	// the message says to ask the human instead of naming bx add.
-	Refused bool
-	// RequiresIntent is set when sign:tag is reachable only through an
-	// approvers: decider rule and the session has no live approved intent.
+	// the message describes the policy decision.
+	Refused        bool
 	RequiresIntent bool
+	Ask            grantval.Ask
 }
 
 func (e *MissingSignTagGrantError) Error() string {
@@ -207,10 +206,11 @@ func (e *MissingSignTagGrantError) Error() string {
 	if op == "" {
 		op = "tag signing"
 	}
-	request := fmt.Sprintf("run \"bx add %s\" to request it", sshpolicy.PermSignTag)
+	request := e.Ask.Text()
 	switch {
+	case e.Ask != "":
 	case e.Refused:
-		request = "Baxter policy does not allow it: ask the human"
+		request = grantval.AskNobody.Text()
 	case e.RequiresIntent:
 		request = grantval.IntentHint
 	}
@@ -911,14 +911,15 @@ func RunSignHelper(ctx context.Context, args []string, opts SignHelperOptions) (
 
 	sigOut := &boundedBuffer{limit: sshpolicy.MaxSSHSIGArmorBytes}
 	errOut := &boundedBuffer{limit: maxSignStderrBytes}
-	code, err := sess.RunSignCommand(ctx, signCmd, bytes.NewReader(payload), sigOut, errOut)
+	var ask grantval.Ask
+	code, err := sess.runSignCommand(ctx, signCmd, bytes.NewReader(payload), sigOut, errOut, &ask)
 	if err != nil {
 		return SignHelperResult{Action: SignHelperActionDone, ExitCode: 1}, err
 	}
 	if code != int(sshpolicy.SignExitOK) {
 		return mapSignServerFailure(code, signFailureContext{
-			isTag:          parsed.isTag,
-			refused:        signRefused,
+			isTag:   parsed.isTag,
+			refused: signRefused, ask: ask,
 			requiresIntent: signRequiresIntent,
 			wantName:       wantName,
 			wantEmail:      wantEmail,
@@ -944,6 +945,12 @@ func RunSignHelper(ctx context.Context, args []string, opts SignHelperOptions) (
 // RunSignCommand sends just the unsigned Git object on the enrolled HTTP/3
 // connection. Both the Git helper and an explicit sign@ invocation use it.
 func (s *GatewaySession) RunSignCommand(ctx context.Context, command string, payload io.Reader, stdout, stderr io.Writer) (int, error) {
+	return s.runSignCommand(ctx, command, payload, stdout, stderr, nil)
+}
+
+// Take the advice from the same authorization that refused the signature.
+// A probe made before the operation could describe a different policy.
+func (s *GatewaySession) runSignCommand(ctx context.Context, command string, payload io.Reader, stdout, stderr io.Writer, ask *grantval.Ask) (int, error) {
 	var route string
 	switch command {
 	case "sign":
@@ -982,7 +989,16 @@ func (s *GatewaySession) RunSignCommand(ctx context.Context, command string, pay
 		if command == "sign-tag" {
 			permission = sshpolicy.PermSignTag
 		}
-		message = fmt.Sprintf("missing %s. Run bx add '%s'", permission, permission)
+		message = "Baxter policy denies " + permission
+		for _, need := range remote.Need {
+			if need.Permission == permission && need.Target == "" {
+				message = permission + ": " + need.Ask.Text()
+				if ask != nil {
+					*ask = need.Ask
+				}
+				break
+			}
+		}
 	case errcode.LimitReached, errcode.RateLimited:
 		code = sshpolicy.SignExitRateLimited
 		if remote.RetryAfter > 0 {
@@ -1006,6 +1022,7 @@ func (s *GatewaySession) RunSignCommand(ctx context.Context, command string, pay
 }
 
 type signFailureContext struct {
+	ask            grantval.Ask
 	isTag          bool
 	refused        bool
 	requiresIntent bool
@@ -1024,14 +1041,14 @@ func mapSignServerFailure(code int, fctx signFailureContext, rawStderr string, s
 				&MissingSignTagGrantError{
 					Operation:      "tag signing",
 					Refused:        fctx.refused,
-					RequiresIntent: fctx.requiresIntent,
+					RequiresIntent: fctx.requiresIntent, Ask: fctx.ask,
 				}
 		}
 		return SignHelperResult{Action: SignHelperActionDone, ExitCode: code},
 			&MissingSignCommitGrantError{
 				Operation:      "commit signing",
 				Refused:        fctx.refused,
-				RequiresIntent: fctx.requiresIntent,
+				RequiresIntent: fctx.requiresIntent, Ask: fctx.ask,
 			}
 	case sshpolicy.SignExitRateLimited:
 		return SignHelperResult{Action: SignHelperActionDone, ExitCode: code},

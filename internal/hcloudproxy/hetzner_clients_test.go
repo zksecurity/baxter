@@ -7,9 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/config"
-	"github.com/zksecurity/baxter/internal/credservice"
 )
 
 // hetznerErrorCodes are the error codes of Hetzner's API as hcloud-go
@@ -79,7 +76,7 @@ func hcloudGoRetries(rec *httptest.ResponseRecorder) bool {
 // none, and hcloud-go retries the transient codes.
 func TestDenialCodesAreNotHetznerCodes(t *testing.T) {
 	h := newTestHarness(t)
-	readTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+	readTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 	for _, tc := range []struct {
 		name, method, path, body string
 		status                   int
@@ -105,7 +102,7 @@ func TestDenialCodesAreNotHetznerCodes(t *testing.T) {
 // a failing Hetzner API is: hcloud-go retries a plain 502 by its status.
 func TestUpstreamDenialRetriedLikeHetzner(t *testing.T) {
 	h := newTestHarness(t)
-	tok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"})
+	tok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"})
 	// Legacy server and modern assignee disagree: Baxter fails closed.
 	h.api.seed("staging", "/volumes", 25, "dev-vol-conflict", map[string]string{"env": "dev"}, map[string]any{
 		"server":   int64(10),
@@ -129,16 +126,14 @@ func TestUpstreamDenialRetriedLikeHetzner(t *testing.T) {
 }
 
 // A missing Hetzner permission that policy refuses says to ask the human,
-// carries refused in need, and names no bx add command.
+// carries refused in need, and names no bx request command.
 func TestRefusedHetznerGrantSaysAskTheHuman(t *testing.T) {
-	h := newTestHarnessWithConfig(t, nil, func(cfg *config.Config) {
-		cfg.CredentialGroups["all-hcloud"] = []string{"hcloud:read *", "hcloud:write *"}
-	})
+	h := newTestHarness(t)
 	identity := h.auth.admit(t)
-	writePair := credservice.PairInput{Permission: "hcloud:write", Target: "staging"}
-	if res, err := approveAccess(h.svc, t.Context(), credservice.RequestAccessInput{
-		Lifetime: "default", Identity: identity, Pairs: []credservice.PairInput{writePair},
-	}); err != nil || !res.GrantedImmediately {
+	writePair := fixturePair{Permission: "hcloud:write", Target: "staging"}
+	if res, err := approveAccess(h.svc, t, fixtureInput{
+		Identity: identity, Pairs: []fixturePair{writePair},
+	}); err != nil {
 		t.Fatalf("RequestAccess(hcloud:write) = %+v, %v", res, err)
 	}
 	writeTok := h.auth.bind(identity, writePair)
@@ -157,9 +152,9 @@ func TestRefusedHetznerGrantSaysAskTheHuman(t *testing.T) {
 	if got.Error.Code != "grant_missing" || len(got.Error.Need) != 1 || got.Error.Need[0] != want {
 		t.Fatalf("error = %+v, want grant_missing with need %+v", got.Error, want)
 	}
-	if !strings.HasSuffix(got.Error.Message, "Baxter policy does not allow it: ask the human") ||
-		strings.Contains(got.Error.Message, "bx add") {
-		t.Fatalf("message = %q, want ask the human and no bx add", got.Error.Message)
+	if !strings.HasSuffix(got.Error.Message, "Baxter policy denies this request. Tell the user") ||
+		strings.Contains(got.Error.Message, "bx request") {
+		t.Fatalf("message = %q, want ask the human and no bx request", got.Error.Message)
 	}
 }
 
@@ -167,7 +162,7 @@ func TestRefusedHetznerGrantSaysAskTheHuman(t *testing.T) {
 // that zone, with the pair to request.
 func TestDNSNotGrantedNamesZone(t *testing.T) {
 	h := newTestHarness(t)
-	writeTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+	writeTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 	rec := h.do(http.MethodPost, "/hcloud/staging/v1/zones/example.com/actions/change_ttl", writeTok, `{"ttl":600}`)
 	var got struct {
 		Error struct {
@@ -179,9 +174,9 @@ func TestDNSNotGrantedNamesZone(t *testing.T) {
 	if rec.Code != http.StatusForbidden || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
 		t.Fatalf("DNS write without a DNS grant = %d %q", rec.Code, rec.Body.String())
 	}
-	want := wireNeed{Permission: "hcloud:dns", Target: "staging/example.com"}
+	want := wireNeed{Refused: true, Permission: "hcloud:dns", Target: "staging/example.com"}
 	if got.Error.Code != "grant_missing" || len(got.Error.Need) != 1 || got.Error.Need[0] != want ||
-		!strings.HasSuffix(got.Error.Message, "; run: bx add 'hcloud:dns=staging/example.com'") {
+		!strings.HasSuffix(got.Error.Message, "; Baxter policy denies this request. Tell the user") {
 		t.Fatalf("error = %+v, want grant_missing naming %+v", got.Error, want)
 	}
 }

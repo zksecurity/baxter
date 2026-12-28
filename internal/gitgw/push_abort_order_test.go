@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"golang.org/x/crypto/ssh"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
@@ -195,21 +197,10 @@ func (a *revokeOnAuth) SessionLive(id string) (<-chan struct{}, bool) {
 }
 
 func testPushGrantEndOrder(t *testing.T, phase pushEndPhase) {
-	repo := concOwner + "/" + concRepo
 	cfg := &config.Config{
 		Instance:  "git-push-abort-order-test",
 		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-		CredentialGroups: map[string][]string{
-			"write": {
-				"github:contents:write " + repo + "@agent/{agent}/*",
-				"github:contents:write " + repo + "@feat/*",
-			},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:approver"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:approver"}},
-			"write":                    {Principals: []string{"user:approver"}},
-		},
+		Owner:     "approver", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 	}
 	mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), auditlog.New(io.Discard, 50), credservice.WithGitHubRepoResolver(githubrepo.Resolve))
 	if err != nil {
@@ -225,38 +216,27 @@ func testPushGrantEndOrder(t *testing.T, phase pushEndPhase) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	own := repo + "@" + identity.BranchPrefix().String() + "*"
-	req, err := mgr.RequestAccess(ctx, credservice.RequestAccessInput{Identity: identity, Pairs: []credservice.PairInput{
-		{Permission: "github:contents:write", Target: own},
-		{Permission: "github:contents:write", Target: repo + "@feat/*"},
-	}})
-	if err != nil || req.Status != credservice.RequestPending {
-		t.Fatalf("request access: %+v, %v", req, err)
-	}
-	view, err := mgr.ApprovePageView(ctx, req.RequestID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mgr.ApproveRequest(credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, view.Terms), view.RequestNonce), req.RequestID, "approver", nil); err != nil {
-		t.Fatal(err)
-	}
+	req := policytest.Approve(t, mgr, identity, strings.Join([]string{pushPolicy(identity.BranchPrefix().String() + "x"), pushPolicy("feat/x")}, "\n"))
 	ownRef := "refs/heads/" + identity.BranchPrefix().String() + "x"
 	featRef := "refs/heads/feat/x"
-	// The grant the operation is admitted under, and the one backing only
-	// the other ref.
-	admitted, err := mgr.AuthorizeGitPush(credservice.WithoutGrantActivity(ctx), req.SessionID, concOwner, concRepo)
+	// Warm up each exact decision before asking which one admitted the stream.
+	ids := make([]string, 0, 2)
+	for _, ref := range []string{ownRef, featRef} {
+		target := grants.Target{Kind: grants.TargetRepoBranch, Branch: strings.TrimPrefix(ref, "refs/heads/")}
+		res, err := mgr.AuthorizeGitPush(ctx, req.SessionID, concOwner, concRepo, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, res.GrantID)
+	}
+	admitted, err := mgr.AuthorizeGitPush(ctx, req.SessionID, concOwner, concRepo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var other string
-	for _, ref := range []string{ownRef, featRef} {
-		target := grants.Target{Kind: grants.TargetRepoBranch, Branch: strings.TrimPrefix(ref, "refs/heads/")}
-		res, err := mgr.AuthorizeGitPush(credservice.WithoutGrantActivity(ctx), req.SessionID, concOwner, concRepo, target)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.GrantID != admitted.GrantID {
-			other = res.GrantID
+	for _, id := range ids {
+		if id != admitted.GrantID {
+			other = id
 		}
 	}
 	if other == "" {

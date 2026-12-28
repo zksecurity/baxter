@@ -170,7 +170,7 @@ func TestRunSignHelperServerDecidedSigning(t *testing.T) {
 		if missingErr.Refused || missingErr.RequiresIntent {
 			t.Fatalf("missingErr = %+v, want Refused=false RequiresIntent=false", missingErr)
 		}
-		for _, want := range []string{"commit signing", "bx add sign:commit", "git commit --no-gpg-sign", "commit.gpgSign=false"} {
+		for _, want := range []string{"commit signing", "Baxter policy denies this request", "git commit --no-gpg-sign", "commit.gpgSign=false"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q missing %q", err.Error(), want)
 			}
@@ -232,7 +232,7 @@ func TestRunSignHelperServerDecidedSigning(t *testing.T) {
 		if !errors.As(err, &missingErr) || !errors.Is(err, ErrMissingSignTagGrant) || !missingErr.Refused {
 			t.Fatalf("err = %v (%+v), want MissingSignTagGrantError{Refused:true}", err, missingErr)
 		}
-		if strings.Contains(err.Error(), "bx add") || !strings.Contains(err.Error(), "Baxter policy does not allow it: ask the human") {
+		if strings.Contains(err.Error(), "bx request") || !strings.Contains(err.Error(), "Baxter policy denies this request. Tell the user") {
 			t.Fatalf("unexpected refused tag error: %q", err.Error())
 		}
 	})

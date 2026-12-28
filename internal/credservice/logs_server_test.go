@@ -25,6 +25,7 @@ type logsServer struct {
 	returned chan struct{}
 	identity Identity
 	auth     *AuthorizationResult
+	intent   string
 }
 
 func newLogsServer(t *testing.T, windowBytes int, http2 bool) *logsServer {
@@ -58,7 +59,7 @@ func newLogsServer(t *testing.T, windowBytes int, http2 bool) *logsServer {
 // grant approves gateway:logs for the reader.
 func (ls *logsServer) grant(t *testing.T) {
 	t.Helper()
-	grantLogs(t, ls.m, ls.reader)
+	ls.intent = grantLogs(t, ls.m, ls.reader).IntentID
 	// A release ends the identity's session; admit the peer afresh.
 	ls.identity = admitTestPeer(t, ls.m, ls.reader)
 	auth, err := ls.m.Authorize(WithoutGrantActivity(t.Context()), ls.identity, logpolicy.Pair())
@@ -70,7 +71,7 @@ func (ls *logsServer) grant(t *testing.T) {
 
 // revoke revokes the reader's gateway:logs grant as an approver.
 func (ls *logsServer) revoke() error {
-	return ls.m.RevokeGrant(context.Background(), ls.auth.SessionID, ls.auth.GrantID, concApprover, nil)
+	return ls.m.RevokeIntent(context.Background(), ls.auth.SessionID, ls.intent, concApprover, nil)
 }
 
 // release releases all of the reader's access, as bx rm --all does.

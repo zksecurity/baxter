@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
@@ -33,10 +32,8 @@ func TestRawDeliveryEndsWithAccess(t *testing.T) {
 	t.Cleanup(func() { _ = m.Close() })
 	p, id := enrollTestPeer(t, m)
 	ref, _ := storeSecret(t, m, p, "stored-canary", "for a test")
-	grant := rawRequest(t, m, p, `{"permission":"token:raw","target":"deploy","max_redemptions":5}`, http.StatusOK)
-	last := func() submission {
-		return rawRequest(t, m, p, `{"permission":"token:raw","target":"backup","max_redemptions":1}`, http.StatusOK)
-	}
+	grant := approveRules(t, m, id, `allow() :- request("secret.raw","deploy").`)
+	approveRules(t, m, id, `allow() :- request("secret.redeem","bxref:stored/`+ref+`").`)
 	session := func() string {
 		snap, err := m.StatusSnapshot(t.Context())
 		if err != nil {
@@ -44,21 +41,18 @@ func TestRawDeliveryEndsWithAccess(t *testing.T) {
 		}
 		return snap.Sessions[0].ID
 	}()
-	last()
 	for _, tc := range []struct {
 		name, item, value string
 		end               func() error
 		delivered         bool
 	}{
 		{"nothing ends", `{"secret":"deploy","max_value_bytes":32}`, rawTestValue, func() error { return nil }, true},
-		// Spending the last use ends the grant too, and is no reason to keep the value back.
-		{"the last use", `{"secret":"backup","max_value_bytes":32}`, "backup-canary", func() error { return nil }, true},
 		{"the secret is deleted", `{"stored":"` + ref + `","max_value_bytes":32}`, "stored-canary", func() error {
 			_, err := m.DeleteStoredSecrets(t.Context(), id.ID(), "", "approver-1", nil)
 			return err
 		}, false},
 		{"the grant is revoked", `{"secret":"deploy","max_value_bytes":32}`, rawTestValue, func() error {
-			return m.RevokeGrant(t.Context(), session, grant.Pairs[0].GrantID, "approver-1", nil)
+			return m.RevokeIntent(t.Context(), session, grant, "approver-1", nil)
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,15 +74,14 @@ func TestRawDeliveryEndsWithAccess(t *testing.T) {
 // The same for the result of an operation on a provider.
 func TestOperationDeliveryEndsWithGrant(t *testing.T) {
 	cfg := concConfig(t)
-	cfg.CredentialGroups["reads"] = []string{"github:contents:read acme/*"}
-	cfg.Access["reads"] = &config.AccessEntry{None: true}
 	m := newConcManager(t, cfg)
 	peer, id := enrollTestPeer(t, m)
-	res, err := m.RequestAccess(t.Context(), RequestAccessInput{Identity: id, Lifetime: "1h", Pairs: []PairInput{{Permission: "github:contents:read", Target: "acme/widgets"}}})
+	approveRules(t, m, id, readWidgets)
+	pair := concPair(t, "github:contents:read", "acme/widgets")
+	res, err := m.Authorize(t.Context(), id, pair)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pair := concPair(t, "github:contents:read", "acme/widgets")
 	op := JSONAgentOperation(1<<10, 1<<20, func(ctx context.Context, identity Identity, _ struct{}) (string, error) {
 		auth, err := m.Authorize(ctx, identity, pair)
 		if err != nil {

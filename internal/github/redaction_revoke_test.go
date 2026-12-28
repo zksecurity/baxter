@@ -35,21 +35,17 @@ func (a *hookedAuth) Authorize(ctx context.Context, id credservice.Identity, pai
 	return auth, err
 }
 
-func redactionManager(t *testing.T, standing string) *credservice.Manager {
+func redactionManager(t *testing.T, configured string) *credservice.Manager {
 	t.Helper()
 	cfg := &config.Config{
-		Instance:         "gw1",
-		CredentialGroups: map[string][]string{"github": {"github:* *", "github:projects:read *", "github:projects:write *"}},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermRevoke: {Principals: []string{"user:" + liveApprover}},
-			"github":                 {Principals: []string{"user:" + liveApprover}},
-		},
+		Instance: "gw1",
+		Owner:    liveApprover, Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
 		GitHub:    githubpolicy.GitHubConfig{Token: secret.New(liveGitHubToken)},
 	}
-	if standing != "" {
-		cfg.CredentialGroups["standing"] = []string{standing}
-		cfg.Access["standing"] = &config.AccessEntry{None: true}
+	if configured != "" {
+		perm, target, _ := strings.Cut(configured, " ")
+		cfg.Clients[enrolled.Client] = config.ClientConfig{Policy: cfg.Clients[enrolled.Client].Policy + "\n" + livePolicy(t, [2]string{perm, target})}
 	}
 	mgr, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), nil, credservice.WithGitHubRepoResolver(func(context.Context, string) (int64, error) {
 		return 1001, nil
@@ -142,7 +138,7 @@ func redactionGitHub(t *testing.T, r *http.Request, body []byte) *http.Response 
 
 // TestRedactedReadRefusedAfterRevoke: what a read shows of another repository
 // or project is under that one's own access. When it ends before the answer,
-// by a revoke or because a standing rule went away, the read is refused, also
+// by a revoke or because a configured rule went away, the read is refused, also
 // though the access to what the agent named goes on.
 func TestRedactedReadRefusedAfterRevoke(t *testing.T) {
 	view := func(id credservice.Identity) IssueViewInput {
@@ -206,7 +202,7 @@ func TestRedactedReadRefusedAfterRevoke(t *testing.T) {
 				return s.PRList(ctx, id, api.PRListInput{Repo: "acme/widgets", Fields: []string{"number", "projectItems"}})
 			}},
 	} {
-		for _, access := range []string{"grant", "standing"} {
+		for _, access := range []string{"grant", "client policy"} {
 			for _, end := range []bool{false, true} {
 				name := tc.name + "/" + access + "/goes on"
 				if end {
@@ -214,13 +210,13 @@ func TestRedactedReadRefusedAfterRevoke(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					other := tc.other[0] + " " + tc.other[1]
-					standing := ""
-					if access == "standing" {
-						standing = other
+					configured := ""
+					if access == "client policy" {
+						configured = other
 					}
-					mgr := redactionManager(t, standing)
-					id := grantLive(t, mgr, credservice.Identity{}, tc.root).identity
-					if standing == "" {
+					mgr := redactionManager(t, configured)
+					id := grantLive(t, mgr, credservice.Identity{}, tc.root, [2]string{githubpolicy.PermProjectsResolve, ""}).identity
+					if configured == "" {
 						grantLive(t, mgr, id, tc.other)
 					}
 					if tc.also[0] != "" {
@@ -236,7 +232,7 @@ func TestRedactedReadRefusedAfterRevoke(t *testing.T) {
 						if !end {
 							return
 						}
-						// A reload that removes a standing rule ends its record the same way.
+						// A reload that removes a configured rule ends its record the same way.
 						if err := mgr.RevokeGrant(context.Background(), held.SessionID, held.GrantID, liveApprover, nil); err != nil {
 							t.Error(err)
 						}

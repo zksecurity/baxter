@@ -197,8 +197,6 @@ func authFailureStderr(err error, pair grants.Pair) string {
 		return "Baxter: session ended\n"
 	case errors.As(err, &autoRL):
 		return "Baxter: " + autoRL.Error() + "\n"
-	case errors.Is(err, credservice.ErrStandingLimit):
-		return "Baxter: standing access limit reached: every standing access record of this identity is in use; retry when one of its operations or bearers ends\n"
 	case errors.Is(err, credservice.ErrActiveIdentityLimit):
 		return "Baxter: this client has too many active identities; release unused access and retry\n"
 	case errors.Is(err, credservice.ErrConfigChanged):

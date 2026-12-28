@@ -80,22 +80,6 @@ func (s *pairGrantSpec) resolve(lt config.GrantLifetime) {
 	}
 }
 
-// validLifetime reports whether lifetime is default, never or a positive
-// duration of at most 365d, regardless of any pair's maximum.
-func validLifetime(lifetime string) bool {
-	_, err := parseGrantSpec(lifetime, nil, config.GrantLifetime{Idle: time.Hour})
-	return err == nil
-}
-
-// defaultTermText describes what a grant gets without --lifetime under lt,
-// for advice shown to agents.
-func defaultTermText(lt config.GrantLifetime) string {
-	if lt.Idle > 0 {
-		return "the idle timeout of " + grantval.FormatLifetime(lt.Idle)
-	}
-	return "a fixed lifetime of " + grantval.FormatLifetime(lt.Max)
-}
-
 func earliestDeadline(a, b time.Time) time.Time {
 	if a.IsZero() || (!b.IsZero() && b.Before(a)) {
 		return b
@@ -177,10 +161,5 @@ func lifetimesCapability(cfg *config.Config, client string) LifetimesCapability 
 	}
 	global := cfg.GatewayLifetime()
 	res := LifetimesCapability{Idle: idle(global.Idle), Max: maximum(global.Max)}
-	for _, r := range cfg.RuleLifetimes(client) {
-		res.Rules = append(res.Rules, RuleLifetimeTerm{
-			Permission: r.Permission, Target: r.Target, Idle: idle(r.Idle), Max: maximum(r.Max),
-		})
-	}
 	return res
 }

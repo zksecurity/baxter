@@ -72,13 +72,7 @@ func TestSSHStartupWithGitDisabledDoesNotPanic(t *testing.T) {
 		GitHub: githubpolicy.GitHubConfig{
 			Identity: githubpolicy.GitIdentity{Name: "Owner", Email: "owner@example.com"},
 		},
-		CredentialGroups: map[string][]string{
-			"ssh-ops": {"sign:commit", "ssh:box:ops:exec"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermRevoke: {Principals: []string{"user:ops"}},
-			"ssh-ops":                {Principals: []string{"none"}},
-		},
+		Owner: "ops", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `allow() :- request("sign.commit").`}},
 		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
 		LoadedAt:  time.Now().UTC(),
 	}

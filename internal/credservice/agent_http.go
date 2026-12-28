@@ -46,33 +46,6 @@ type apiProblem struct {
 	ItemURL      string       `json:"item_url,omitzero"`
 }
 
-type requestOptions struct {
-	Lifetime       string `json:"lifetime,omitzero"`
-	Refresh        *bool  `json:"refresh,omitzero"`
-	MaxRedemptions *int   `json:"max_redemptions,omitzero"`
-}
-
-type requestBody struct {
-	Pairs    []PairInput        `json:"pairs,omitempty"`
-	Intent   *CreateIntentInput `json:"intent,omitzero"`
-	Defaults requestOptions     `json:"defaults,omitzero"`
-}
-
-type submission struct {
-	Status            RequestState        `json:"status"`
-	Pairs             []RequestPairResult `json:"pairs"`
-	RequestID         string              `json:"request_id,omitempty"`
-	PendingID         string              `json:"pending_id,omitempty"`
-	IntentID          string              `json:"intent_id,omitempty"`
-	IntentLifetime    string              `json:"intent_lifetime,omitempty"`
-	IntentMaxLifetime string              `json:"intent_max_lifetime,omitempty"`
-	IntentRefresh     *bool               `json:"intent_refresh,omitzero"`
-	ApprovalURL       string              `json:"approval_url,omitempty"`
-	// ExpiresAt is when the pending request expires undecided; set only
-	// while the request is pending.
-	ExpiresAt time.Time `json:"expires_at,omitzero"`
-}
-
 // AgentHandler serves only Baxter's agent control routes.
 func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Handler {
 	providers := make(map[string]AgentOperation)
@@ -102,10 +75,7 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 			route = routeLogs
 		case path == routeRequests:
 			route = routeRequests
-			switch r.Method {
-			case http.MethodPost:
-				method = http.MethodPost
-			case http.MethodDelete:
+			if r.Method == http.MethodDelete {
 				method = http.MethodDelete
 			}
 		case path == routeIntents:
@@ -157,7 +127,7 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 		if r.Method != method {
 			allow := method
 			if route == routeRequests {
-				allow = "GET, POST, DELETE"
+				allow = "GET, DELETE"
 			} else if route == routeIntents {
 				allow = "GET, POST"
 			} else if route == routeBearers+"/{id}" {
@@ -180,8 +150,8 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 			}
 		}()
 		start := time.Now()
-		wantFence := (route == routeRequests || route == routeIntents || route == routeTokenize) && r.Method == http.MethodPost
-		countSubmission := (route == routeRequests || route == routeIntents) && r.Method == http.MethodPost
+		wantFence := (route == routeIntents || route == routeTokenize) && r.Method == http.MethodPost
+		countSubmission := route == routeIntents && r.Method == http.MethodPost
 		identity, fence, err := m.admit(r, wantFence, countSubmission)
 		// Every agent call is one operation: the grants it is authorized
 		// under stay held until it has answered.
@@ -318,34 +288,6 @@ func (m *Manager) serveControl(w http.ResponseWriter, r *http.Request, identity 
 				return writeOperationError(w, err)
 			}
 			return jsonResponse(w, http.StatusOK, res)
-		}
-		if r.Method == http.MethodPost {
-			var in requestBody
-			if status := readBoundedControlJSON(w, r, &in, maxControlBody, true); status != 0 {
-				return status
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-			defer cancel()
-			res, err := c.requestAccess(ctx, RequestAccessInput{
-				Identity: identity, Pairs: in.Pairs, Intent: in.Intent, Lifetime: in.Defaults.Lifetime, Refresh: in.Defaults.Refresh,
-				MaxRedemptions: in.Defaults.MaxRedemptions, public: true,
-			}, fence)
-			if err != nil {
-				return writeOperationError(w, err)
-			}
-			sub := submission{
-				Status: res.Status, Pairs: res.Outcomes, RequestID: res.RequestID, PendingID: res.PendingID, IntentID: res.IntentID, ApprovalURL: res.ApproveURL,
-			}
-			if res.IntentID != "" {
-				sub.IntentLifetime = res.IntentLifetime
-				sub.IntentMaxLifetime = res.IntentMaxLifetime
-				refresh := res.IntentRefresh
-				sub.IntentRefresh = &refresh
-			}
-			if res.Status == RequestPending {
-				sub.ExpiresAt = res.ExpiresAt.UTC()
-			}
-			return jsonResponse(w, http.StatusOK, sub)
 		}
 		limit := maxRequestPage
 		if value := query.Get("limit"); value != "" {
@@ -491,6 +433,10 @@ func writeControlProblem(w http.ResponseWriter, status int, problem apiProblem) 
 }
 
 func writeOperationError(w http.ResponseWriter, err error) int {
+	var missing *MissingGrantError
+	if errors.As(err, &missing) {
+		return writeControlError(w, http.StatusForbidden, errcode.PermissionDenied, MissingGrantMessage(missing.Pair, missing.AdviceFor(0)), nil)
+	}
 	var auth *enroll.APIError
 	var batch *batchError
 	var intentErr *intentValidationError
@@ -568,8 +514,6 @@ func writeOperationError(w http.ResponseWriter, err error) int {
 	case errors.As(err, &autoRL):
 		w.Header().Set("Retry-After", strconv.Itoa(autoRL.RetryAfterSeconds()))
 		return writeControlError(w, http.StatusTooManyRequests, errcode.LimitReached, autoRL.Error(), nil)
-	case errors.Is(err, ErrStandingLimit):
-		return writeControlError(w, http.StatusTooManyRequests, errcode.LimitReached, "Standing access limit reached: all 512 of this identity's standing access records are in use by running operations or bearers. Try again when one ends.", nil)
 	case errors.Is(err, errLiveGrantLimit):
 		return writeControlError(w, http.StatusTooManyRequests, errcode.LimitReached, "This identity has too many live grants. Release unused grants and try again.", nil)
 	case errors.Is(err, ErrActiveIdentityLimit):

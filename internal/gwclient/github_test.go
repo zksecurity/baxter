@@ -7,15 +7,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os/exec"
 	"strings"
 	"testing"
-	"unicode"
+
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/github/githubapi"
 	"github.com/zksecurity/baxter/internal/gwcompat"
-	"github.com/zksecurity/baxter/internal/strictjson"
 	"github.com/zksecurity/baxter/internal/tlsutil"
 )
 
@@ -61,22 +60,9 @@ func TestEncodeGitHubRequestEscapedCapAndErrorClassification(t *testing.T) {
 	if !grantErr.isMissingGrant() {
 		t.Fatal("expected isMissingGrant true")
 	}
-	wantHint := `run: bx add 'github:pull-requests:write=Acme/widgets' 'github:contents:write=Acme/widgets@agent/app/fix$(id);it'\''s&ok' 'github:contents:write=Acme/widgets@tag:v1 delete'`
-	gotHint := grantErr.grantHint()
-	if gotHint != wantHint {
-		t.Fatalf("unexpected grant hint:\n got: %s\nwant: %s", gotHint, wantHint)
+	if got := grantErr.grantHint(); got != grantval.AskNobody.Text() {
+		t.Errorf("untrusted arguments in hint: %q", got)
 	}
-	// Execute the rendered command's arguments in /bin/sh to verify zero shell expansion/injection.
-	shCmd := strings.TrimPrefix(gotHint, "run: bx add ")
-	shOut, err := exec.Command("/bin/sh", "-c", "for a in "+shCmd+"; do printf '%s\\n' \"$a\"; done").CombinedOutput()
-	if err != nil {
-		t.Fatalf("/bin/sh parse of hint failed: %v (%s)", err, shOut)
-	}
-	wantSh := "github:pull-requests:write=Acme/widgets\ngithub:contents:write=Acme/widgets@agent/app/fix$(id);it's&ok\ngithub:contents:write=Acme/widgets@tag:v1 delete\n"
-	if string(shOut) != wantSh {
-		t.Fatalf("/bin/sh evaluated args = %q, want %q", string(shOut), wantSh)
-	}
-
 	policyErr := &RemoteAPIError{Status: http.StatusForbidden, Code: errcode.PermissionDenied}
 	if IsAuthenticationError(policyErr) {
 		t.Fatal("permission_denied must not be classified as authentication error")
@@ -204,128 +190,15 @@ func TestEncodeGitHubRequestRejectsInvalidUTF8(t *testing.T) {
 	}
 }
 
-func TestFormatGrantHintShellPortabilityCorpus(t *testing.T) {
-	corpus := []struct {
-		name        string
-		target      string
-		validGitHub bool
-		noCommand   bool
-		wantEscape  string
-	}{
-		{name: "ascii", target: "Acme/widgets@main", validGitHub: true},
-		{name: "nbsp", target: "Acme/widgets@main\u00a0", validGitHub: true},
-		{name: "zwj", target: "Acme/widgets@a\u200db", validGitHub: true, noCommand: true, wantEscape: `Acme/widgets@a\u200db`},
-		{name: "variation_selector", target: "Acme/widgets@review\ufe0f", validGitHub: true, noCommand: true, wantEscape: `Acme/widgets@review\ufe0f`},
-		{name: "default_ignorable", target: "Acme/widgets@main\u115f", validGitHub: true, noCommand: true, wantEscape: `Acme/widgets@main\u115f`},
-		{name: "line_separator_u2028", target: "Acme/widgets@a\u2028b", validGitHub: true, noCommand: true, wantEscape: `Acme/widgets@a\u2028b`},
-		{name: "paragraph_separator_u2029", target: "Acme/widgets@a\u2029b", validGitHub: true, noCommand: true, wantEscape: `Acme/widgets@a\u2029b`},
-		{name: "tag_rune_e0001", target: "Acme/widgets@a\U000e0001b", validGitHub: true, noCommand: true, wantEscape: `Acme/widgets@a\U000e0001b`},
-		{name: "single_quote", target: "Acme/widgets@it's", validGitHub: true},
-		{name: "backslash", target: `Acme/widgets@a\b`, validGitHub: false},
-		{name: "dollar", target: "Acme/widgets@a$HOME", validGitHub: true},
-		{name: "newline", target: "Acme/widgets@a\nb", validGitHub: false, noCommand: true, wantEscape: `Acme/widgets@a\u000ab`},
-	}
-
-	shells := []string{"sh", "bash"}
-	locales := []string{"C", "C.UTF-8"}
-
-	for _, tc := range corpus {
-		t.Run(tc.name, func(t *testing.T) {
-			need := GrantNeed{Permission: "github:contents:write", Target: tc.target}
-			hint := formatGrantHintNeeds([]GrantNeed{need})
-			if hint == "" {
-				t.Fatalf("formatGrantHintNeeds(%q) returned empty hint", tc.target)
-			}
-
-			if tc.validGitHub {
-				rawBody, err := strictjson.Marshal(map[string]any{
-					"error": map[string]any{
-						"code":    "grant_missing",
-						"message": "missing",
-						"need":    []GrantNeed{need},
-					},
-				})
-				if err != nil {
-					t.Fatalf("marshal error envelope: %v", err)
-				}
-				grantErr := parseRemoteAPIError(&http.Response{StatusCode: http.StatusForbidden, Header: make(http.Header)}, rawBody)
-				if len(grantErr.Need) != 1 || grantErr.Need[0] != need {
-					t.Fatalf("parseRemoteAPIError Need = %+v, want [%+v]", grantErr.Need, need)
-				}
-				gotHint := grantErr.grantHint()
-				if gotHint != hint {
-					t.Fatalf("FormatGrantHint = %q, want %q", gotHint, hint)
-				}
-				if formatted := FormatGitHubAPIError(grantErr); !strings.Contains(formatted, gotHint) {
-					t.Fatalf("FormatGitHubAPIError missing hint:\n got: %s\nwant substring: %s", formatted, gotHint)
-				}
-			}
-
-			if tc.noCommand {
-				if strings.Contains(hint, "run: bx add") {
-					t.Fatalf("control/format target emitted a shell command: %q", hint)
-				}
-				if !strings.Contains(hint, "invisible characters") {
-					t.Fatalf("no-command hint does not mention invisible characters: %q", hint)
-				}
-				if !strings.Contains(hint, tc.wantEscape) {
-					t.Fatalf("no-command hint missing visible escape %q: %q", tc.wantEscape, hint)
-				}
-				for _, r := range hint {
-					if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Variation_Selector, r) ||
-						unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || r == '\u2028' || r == '\u2029' {
-						t.Fatalf("no-command hint emitted raw control/format/separator rune U+%04X in %q", r, hint)
-					}
-				}
-				const jsonMarker = "use bx add --json - with "
-				idx := strings.Index(hint, jsonMarker)
-				if idx < 0 {
-					t.Fatalf("no-command hint missing JSON payload marker: %q", hint)
-				}
-				var parsed struct {
-					Pairs []GrantNeed `json:"pairs"`
-				}
-				if err := strictjson.Unmarshal([]byte(hint[idx+len(jsonMarker):]), &parsed); err != nil {
-					t.Fatalf("unmarshal hint JSON payload: %v (hint=%q)", err, hint)
-				}
-				if len(parsed.Pairs) != 1 || parsed.Pairs[0] != need {
-					t.Fatalf("decoded hint JSON pairs = %+v, want [%+v]", parsed.Pairs, need)
-				}
-				return
-			}
-
-			const prefix = "run: bx add "
-			if !strings.HasPrefix(hint, prefix) {
-				t.Fatalf("printable target hint = %q, want prefix %q", hint, prefix)
-			}
-			if strings.Contains(hint, "$'") {
-				t.Fatalf("hint must use POSIX single-quoting, not ANSI-C $'...': %q", hint)
-			}
-			shArg := strings.TrimPrefix(hint, prefix)
-			wantArg := need.Permission + "=" + need.Target
-			for _, shellName := range shells {
-				shellBin, err := exec.LookPath(shellName)
-				if err != nil {
-					t.Logf("skipping %s: %v", shellName, err)
-					continue
-				}
-				for _, locale := range locales {
-					cmd := exec.Command(shellBin, "-c", "set -- "+shArg+"; [ $# -eq 1 ] && printf '%s' \"$1\"")
-					cmd.Env = []string{"LC_ALL=" + locale, "HOME=/should-not-expand"}
-					out, err := cmd.CombinedOutput()
-					if err != nil {
-						t.Fatalf("%s (%s) eval of %q failed: %v (%q)", shellName, locale, hint, err, out)
-					}
-					if string(out) != wantArg {
-						t.Fatalf("%s (%s) evaluated %q to %q (%x), want %q (%x)",
-							shellName, locale, hint, string(out), out, wantArg, []byte(wantArg))
-					}
-				}
-			}
-		})
+// User-controlled ref names never become arguments in policy instructions.
+func TestGrantHintOmitsTargets(t *testing.T) {
+	for _, target := range []string{"o/r@work/$HOME", "o/r@foo'bar", "o/r@$(id)", "o/r@ok\n\x1b[34m"} {
+		got := formatGrantHintNeeds([]GrantNeed{{Permission: "github:contents:write", Target: target, Ask: grantval.AskPolicy}})
+		if got != grantval.AskPolicy.Text() {
+			t.Errorf("%q: %q", target, got)
+		}
 	}
 }
-
 func TestEncodeGitHubRequestDistinguishesUTF8FromSyntaxErrors(t *testing.T) {
 	// Invalid UTF-8 in a string or raw JSON value maps to ErrInvalidUTF8 only.
 	for _, tc := range []struct {

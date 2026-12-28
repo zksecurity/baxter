@@ -5,17 +5,19 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/zksecurity/baxter/internal/grants/grantval"
+
 	"github.com/zksecurity/baxter/internal/credservice"
 )
 
 // Policy denials use Hetzner's JSON error shape so hcloud prints the
 // message (a plain-text body is shown only as a status code). A missing
 // grant uses grant_missing, names the pair in need and ends the message
-// with the bx add command; other denials keep a code for their status.
+// with a refusal; other denials keep a code for their status.
 func TestPolicyDenialBody(t *testing.T) {
 	h := newTestHarness(t)
-	readTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
-	writeTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:write", Target: "staging"})
+	readTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
+	writeTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:write", Target: "staging"})
 
 	type body struct {
 		Error struct {
@@ -32,17 +34,17 @@ func TestPolicyDenialBody(t *testing.T) {
 		{
 			name: "write", method: http.MethodPost, path: "/hcloud/staging/v1/servers/10/actions/poweroff", tok: readTok,
 			status: http.StatusForbidden, code: "grant_missing", perm: "hcloud:write",
-			message: "write operation requires hcloud:write grant; run: bx add 'hcloud:write=staging'",
+			message: "write operation requires hcloud:write grant; Baxter policy denies this request. Tell the user",
 		},
 		{
 			name: "dangerous", method: http.MethodPost, path: "/hcloud/staging/v1/images/10/actions/change_protection", tok: writeTok,
 			req: `{"delete":false}`, status: http.StatusForbidden, code: "grant_missing", perm: "hcloud:dangerous",
-			message: "dangerous operation requires hcloud:dangerous grant matching write scope; run: bx add 'hcloud:dangerous=staging'",
+			message: "dangerous operation requires hcloud:dangerous grant matching write scope; Baxter policy denies this request. Tell the user",
 		},
 		{
 			name: "storage_read", method: http.MethodGet, path: "/hetzner/staging/v1/storage_boxes", tok: writeTok,
 			status: http.StatusForbidden, code: "grant_missing", perm: "hetzner:storage:read",
-			message: "grant does not permit read operations; run: bx add 'hetzner:storage:read=staging'",
+			message: "grant does not permit read operations; Baxter policy denies this request. Tell the user",
 		},
 		{
 			name: "refused", method: http.MethodGet, path: "/hcloud/staging/v1/servers", tok: readTok, req: `{"x":1}`,
@@ -65,7 +67,7 @@ func TestPolicyDenialBody(t *testing.T) {
 				}
 				return
 			}
-			if len(got.Error.Need) != 1 || got.Error.Need[0] != (credservice.GrantNeed{Permission: tc.perm, Target: "staging"}) {
+			if len(got.Error.Need) != 1 || got.Error.Need[0] != (credservice.GrantNeed{Refused: true, Ask: grantval.AskNobody, Permission: tc.perm, Target: "staging"}) {
 				t.Fatalf("need = %+v, want %s=staging", got.Error.Need, tc.perm)
 			}
 		})

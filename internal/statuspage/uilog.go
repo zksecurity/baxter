@@ -55,11 +55,9 @@ var operatorUILogEvents = map[string]struct{}{
 	"gateway_locked":                 {},
 	"gateway_shutting_down":          {},
 	"gateway_unlocked":               {},
-	"grant_approved":                 {},
 	"grant_revoked":                  {},
 	"grant_revoked_policy_change":    {},
 	"intent_approved":                {},
-	"intent_cache_cleared":           {},
 	"intent_revoked":                 {},
 	"intent_revoked_policy_change":   {},
 	"session_revoked":                {},
@@ -67,7 +65,6 @@ var operatorUILogEvents = map[string]struct{}{
 	"status_cert_reloaded":           {},
 	"status_listener_started":        {},
 	"stored_secret_deleted_by_owner": {},
-	"stored_secret_shared":           {},
 }
 
 // unattributedUILogEvents are allowlisted /log events that occur without an
@@ -81,7 +78,6 @@ var unattributedUILogEvents = map[string]struct{}{
 	"grant_revoke_denied":         {},
 	"hcloud_proxy_panic":          {},
 	"http_handler_panic":          {},
-	"intent_cache_clear_denied":   {},
 	"intent_revoke_denied":        {},
 	"session_revoke_denied":       {},
 	"ssh_auth_rejected":           {},

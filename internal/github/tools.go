@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zksecurity/baxter/internal/decider"
+
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/credservice"
 	api "github.com/zksecurity/baxter/internal/github/githubapi"
@@ -328,6 +330,16 @@ func (s *Service) authorizePair(ctx context.Context, identity credservice.Identi
 // authorizeToolPair is authorizePair with the target's origin; see
 // targetChoice.
 func (s *Service) authorizeToolPair(ctx context.Context, identity credservice.Identity, tool string, pair grants.Pair, choice targetChoice) (*credservice.AuthorizationResult, error) {
+	// Use the same read operation names as the native GitHub proxy.
+	switch pair.Permission {
+	case githubpolicy.PermIssuesRead, githubpolicy.PermPullRequestsRead, githubpolicy.PermContentsRead, githubpolicy.PermActionsRead:
+		op := map[string]string{"issue_view": "gh.issue.view", "issue_list": "gh.issue.list", "pr_view": "gh.pr.view", "pr_list": "gh.pr.list", "pr_diff": "gh.pr.diff", "repo_view": "gh.repo.view", "ci_runs": "gh.run.list", "ci_log": "gh.run.log"}[tool]
+		if op != "" {
+			ctx = credservice.WithGitHubOperation(ctx, op, nil)
+		} else {
+			ctx = linkedRead(ctx, pair)
+		}
+	}
 	auth, err := s.authorizeForTool(ctx, identity, pair, choice)
 	if err != nil {
 		s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
@@ -358,7 +370,7 @@ func (s *Service) IssueComment(ctx context.Context, in IssueCommentInput) (*api.
 		Permission: githubpolicy.PermIssuesWrite,
 		Target:     grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: repo},
 	}
-	auth, err := s.authorizePair(ctx, in.Identity, "issue_comment", pair)
+	auth, err := s.authorizePair(numberedWrite(ctx, "gh.issue.comment", in.Number), in.Identity, "issue_comment", pair)
 	if err != nil {
 		return nil, err
 	}
@@ -377,7 +389,7 @@ func (s *Service) IssueComment(ctx context.Context, in IssueCommentInput) (*api.
 		return nil, pullRequestNotIssue(in.Number, owner, repo, "comment")
 	}
 
-	auth, err = s.authorizePair(ctx, in.Identity, "issue_comment", pair)
+	auth, err = s.authorizePair(numberedWrite(ctx, "gh.issue.comment", in.Number), in.Identity, "issue_comment", pair)
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +466,7 @@ func (s *Service) IssueCreate(ctx context.Context, in IssueCreateInput) (*api.Is
 		return nil, fmt.Errorf("%w: issue title is required", ErrInvalidInput)
 	}
 
-	auth, err := s.authorizePair(ctx, in.Identity, "issue_create", grants.Pair{
+	auth, err := s.authorizePair(credservice.WithGitHubWrite(ctx, "gh.issue.create", decider.GitHubTarget{}), in.Identity, "issue_create", grants.Pair{
 		Permission: githubpolicy.PermIssuesWrite,
 		Target:     grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: repo},
 	})
@@ -530,7 +542,7 @@ func (s *Service) IssueSetState(ctx context.Context, in IssueSetStateInput) (*ap
 		Permission: githubpolicy.PermIssuesWrite,
 		Target:     grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: repo},
 	}
-	auth, err := s.authorizePair(ctx, in.Identity, "issue_set_state", pair)
+	auth, err := s.authorizePair(numberedWrite(ctx, "gh.issue.state", in.Number), in.Identity, "issue_set_state", pair)
 	if err != nil {
 		return nil, err
 	}
@@ -553,7 +565,7 @@ func (s *Service) IssueSetState(ctx context.Context, in IssueSetStateInput) (*ap
 		return nil, pullRequestNotIssue(in.Number, owner, repo, command)
 	}
 	if existing.State != in.State {
-		auth, err = s.authorizePair(ctx, in.Identity, "issue_set_state", pair)
+		auth, err = s.authorizePair(numberedWrite(ctx, "gh.issue.state", in.Number), in.Identity, "issue_set_state", pair)
 		if err != nil {
 			return nil, err
 		}
@@ -620,7 +632,7 @@ func (s *Service) PRCreate(ctx context.Context, in PRCreateInput) (*api.PRMutati
 		Permission: githubpolicy.PermPullRequestsWrite,
 		Target:     grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: repo},
 	}
-	auth, err := s.authorizePair(ctx, in.Identity, "pr_create", pair)
+	auth, err := s.authorizePair(credservice.WithGitHubWrite(ctx, "gh.pr.create", decider.GitHubTarget{Head: in.Head, Base: in.Base}), in.Identity, "pr_create", pair)
 	if err != nil {
 		return nil, err
 	}
@@ -645,7 +657,7 @@ func (s *Service) PRCreate(ctx context.Context, in PRCreateInput) (*api.PRMutati
 		if err := s.checkPRBaseAllowed(auth, "pr_create", canonRepo, base); err != nil {
 			return nil, err
 		}
-		auth, err = s.authorizePair(ctx, in.Identity, "pr_create", pair)
+		auth, err = s.authorizePair(credservice.WithGitHubWrite(ctx, "gh.pr.create", decider.GitHubTarget{Head: in.Head, Base: base}), in.Identity, "pr_create", pair)
 		if err != nil {
 			return nil, err
 		}
@@ -714,7 +726,14 @@ func (s *Service) checkPRBaseAllowed(auth *credservice.AuthorizationResult, tool
 	return nil
 }
 
-func (s *Service) authorizePRWrite(ctx context.Context, identity credservice.Identity, tool, owner, repo string, number int) (*credservice.AuthorizationResult, ghPullRequest, error) {
+// Keep the write metadata local to the authorization. Companion reads and
+// project changes made by the same tool need their own policy decisions.
+func numberedWrite(ctx context.Context, operation string, number int) context.Context {
+	return credservice.WithGitHubWrite(ctx, operation, decider.GitHubTarget{Number: strconv.Itoa(number)})
+}
+
+func (s *Service) authorizePRWrite(ctx context.Context, identity credservice.Identity, tool, operation, owner, repo string, number int) (*credservice.AuthorizationResult, ghPullRequest, error) {
+	ctx = numberedWrite(ctx, operation, number)
 	pair := grants.Pair{
 		Permission: githubpolicy.PermPullRequestsWrite,
 		Target:     grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: repo},
@@ -768,7 +787,11 @@ func (s *Service) PREdit(ctx context.Context, in PREditInput) (*api.PRMutationRe
 		return nil, fmt.Errorf("%w: state must be \"open\" or \"closed\"", ErrInvalidInput)
 	}
 
-	auth, pr, err := s.authorizePRWrite(ctx, in.Identity, "pr_edit", owner, repo, in.Number)
+	op := "gh.pr.edit"
+	if in.State != "" || in.Draft != nil {
+		op = "gh.pr.state"
+	}
+	auth, pr, err := s.authorizePRWrite(ctx, in.Identity, "pr_edit", op, owner, repo, in.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -862,7 +885,7 @@ func (s *Service) PRComment(ctx context.Context, in PRCommentInput) (*api.Commen
 		return nil, fmt.Errorf("%w: pull request number must be a positive integer", ErrInvalidInput)
 	}
 
-	auth, _, err := s.authorizePRWrite(ctx, in.Identity, "pr_comment", owner, repo, in.Number)
+	auth, _, err := s.authorizePRWrite(ctx, in.Identity, "pr_comment", "gh.pr.comment", owner, repo, in.Number)
 	if err != nil {
 		return nil, err
 	}

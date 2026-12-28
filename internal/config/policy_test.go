@@ -66,35 +66,6 @@ func TestExamplePolicies(t *testing.T) {
 	}
 }
 
-// decider-method chooses between the two ways to decide under an intent.
-func TestDeciderMethod(t *testing.T) {
-	example := string(loadFilledExampleGatewayYAML(t))
-	parse := func(entry, extra string) (*Config, error) {
-		text := strings.Replace(example, "\n  boxes: [\"idp:gateway-ops\"]\n", "\n  boxes:\n    approvers: [\"idp:gateway-ops\", decider]\n"+entry, 1)
-		return ParseStrict([]byte(text + "\ndecider:\n  api-key: key\n" + extra))
-	}
-	for _, tc := range []struct{ entry, extra, problem string }{
-		{"", "", ""},
-		{"    decider-method: decide\n    decider-min-confidence: 0.5\n", "", ""},
-		{"    decider-method: auto\n", "", ""},
-		{"    decider-method: auto\n", "  policy:\n    model: other\n    effort: high\n    endpoint: https://x.example/v1\n", ""},
-		{"    decider-method: judge\n", "", "strict YAML decoding failed"},
-		{"    decider-method: auto\n    decider-min-confidence: 0.5\n", "", "decider-min-confidence"},
-		{"", "  policy:\n    endpoint: http://x.example\n", "policy.endpoint"},
-		{"", "  policy:\n    effort: \"very high\"\n", "policy.effort"},
-	} {
-		c, err := parse(tc.entry, tc.extra)
-		if tc.problem == "" && err != nil || tc.problem != "" && (err == nil || !strings.Contains(err.Error(), tc.problem)) {
-			t.Errorf("%q %q: %v, want %q", tc.entry, tc.extra, err, tc.problem)
-		}
-		if err == nil {
-			if p := c.Decider.EffectivePolicy(); p.Model == "" || p.Effort == "" || !strings.HasPrefix(p.Endpoint, "https://") {
-				t.Errorf("settings %+v", p)
-			}
-		}
-	}
-}
-
 func TestPolicyAgentSources(t *testing.T) {
 	example := string(loadFilledExampleGatewayYAML(t))
 	text := strings.Replace(example, "\nclients:\n  claude:\n", "\nclients:\n  claude:\n    policy: |\n      auto() :- request(\"git.push\").\n", 1)
@@ -118,6 +89,18 @@ func TestPolicyAgentSources(t *testing.T) {
 			}
 		} else if err != nil || cfg.HasIntentApprover("claude") != tc.intents || cfg.HasConversation() != tc.chat {
 			t.Errorf("wrong sources for %s: %v", tc.options, err)
+		}
+	}
+}
+
+// Reject old configurations rather than silently ignoring a restriction.
+func TestLegacyPermissionConfigRejected(t *testing.T) {
+	gh, _ := testSSHPrivateKeyPEM(t)
+	sign, _ := testSSHPrivateKeyPEM(t)
+	valid := string(sampleConfigYAML(t, gh, sign))
+	for _, line := range []string{"access: {}", "credential-groups: {}", "capabilities: {}", "intents: true", "decider: {}"} {
+		if _, err := ParseStrict([]byte(valid + "\n" + line + "\n")); err == nil || !strings.Contains(err.Error(), "strict YAML decoding failed") {
+			t.Errorf("accepted legacy option %q or returned the wrong error: %v", line, err)
 		}
 	}
 }

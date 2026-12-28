@@ -430,17 +430,6 @@ func (m *Manager) CanRevokeAll(username string, groups []string) bool {
 	return c.canRevokeAll(username, groups)
 }
 
-// CanApprovePair reports whether (username, groups) is authorized to approve pair (§5.7).
-func (m *Manager) CanApprovePair(username string, groups []string, pair grants.Pair) bool {
-	c, err := m.getCore()
-	if err != nil {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.canApprovePair(username, groups, pair)
-}
-
 // UnlockPlan returns the SOPS key-group satisfaction summary while locked, or nil when ready.
 func (m *Manager) UnlockPlan() *config.UnlockPlan {
 	m.mu.RLock()
@@ -519,14 +508,6 @@ func (m *Manager) Capabilities(ctx context.Context, identity Identity) (*Capabil
 		return nil, err
 	}
 	return c.Capabilities(ctx, identity)
-}
-
-func (m *Manager) RequestAccess(ctx context.Context, req RequestAccessInput) (*RequestAccessResult, error) {
-	c, err := m.getCore()
-	if err != nil {
-		return nil, err
-	}
-	return c.RequestAccess(ctx, req)
 }
 
 func (m *Manager) ReleaseAccess(ctx context.Context, identity Identity) error {
@@ -674,7 +655,7 @@ func (m *Manager) ReviewRequest(ctx context.Context, requestID, actor string, gr
 }
 
 func (c *memoryCore) canReviewRequestLocked(pr *pendingRequest, actor string, groups []string) bool {
-	return (pr.intent == nil || canApproveIntent(c.cfg, pr.intent, pr.identity.Client, actor, groups)) && (len(pr.pairSpecs) == 0 || c.canApproveAllPairs(actor, groups, pr.pairSpecs))
+	return pr.intent != nil && canApproveIntent(c.cfg, pr.intent, pr.identity.Client, actor, groups)
 }
 
 // ApproveRequest approves a pending request on behalf of the signed-in UI user.
@@ -712,14 +693,6 @@ func (m *Manager) RevokeIntent(ctx context.Context, sessionID, intentID, actorUs
 		return err
 	}
 	return c.RevokeIntent(ctx, sessionID, intentID, actorUsername, actorGroups)
-}
-
-func (m *Manager) ClearIntentCache(ctx context.Context, sessionID, intentID, actorUsername string, actorGroups []string) (int, error) {
-	c, err := m.getCore()
-	if err != nil {
-		return 0, err
-	}
-	return c.ClearIntentCache(ctx, sessionID, intentID, actorUsername, actorGroups)
 }
 
 func (m *Manager) CreateIntent(ctx context.Context, identity Identity, in CreateIntentInput) (*CreateIntentResult, error) {

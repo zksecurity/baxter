@@ -35,9 +35,7 @@ func newLockedConcManager(t *testing.T, fx lockedTestFixture) *Manager {
 func concAssertClosed(t *testing.T, mgr *Manager, what string) {
 	t.Helper()
 	ctx := context.Background()
-	if res, err := mgr.RequestAccess(ctx, RequestAccessInput{
-		Pairs: []PairInput{{Permission: "github:contents:read", Target: concRepo}},
-	}); !errors.Is(err, ErrClosed) {
+	if res, err := mgr.CreateIntent(ctx, Identity{}, CreateIntentInput{Policy: readPolicy}); !errors.Is(err, ErrClosed) {
 		t.Errorf("%s: RequestAccess = %+v, %v; want ErrClosed", what, res, err)
 	}
 	if _, err := mgr.Admit(nil); !errors.Is(err, ErrClosed) {

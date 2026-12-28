@@ -5,14 +5,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/zksecurity/baxter/internal/credservice"
 )
 
 func TestPreflightRateLimitReturns429WithRateLimitHeaders(t *testing.T) {
 	t.Run("single resource preflight fetch", func(t *testing.T) {
 		h := newTestHarness(t)
-		tok, _, _ := h.grantToken(credservice.PairInput{
+		tok, _, _ := h.grantToken(fixturePair{
 			Permission: "hcloud:write",
 			Target:     "staging[env=dev]",
 		})
@@ -51,8 +49,8 @@ func TestPreflightRateLimitReturns429WithRateLimitHeaders(t *testing.T) {
 	t.Run("list preflight fetch", func(t *testing.T) {
 		h := newTestHarness(t)
 		tok, _, _ := h.grantToken(
-			credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"},
-			credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"},
+			fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"},
+			fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"},
 		)
 		h.api.setRateLimit(1, "3600", "0", "1734115260")
 
@@ -78,14 +76,14 @@ func TestPreflightRateLimitReturns429WithRateLimitHeaders(t *testing.T) {
 
 func TestMixedCaseDNSNamesRejectedLikeHetznerAPI(t *testing.T) {
 	h := newTestHarness(t)
-	dnsOnlyTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"})
+	dnsOnlyTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"})
 	zoneTok, _, _ := h.grantToken(
-		credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"},
-		credservice.PairInput{Permission: "hcloud:dangerous", Target: "staging"},
-		credservice.PairInput{Permission: "hcloud:write", Target: "staging"},
+		fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"},
+		fixturePair{Permission: "hcloud:dangerous", Target: "staging"},
+		fixturePair{Permission: "hcloud:write", Target: "staging"},
 	)
-	recTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com/www"})
-	readTok, _, _ := h.grantToken(credservice.PairInput{Permission: "hcloud:read", Target: "staging"})
+	recTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:dns", Target: "staging/example.com/www"})
+	readTok, _, _ := h.grantToken(fixturePair{Permission: "hcloud:read", Target: "staging"})
 
 	cases := []struct {
 		name   string

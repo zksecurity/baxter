@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -18,7 +19,6 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 
 	"golang.org/x/crypto/ssh"
@@ -32,18 +32,22 @@ func TestReloadRotatesCommitSigningKey(t *testing.T) {
 	mgr, core := reloadTestCore(t, cfg)
 	ctx := t.Context()
 	request, _ := enrolled.Request(t, mgr.AgentHandler(), enrolled.Origin, enrolled.Token)
-	approveSigning := func() *RequestAccessResult {
+	approveSigning := func() *pendingReview {
 		t.Helper()
 		identity, err := mgr.Admit(request)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req, err := mgr.RequestAccess(ctx, RequestAccessInput{Identity: identity, Pairs: []PairInput{{Permission: "sign:commit"}}})
+		req, err := mgr.CreateIntent(ctx, identity, CreateIntentInput{Policy: fmt.Sprintf(`allow() :- request(%q).`, strings.Replace("sign:commit", ":", ".", 1))})
 		if err != nil || req.Status != RequestPending {
-			t.Fatalf("RequestAccess: expected pending signing request, got %+v, %v", req, err)
+			t.Fatalf("policy submission: expected pending signing request, got %+v, %v", req, err)
+		}
+		view, err := mgr.ApprovePageView(ctx, req.RequestID)
+		if err != nil {
+			t.Fatal(err)
 		}
 		approveRequest(t, mgr, req.RequestID)
-		return req
+		return &pendingReview{req, view.SessionID}
 	}
 	first := approveSigning()
 	payload := []byte(concCommit)
@@ -71,7 +75,7 @@ func TestReloadRotatesCommitSigningKey(t *testing.T) {
 	if got, want := mgr.SigningPublicKey(), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub))); got != want {
 		t.Fatalf("signing public key after reload = %q, want %q", got, want)
 	}
-	if _, err := mgr.SignCommit(ctx, first.SessionID, payload); !errors.Is(err, ErrInvalidSession) {
+	if _, err := mgr.SignCommit(ctx, first.SessionID, payload); !errors.Is(err, ErrAccessDenied) {
 		t.Fatalf("SignCommit after rotation: got %v, want revoked grant", err)
 	}
 	after := approveSigning()
@@ -182,7 +186,7 @@ func TestConcurrencyRevokeWhileSigning(t *testing.T) {
 	}
 
 	revoked := make(chan error, 1)
-	go func() { revoked <- mgr.RevokeGrant(t.Context(), s.id, s.grantID, concApprover, nil) }()
+	go func() { revoked <- mgr.RevokeIntent(t.Context(), s.id, s.policyID, concApprover, nil) }()
 	select {
 	case err := <-revoked:
 		if err != nil {
@@ -195,7 +199,7 @@ func TestConcurrencyRevokeWhileSigning(t *testing.T) {
 	release = nil
 	select {
 	case r := <-result:
-		if r.res != nil || !errors.Is(r.err, ErrAccessDenied) {
+		if r.res != nil || !errors.Is(r.err, ErrInvalidSession) {
 			t.Fatalf("SignCommit returned result=%t, err=%v after revoke", r.res != nil, r.err)
 		}
 	case <-time.After(5 * time.Second):
@@ -209,7 +213,7 @@ func TestConcurrencySignDeliveryRevocation(t *testing.T) {
 		revoke func(context.Context, *Manager, concSession) error
 	}{
 		{"grant", func(ctx context.Context, mgr *Manager, s concSession) error {
-			return mgr.RevokeGrant(ctx, s.id, s.grantID, concApprover, nil)
+			return mgr.RevokeIntent(ctx, s.id, s.policyID, concApprover, nil)
 		}},
 		{"session", func(ctx context.Context, mgr *Manager, s concSession) error {
 			return mgr.RevokeSession(ctx, s.id, concApprover, nil)
@@ -282,7 +286,7 @@ func TestConcurrencySignDeliveryRevocation(t *testing.T) {
 		// delivery's guard active on the same transport.
 		release1()
 		release1()
-		if err := mgr.RevokeGrant(t.Context(), s.id, s.grantID, concApprover, nil); err != nil {
+		if err := mgr.RevokeIntent(t.Context(), s.id, s.policyID, concApprover, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := server.SetWriteDeadline(time.Now()); !errors.Is(err, io.ErrClosedPipe) {
@@ -293,8 +297,6 @@ func TestConcurrencySignDeliveryRevocation(t *testing.T) {
 
 func TestSignTagAndPermissionSeparation(t *testing.T) {
 	cfg := concConfig(t)
-	cfg.CredentialGroups["tag-signing"] = []string{"sign:tag"}
-	cfg.Access["tag-signing"] = &config.AccessEntry{Principals: []string{"user:" + concApprover}}
 
 	var logBuf bytes.Buffer
 	log := auditlog.New(&logBuf, 200)
@@ -315,19 +317,23 @@ func TestSignTagAndPermissionSeparation(t *testing.T) {
 		canaryMsg + "\n")
 	commitPayload := []byte(concCommit)
 
-	approve := func(perm string) *RequestAccessResult {
+	approve := func(perm string) *pendingReview {
 		t.Helper()
 		reqHTTP, _ := enrolled.Request(t, mgr.AgentHandler(), enrolled.Origin, enrolled.Token)
 		identity, err := mgr.Admit(reqHTTP)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req, err := mgr.RequestAccess(ctx, RequestAccessInput{Identity: identity, Pairs: []PairInput{{Permission: perm}}})
+		req, err := mgr.CreateIntent(ctx, identity, CreateIntentInput{Policy: fmt.Sprintf(`allow() :- request(%q).`, strings.Replace(perm, ":", ".", 1))})
 		if err != nil || req.Status != RequestPending {
-			t.Fatalf("RequestAccess(%s): got %+v, %v", perm, req, err)
+			t.Fatalf("propose(%s): got %+v, %v", perm, req, err)
+		}
+		view, err := mgr.ApprovePageView(ctx, req.RequestID)
+		if err != nil {
+			t.Fatal(err)
 		}
 		approveRequest(t, mgr, req.RequestID)
-		return req
+		return &pendingReview{req, view.SessionID}
 	}
 
 	// Identity with only sign:commit cannot call SignTag.
@@ -392,23 +398,26 @@ func TestSignTagAndPermissionSeparation(t *testing.T) {
 
 func TestReloadRotatesTagSigningKey(t *testing.T) {
 	cfg := concConfig(t)
-	cfg.CredentialGroups["tag-signing"] = []string{"sign:tag"}
-	cfg.Access["tag-signing"] = &config.AccessEntry{Principals: []string{"user:" + concApprover}}
+
 	mgr, core := reloadTestCore(t, cfg)
 	ctx := t.Context()
 	request, _ := enrolled.Request(t, mgr.AgentHandler(), enrolled.Origin, enrolled.Token)
-	approveTagSigning := func() *RequestAccessResult {
+	approveTagSigning := func() *pendingReview {
 		t.Helper()
 		identity, err := mgr.Admit(request)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req, err := mgr.RequestAccess(ctx, RequestAccessInput{Identity: identity, Pairs: []PairInput{{Permission: "sign:tag"}}})
+		req, err := mgr.CreateIntent(ctx, identity, CreateIntentInput{Policy: fmt.Sprintf(`allow() :- request(%q).`, strings.Replace("sign:tag", ":", ".", 1))})
 		if err != nil || req.Status != RequestPending {
-			t.Fatalf("RequestAccess(sign:tag): got %+v, %v", req, err)
+			t.Fatalf("propose(sign:tag): got %+v, %v", req, err)
+		}
+		view, err := mgr.ApprovePageView(ctx, req.RequestID)
+		if err != nil {
+			t.Fatal(err)
 		}
 		approveRequest(t, mgr, req.RequestID)
-		return req
+		return &pendingReview{req, view.SessionID}
 	}
 	first := approveTagSigning()
 	payload := []byte("object 4b825dc642cb6eb9a060e54bf8d69288fbee4904\ntype commit\ntag v1.0.0\ntagger Example Owner <owner@example.com> 1700000000 +0000\n\nrelease\n")
@@ -433,7 +442,7 @@ func TestReloadRotatesTagSigningKey(t *testing.T) {
 	if err := mgr.applyConfig(core, &next, nil); err != nil {
 		t.Fatalf("rotate signing key: %v", err)
 	}
-	if _, err := mgr.SignTag(ctx, first.SessionID, payload); !errors.Is(err, ErrInvalidSession) {
+	if _, err := mgr.SignTag(ctx, first.SessionID, payload); !errors.Is(err, ErrAccessDenied) {
 		t.Fatalf("SignTag after rotation: got %v, want revoked grant", err)
 	}
 	after := approveTagSigning()

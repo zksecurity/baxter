@@ -58,12 +58,8 @@ func (a *fixtureAuthority) AuthorizeToken(ctx context.Context, token, destinatio
 	if destination != grant.pair.Target.Destination {
 		return &credservice.TokenAuthResult{Destination: grant.pair.Target.Destination}, credservice.ErrDestinationMismatch
 	}
-	grantID := ""
-	if selected != nil {
-		grantID = selected.GrantID
-	}
-	auth, err := a.svc.AuthorizeForwardingGrant(ctx, grant.identity, grant.pair, grantID)
-	if err != nil {
+	auth, err := a.svc.Authorize(ctx, grant.identity, grant.pair)
+	if err != nil || selected != nil && auth.GrantID != selected.GrantID {
 		return nil, credservice.ErrInvalidToken
 	}
 	secret := a.svc.Config().Secrets[grant.pair.Target.Secret]
@@ -71,9 +67,9 @@ func (a *fixtureAuthority) AuthorizeToken(ctx context.Context, token, destinatio
 		SessionID: auth.SessionID, GrantID: auth.GrantID, Ctx: auth.Ctx, Done: auth.Done, ExpiresAt: auth.ExpiresAt,
 		SecretName: grant.pair.Target.Secret, SecretValue: secret.Value,
 		ConfirmUse: func(ctx context.Context) (time.Time, error) {
-			res, err := a.svc.AuthorizeForwardingGrant(ctx, grant.identity, grant.pair, auth.GrantID)
-			if err != nil {
-				return time.Time{}, err
+			res, err := a.svc.Authorize(ctx, grant.identity, grant.pair)
+			if err != nil || res.GrantID != auth.GrantID {
+				return time.Time{}, credservice.ErrInvalidToken
 			}
 			return res.ExpiresAt, nil
 		},

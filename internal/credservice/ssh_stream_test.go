@@ -91,7 +91,7 @@ func TestSSHStreamAuthority(t *testing.T) {
 func TestSSHStreamStartNeedsCurrentKey(t *testing.T) {
 	m := newConcManager(t, testConfig())
 	client, identity := enrollTestPeer(t, m)
-	held := timingRequest(t, m, identity, "never", nil)
+	held := timingRequest(t, m, identity, "365d", nil)
 	approveRequest(t, m, held.RequestID)
 	pair := timingPair(t)
 	open := func(r *http.Request) *SSHSession {
@@ -146,9 +146,10 @@ func TestSSHStreamKeyRetiredDuringDecision(t *testing.T) {
 		case <-decide:
 		case <-r.Context().Done():
 		}
-		return http.StatusOK, openAIApproveAtJSON("gpt-6-luna", 0.95)
+		return http.StatusOK, policyResponse("read acme/app", `allow() :- request("git.fetch","github.com/acme/app").`)
 	})
-	cfg := intentTestConfig(t, srv.URL+"/v1/decisions")
+	cfg := intentTestConfig(t, srv.URL+"/v1/responses")
+	testPolicy(cfg, `auto() :- request("git.fetch","github.com/acme/app").`)
 	m, _, _ := newIntentTestManager(t, cfg, srv.Client(), nil)
 	client, identity := enrollTestPeer(t, m)
 	created, err := m.CreateIntent(t.Context(), identity, CreateIntentInput{Text: "read acme/app"})

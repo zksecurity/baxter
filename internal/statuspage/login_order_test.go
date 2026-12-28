@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/idp"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
@@ -151,7 +150,7 @@ func TestReducedGroupsRetireOldSessionAfterLoginBurst(t *testing.T) {
 		newStatus int
 	}{
 		{"still_authorized", []string{"viewers"}, http.StatusSeeOther},
-		{"access_removed", nil, http.StatusForbidden},
+		{"no_groups", nil, http.StatusSeeOther},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, log := newGroupLoginService(t)
@@ -206,10 +205,7 @@ func TestReducedGroupsRetireOldSessionAfterLoginBurst(t *testing.T) {
 func newGroupLoginService(t *testing.T) (*credservice.Manager, *auditlog.Logger) {
 	t.Helper()
 	cfg := testStatusConfig()
-	cfg.Access = map[string]*config.AccessEntry{
-		config.BuiltinPermSessions: {Principals: []string{"idp:viewers"}},
-		config.BuiltinPermRevoke:   {Principals: []string{"idp:approvers"}},
-	}
+	cfg.Owner = "alice"
 	log := auditlog.New(io.Discard, 100)
 	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log)
 	if err != nil {
@@ -250,8 +246,8 @@ func TestOverlappingLoginDoesNotRestoreOlderGroups(t *testing.T) {
 		preSignIn     bool
 	}{
 		{"still_authorized", []string{"viewers"}, http.StatusSeeOther, 1, false, false},
-		{"access_removed", nil, http.StatusForbidden, 0, false, false},
-		{"access_removed_with_session", nil, http.StatusForbidden, 0, false, true},
+		{"no_groups", nil, http.StatusSeeOther, 1, false, false},
+		{"no_groups_with_session", nil, http.StatusSeeOther, 1, false, true},
 		{"callback_starts_late", []string{"viewers"}, http.StatusSeeOther, 1, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -26,6 +26,7 @@ import (
 	"github.com/zksecurity/baxter/internal/buildinfo"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/decider"
 	"github.com/zksecurity/baxter/internal/enroll"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
@@ -85,8 +86,8 @@ type memoryCore struct {
 	cfHandoff         cloudflare.Handoff
 	awsSigner         *aws.Signer
 	deciderHTTPClient *http.Client
-	intentDecider     decider.Decider
-	intentPolicies    decider.Decider // for decider-method: auto
+
+	intentPolicies decider.Decider // for decider-method: auto
 
 	baseCtx    context.Context
 	cancelBase context.CancelFunc
@@ -128,29 +129,6 @@ type memoryCore struct {
 	polls             map[string]int
 	logReads          map[string]struct{}
 	admissionsChanged chan struct{}
-}
-
-type grantApproval struct {
-	terms    config.ApprovalPair
-	username string
-	groups   []string
-	auto     bool
-}
-
-func (g *grantState) approval() grantApproval {
-	return grantApproval{
-		terms: config.ApprovalPair{
-			Pair:           g.pairs[0],
-			MaxRedemptions: g.maxRedemptions,
-			BranchPrefix:   g.branchPrefix,
-			AgentName:      g.agentName,
-			Client:         g.client,
-			Capability:     g.capability,
-		},
-		username: g.approvedBy,
-		groups:   g.approverGroups,
-		auto:     g.autoApproved,
-	}
 }
 
 type sessionState struct {
@@ -235,20 +213,6 @@ type pairWithSpec struct {
 	cloudflareResource    string
 	maxRedemptions        int
 	rawDeliverable        bool
-	storedMissing         bool // no secret had the reference when it was asked for
-	approvedGrantID       string
-	approvedOutcome       PairOutcome
-}
-
-func (ps pairWithSpec) approvalPair() config.ApprovalPair {
-	return config.ApprovalPair{
-		Pair:           ps.pair,
-		MaxRedemptions: ps.maxRedemptions,
-		BranchPrefix:   ps.branchPrefix,
-		AgentName:      ps.agentName,
-		Client:         ps.client,
-		Capability:     ps.capability,
-	}
 }
 
 func (g *grantState) matchesOperation(operation toolOperation, pair grants.Pair) bool {
@@ -277,6 +241,8 @@ func (g *grantState) allowsCall(operation toolOperation) bool {
 }
 
 type grantState struct {
+	// A decision may be reused until its own deadline or the end of the reviewed policy.
+	policy       *intentState
 	operation    toolOperation
 	repoBindings map[string]repoBinding
 	branchPrefix agentpki.BranchPrefix
@@ -313,15 +279,7 @@ type grantState struct {
 	lastUsedAt   activityTime
 	refreshable  bool
 	autoApproved bool
-	// storedCreator marks the token:redeem and token:delete grants gw
-	// tokenize gives the agent that stored the secret. No access rule
-	// covers them, so a reload keeps them.
-	storedCreator bool
-	revoked       bool
-
-	// standing is set on a record of standing access (§5.1a), which is
-	// not a grant: it is never listed, released or counted as one.
-	standing *config.Standing
+	revoked      bool
 
 	maxRedemptions int // Frozen approved limit. Zero denotes unlimited.
 	rawRemaining   int
@@ -353,24 +311,21 @@ type pendingRequest struct {
 	identityEntry *list.Element
 	clientEntry   *list.Element
 
-	repoBindings map[string]repoBinding
-	id           string
-	nonce        string // Approval form nonce.
-	generation   string // Pending status generation.
-	sessionID    string
-	pairs        []grants.Pair
-	pairSpecs    []pairWithSpec
-	intent       *pendingIntent
-	lifetime     string
-	refresh      bool
-	privateRead  bool
-	createdAt    time.Time
-	expiresAt    time.Time
-	terminalAt   time.Time
-	state        RequestState
-	reason       terminalReason // zero while pending and when approved
-	done         chan struct{}
-	expiryTimer  *time.Timer
+	id          string
+	nonce       string // Approval form nonce.
+	generation  string // Pending status generation.
+	sessionID   string
+	pairSpecs   []pairWithSpec
+	intent      *pendingIntent
+	lifetime    string
+	refresh     bool
+	createdAt   time.Time
+	expiresAt   time.Time
+	terminalAt  time.Time
+	state       RequestState
+	reason      terminalReason // zero while pending and when approved
+	done        chan struct{}
+	expiryTimer *time.Timer
 }
 
 func classifyCloudflareInitError(err error) string {
@@ -386,22 +341,14 @@ func classifyCloudflareInitError(err error) string {
 	}
 }
 
-type recordPairEntry struct {
-	kind        Disposition
-	spec        pairWithSpec
-	repoBinding repoBinding
-	outcome     PairOutcome // fixed at add time: new, extension, held, or standing
-	grantID     string      // set at add time for DispositionGrantedNow and DispositionHeld
-}
-
 type requestRecord struct {
 	id          string
 	seq         uint64 // assigned once at add time, never changed
 	principalID string
 	client      string
 	createdAt   time.Time
-	entries     []recordPairEntry
-	pending     *pendingRequest // non-nil iff this add sent pairs for approval
+
+	pending *pendingRequest // non-nil iff this add sent pairs for approval
 
 	recordEntry   *list.Element
 	identityEntry *list.Element
@@ -457,10 +404,10 @@ func newMemoryCore(cfg *config.Config, log *auditlog.Logger, audit *auditEmitter
 		cf:                cf,
 		awsSigner:         aws.NewSigner(cfg.AWS, nowFn),
 		deciderHTTPClient: deciderHTTPClient,
-		intentDecider:     buildDecider(cfg, deciderHTTPClient),
-		intentPolicies:    buildPolicyDecider(cfg, deciderHTTPClient),
-		baseCtx:           baseCtx,
-		cancelBase:        cancel,
+
+		intentPolicies: buildPolicyDecider(cfg, deciderHTTPClient),
+		baseCtx:        baseCtx,
+		cancelBase:     cancel,
 
 		bearers:             make(map[[32]byte]*derivedBearer),
 		sessionsByID:        make(map[string]*sessionState),
@@ -1052,31 +999,15 @@ func generateRandomID(prefix string) (string, error) {
 }
 
 func (c *memoryCore) canAccessUI(username string, groups []string) bool {
-	return c.cfg.CanAccessUI(username, groups)
+	return c.cfg.IsOwner(username)
 }
 
 func (c *memoryCore) canViewSessions(username string, groups []string) bool {
-	return c.cfg.HasBuiltinPermission(config.BuiltinPermSessions, username, groups)
+	return c.cfg.IsOwner(username)
 }
 
 func (c *memoryCore) canRevokeAll(username string, groups []string) bool {
-	return c.cfg.HasBuiltinPermission(config.BuiltinPermRevoke, username, groups)
-}
-
-func (c *memoryCore) canApprovePair(username string, groups []string, pair grants.Pair) bool {
-	return c.cfg.CanApprovePair(username, groups, pair)
-}
-
-func (c *memoryCore) canApproveAllPairs(username string, groups []string, pairs []pairWithSpec) bool {
-	if username == "" || len(pairs) == 0 {
-		return false
-	}
-	for _, p := range pairs {
-		if !c.cfg.CanApprove(username, groups, p.approvalPair()) {
-			return false
-		}
-	}
-	return true
+	return c.cfg.IsOwner(username)
 }
 
 // activityTime is updated under the core read or write lock. Keeping only
@@ -1105,7 +1036,11 @@ func (g *grantState) expiry() time.Time {
 			base = last
 		}
 	}
-	return earliestDeadline((pairGrantSpec{accessDur: g.accessDuration}).expiry(base), g.hardDeadline())
+	end := earliestDeadline((pairGrantSpec{accessDur: g.accessDuration}).expiry(base), g.hardDeadline())
+	if g.policy != nil {
+		end = earliestDeadline(end, g.policy.expiry())
+	}
+	return end
 }
 
 // hardDeadline is when the grant ends at the latest, however it refreshes:
@@ -1132,8 +1067,8 @@ func (g *grantState) expiryOnUse(now time.Time) time.Time {
 func (g *grantState) use(s *sessionState, now time.Time) {
 	s.lastUsedAt.record(now)
 	g.lastUsedAt.record(now)
-	if s.approvalsDirty != nil && g.manual() && (g.refreshable || g.maxRedemptions > 0) {
-		s.approvalsDirty.Store(true)
+	if it := s.intents[g.autoIntentID]; it != nil {
+		it.use(s, now)
 	}
 }
 
@@ -1203,9 +1138,6 @@ func (g *grantState) cancelLocked() {
 func (c *memoryCore) revokeGrantLocked(g *grantState) {
 	c.stopGrantTimersLocked(g)
 
-	if g.manual() {
-		c.approvalsDirty.Store(true)
-	}
 	g.revoked = true
 	g.cancelLocked()
 	if s, ok := c.sessionsByID[g.sessionID]; ok {
@@ -1223,18 +1155,6 @@ func (c *memoryCore) markPendingTerminalLocked(pr *pendingRequest, state Request
 	}
 	if pr.state == RequestPending {
 		s := c.sessionsByID[pr.sessionID]
-		if state != RequestApproved {
-			specs := c.approvalSpecsLocked(pr, s, now)
-			coverage := c.reviewCoverageLocked(pr, specs, s, now)
-			for i := range specs {
-				if coverage[i].extension {
-					specs[i].approvedOutcome = PairOutcomeExtension
-				} else {
-					specs[i].approvedOutcome = PairOutcomeNew
-				}
-			}
-			pr.pairSpecs = specs
-		}
 		pr.state = state
 		pr.reason = reason
 		pr.terminalAt = now
@@ -1274,11 +1194,7 @@ func wideIndexKey(p grants.Pair) (string, bool) {
 		wide, ok = sshpolicy.WidePair(p)
 	case grants.TargetHetznerProject, grants.TargetHCloudDNS:
 		wide, ok = hetznerpolicy.WidePair(p)
-	case grants.TargetProject:
-		// A project write grant covers project read.
-		if p.Permission == githubpolicy.PermProjectsRead {
-			wide, ok = grants.Pair{Permission: githubpolicy.PermProjectsWrite, Target: p.Target}, true
-		}
+
 	}
 	if !ok {
 		return "", false
@@ -1355,9 +1271,6 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 		c.stopGrantTimersLocked(g)
 
 		c.unindexGrantLocked(s, g)
-		if g.manual() {
-			c.approvalsDirty.Store(true)
-		}
 		g.revoked = true
 		g.cancelLocked()
 		c.removeGrantBearersLocked(s, g)
@@ -1373,84 +1286,6 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 	}
 	c.endSlotLocked(s, reasonNoActiveAuthority, now)
 	return false
-}
-
-// Find one live grant with matching evidence and scope. Coverage alone
-// identifies extensions; held also requires that grant to meet all terms.
-func (c *memoryCore) requestCoverageLocked(s *sessionState, ps pairWithSpec, now time.Time, repoID int64) (held, shortfall *grantState) {
-	check := func(candidates []*grantState) {
-		for _, g := range candidates {
-			if g.autoIntentID != "" || g.isStanding() || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, ps.pair, repoID) ||
-				!scopeCovers(g, ps) ||
-				(ps.cloudflareResource != "" && g.cloudflareResource != ps.cloudflareResource) {
-				continue
-			}
-			if g.coversTerms(ps.spec, now) && g.coversRawBudget(ps.maxRedemptions) {
-				if preferredGrant(g, held) {
-					held = g
-				}
-			} else if preferredGrant(g, shortfall) {
-				shortfall = g
-			}
-		}
-	}
-	lookup := ps.pair
-	if len(ps.scope) > 0 {
-		// A grant covering the whole projection must cover its first pair.
-		// scopeCovers checks the rest against that same grant.
-		lookup = ps.scope[0]
-	}
-	if githubpolicy.IsConcretePermission(lookup.Permission) {
-		check(s.grantIndex[githubRepoIndexKey(lookup.Target.Owner, lookup.Target.Repo)])
-		return held, shortfall
-	}
-	check(s.grantIndex[pairIndexKey(lookup)])
-	if key, ok := wideIndexKey(lookup); ok {
-		check(s.grantIndex[key])
-	}
-	return held, shortfall
-}
-
-func scopeCovers(g *grantState, ps pairWithSpec) bool {
-	if ps.scope == nil {
-		return slices.ContainsFunc(g.projectPairs(), func(p grants.Pair) bool { return grants.Covers(p, ps.pair) })
-	}
-	// A dangerous grant with no usable scope must never satisfy a request.
-	return len(ps.scope) != 0 && !slices.ContainsFunc(ps.scope, func(need grants.Pair) bool {
-		return !slices.ContainsFunc(g.projectPairs(), func(p grants.Pair) bool { return grants.Covers(p, need) })
-	})
-}
-
-func (g *grantState) coversTerms(spec pairGrantSpec, now time.Time) bool {
-	switch {
-	case g.accessDuration == 0:
-		return true
-	case spec.accessDur == 0:
-		return false
-	default:
-		return (!spec.refresh || g.refreshable && g.accessDuration >= spec.accessDur && g.reachesDeadlineOf(spec, now) ||
-			g.outlastsMaxOf(spec, now)) &&
-			!g.expiry().Before(spec.expiry(now))
-	}
-}
-
-// outlastsMaxOf reports whether g, refreshing or not, lasts at least as
-// long as a grant with spec approved at now can: until its maximum
-// lifetime. A fixed grant that ends at its maximum covers a refreshing
-// request with the same maximum.
-func (g *grantState) outlastsMaxOf(spec pairGrantSpec, now time.Time) bool {
-	return spec.maxDur > 0 && !g.expiry().Before(now.Add(spec.maxDur))
-}
-
-// reachesDeadlineOf reports whether g can refresh at least as long as a
-// refreshing grant with spec approved at now: a hard deadline no earlier
-// than that grant's, or none.
-func (g *grantState) reachesDeadlineOf(spec pairGrantSpec, now time.Time) bool {
-	end := g.hardDeadline()
-	if end.IsZero() {
-		return true
-	}
-	return spec.maxDur > 0 && !end.Before(now.Add(spec.maxDur))
 }
 
 // usePairLocked records an admitted operation on each live grant that
@@ -1478,19 +1313,10 @@ func (c *memoryCore) usePairLocked(s *sessionState, pair grants.Pair, now time.T
 	}
 }
 
-func (c *memoryCore) findLiveGrantForPairLocked(s *sessionState, pair grants.Pair, now time.Time, repoID int64) *grantState {
-	return c.findOperationGrantLocked(s, pair, now, repoID, toolOperation{})
-}
-
 func (c *memoryCore) findOperationGrantLocked(s *sessionState, pair grants.Pair, now time.Time, repoID int64, operation toolOperation) *grantState {
 	if githubpolicy.IsConcretePermission(pair.Permission) {
 		var best *grantState
 		for _, g := range s.grantIndex[githubRepoIndexKey(pair.Target.Owner, pair.Target.Repo)] {
-			// A standing rule can cover more than this call. Materialize
-			// a separate record for the exact read or ref the tool uses.
-			if g.isStanding() && g.standing.Pair != pair {
-				continue
-			}
 			if g.fromChat || !g.matchesOperation(operation, pair) || !c.isGrantLiveLocked(g, now) || !matchesRepoBinding(g, pair, repoID) {
 				continue
 			}
@@ -1574,81 +1400,97 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 	if s != nil && !c.pruneSessionLocked(s, now) {
 		s = nil
 	}
-	var heldPairs []grants.Pair
+
+	// Metadata probes must not create access, keep an idle agent alive, or
+	// start the policy agent. Use any manual policies already in force.
+	catalog := false
 	if s != nil {
-		for _, gid := range s.grantOrder {
-			if g, ok := s.grants[gid]; ok && !g.isStanding() && !g.revoked && c.isGrantLiveLocked(g, now) {
-				heldPairs = append(heldPairs, g.pairs...)
-			}
+		decision, err := c.judgeLocked(ctx, s, grants.Pair{Permission: convscope.PermCatalog, Target: grants.Target{Kind: grants.TargetNone}}, "")
+		if err != nil {
+			return nil, err
 		}
+		catalog = !decision.denied && (decision.allowed || decision.by != nil)
+	} else {
+		cfg := c.cfg
+		program := cfg.ClientPolicy(p.Client())
+		c.unlock()
+		own := convscope.Policies{Client: program}.Decide(ctx, convscope.Facts{Agent: p.Name()}, decider.RequestInfo{Permission: convscope.PermCatalog})
+		c.mu.Lock()
+		if cfg != c.cfg || c.active[identity.ID()] != nil {
+			return nil, ErrConfigChanged
+		}
+		catalog = own.Allow && !own.Deny
 	}
-	visibleCaps := c.cfg.VisibleCapabilitiesForSession(p.Client(), p.Name(), c.signingPubKey != "", heldPairs)
-	repoPolicies, boxes, secrets, hetznerProjects, cfCap := c.filterInventoryForClientLocked(p, visibleCaps, heldPairs)
+	now = c.now().UTC()
+	if err := c.checkIdentityLocked(identity, now); err != nil {
+		return nil, err
+	}
 
-	signCommitAdvice := c.adviseLocked(p, grants.Pair{Permission: sshpolicy.PermSignCommit, Target: grants.Target{Kind: grants.TargetNone}})
-	signTagAdvice := c.adviseLocked(p, grants.Pair{Permission: sshpolicy.PermSignTag, Target: grants.Target{Kind: grants.TargetNone}})
-
+	// Expose the enrolled client's own policy. Catalog entries for unrelated
+	// credentials can disclose account names or targets to another agent.
 	res := &CapabilitiesResult{
-		GatewayVersion:           buildinfo.Version,
-		MinGWVersion:             gwcompat.Minimum,
-		PrincipalID:              p.ID(),
-		Name:                     p.Name(),
-		Client:                   p.Client(),
-		EnrolledAt:               p.EnrolledAt(),
-		NotBefore:                p.NotBefore(),
-		NotAfter:                 p.NotAfter(),
-		EnrollmentExpiresAt:      c.identityDeadlineLocked(p, now),
-		LiveGrantTerms:           []RequestPairResult{},
-		GitHubScope:              githubpolicy.Scope,
-		RepoPolicies:             repoPolicies,
-		Boxes:                    boxes,
-		Secrets:                  secrets,
-		HetznerProjects:          hetznerProjects,
-		SigningPublicKey:         c.signingPubKey,
-		SignCommitRefused:        signCommitAdvice.Refused,
-		SignTagRefused:           signTagAdvice.Refused,
-		SignCommitRequiresIntent: signCommitAdvice.RequiresIntent,
-		SignTagRequiresIntent:    signTagAdvice.RequiresIntent,
-		Policy:                   c.cfg.ClientPolicy(p.Client()),
-		HasAutoRules:             len(c.cfg.AutoCeiling(p.Client())) > 0 && c.cfg.HasIntentApprover(p.Client()),
+		GatewayVersion:      buildinfo.Version,
+		MinGWVersion:        gwcompat.Minimum,
+		PrincipalID:         p.ID(),
+		Name:                p.Name(),
+		Client:              p.Client(),
+		EnrolledAt:          p.EnrolledAt(),
+		NotBefore:           p.NotBefore(),
+		NotAfter:            p.NotAfter(),
+		EnrollmentExpiresAt: c.identityDeadlineLocked(p, now),
+		LiveGrantTerms:      []RequestPairResult{},
+		GitHubScope:         githubpolicy.Scope,
+		SigningPublicKey:    c.signingPubKey, Policy: c.cfg.ClientPolicy(p.Client()),
+		HasAutoRules: len(c.cfg.AutoCeiling(p.Client())) > 0 && c.cfg.HasIntentApprover(p.Client()),
 		CommitIdentity: sshpolicy.NewCommitIdentityCapability(
 			c.signingPubKey, c.cfg.GitHub.Identity.Name, c.cfg.GitHub.Identity.Email),
 		Lifetimes: lifetimesCapability(c.cfg, p.Client()),
 	}
-	res.Standing, res.Instant = c.cfg.StandingRules(p.Client())
-	for i, project := range res.HetznerProjects {
-		for _, st := range c.cfg.StandingHetzner(project.Name, p.Client()) {
-			res.HetznerProjects[i].Standing = append(res.HetznerProjects[i].Standing, st.Pair.Permission+"="+st.Pair.Target.String())
-		}
-	}
 	res.Agent = c.agentCapabilityLocked()
-	if cfCap != nil {
-		res.Cloudflare = cfCap
+	if c.cfg.GitHub.Token.Reveal() != "" {
+		res.Services = append(res.Services, "gh")
 	}
-	res.Permissions = PermissionCapabilities(c.cfg.AWS.Enabled(), res.Cloudflare)
-	visibleAWS := make(map[string]bool)
+	if len(c.cfg.Git) > 0 || c.cfg.GitHub.Token.Reveal() != "" {
+		res.Services = append(res.Services, "git")
+	}
+	if len(c.cfg.Boxes) > 0 {
+		res.Services = append(res.Services, "ssh")
+	}
+	if c.signingPubKey != "" {
+		res.Services = append(res.Services, "sign")
+	}
 	if c.cfg.AWS.Enabled() {
-		for _, rule := range c.cfg.PolicyRules(p.Client()) {
-			visibleAWS[rule.Permission] = true
-		}
-		for _, pair := range heldPairs {
-			visibleAWS[pair.Permission] = true
+		res.Services = append(res.Services, "aws")
+	}
+	if len(c.cfg.Secrets) > 0 {
+		res.Services = append(res.Services, "secret")
+	}
+	if c.tokenized != nil {
+		res.Services = append(res.Services, "tokenize")
+	}
+	if len(c.cfg.Hetzner.Projects) > 0 {
+		res.Services = append(res.Services, "hetzner")
+	}
+	if c.cf != nil {
+		res.Services = append(res.Services, "cloudflare")
+		res.Cloudflare = c.cf.Capability()
+		res.Cloudflare.Scopes = nil
+	}
+	if catalog {
+		res.RepoPolicies = githubpolicy.Capabilities(c.cfg.GitHub.Repos)
+		res.Boxes = sshpolicy.BoxCapabilities(c.cfg.Boxes)
+		res.Secrets = secretpolicy.Capabilities(c.cfg.Secrets)
+		res.HetznerProjects = hetznerpolicy.Capabilities(c.cfg.Hetzner.Projects)
+		if c.cf != nil {
+			res.Cloudflare = c.cf.Capability()
 		}
 	}
-	res.Permissions = slices.DeleteFunc(res.Permissions, func(cap grantval.PermissionCapability) bool {
-		return aws.IsPermission(cap.Permission) && (c.cfg.AWS.RoleFor(cap.Permission) == "" || !visibleAWS[cap.Permission])
-	})
 	res.BranchPrefix = identity.principal().BranchPrefix().String()
-	res.Capabilities = describeVisibleCapabilities(visibleCaps)
-	res.CapabilityAccess = c.capabilityAccessLocked(p, s, now, true)
-	if res.CapabilityAccess == nil {
-		res.CapabilityAccess = []CapabilityAccess{}
-	}
 	if s != nil {
 		res.AuthorityGeneration = s.id
 		for _, gid := range s.grantOrder {
 			// An agent would take one for a single request as one for all.
-			if g, ok := s.grants[gid]; ok && !g.isStanding() && g.allowsCall(toolOperation{}) && c.isGrantLiveLocked(g, now) {
+			if g, ok := s.grants[gid]; ok && g.allowsCall(toolOperation{}) && c.isGrantLiveLocked(g, now) {
 				res.LiveGrants = append(res.LiveGrants, grantToView(g))
 				res.LiveGrantTerms = append(res.LiveGrantTerms, c.liveGrantResultLocked(s, g, g.pairs[0]))
 			}
@@ -1792,7 +1634,6 @@ func (c *memoryCore) RevokeGrant(ctx context.Context, sessionID, grantID, actorU
 		return ErrNotAuthorized
 	}
 	c.fenceRequestsLocked(s.principal.ID())
-	c.invalidateAutoGrantCacheOnOwnerRevokeLocked(s, g)
 	c.revokeGrantLocked(g)
 	c.pruneSessionLocked(s, c.now().UTC())
 	c.queueInfoLocked("grant_revoked", "session", sessionID, "grant", grantID, "actor", actorUsername)
@@ -1907,7 +1748,7 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 			IdleFor:          max(0, now.Sub(s.lastUsedAt.at())),
 		}
 		for _, gid := range s.grantOrder {
-			if g, ok := s.grants[gid]; ok && !g.revoked && !g.isStanding() {
+			if g, ok := s.grants[gid]; ok && !g.revoked && !g.opens() {
 				view := grantToView(g)
 				view.OwnedByActor = g.ownedBy(actor.issuer, actor.subject)
 				for _, pair := range g.pairs {
@@ -1937,7 +1778,7 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 				sv.Intents = append(sv.Intents, it.view(actor))
 			}
 		}
-		sv.Capabilities = c.capabilityAccessLocked(s.principal, s, now, false)
+
 		sessions = append(sessions, sv)
 	}
 	cfg, reload := c.cfg, c.reloadStatus

@@ -149,14 +149,7 @@ func TestHetznerStreamingBodyCapThroughAgentServer(t *testing.T) {
 			Issuer:   "https://idp.example.com",
 			ClientID: "test-ui",
 		},
-		CredentialGroups: map[string][]string{
-			"all-hcloud": {"hcloud:* *"},
-		},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermSessions: {Principals: []string{"user:approver"}},
-			config.BuiltinPermRevoke:   {Principals: []string{"user:approver"}},
-			"all-hcloud":               {None: true},
-		},
+		Owner: "approver", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `allow() :- request("hcloud","staging").`}},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(1 * time.Hour))},
 		},
@@ -178,17 +171,6 @@ func TestHetznerStreamingBodyCapThroughAgentServer(t *testing.T) {
 	// Enroll a peer and issue a real Hetzner project bearer bound to 127.0.0.1.
 	ctrl := svc.AgentHandler()
 	peer, _, clientCert := enrolled.ClientCertificate(t, ctrl, enrolled.Origin, enrolled.Token)
-	identity, err := svc.Admit(peer)
-	if err != nil {
-		t.Fatalf("Admit: %v", err)
-	}
-	grantRes, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-		Identity: identity, Lifetime: "default",
-		Pairs: []credservice.PairInput{{Permission: "hcloud:write", Target: "staging"}},
-	})
-	if err != nil || !grantRes.GrantedImmediately {
-		t.Fatalf("RequestAccess: %+v, %v", grantRes, err)
-	}
 	issueReq := httptest.NewRequest(http.MethodPost, enrolled.Origin+"/gw/v1/bearers", strings.NewReader(`{"audience":"hetzner/staging"}`))
 	issueReq.TLS = peer.TLS
 	issueReq.RemoteAddr = "127.0.0.1:44444"

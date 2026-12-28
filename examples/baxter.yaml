@@ -85,9 +85,9 @@ clients:
     token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000001"
     # Optional maximum active enrollments for this client (default 128).
     # max-sessions: 128
-    # What agents of this client may do, in Datalog (see docs/design.md). Baxter checks it, and
-    # does not start if a rule cannot work. In this pre-release it has no effect yet: the
-    # rules under access: decide.
+
+    # An omitted policy denies all operations. To enable the example
+    # below, uncomment the policy and configure policy-agent below.
     # policy: |
     #   # Merges into main go through a release. No other policy and no person can allow it.
     #   deny() :- request("git.push", "github.com/acme/widgets", "main").
@@ -98,11 +98,19 @@ clients:
     #   # Every agent may use and delete the secrets that it stored itself.
     #   allow() :- request("secret.redeem", Ref), matches(Ref, "bxref:stored/{agent}/.*").
     #   allow() :- request("secret.delete", Ref), matches(Ref, "bxref:stored/{agent}/.*").
-    #   # The permission agent decides the rest of acme from the conversation.
-    #   auto() :- request(_, Repo), matches(Repo, "acme/.*").
+    #   # Let the policy agent consider API reads of one repository.
+    #   auto() :- request("gh.read", "acme/widgets").
   codex:
     # Unique SHA-256 digest for a second client. Each enrollment stays bound to its client.
     token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000002"
+    policy: |
+      # Read this repository using the GitHub API or Git.
+      gh_read_repo("acme/widgets").
+      allow() :- request("git.fetch", "github.com/acme/widgets").
+      allow() :- request("git.push", "github.com/acme/widgets", Branch),
+                 matches(Branch, "agent/{agent}/.*").
+      # The owner may review a Datalog proposal for commit signing.
+      approval() :- request("sign.commit").
 
 # The one owner who can sign in, unlock Baxter and approve messages and policies.
 # This must match the unique username claim above. Leave it unencrypted.
@@ -116,199 +124,25 @@ age-identity: |
   REPLACE_ME_PASSPHRASE_ENCRYPTED_AGE_IDENTITY
   -----END AGE ENCRYPTED FILE-----
 
-# Named capabilities: sets of pairs an agent requests together with
-# "bx add <name>=OWNER/REPO" (or "bx add <name>" when no pair uses {repo}),
-# and releases with "bx rm <name>=OWNER/REPO". Names are lowercase words
-# joined by hyphens. In a pair's target, {repo} is the OWNER/REPO the
-# request names and {agent} the requesting agent's name. Capabilities do
-# not nest. Each pair is checked against access: below exactly as if the
-# agent had asked for it on its own, so a capability never gives more than
-# the rules allow; if any pair is refused, the whole request is. bx caps
-# lists the capabilities first; agents are told to prefer one that fits.
-# clients: limits which clients see and can request a capability.
-capabilities:
-  github-read:
-    description: Read a repository's code, pull requests, issues and CI runs.
-    pairs:
-      - "github:contents:read={repo}"
-      - "github:pull-requests:read={repo}"
-      - "github:issues:read={repo}"
-      - "github:actions:read={repo}"
-  repo-dev:
-    description: Work on a repository on the agent's own branches, open pull requests and rerun CI.
-    pairs:
-      - "github:contents:write={repo}@agent/{agent}/*"
-      - "github:pull-requests:write={repo}"
-      - "github:actions:write={repo}"
-      - "sign:commit"
+# Configure one or both sources. A client opts in with auto() rules.
+# An intent is an agent-drafted message that the owner must review.
+# An intents-only installation never requests a conversation.
+# policy-agent:
+#   api-key: REPLACE_ME
+#   intents: true
+#   t3:
+#     socket: /run/baxter/t3.sock
+#
+# The helper definitions in docs/policy-helpers.md can be extended with
+# operator-managed files relative to this configuration.
 
-# Named sets of "<permission> [target]" rules referenced by access: below.
-# A rule may instead name a capability, "<capability> [repo-pattern]": it
-# covers a request for that capability as one set (never its pairs asked
-# for one by one), with {repo} matched like a repository pattern.
-credential-groups:
-  aws-read:
-    - "aws:s3:GetObject us-east-1@arn:aws:s3:::example-bucket/config/*"
-  raw-deploy:
-    - "token:raw deploy-key"
-  # Blanket repo-wide read access across contents, pull requests, issues, and actions.
-  # SSH fetch relays directly to GitHub.
-  github-read-all:
-    - "github:contents:read *"
-    - "github:pull-requests:read *"
-    - "github:issues:read *"
-    - "github:actions:read *"
-  # The repo-dev capability on acme repositories, as one set.
-  repo-dev-acme:
-    - "repo-dev acme/*"
-  # Push access to each agent's own branch prefix without approval.
-  # {agent} expands to the name Baxter gave the requesting agent (e.g. brisk-otter).
-  # Operators who want scoped approval-free pushes write @agent/{agent}/* explicitly.
-  github-own-push:
-    - "github:contents:write acme/*@agent/{agent}/*"
-  # Broader GitHub write, PR, issue, Actions rerun, and commit-signing rules.
-  # A bare github:contents:write acme/* rule covers any branch (@*), never tags.
-  # github:contents:write also allows changing workflow files over git because
-  # pushes use the owner's SSH key; use a GitHub push ruleset ("Restrict file
-  # paths") if you want to restrict .github/workflows/.
-  github-agent:
-    - "github:contents:write acme/*"
-    - "github:pull-requests:write acme/*"
-    - "github:issues:write acme/*"
-    - "github:actions:write acme/*"
-    - "github:projects:write acme/*"
-    - "sign:commit"
-  # Optional separate group for deleting refs, pushing tags, or signing tags.
-  # Branch and tag patterns after "@" are case-sensitive (exact name or trailing
-  # "*" wildcard). Add "delete" to permit ref deletions and "update" on @tag:
-  # rules to permit overwriting existing tags. Tag signing uses "sign:tag"
-  # (separate from "sign:commit").
-  # github-tags-and-delete:
-  #   - "github:contents:write acme/*@agent/{agent}/* delete"
-  #   - "github:contents:write acme/*@tag:v*"
-  #   - "github:contents:write acme/*@tag:v* update"
-  #   - "sign:tag"
-  # Commands, shells and SFTP on box1 as "agent". Append :exec or :sftp
-  # to limit this rule to one of the two modes.
-  boxes:
-    - "ssh:box1:agent"
-  # Tokenized API secret for inference calls.
-  inference:
-    - "token:use example-api"
-  # Tokenized API secret for internal Kubernetes API access.
-  automation:
-    - "token:use internal-k8s"
-  # Tokenized API secret using a custom API-key header.
-  search:
-    - "token:use search-api"
-  # Read-only access to the staging project through /hcloud/staging/v1.
-  hcloud-staging:
-    - "hcloud:read staging"
-  # Write access to production requires human approval.
-  hcloud-prod:
-    - "hcloud:write prod"
-  # Read-only access reuses the configured production project token.
-  hcloud-prod-ro:
-    - "hcloud:read prod"
-  # Cloudflare DNS edits on the example.com zone (a minted token per grant; see cloudflare: below).
-  cf-dns:
-    - "cloudflare:dns-edit example.com"
-  # Cloudflare Workers deploys on the account ("account" must be written out; "*" covers zones only).
-  cf-workers:
-    - "cloudflare:workers account"
-  # Reading Baxter's log of the last 24 hours (all agents and repositories) with bx logs.
-  logs:
-    - "gateway:logs"
-  # Sharing secrets agents stored with bx tokenize: redeeming one (bx run)
-  # or deleting one, named by its reference in the request, such as
-  # bxref:stored/brisk-otter/1. These rules take no target and cover every
-  # stored secret, so they need approvers: Baxter refuses "none", as agents can
-  # guess the references of others.
-  stored-secrets:
-    - "token:redeem"
-    - "token:delete"
-
-# Approver policy mapping built-in permissions and credential groups to principals or "none".
-# An entry may be a list of mappings, each with its own clients: (names
-# under clients: above) and approvers, to treat clients differently. A
-# mapping without clients: applies to every client; a client no mapping
-# names cannot use the group. When an approval-free and an approvable
-# mapping both apply, approval-free wins. Two mappings of one entry may not
-# name the same set of clients.
-access:
-  # repo-dev on acme repositories: approval-free for the claude client,
-  # approved by alice for codex.
-  repo-dev-acme:
-    - clients: [claude]
-      approvers: none
-    - clients: [codex]
-      approvers: ["user:alice"]
-  # The agent may read objects under config/ in this bucket.
-  aws-read: none
-  # Standing access to the deploy key's raw value (no max-redemptions).
-  raw-deploy: none
-  # Built-in permission to view active sessions (/) and the audit log (/log).
-  "gateway:sessions": ["user:alice", "idp:gateway-ops"]
-  # Built-in permission to revoke any session or grant and to revoke all sessions.
-  "gateway:revoke": ["user:alice"]
-  # "none": standing access, checked when the agent uses it. No request or
-  # grant is involved; the audit log names the group and rule on first use.
-  # Pairs that need terms only a request can supply (a raw budget set with
-  # max-redemptions, a lifetime) are granted at once by bx add instead.
-  github-read-all: none
-  # Standing access to each agent's own agent/<name>/* branches.
-  github-own-push: none
-  # Approvers for broader branch writes (including main/PR merge base), PR, issue, CI rerun, and commit-signing requests.
-  github-agent: ["user:alice", "idp:gateway-github"]
-  # Approvers for SSH access to configured boxes.
-  boxes: ["idp:gateway-ops"]
-  # Approvers for inference API tokens.
-  inference: ["user:alice", "user:bob"]
-  # Approvers for internal Kubernetes API tokens.
-  automation: ["user:alice"]
-  # Approvers for search API tokens.
-  search: ["user:alice", "user:bob"]
-  # Standing access to Hetzner staging ("none").
-  hcloud-staging: none
-  # Approvers for Hetzner production read-write access. Its grants end after
-  # 1h without use and 8h after approval at the latest, however they are
-  # used; these replace Baxter-wide lifetimes below for the pairs this
-  # group's rules cover. With only max, Baxter-wide idle still applies
-  # if it is shorter; otherwise grants are fixed and end at max. Agents may
-  # ask for a lifetime longer than idle (bx add --lifetime) as long as it is
-  # within max. bx caps --full lists the lifetimes of every rule that sets its own,
-  # approval-gated or not.
-  hcloud-prod:
-    approvers: ["user:alice", "idp:gateway-ops"]
-    lifetimes:
-      idle: 1h
-      max: 8h
-  # Approvers for Hetzner production read-only access.
-  hcloud-prod-ro: ["user:alice", "user:bob"]
-  # Approvers for Cloudflare DNS edits on example.com.
-  cf-dns: ["user:alice", "idp:gateway-ops"]
-  # Approvers for Cloudflare Workers deploys on one account.
-  cf-workers: ["user:alice", "user:bob"]
-  # Approvers for reading Baxter log. With "none", bx add gateway:logs
-  # is approved instantly; bx logs still needs that grant.
-  logs: ["user:alice"]
-  # Approvers for sharing a stored secret with another agent, or giving the
-  # agent that stored it access again after its own grants ended. The
-  # approval page shows the agent that stored it and its description.
-  stored-secrets: ["user:alice"]
-
-# Baxter-wide grant lifetimes (set idle, max or both). An access entry can
-# set its own idle and max under "lifetimes:" (as hcloud-prod does above);
-# when several entries cover a pair, the smallest max applies with that
-# entry's idle. An idle at or above the max that applies makes grants fixed:
-# they end at the max after approval and do not extend on use. Durations
-# take Go units or days (7d), at most 365d.
+# These defaults apply to approvals and decisions across clients.
 lifetimes:
   # Idle timeout: a grant ends after this long without use; each use
   # restarts it. Without idle anywhere, grants are fixed to max.
   idle: 12h
   # Optional maximum lifetime: every grant ends this long after approval at
-  # the latest, however it is used. bx add accepts a --lifetime longer than
+  # the latest, however it is used. bx intent accepts a --lifetime longer than
   # idle up to max, and refuses longer lifetimes and never. Unset, only the
   # 365d limit applies.
   # max: 7d
@@ -320,7 +154,7 @@ lifetimes:
   # derived-ttl: 2h
 
 # Approval window: a pending request expires undecided this long after the
-# agent created it; appending pairs does not extend it. A reload applies a new
+# agent created it. Retrying does not extend it. A reload applies a new
 # value to later requests only. Go units or days, at most 365d. Default shown.
 # requests:
 #   expiry: 24h
@@ -328,13 +162,10 @@ lifetimes:
 # To enable bx tokenize, put a unique high-entropy string in this SOPS
 # configuration. Baxter trims surrounding whitespace. Keep the same key
 # across restarts. A missing or blank key disables new tokenization.
-# The optional lifetimes apply to the creator's initial redeem and delete
-# grants. They end on lock or restart. The encrypted values survive.
+# Storing a secret, listing metadata, redemption and deletion are
+# separate policy decisions. A reference grants no access by itself.
 # tokenize:
 #   encryption-key: REPLACE_ME
-#   lifetimes:
-#     idle: 30d
-#     max: 90d
 
 # GitHub credentials, commit identity, and repository PR policy.
 github:
@@ -431,9 +262,7 @@ secrets:
     inject:
       # Request header and value template with one {} placeholder for the secret.
       header: "x-api-key: {}"
-  # Raw secret, delivered via token:raw <name> (requires raw: true). An
-  # approval-free rule without max-redemptions is standing access; with
-  # max-redemptions, bx add grants that budget at once.
+  # Direct delivery needs raw: true and a matching secret.raw rule.
   deploy-key:
     raw: true
     value: REPLACE_ME_RAW_SECRET

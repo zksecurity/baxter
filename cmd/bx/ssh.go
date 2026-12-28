@@ -79,7 +79,9 @@ func runSSH(ctx context.Context, args []string, opts cliOptions) exitCode {
 			if box == "" {
 				box, account, _ = strings.Cut(inv.User, "+")
 			}
-			if !slices.ContainsFunc(caps.Boxes, func(b gwclient.BoxCapability) bool {
+			// An explicit box+account at the Baxter host can be authorized
+			// without exposing the full inventory. Aliases still have to match.
+			if inv.Box != "" && !slices.ContainsFunc(caps.Boxes, func(b gwclient.BoxCapability) bool {
 				return b.Name == box && slices.Contains(b.Accounts, account)
 			}) {
 				fmt.Fprintf(opts.stderr, "bx ssh: %s@%s is unavailable. Check the box and account with bx caps --full.\n", account, box)

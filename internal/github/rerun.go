@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zksecurity/baxter/internal/decider"
+
 	"github.com/zksecurity/baxter/internal/credservice"
 	api "github.com/zksecurity/baxter/internal/github/githubapi"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
@@ -35,7 +37,11 @@ func (s *Service) CIRerun(ctx context.Context, in CIRerunInput) (*api.CIRerunRes
 		Permission: githubpolicy.PermActionsWrite,
 		Target:     grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: repo},
 	}
-	auth, err := s.authorizePair(ctx, in.Identity, tool, pair)
+	target := decider.GitHubTarget{Number: strconv.FormatInt(in.RunID, 10), Jobs: "all"}
+	if in.FailedOnly {
+		target.Jobs = "failed"
+	}
+	auth, err := s.authorizePair(credservice.WithGitHubWrite(ctx, "gh.run.rerun", target), in.Identity, tool, pair)
 	if err != nil {
 		return nil, err
 	}

@@ -148,8 +148,6 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		limit := config.DefaultDeciderMaxCallsPerMinute
 		if cfg.PolicyAgent != nil {
 			limit = cfg.PolicyAgent.EffectiveMaxCallsPerMinute()
-		} else if cfg.Decider != nil {
-			limit = cfg.Decider.EffectiveMaxCallsPerMinute()
 		}
 		for len(s.modelCalls) > 0 && !s.modelCalls[0].After(now.Add(-time.Minute)) {
 			s.modelCalls = s.modelCalls[1:]

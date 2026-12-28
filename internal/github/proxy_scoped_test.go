@@ -200,6 +200,7 @@ func TestScopedProxyRelatedGrantRevokesWhileWriting(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("scoped response never reached delivery")
 	}
+	companionID := companion.decisionID(t)
 	if err := companion.revokeGrant(); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +216,7 @@ func TestScopedProxyRelatedGrantRevokesWhileWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.Authorize(t.Context(), root.identity, pair); err != nil {
+	if _, err := mgr.Authorize(credservice.WithGitHubOperation(t.Context(), "gh.repo.view", nil), root.identity, pair); err != nil {
 		t.Fatalf("the root grant should still be usable: %v", err)
 	}
 	var events int
@@ -240,7 +241,7 @@ func TestScopedProxyRelatedGrantRevokesWhileWriting(t *testing.T) {
 			if fmt.Sprint(status) != "200" || fmt.Sprint(result) != "revoked" || fmt.Sprint(operation) != "gh.repo.view" || fmt.Sprint(repoID) != fmt.Sprint(githubrepo.ID(slug)) {
 				t.Fatalf("unexpected audit outcome: status=%v result=%v operation=%v repository=%v", status, result, operation, repoID)
 			}
-			if details := fmt.Sprint(related); !strings.Contains(details, companion.grantIDs[0]) || !strings.Contains(details, fmt.Sprint(githubrepo.ID(parent))) {
+			if details := fmt.Sprint(related); !strings.Contains(details, companionID) || !strings.Contains(details, fmt.Sprint(githubrepo.ID(parent))) {
 				t.Fatalf("missing related authority in audit: %v", related)
 			}
 		}
@@ -359,14 +360,6 @@ func TestScopedGrantRefusal(t *testing.T) {
 			wantStatus:         http.StatusForbidden,
 			wantCode:           errcode.IdentityInactive,
 			wantBodyContains:   "no longer has access",
-			forbidBodyContains: "Run bx add",
-		},
-		{
-			name:               "standing_limit",
-			err:                credservice.ErrStandingLimit,
-			wantStatus:         http.StatusTooManyRequests,
-			wantCode:           errcode.LimitReached,
-			wantBodyContains:   "Standing access limit",
 			forbidBodyContains: "Run bx add",
 		},
 		{

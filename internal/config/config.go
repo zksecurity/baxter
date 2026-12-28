@@ -40,38 +40,30 @@ type Config struct {
 	Library          *convscope.Library  `yaml:"-"`
 	PolicyLibrary    PolicyLibraryConfig `yaml:"policy-library,omitempty"`
 
-	Owner            string                               `yaml:"owner"`
-	Instance         string                               `yaml:"instance"`
-	Listen           ListenConfig                         `yaml:"listen"`
-	Agent            AgentConfig                          `yaml:"agent,omitempty"`
-	AgentIdentity    *AgentIdentityConfig                 `yaml:"agent-identity,omitempty"`
-	StatusPage       StatusPageConfig                     `yaml:"status-page"`
-	IDP              IDPConfig                            `yaml:"idp"`
-	Clients          map[string]ClientConfig              `yaml:"clients,omitempty"`
-	AgeIdentity      string                               `yaml:"age-identity,omitempty"`
-	CredentialGroups map[string][]string                  `yaml:"credential-groups,omitempty"`
-	Capabilities     map[string]CapabilityConfig          `yaml:"capabilities,omitempty"`
-	Intents          *bool                                `yaml:"intents,omitempty"`
-	PolicyAgent      *PolicyAgentConfig                   `yaml:"policy-agent,omitempty"`
-	Decider          *DeciderConfig                       `yaml:"decider,omitempty"`
-	Access           map[string]*AccessEntry              `yaml:"access,omitempty"`
-	Lifetimes        LifetimesConfig                      `yaml:"lifetimes"`
-	Requests         RequestsConfig                       `yaml:"requests,omitempty"`
-	Tokenize         TokenizeConfig                       `yaml:"tokenize,omitempty"`
-	Git              map[string]gitpolicy.Remote          `yaml:"git,omitempty"`
-	GitHub           githubpolicy.GitHubConfig            `yaml:"github"`
-	Signing          sshpolicy.SigningConfig              `yaml:"signing,omitempty"`
-	Boxes            map[string]sshpolicy.BoxConfig       `yaml:"boxes"`
-	AWS              aws.Config                           `yaml:"aws,omitempty"`
-	Secrets          map[string]secretpolicy.SecretConfig `yaml:"secrets"`
-	Cloudflare       *cloudflare.Config                   `yaml:"cloudflare,omitempty"`
-	Hetzner          hetznerpolicy.HetznerConfig          `yaml:"hetzner,omitempty"`
-	LoadedAt         time.Time                            `yaml:"-"`
-	Generation       uint64                               `yaml:"-"`
-	compiledGroups   map[string][]CredentialRule          `yaml:"-"`
-	// compiledCapabilities and catalog are set by Validate.
-	compiledCapabilities map[string]Capability `yaml:"-"`
-	catalog              *grants.Catalog       `yaml:"-"`
+	Owner         string                               `yaml:"owner"`
+	Instance      string                               `yaml:"instance"`
+	Listen        ListenConfig                         `yaml:"listen"`
+	Agent         AgentConfig                          `yaml:"agent,omitempty"`
+	AgentIdentity *AgentIdentityConfig                 `yaml:"agent-identity,omitempty"`
+	StatusPage    StatusPageConfig                     `yaml:"status-page"`
+	IDP           IDPConfig                            `yaml:"idp"`
+	Clients       map[string]ClientConfig              `yaml:"clients,omitempty"`
+	AgeIdentity   string                               `yaml:"age-identity,omitempty"`
+	PolicyAgent   *PolicyAgentConfig                   `yaml:"policy-agent,omitempty"`
+	Lifetimes     LifetimesConfig                      `yaml:"lifetimes"`
+	Requests      RequestsConfig                       `yaml:"requests,omitempty"`
+	Tokenize      TokenizeConfig                       `yaml:"tokenize,omitempty"`
+	Git           map[string]gitpolicy.Remote          `yaml:"git,omitempty"`
+	GitHub        githubpolicy.GitHubConfig            `yaml:"github"`
+	Signing       sshpolicy.SigningConfig              `yaml:"signing,omitempty"`
+	Boxes         map[string]sshpolicy.BoxConfig       `yaml:"boxes"`
+	AWS           aws.Config                           `yaml:"aws,omitempty"`
+	Secrets       map[string]secretpolicy.SecretConfig `yaml:"secrets"`
+	Cloudflare    *cloudflare.Config                   `yaml:"cloudflare,omitempty"`
+	Hetzner       hetznerpolicy.HetznerConfig          `yaml:"hetzner,omitempty"`
+	LoadedAt      time.Time                            `yaml:"-"`
+	Generation    uint64                               `yaml:"-"`
+	catalog       *grants.Catalog                      `yaml:"-"`
 }
 
 // ListenConfig defines the primary agent-facing TLS listener (§3, §12a).
@@ -157,8 +149,7 @@ const DefaultDerivedTTL = 2 * time.Hour
 // LifetimesConfig defines Baxter-wide grant idle timeout and maximum
 // lifetime (at least one is required), and derived-ttl, how long a derived
 // bearer stays valid after gw issues or reuses it (unrelated to grant
-// lifetimes). Access entries can override Idle and Max for the pairs their
-// rules cover.
+// lifetimes).
 type LifetimesConfig struct {
 	LifetimeBounds `yaml:",inline"`
 	DerivedTTL     *Duration `yaml:"derived-ttl,omitempty"`
@@ -211,9 +202,6 @@ func parseStrict(plaintext []byte, configDir string) (*Config, error) {
 	strictDec.KnownFields(true)
 	if err := strictDec.Decode(&cfg); err != nil {
 		return nil, cfgval.Check("strict YAML decoding failed", fmt.Errorf("strict decode config yaml: %w", err))
-	}
-	if err := validateOwner(cfg.Owner); err != nil {
-		return nil, err
 	}
 	if err := cfg.loadLibrary(configDir); err != nil {
 		return nil, err
@@ -295,6 +283,9 @@ func checkNoDuplicateKeys(node *yaml.Node, path string) error {
 
 // Validate enforces that all required fields are present and well-formed.
 func (c *Config) Validate() error {
+	if err := validateOwner(c.Owner); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.Instance) == "" {
 		return cfgval.Required("instance")
 	}
@@ -362,10 +353,6 @@ func (c *Config) Validate() error {
 		return cfgval.Check(err.Error(), err)
 	}
 
-	if err := c.Tokenize.Lifetimes.validate("tokenize.lifetimes"); err != nil {
-		return cfgval.Check(err.Error(), err)
-	}
-
 	if ttl := c.Lifetimes.EffectiveDerivedTTL(); ttl <= 0 || ttl > DefaultDerivedTTL {
 		return cfgval.Check(ErrInvalidDerivedTTL.Error(), ErrInvalidDerivedTTL)
 	}
@@ -410,66 +397,9 @@ func (c *Config) Validate() error {
 		return cfgval.Check("invalid hetzner configuration", err)
 	}
 
-	if err := c.validateDecider(); err != nil {
-		return err
-	}
-
 	c.catalog = c.buildCatalog()
-	if err := c.validateACL(); err != nil {
-		return cfgval.Check(aclDiagnostic(err), err)
-	}
-	return nil
-}
 
-// aclDiagnostic maps typed ACL, capability, and GitHub rule errors to safe
-// public startup/reload messages without echoing decrypted configuration data.
-func aclDiagnostic(err error) string {
-	var ghRuleErr *githubpolicy.RuleError
-	if errors.As(err, &ghRuleErr) && ghRuleErr.Reason == githubpolicy.RuleReasonUnknownPermission {
-		return "unknown GitHub permission in a credential group; define permission sets under capabilities"
-	}
-	var capErr *CapabilityError
-	if errors.As(err, &capErr) {
-		switch capErr.Reason {
-		case CapabilityInvalidPair:
-			if errors.Is(capErr, grants.ErrUnknownPermission) {
-				return "unknown permission in a capability; list valid Baxter permissions under capabilities"
-			}
-			return "invalid pair in capabilities configuration"
-		case CapabilityNested:
-			return "nested capability in capabilities configuration; capabilities cannot reference other capabilities"
-		case CapabilityDuplicatePair:
-			return "duplicate pair in capabilities configuration"
-		case CapabilityUnknownClient:
-			return "unknown client in capabilities configuration"
-		case CapabilityInvalidRule:
-			return "invalid capability rule in credential-groups configuration"
-		default:
-			return "invalid capabilities configuration"
-		}
-	}
-	var aclErr *ACLError
-	if errors.As(err, &aclErr) {
-		switch aclErr.Reason {
-		case ACLUnknownGroup:
-			return "access entry names an unknown credential group"
-		case ACLUnknownClient:
-			return "unknown client in access configuration"
-		case ACLOverlappingMappings:
-			return "overlapping client mappings in access configuration"
-		case ACLMissingDecider:
-			return "missing decider in access configuration"
-		case ACLAutoOptionWithoutAuto:
-			return "decider option set on access entry without decider approver"
-		case ACLMethodWithoutConfidence:
-			return "decider-min-confidence does not work with decider-method: auto"
-		case ACLInvalidAutoFallback:
-			return "invalid decider-fallback in access configuration"
-		case ACLStoredWithoutApprover:
-			return "access \"none\" covers token:redeem or token:delete, so every agent could use the secrets that others stored; name approvers for these permissions"
-		}
-	}
-	return "invalid access, unlock, capabilities, or credential-groups configuration"
+	return nil
 }
 
 func validateHTTPSURL(field, raw string) error {
@@ -506,7 +436,7 @@ func (c *Config) CredentialSummaries() []cfgval.CredentialSummary {
 	out = append(out, cloudflare.CredentialSummaries(c.Cloudflare, c.LoadedAt)...)
 	out = append(out, secretpolicy.CredentialSummaries(c.Secrets, c.LoadedAt)...)
 	out = append(out, hetznerpolicy.CredentialSummaries(c.Hetzner, c.LoadedAt)...)
-	if c.Decider != nil || c.PolicyAgent != nil {
+	if c.PolicyAgent != nil {
 		out = append(out, cfgval.CredentialSummary{
 			Name:     DeciderCredentialName,
 			Type:     "decider-api-key",
@@ -519,10 +449,9 @@ func (c *Config) CredentialSummaries() []cfgval.CredentialSummary {
 	return out
 }
 
-// TokenizeConfig controls storage and the initial grants issued by bx tokenize.
+// TokenizeConfig controls storage for bx tokenize.
 type TokenizeConfig struct {
-	EncryptionKey secret.String  `yaml:"encryption-key,omitempty"`
-	Lifetimes     LifetimeBounds `yaml:"lifetimes,omitempty"`
+	EncryptionKey secret.String `yaml:"encryption-key,omitempty"`
 }
 
 // StorageKey preserves internal whitespace, including in multiline keys.

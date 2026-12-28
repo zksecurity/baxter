@@ -197,14 +197,17 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 		Instance:      "tokenize-e2e",
 		AgentIdentity: enrolled.Namespace(t, now),
 		Clients: map[string]config.ClientConfig{
-			"agent-client": {TokenHash: config.HashClientToken(bootstrapToken), MaxSessions: 4},
+			"agent-client": {Policy: `allow() :- request("secret.store").
+allow() :- request("secret.list").
+allow() :- request("secret.redeem", Ref), matches(Ref,"bxref:stored/{agent}/.*").
+allow() :- request("secret.delete", Ref), matches(Ref,"bxref:stored/{agent}/.*").
+approval() :- request("secret.redeem").
+approval() :- request("secret.delete").`, TokenHash: config.HashClientToken(bootstrapToken), MaxSessions: 4},
 		},
 		Lifetimes: config.LifetimesConfig{
 			LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))},
 		},
-		// A human may approve sharing stored secrets.
-		CredentialGroups: map[string][]string{"stored": {"token:redeem", "token:delete"}},
-		Access:           map[string]*config.AccessEntry{"stored": {Principals: []string{"user:alice"}}},
+		Owner: "alice",
 	}
 	cfg.Tokenize.EncryptionKey = enrolled.TokenizeKey
 
@@ -300,14 +303,11 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 		t.Fatalf("bx run with a named ref: code=%d, want %d", code, exitUsage)
 	}
 
-	// bx tokenize --list shows the reference, its description and the
-	// creator's two grants, never the value.
+	// Creating a reference confers no extra access.
 	listOut, listErr, code := runGW(workA, baseEnv(workA), []string{"tokenize", "--list"}, "")
 	for _, want := range []string{
 		"stored_secrets: 1\n", "  " + ref + " stored_by=" + ownerName + " size=" + strconv.Itoa(len(secretCanary)) + " created_at=",
 		"    description: " + strconv.Quote(descriptionCanary) + "\n",
-		"    grant " + ownerName + " token:delete grant_id=gr_", "    grant " + ownerName + " token:redeem grant_id=gr_",
-		" creator=true refresh=true expires_at=",
 	} {
 		if code != 0 || listErr != "" || !strings.Contains(listOut, want) {
 			t.Fatalf("bx tokenize --list lacks %q: code=%d stdout=%q stderr=%q", want, code, listOut, listErr)
@@ -316,14 +316,9 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 	if strings.Contains(listOut, secretCanary) || strings.Contains(listOut, "last_used_at=") {
 		t.Fatalf("bx tokenize --list: %q", listOut)
 	}
-	// bx status lists the creator's grants like any other grant.
-	statusOut, _, code := runGW(workA, baseEnv(workA), []string{"status"}, "")
-	if code != 0 || !strings.Contains(statusOut, "\naccess:\n") ||
-		!strings.Contains(statusOut, " token:redeem "+ref+" lifetime=default duration=30d refresh=true") ||
-		!strings.Contains(statusOut, " token:delete "+ref+" lifetime=default duration=30d refresh=true") {
-		t.Fatalf("bx status: code=%d stdout=%q", code, statusOut)
+	if strings.Contains(listOut, "grant_id=") {
+		t.Errorf("created grants implicitly: %s", listOut)
 	}
-
 	// Identity A redeems the reference in bx run; argv ref passes through literally.
 	runOut, runErr, code := runGW(workA, baseEnv(workA, "MY_SECRET="+ref),
 		[]string{"run", "/bin/sh", "-c", `test "$1" = "$2" && printf '%s' "$MY_SECRET"`, "sh", ref, ref}, "")
@@ -365,17 +360,15 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 		t.Fatalf("second bx run round trip: code=%d stdout=%q stderr=%q", code, runOut2, runErr2)
 	}
 
-	// Identity B holds no grant on A's reference: bx run refuses with the
-	// bx add that asks for one (exit 4, like any missing grant), and
-	// bx tokenize --delete with the one for deleting.
+	// Neither redeem nor delete for a different identity is automatic.
 	bOut, bErr, code := runGW(workB, baseEnv(workB, "MY_SECRET="+ref),
 		[]string{"run", "/bin/sh", "-c", `printf 'should-not-run'`}, "")
 	if code != 4 || bOut != "" || !strings.Contains(bErr, `"MY_SECRET"`) || strings.Contains(bErr, secretCanary) ||
-		!strings.Contains(bErr, "bx add 'token:redeem="+ref+"'") {
+		!strings.Contains(bErr, "bx request --policy") {
 		t.Fatalf("other identity redeem: code=%d stdout=%q stderr=%q", code, bOut, bErr)
 	}
 	_, bDelErr, code := runGW(workB, baseEnv(workB), []string{"tokenize", "--delete", ref}, "")
-	if code != 1 || !strings.Contains(bDelErr, "you have no token:delete grant on this reference, or no stored secret has it") || !strings.Contains(bDelErr, "bx add 'token:delete="+ref+"'") {
+	if code != 1 || !strings.Contains(bDelErr, "you have no token:delete grant on this reference, or no stored secret has it") || !strings.Contains(bDelErr, "bx request --policy") {
 		t.Fatalf("other identity delete: code=%d stderr=%q", code, bDelErr)
 	}
 	// B's --delete --all deletes only what B holds token:delete on: nothing.
@@ -431,8 +424,8 @@ func TestTokenizeEndToEndRoundTripIsolationAndNoDiskOrLogLeak(t *testing.T) {
 	if code != 0 || allowErr != "" || allowOut != "omitted" {
 		t.Fatalf("post-delete allow_missing bx run: code=%d stdout=%q stderr=%q", code, allowOut, allowErr)
 	}
-	// Deleting it ended both of A's grants on it.
-	if statusOut, _, _ := runGW(workA, baseEnv(workA), []string{"status"}, ""); strings.Contains(statusOut, ref) {
+	// Deleted references must disappear from the catalog.
+	if statusOut, _, _ := runGW(workA, baseEnv(workA), []string{"tokenize", "--list"}, ""); strings.Contains(statusOut, ref) {
 		t.Fatalf("grants on a deleted secret remain: %q", statusOut)
 	}
 

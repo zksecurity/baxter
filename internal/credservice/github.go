@@ -7,11 +7,9 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/agentpki"
-	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -184,39 +182,6 @@ func computeGitHubWriteFlags(pair grants.Pair, agentName, defaultBranch string, 
 	return flags
 }
 
-const defaultBranchLookupTimeout = 3 * time.Second
-
-func (c *memoryCore) resolveDefaultBranches(ctx context.Context, bindings map[string]repoBinding, resolver githubpolicy.RepoIdentityResolver) map[string]string {
-	if len(bindings) == 0 || resolver == nil {
-		return nil
-	}
-	lookupCtx, cancel := context.WithTimeout(ctx, defaultBranchLookupTimeout)
-	defer cancel()
-
-	results := make(map[string]string, len(bindings))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for key, b := range bindings {
-		if b.slug == "" {
-			continue
-		}
-		wg.Add(1)
-		go func(key string, b repoBinding) {
-			defer wg.Done()
-			resolved, err := c.resolveRepo(lookupCtx, b.slug, resolver)
-			branch := strings.TrimSpace(resolved.DefaultBranch)
-			if err != nil || (b.id > 0 && resolved.ID != b.id) || branch == "" {
-				return
-			}
-			mu.Lock()
-			results[key] = branch
-			mu.Unlock()
-		}(key, b)
-	}
-	wg.Wait()
-	return results
-}
-
 func repoSlug(pair grants.Pair) string {
 	return pair.Target.Owner + "/" + pair.Target.Repo
 }
@@ -284,31 +249,6 @@ func bindingsForPairs(bindings map[string]repoBinding, pairs []grants.Pair) map[
 	return subset
 }
 
-func (c *memoryCore) approveRepoBindings(ctx context.Context, bindings map[string]repoBinding, resolver githubpolicy.RepoIdentityResolver) (map[string]string, error) {
-	var defaults map[string]string
-	for key, b := range bindings {
-		if b.id <= 0 {
-			// Not resolved when requested; requests refuse that, so
-			// only a lookup failure gets here.
-			return nil, &ApprovalEvidenceError{Repository: key, Cause: &RepositoryError{Repository: b.slug, Cause: RepositoryLookupFailed}}
-		}
-		resolved, err := c.resolveRepo(ctx, b.slug, resolver)
-		if err != nil {
-			return nil, &ApprovalEvidenceError{Repository: key, Cause: err}
-		}
-		if resolved.ID != b.id {
-			return nil, &ApprovalEvidenceError{Repository: key, Cause: &RepositoryError{Repository: b.slug, Cause: RepositoryIdentityChanged}}
-		}
-		if branch := strings.TrimSpace(resolved.DefaultBranch); branch != "" {
-			if defaults == nil {
-				defaults = make(map[string]string)
-			}
-			defaults[key] = branch
-		}
-	}
-	return defaults, nil
-}
-
 // findGitPushGrantLocked is only for SSH receive-pack admission, before the
 // ref update command list is parsed. Any live github:contents:write grant
 // (branch or tag pattern) on the repository admits the push stream; per-ref
@@ -349,19 +289,6 @@ func (src authoritySource) slotLocked(now time.Time) (*sessionState, agentpki.Se
 		return nil, src.identity.principal(), err
 	}
 	return nil, agentpki.SealedPrincipal{}, err
-}
-
-// missingPushPair names the pair a push without any write access lacks.
-func missingPushPair(pair grants.Pair, admitPush bool, agent string) grants.Pair {
-	if admitPush && pair.Permission == githubpolicy.PermContentsWrite && pair.Target.Kind == grants.TargetRepo {
-		pair.Target = grants.Target{
-			Kind:   grants.TargetRepoBranch,
-			Owner:  pair.Target.Owner,
-			Repo:   pair.Target.Repo,
-			Branch: "agent/" + agent + "/*",
-		}
-	}
-	return pair
 }
 
 type knownRepoKey struct{}
@@ -409,7 +336,8 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 			return nil, err
 		}
 	}
-	byPolicy, pushAdmitted := s != nil && c.cfg.ClientPolicy(s.client) != "", false
+	byPolicy := s != nil && c.cfg.ClientPolicy(s.client) != ""
+	var admission verdict
 	if s == nil && !(src.identity != nil && errors.Is(slotErr, errNoAuthoritySlot)) {
 		c.unlock()
 		return nil, slotErr
@@ -422,15 +350,19 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		}
 	}
 	var missingPre []grants.Pair
-	needSlot := false
 	for _, pair := range pairs {
 		var candidate *grantState
 		if s != nil {
 			candidate = findGrant(s, pair, now, 0)
 		}
-		_, standing := c.cfg.StandingAccess(standingTerms(principal, pair))
 		if !checkRepo && !remote {
-			if candidate == nil && !standing && s != nil && (byPolicy || countsAsUse(ctx) && allowsAutoDecide(ctx)) {
+
+			if s == nil || !byPolicy {
+				missing := c.principalMissingGrantLocked(principal, []grants.Pair{pair})
+				c.unlock()
+				return nil, missing
+			}
+			if candidate == nil {
 				autoGrant, autoErr := c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{}, "")
 				if autoErr != nil {
 					c.unlock()
@@ -447,7 +379,8 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 				c.unlock()
 				return nil, missing
 			}
-			res, err := c.authorizeStandingLocked(ctx, src, s, pair, now, candidate, standing, slotErr)
+
+			res, err := c.authorizeSessionLocked(ctx, s, pair, now, 0, candidate, false)
 			c.unlock()
 			return res, err
 		}
@@ -455,8 +388,8 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		if candidate == nil && byPolicy {
 			var err error
 			if admitPush {
-				pushAdmitted, err = c.admitsPushLocked(ctx, s, pair)
-				intentEligible = pushAdmitted
+				admission, err = c.admitsPushLocked(ctx, s, pair)
+				intentEligible = admission.gives()
 			} else {
 				var v verdict
 				v, err = c.judgeLocked(ctx, s, pair, "")
@@ -468,27 +401,11 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 				return nil, err
 			}
 			now = c.now().UTC()
-		} else if candidate == nil && !standing && s != nil {
-			// Push admission never calls a decider, so passive rechecks of an
-			// intent-admitted receive-pack stream must still find the intent.
-			if admitPush {
-				intentEligible = c.findIntentForGitPushAdmissionLocked(s, pair.Target.Owner, pair.Target.Repo, now) != nil
-			} else if countsAsUse(ctx) && allowsAutoDecide(ctx) {
-				terms := config.ApprovalPair{
-					Pair:         pair,
-					BranchPrefix: s.principal.BranchPrefix(),
-					AgentName:    s.principal.Name(),
-					Client:       s.client,
-				}
-				ps := pairWithSpec{operation: operationFrom(ctx), pair: pair, spec: pairGrantSpec{accessDur: time.Minute}}
-				it, _, _, _, _ := c.findEligibleIntentLocked(s, terms, ps, now)
-				intentEligible = it != nil || c.policyForLocked(s, pair) != nil
-			}
+
 		}
-		if candidate == nil && !standing && !intentEligible {
-			missingPre = append(missingPre, missingPushPair(pair, admitPush, principal.Name()))
+		if candidate == nil && !intentEligible {
+			missingPre = append(missingPre, pair)
 		}
-		needSlot = needSlot || candidate == nil
 	}
 	if len(missingPre) > 0 {
 		missing := c.principalMissingGrantLocked(principal, missingPre)
@@ -496,12 +413,16 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 			c.pruneSessionLocked(s, now)
 		}
 		c.unlock()
-		if s == nil {
-			return nil, slotErr
-		}
 		return nil, missing
 	}
-	cfg, resolver := c.cfg, c.repoResolver
+	// A client's first Datalog decision can be the only thing keeping a
+	// new session alive until the provider returns the repository ID.
+	if s == nil {
+		c.unlock()
+		return nil, ErrAccessDenied
+	}
+	checking, cfg, resolver, revision := s, c.cfg, c.repoResolver, s.revision
+	checking.judging++
 	c.unlock()
 
 	known, _ := ctx.Value(knownRepoKey{}).(knownRepo)
@@ -513,6 +434,10 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		resolved, err := c.resolveRepo(ctx, slug, resolver)
 		if err != nil {
 			c.mu.Lock()
+			checking.judging--
+			if c.sessionsByID[checking.id] == checking {
+				c.pruneSessionLocked(checking, c.now().UTC())
+			}
 			c.queueRepoCheckFailedLocked(principal, err)
 			c.unlock()
 			return nil, err
@@ -521,16 +446,17 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 	}
 	c.mu.Lock()
 	defer c.unlock()
+	defer func() { checking.judging-- }()
 	if cfg != c.cfg {
 		return nil, ErrConfigChanged
 	}
 	now = c.now().UTC()
 	s, _, err := src.slotLocked(now)
-	if s == nil && needSlot && src.identity != nil && errors.Is(err, errNoAuthoritySlot) {
-		s, err = c.startSlotLocked(*src.identity, now, slotForGrant)
-	}
 	if err != nil {
 		return nil, err
+	}
+	if s != checking {
+		return nil, ErrInvalidSession
 	}
 	var (
 		first         *AuthorizationResult
@@ -541,43 +467,44 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 	for _, pair := range pairs {
 		matched := findGrant(s, pair, now, id)
 		if matched == nil {
-			c.dropStaleStandingLocked(s, pair, id)
 			if findGrant(s, pair, now, 0) != nil {
 				c.queueWarnLocked("github_repo_identity_mismatch", "session", s.id, "client", s.client)
 				// A new grant for the same pair pins the repository as it is now.
 				return nil, fmt.Errorf("%w: %w", &RepositoryError{Repository: slug, Cause: RepositoryIdentityChanged}, c.missingGrantLocked(s, []grants.Pair{pair}))
 			}
-			if matched, err = c.standingGrantLocked(s, pair, repoBinding{slug: slug, id: id}, now); err != nil {
-				return nil, err
-			}
-			if matched == nil && admitPush {
-				if it := c.findIntentForGitPushAdmissionLocked(s, pair.Target.Owner, pair.Target.Repo, now); it != nil {
-					// Admit the SSH receive-pack stream without issuing a repo-wide grant
-					// or calling the decider before the pushed ref list is known; per-ref
-					// authorization runs against each concrete branch/tag target next.
-					return &AuthorizationResult{
-						core:         c,
-						SessionID:    s.id,
-						Client:       s.client,
-						BranchPrefix: s.principal.BranchPrefix(),
-						RepoID:       id,
-						ExpiresAt:    earliestDeadline(s.deadline, it.expiry()),
-						Ctx:          it.ctx,
-						Done:         it.ctx.Done(),
-						GrantDone:    []<-chan struct{}{it.ctx.Done()},
-						grantCtxs:    []context.Context{it.ctx},
-					}, nil
+			if admission.gives() {
+				// The ref names arrive after receive-pack starts. This admission
+				// cannot outlive the policy or messages that permitted negotiation.
+				if revision != s.revision {
+					return nil, ErrConfigChanged
 				}
+				result := &AuthorizationResult{core: c, SessionID: s.id, Client: s.client, BranchPrefix: s.principal.BranchPrefix(), RepoID: id,
+					ExpiresAt: s.deadline, Ctx: s.ctx, Done: s.ctx.Done(), GrantDone: []<-chan struct{}{s.ctx.Done()}, grantCtxs: []context.Context{s.ctx}}
+				bind := func(it *intentState) {
+					result.GrantDone = append(result.GrantDone, it.ctx.Done())
+					result.grantCtxs = append(result.grantCtxs, it.ctx)
+					result.ExpiresAt = earliestDeadline(result.ExpiresAt, it.expiry())
+				}
+				switch {
+				case admission.allowed:
+				case admission.by != nil:
+					if !admission.by.isLive(now) {
+						return nil, ErrAccessDenied
+					}
+					bind(admission.by)
+				case admission.intent:
+					for _, it := range s.intents {
+						if it.text != "" && it.isLive(now) {
+							bind(it)
+						}
+					}
+					if len(result.grantCtxs) == 1 && !cfg.HasConversation() {
+						return nil, ErrAccessDenied
+					}
+				}
+				return result, nil
 			}
-			if matched == nil && pushAdmitted {
-				// As above: each branch and tag is decided when it is known.
-				return &AuthorizationResult{
-					core: c, SessionID: s.id, Client: s.client, BranchPrefix: s.principal.BranchPrefix(), RepoID: id,
-					ExpiresAt: s.deadline, Ctx: s.ctx, Done: s.ctx.Done(),
-					GrantDone: []<-chan struct{}{s.ctx.Done()}, grantCtxs: []context.Context{s.ctx},
-				}, nil
-			}
-			if matched == nil && !admitPush && (byPolicy || countsAsUse(ctx) && allowsAutoDecide(ctx)) {
+			if !admitPush {
 				autoGrant, autoErr := c.tryAutoDecideImplicitLocked(ctx, s, pair, repoBinding{slug: slug, id: id}, "")
 				if autoErr != nil {
 					return nil, autoErr
@@ -589,7 +516,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 			}
 		}
 		if matched == nil {
-			missingPost = append(missingPost, missingPushPair(pair, admitPush, s.principal.Name()))
+			missingPost = append(missingPost, pair)
 			continue
 		}
 		if len(missingPost) > 0 {

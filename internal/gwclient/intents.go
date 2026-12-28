@@ -42,21 +42,20 @@ type CreateIntentResult struct {
 
 // IntentView describes one active or pending intent returned by GET /gw/v1/intents.
 type IntentView struct {
-	ID              string       `json:"id"`
-	RequestID       string       `json:"request_id,omitempty"`
-	Status          RequestState `json:"status"`
-	Text            string       `json:"text"`
-	Policy          string       `json:"policy,omitempty"`
-	Lifetime        string       `json:"lifetime"`
-	MaxLifetime     string       `json:"max_lifetime,omitempty"`
-	Refresh         bool         `json:"refresh"`
-	Deadline        time.Time    `json:"deadline,omitzero"`
-	LastUsedAt      time.Time    `json:"last_used_at,omitzero"`
-	ApprovedBy      string       `json:"approved_by,omitempty"`
-	CreatedAt       time.Time    `json:"created_at"`
-	ApprovedAt      time.Time    `json:"approved_at,omitzero"`
-	ExpiresAt       time.Time    `json:"expires_at"`
-	CachedDecisions int          `json:"cached_decisions"`
+	ID          string       `json:"id"`
+	RequestID   string       `json:"request_id,omitempty"`
+	Status      RequestState `json:"status"`
+	Text        string       `json:"text"`
+	Policy      string       `json:"policy,omitempty"`
+	Lifetime    string       `json:"lifetime"`
+	MaxLifetime string       `json:"max_lifetime,omitempty"`
+	Refresh     bool         `json:"refresh"`
+	Deadline    time.Time    `json:"deadline,omitzero"`
+	LastUsedAt  time.Time    `json:"last_used_at,omitzero"`
+	ApprovedBy  string       `json:"approved_by,omitempty"`
+	CreatedAt   time.Time    `json:"created_at"`
+	ApprovedAt  time.Time    `json:"approved_at,omitzero"`
+	ExpiresAt   time.Time    `json:"expires_at"`
 }
 
 // ListIntentsResult is the JSON response returned by GET /gw/v1/intents.

@@ -51,7 +51,7 @@ func testRevokeBeforeSend(t *testing.T, connected bool) {
 	cert, sessionID := allowBox(t, env.svc, "exec")
 	pair := sshPairForTest()
 	pair.Permission = "ssh:" + concBox + ":" + concAccount + ":exec"
-	auth, err := env.svc.AuthorizeSession(ctx, sessionID, pair)
+	auth, err := env.svc.AuthorizeSession(credservice.WithCommand(ctx, "cat"), sessionID, pair)
 	if err != nil {
 		t.Fatal(err)
 	}

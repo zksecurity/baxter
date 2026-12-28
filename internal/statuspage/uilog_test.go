@@ -27,6 +27,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/grants"
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
+
 	"github.com/getsops/sops/v3"
 	"github.com/getsops/sops/v3/aes"
 	sopsage "github.com/getsops/sops/v3/age"
@@ -1483,7 +1486,7 @@ func TestUILogTailNotFlushableByOneClient(t *testing.T) {
 	// Operator & honest client events recorded before the floods.
 	log.Info("config_reloaded")
 	log.Info("identity_authority_started", "session", "sess-honest", "principal_id", "pid-honest", "client", "client-honest")
-	log.Info("grant_approved", "session", "sess-honest", "grant", "gr-honest", "client", "client-honest")
+	log.Info("intent_approved", "session", "sess-honest", "intent", "int-honest", "client", "client-honest")
 	log.Info("commit_signed", "session", "sess-honest", "grant", "gr-honest", "client", "client-honest")
 
 	// 1. Enrollment-only & control-plane flood: 10,000 excluded control logs
@@ -1541,7 +1544,7 @@ func TestUILogTailNotFlushableByOneClient(t *testing.T) {
 	expectPage(t, page, http.StatusOK,
 		[]string{
 			"Config Reloaded",
-			"Grant Approved", "gr-honest",
+			"Approval", "int-honest",
 			"Grant Revoked", "gr-revoked",
 			"Bearer Peer Mismatch", "br-honest-alert",
 			"GitHub Tool Call", "pr_view",
@@ -1688,12 +1691,7 @@ idp:
 clients:
   agent-one:
     token-hash: "` + config.HashClientToken(clientTok) + `"
-credential-groups:
-  all-github: ["github:* *"]
-access:
-  "gateway:sessions": ["user:approver-1", "user:viewer-only"]
-  "gateway:revoke": ["user:approver-1"]
-  all-github: "none"
+    policy: 'approval() :- request("gh.read").'
 lifetimes:
   idle: 1h
 github:
@@ -1739,11 +1737,7 @@ signing:
 	if err != nil {
 		t.Fatal(err)
 	}
-	accessRes, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-		Identity: liveID,
-		Lifetime: "1h",
-		Pairs:    []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/widgets"}},
-	})
+	accessRes, err := submitReview(t.Context(), svc, liveID, `allow() :- request("gh.read","acme/widgets").`, "1h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1869,10 +1863,11 @@ func TestUILogDeniedLoginsAndAWSRequestsIsolatedAcrossRealEmitters(t *testing.T)
 		"client-alpha": {TokenHash: config.HashClientToken(tokAlpha), MaxSessions: 1000},
 		"client-beta":  {TokenHash: config.HashClientToken(tokBeta), MaxSessions: 1000},
 	}
-	cfg.CredentialGroups["aws-auto"] = []string{"aws:s3:GetObject us-east-1@arn:aws:s3:::example-builds/*"}
-	cfg.Access["aws-auto"] = &config.AccessEntry{None: true}
-	cfg.Access[config.BuiltinPermSessions] = &config.AccessEntry{Principals: []string{"user:approver-1", "user:viewer-only"}}
-	cfg.Access["boxes"] = &config.AccessEntry{Principals: []string{"user:approver-1", "user:boxes-only"}}
+	for client, v := range cfg.Clients {
+		v.Policy = `allow() :- request("aws","s3","GetObject","us-east-1",Key),matches(Key,"arn:aws:s3:::example-builds/.*").
+approval() :- request("gh.read").`
+		cfg.Clients[client] = v
+	}
 	cfg.AWS = aws.Config{
 		RoleARN: "arn:aws:iam::123456789012:role/fixture", Region: "us-east-1", STSEndpointURL: stsSrv.URL, AccessKeyID: "fixture-key", SecretAccessKey: secret.New("fixture-secret"),
 	}
@@ -1899,11 +1894,7 @@ func TestUILogDeniedLoginsAndAWSRequestsIsolatedAcrossRealEmitters(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-		Identity: idBeta,
-		Lifetime: "1h",
-		Pairs:    []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/widgets"}},
-	})
+	pending, err := submitReview(t.Context(), svc, idBeta, `allow() :- request("gh.read","acme/widgets").`, "1h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1913,10 +1904,14 @@ func TestUILogDeniedLoginsAndAWSRequestsIsolatedAcrossRealEmitters(t *testing.T)
 	}
 	approveCtx := approveCtx(t.Context(), approveView)
 	approved, err := svc.ApproveRequest(approveCtx, pending.RequestID, "approver-1", nil)
-	if err != nil || approved.GrantID == "" {
+	if err != nil || approved.IntentID == "" {
 		t.Fatalf("ApproveRequest: %v %+v", err, approved)
 	}
-	approvedGrantID := approved.GrantID
+	authz, err := svc.Authorize(t.Context(), idBeta, exampleReadPair("acme/widgets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedGrantID := authz.GrantID
 
 	// Exercise a successful read and a separate failed role session.
 	handler := svc.AgentHandler(map[string]credservice.AgentOperation{aws.ProxyRoute: svc.AWSOperation(logFixtureAWS{})})
@@ -2017,41 +2012,6 @@ func TestUILogDeniedLoginsAndAWSRequestsIsolatedAcrossRealEmitters(t *testing.T)
 		_ = svc.RevokeGrant(t.Context(), pending.SessionID, approvedGrantID, "viewer-only", nil)
 		_, _ = svc.RevokeAll(t.Context(), "viewer-only", nil)
 
-		// Also exercise successful sign-in and logout by a limited account
-		// ("boxes-only", permitted to sign in for boxes approvals without /log
-		// access) so routine sign-in/logout traffic cannot rotate operator rows.
-		auth.mu.Lock()
-		auth.sub = "boxes-only"
-		auth.username = "boxes-only"
-		auth.mu.Unlock()
-		limitedCookie := signIn(t, httpClient, ts.URL, auth)
-
-		// Verify limited account cannot view /log, yet can still log out cleanly.
-		deniedLogReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/log", nil)
-		deniedLogReq.AddCookie(limitedCookie)
-		deniedLogResp, err := httpClient.Do(deniedLogReq)
-		if err != nil {
-			t.Fatal(err)
-		}
-		deniedLogBody, _ := io.ReadAll(deniedLogResp.Body)
-		deniedLogResp.Body.Close()
-		if deniedLogResp.StatusCode != http.StatusForbidden {
-			t.Fatalf("GET /log by boxes-only = %d, want 403", deniedLogResp.StatusCode)
-		}
-		logoutCSRF := extractCSRF(t, string(deniedLogBody))
-		logoutReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/logout",
-			strings.NewReader(url.Values{"csrf_token": {logoutCSRF}}.Encode()))
-		logoutReq.AddCookie(limitedCookie)
-		logoutReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		logoutReq.Header.Set("Origin", ts.URL)
-		logoutResp, err := httpClient.Do(logoutReq)
-		if err != nil {
-			t.Fatal(err)
-		}
-		logoutResp.Body.Close()
-		if logoutResp.StatusCode != http.StatusSeeOther {
-			t.Fatalf("POST /logout by boxes-only = %d, want 303", logoutResp.StatusCode)
-		}
 	}
 
 	// Denied sign-ins come from people Baxter has not authenticated, so
@@ -2096,7 +2056,7 @@ func TestUILogDeniedLoginsAndAWSRequestsIsolatedAcrossRealEmitters(t *testing.T)
 
 	for _, want := range []string{
 		"Config Reloaded",
-		"Grant Approved",
+		"Approval",
 		approvedGrantID,
 		"Grant Revoked",
 		"AWS Request", okGrant, failedGrant, "beta-ok", "beta-unavailable",
@@ -2131,11 +2091,12 @@ func TestUILogDistinctClientsDoNotShareRing(t *testing.T) {
 			Raw:   true,
 		},
 	}
-	cfg.CredentialGroups["auto-all"] = []string{"github:contents:read *", "token:use *"}
-	cfg.Access["auto-all"] = &config.AccessEntry{None: true}
-	maxRaw := int32(1)
-	cfg.CredentialGroups["raw-auto"] = []string{"token:raw raw-env"}
-	cfg.Access["raw-auto"] = &config.AccessEntry{None: true, MaxRedemptions: &maxRaw}
+	for client, v := range cfg.Clients {
+		v.Policy = `allow() :- request("secret.use","api","https://api.example.internal").
+allow() :- request("secret.raw","raw-env").
+approval() :- request("gh.read").`
+		cfg.Clients[client] = v
+	}
 
 	log := auditlog.New(io.Discard, 32)
 	svc, err := credservice.NewUnlocked(cfg, log, credservice.WithGitHubRepoResolver(githubrepo.Resolve))
@@ -2161,13 +2122,21 @@ func TestUILogDistinctClientsDoNotShareRing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eastRes, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-		Identity: idEast,
-		Lifetime: "1h",
-		Pairs:    []credservice.PairInput{{Permission: "token:use", Target: "api@https://api.example.internal"}},
-	})
-	if err != nil || eastRes.SessionID == "" || eastRes.GrantID == "" {
-		t.Fatalf("east RequestAccess: %v %+v", err, eastRes)
+	authorize := func(perm, target string) *credservice.AuthorizationResult {
+		t.Helper()
+		pair, err := grants.ParsePair(perm, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := svc.Authorize(t.Context(), idEast, pair)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	eastPair, err := grants.ParsePair("token:use", "api@https://api.example.internal", nil)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	bearerRec := agentControl(peerEast, "/gw/v1/bearers", `{"audience":"token/api@https://api.example.internal"}`)
@@ -2185,34 +2154,16 @@ func TestUILogDistinctClientsDoNotShareRing(t *testing.T) {
 	// Exercise both grant-end paths on boroughs_east while its 1h token:use grant
 	// keeps the authority open:
 	// (a) single-use token:raw grant (max-redemptions: 1) spent via /gw/v1/raw/redeem,
-	// (b) short-lived grant expiring on its timer (memoryCore.expireGrantContext).
-	oneRedemption := 1
-	eastRawRes, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-		Identity: idEast,
-		Lifetime: "1h",
-		Pairs: []credservice.PairInput{{
-			Permission:     "token:raw",
-			Target:         "raw-env",
-			MaxRedemptions: &oneRedemption,
-		}},
-	})
-	if err != nil || eastRawRes.GrantID == "" {
-		t.Fatalf("east raw RequestAccess: %v %+v", err, eastRawRes)
-	}
+	eastRawRes := authorize("token:raw", "raw-env")
 	rawRedeemRec := agentControl(peerEast, "/gw/v1/raw/redeem",
 		`{"available_value_bytes":1024,"items":[{"secret":"raw-env","max_value_bytes":1024}]}`)
 	if rawRedeemRec.Code != http.StatusOK {
 		t.Fatalf("east raw redeem = %d %s", rawRedeemRec.Code, rawRedeemRec.Body.String())
 	}
 
-	eastShortRes, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-		Identity: idEast,
-		Lifetime: "25ms",
-		Pairs:    []credservice.PairInput{{Permission: "github:contents:read", Target: "acme/widgets"}},
-	})
-	if err != nil || eastShortRes.GrantID == "" {
-		t.Fatalf("east short-lived RequestAccess: %v %+v", err, eastShortRes)
-	}
+	policytest.Submit(t, svc, idEast, credservice.CreateIntentInput{Policy: `allow() :- request("gh.read","acme/widgets").`, Lifetime: "250ms"})
+	eastShortRes := authorize("github:contents:read", "acme/widgets")
+	eastRes := authorize("token:use", "api@https://api.example.internal")
 	tail := attachUILogTail(log)
 	deadline := time.Now().Add(2 * time.Second)
 	sawTimerExpired := false
@@ -2266,10 +2217,8 @@ func TestUILogDistinctClientsDoNotShareRing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wRec := agentControl(peerWest, "/gw/v1/requests",
-			`{"pairs":[{"permission":"github:contents:read","target":"acme/widgets","lifetime":"1h"},{"permission":"token:use","target":"api@https://api.example.internal","lifetime":"1h"}]}`)
-		if wRec.Code != http.StatusOK {
-			t.Fatalf("west grant request = %d %s", wRec.Code, wRec.Body.String())
+		if _, err := svc.Authorize(t.Context(), idWest, eastPair); err != nil {
+			t.Fatal(err)
 		}
 		wBearerRec := agentControl(peerWest, "/gw/v1/bearers", `{"audience":"token/api@https://api.example.internal"}`)
 		if wBearerRec.Code != http.StatusOK {
@@ -2375,7 +2324,7 @@ ok("x"). allow() :- request("ssh.exec", "staging", "deploy", C), ok(C).`},
 	}
 	page := renderTestUI(t, &reviewRenderService{view: view}, auditlog.New(io.Discard, 10))(http.MethodGet, "/approve/abcdefgh", nil)
 	expectPage(t, page, http.StatusOK, []string{
-		">Policy</h2>", "# Fix the docs &lt;b&gt;", "GitHub, acme/widgets, ", ">Never</strong>", `<code><bdi>allow() :- `,
+		">Policy</h2>", "# Fix the docs &lt;b&gt;", "GitHub", "acme/widgets", "Datalog", "Description", "gh.read", "git.push",
 	}, []string{"Fix the docs <b>"})
 	if dir := os.Getenv("PAGE_OUT"); dir != "" {
 		_ = os.WriteFile(filepath.Join(dir, "policy.html"), page.Body.Bytes(), 0o600)

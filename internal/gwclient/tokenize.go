@@ -24,13 +24,9 @@ const (
 	maxTokenizeResponseBytes = 16 << 10
 )
 
-// TokenizeResult holds Baxter-issued reference for a stored secret and
-// the grants the storing agent got on it.
+// TokenizeResult contains only a reference. Each use has its own policy decision.
 type TokenizeResult struct {
-	Ref            string    `json:"ref"`
-	RedeemGrant    string    `json:"redeem_grant"`
-	DeleteGrant    string    `json:"delete_grant"`
-	GrantsExpireAt time.Time `json:"grants_expire_at,omitzero"`
+	Ref string `json:"ref"`
 }
 
 // StoredGrant is one live grant on a stored secret. GrantID is set only for

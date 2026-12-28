@@ -164,7 +164,7 @@ var ErrPendingRequestGone = errors.New("this pending request is no longer availa
 // ErrPendingRequestLost indicates that Baxter no longer knows the
 // pending request bx was waiting on: pending requests do not survive a
 // Baxter restart.
-var ErrPendingRequestLost = errors.New("request no longer exists on Baxter: pending requests do not survive a restart; run \"bx add\" again")
+var ErrPendingRequestLost = errors.New("pending reviews do not survive a Baxter restart. Submit the policy or message again")
 
 func (e *RemoteAPIError) isPendingRequestGone() bool {
 	return e != nil && e.Status == http.StatusGone && e.Code == errcode.PendingRequestGone
@@ -333,6 +333,7 @@ var remoteErrors = []remoteErrorInfo{
 	{http.StatusNotFound, errcode.GrantNotFound, "no live grant matches the specified ID", false},
 	{http.StatusNotFound, errcode.StoredMissing, "no stored secret matches this reference", false},
 	{http.StatusMethodNotAllowed, errcode.MethodNotAllowed, "HTTP method not allowed", false},
+	{http.StatusConflict, errcode.PendingReview, "a different request is already waiting for review. Check bx status or cancel it with bx clear", true},
 	{http.StatusConflict, errcode.IssuerMismatch, "Baxter client issuer changed during enrollment; retry \"bx init\"", true},
 	{http.StatusConflict, errcode.ConfigChanged, "Baxter configuration changed during request; retry", true},
 	{http.StatusConflict, errcode.AccessChanged, "access changed during the request; retry", true},

@@ -11,12 +11,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
@@ -47,8 +48,6 @@ func (c *logsTestClock) Advance(d time.Duration) {
 func logsConfig(t *testing.T) *config.Config {
 	t.Helper()
 	cfg := concConfig(t)
-	cfg.CredentialGroups["logs"] = []string{logpolicy.PermLogs}
-	cfg.Access["logs"] = &config.AccessEntry{Principals: []string{"user:" + concApprover}}
 	return cfg
 }
 
@@ -80,8 +79,7 @@ func hasLogEntry(lines []map[string]any, msg, principal string) bool {
 
 func grantLogs(t *testing.T, m *Manager, peer *http.Request) *ApproveRequestResult {
 	t.Helper()
-	sub := controlResult[submission](t, control(m, t.Context(), peer, http.MethodPost, routeRequests,
-		`{"pairs":[{"permission":"gateway:logs"}]}`), http.StatusOK)
+	sub := controlResult[CreateIntentResult](t, control(m, t.Context(), peer, http.MethodPost, routeIntents, `{"policy":"allow() :- request(\"baxter.logs\")."}`), http.StatusOK)
 	if sub.Status != RequestPending {
 		t.Fatalf("gateway:logs request = %+v, want pending approval", sub)
 	}
@@ -93,13 +91,12 @@ func TestAgentLogsNeedsGrant(t *testing.T) {
 	peer, _ := enrolled.Request(t, m.AgentHandler(), enrolled.Origin, enrolled.Token)
 
 	p := controlProblem(t, control(m, t.Context(), peer, http.MethodGet, routeLogs, ""), http.StatusForbidden)
-	if p.Code != errcode.GrantMissing || len(p.Need) != 1 || p.Need[0] != (GrantNeed{Permission: logpolicy.PermLogs}) {
+	if p.Code != errcode.GrantMissing || len(p.Need) != 1 || p.Need[0] != (GrantNeed{Permission: logpolicy.PermLogs, Ask: grantval.AskPolicy}) {
 		t.Fatalf("logs without a grant = %+v, want grant_missing naming gateway:logs", p)
 	}
 
 	// A grant for something else is not enough either.
-	sign := controlResult[submission](t, control(m, t.Context(), peer, http.MethodPost, routeRequests,
-		`{"pairs":[{"permission":"sign:commit"}]}`), http.StatusOK)
+	sign := propose(t, m, admitTestPeer(t, m, peer), signPolicy)
 	approveRequest(t, m, sign.RequestID)
 	p = controlProblem(t, control(m, t.Context(), peer, http.MethodGet, routeLogs, ""), http.StatusForbidden)
 	if p.Code != errcode.GrantMissing || len(p.Need) != 1 || p.Need[0].Permission != logpolicy.PermLogs {
@@ -115,15 +112,15 @@ func TestAgentLogsNeedsGrant(t *testing.T) {
 	}
 }
 
-// Without a rule for gateway:logs, the denial says policy refuses it, so gw
-// tells the agent to ask the human instead of printing a bx add that fails.
 func TestAgentLogsNeedSaysPolicyRefuses(t *testing.T) {
-	m := newConcManager(t, concConfig(t))
+	cfg := concConfig(t)
+	testPolicy(cfg, `allow() :- request("sign.commit").`)
+	m := newConcManager(t, cfg)
 	peer, _ := enrolled.Request(t, m.AgentHandler(), enrolled.Origin, enrolled.Token)
 
 	p := controlProblem(t, control(m, t.Context(), peer, http.MethodGet, routeLogs, ""), http.StatusForbidden)
 	if p.Code != errcode.GrantMissing || len(p.Need) != 1 ||
-		p.Need[0] != (GrantNeed{Permission: logpolicy.PermLogs, Refused: true}) {
+		p.Need[0] != (GrantNeed{Permission: logpolicy.PermLogs, Refused: true, Ask: grantval.AskNobody}) {
 		t.Fatalf("logs without a rule = %+v, want grant_missing naming gateway:logs as refused", p)
 	}
 }
@@ -170,7 +167,7 @@ func TestAgentLogsShowsAllAgentsInWindow(t *testing.T) {
 	if otherControl != 10 {
 		t.Fatalf("logs show %d of the other agent's 10 control entries", otherControl)
 	}
-	if !hasLogEntry(lines, "grant_approved", "") || !hasLogEntry(lines, "request_created", "") {
+	if !hasLogEntry(lines, "intent_approved", "") || !hasLogEntry(lines, "request_created", "") {
 		t.Fatal("logs miss the reader's own request and approval")
 	}
 
@@ -206,7 +203,7 @@ func TestAgentLogsSizeLimit(t *testing.T) {
 		t.Fatalf("logs body is %d bytes, want 1..4096", rec.Body.Len())
 	}
 	lines := logLines(t, rec.Body.Bytes())
-	if hasLogEntry(lines, "grant_approved", "") {
+	if hasLogEntry(lines, "intent_approved", "") {
 		t.Fatal("the oldest entries were kept past the size limit")
 	}
 }
@@ -257,7 +254,7 @@ func TestAgentLogsWindowSurvivesUnauthenticatedFlood(t *testing.T) {
 		t.Fatalf("logs after the flood = %d %v, want the untruncated window", rec.Code, rec.Header())
 	}
 	lines := logLines(t, rec.Body.Bytes())
-	if !hasLogEntry(lines, "grant_approved", "") || !hasLogEntry(lines, "request_created", "") {
+	if !hasLogEntry(lines, "intent_approved", "") || !hasLogEntry(lines, "request_created", "") {
 		t.Fatal("the flood pushed the reader's request and approval out of the window")
 	}
 	for _, l := range lines {
@@ -306,18 +303,19 @@ func TestAgentLogsEndWithGrant(t *testing.T) {
 			}
 			switch end {
 			case "revoke":
-				auth, err := m.Authorize(WithoutGrantActivity(t.Context()), admitTestPeer(t, m, reader), logpolicy.Pair())
+				auth, err := m.Authorize(t.Context(), admitTestPeer(t, m, reader), logpolicy.Pair())
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := m.RevokeGrant(t.Context(), auth.SessionID, auth.GrantID, concApprover, nil); err != nil {
+				if err := m.RevokeIntent(t.Context(), auth.SessionID, approved.IntentID, concApprover, nil); err != nil {
 					t.Fatal(err)
 				}
 			case "expire":
 				clock.Advance(approved.ExpiresAt.Sub(clock.Now()) + time.Second)
 			case "release":
-				controlResult[releaseResult](t, control(m, t.Context(), reader, http.MethodPost, routeRelease,
-					`{"grant_ids":["`+approved.GrantID+`"]}`), http.StatusOK)
+				if _, err := m.DeleteIntent(t.Context(), admitTestPeer(t, m, reader), approved.IntentID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			rec := control(m, t.Context(), reader, http.MethodGet, routeLogs, "")
 			logsDenied(t, rec, "after "+end)
@@ -469,48 +467,16 @@ func TestAgentLogsStopWhenGrantEndsMidStream(t *testing.T) {
 	}
 }
 
-// An approval-free gateway:logs rule approves bx add instantly and creates a
-// grant, but is never standing access: without that grant the log stays
-// refused (rule 50).
-func TestAgentLogsApprovalFreeNeedsGrant(t *testing.T) {
+func TestAgentLogsClientPolicy(t *testing.T) {
 	cfg := concConfig(t)
-	cfg.CredentialGroups["logs"] = []string{logpolicy.PermLogs}
-	cfg.Access["logs"] = &config.AccessEntry{None: true}
+	testPolicy(cfg, `allow() :- request("baxter.logs").`)
 	m := newConcManager(t, cfg)
-	peer, _ := enrolled.Request(t, m.AgentHandler(), enrolled.Origin, enrolled.Token)
-	ctx := t.Context()
-
-	refused := func(when string) {
-		t.Helper()
-		p := controlProblem(t, control(m, ctx, peer, http.MethodGet, routeLogs, ""), http.StatusForbidden)
-		if p.Code != errcode.GrantMissing || len(p.Need) != 1 || p.Need[0] != (GrantNeed{Permission: logpolicy.PermLogs}) {
-			t.Fatalf("logs %s = %+v, want grant_missing naming gateway:logs", when, p)
+	peer, _ := enrollTestPeer(t, m)
+	for range 2 {
+		if rec := control(m, t.Context(), peer, http.MethodGet, routeLogs, ""); rec.Code != http.StatusOK {
+			t.Fatalf("logs: %d %s", rec.Code, rec.Body)
 		}
 	}
-	refused("before bx add")
-
-	// bx caps lists the rule as instant, never as standing access.
-	caps := controlResult[CapabilitiesResult](t, control(m, ctx, peer, http.MethodGet, routeCapabilities, ""), http.StatusOK)
-	logsRule := config.RuleSummary{Permission: logpolicy.PermLogs}
-	if slices.Contains(caps.Standing, logsRule) || !slices.Contains(caps.Instant, logsRule) {
-		t.Fatalf("capabilities standing = %v, instant = %v, want gateway:logs instant only", caps.Standing, caps.Instant)
-	}
-
-	sub := controlResult[submission](t, control(m, ctx, peer, http.MethodPost, routeRequests,
-		`{"pairs":[{"permission":"gateway:logs"}]}`), http.StatusOK)
-	if sub.Status != RequestApproved || len(sub.Pairs) != 1 || sub.Pairs[0].Outcome != "new" || sub.Pairs[0].GrantID == "" {
-		t.Fatalf("approval-free gateway:logs request = %+v, want an instant grant", sub)
-	}
-	if rec := control(m, ctx, peer, http.MethodGet, routeLogs, ""); rec.Code != http.StatusOK {
-		t.Fatalf("logs with the instant grant = %d: %s", rec.Code, rec.Body)
-	}
-
-	out := controlResult[releaseResult](t, control(m, ctx, peer, http.MethodPost, routeRelease,
-		`{"pairs":[{"permission":"gateway:logs"}]}`), http.StatusOK)
-	if len(out.ReleasedGrantIDs) != 1 || out.ReleasedGrantIDs[0] != sub.Pairs[0].GrantID {
-		t.Fatalf("release gateway:logs = %+v", out)
-	}
-	refused("after the grant was released")
 }
 
 // A Baxter with a log directory shows more than a day, also from before a restart. Without one,
@@ -540,7 +506,7 @@ func TestAgentLogsSince(t *testing.T) {
 		get := func(query string) *httptest.ResponseRecorder {
 			return control(m, t.Context(), peer, http.MethodGet, routeLogs+query, "")
 		}
-		if got := logLines(t, get("").Body.Bytes()); hasLogEntry(got, "test_old_event", "") || !hasLogEntry(got, "grant_approved", "") {
+		if got := logLines(t, get("").Body.Bytes()); hasLogEntry(got, "test_old_event", "") || !hasLogEntry(got, "intent_approved", "") {
 			t.Error("the last day is not right")
 		}
 		if rec := get("?since=nonsense"); rec.Code != http.StatusBadRequest {
@@ -553,7 +519,7 @@ func TestAgentLogsSince(t *testing.T) {
 			}
 			continue
 		}
-		if got := logLines(t, rec.Body.Bytes()); !hasLogEntry(got, "test_old_event", "") || !hasLogEntry(got, "grant_approved", "") {
+		if got := logLines(t, rec.Body.Bytes()); !hasLogEntry(got, "test_old_event", "") || !hasLogEntry(got, "intent_approved", "") {
 			t.Errorf("30 days: %d %s", rec.Code, rec.Body)
 		}
 		if got := logLines(t, get("?since=2d").Body.Bytes()); hasLogEntry(got, "test_old_event", "") {

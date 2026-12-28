@@ -14,7 +14,6 @@ import (
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
-	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
@@ -39,17 +38,10 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	defer decSrv.Close()
 
 	cfg := testStatusConfig()
-	cfg.Decider = &config.DeciderConfig{
-		FastCheck: &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"},
-		APIKey:    secret.New("luna-key"),
-	}
-	minConf := 0.85
-	cfg.CredentialGroups["auto-gh"] = []string{"github:contents:read acme/*"}
-	cfg.Access["auto-gh"] = &config.AccessEntry{
-		Principals:        []string{"user:approver-1"},
-		Auto:              true,
-		AutoMinConfidence: &minConf,
-	}
+	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: secret.New("test"), DeciderPolicy: config.DeciderPolicy{Endpoint: decSrv.URL + "/v1/responses", Model: "gpt-5.4"}}
+	clientCfg := cfg.Clients[enrolled.Client]
+	clientCfg.Policy = `auto() :- request("gh.read"). approval() :- request("git.push").`
+	cfg.Clients[enrolled.Client] = clientCfg
 
 	log := auditlog.New(&bytes.Buffer{}, 100)
 	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log,
@@ -123,16 +115,7 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 		t.Fatalf("POST approve intent = %d\n%s", postResp.StatusCode, string(postBodyBytes))
 	}
 
-	// 3. Trigger an automatic grant via the fake decider.
-	pair, err := grants.ParsePair("github:contents:read", "acme/app", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Authorize(t.Context(), id, pair); err != nil {
-		t.Fatal(err)
-	}
-
-	// 4. GET / (Active Agents) shows active intent, cache count, Clear Cache, Revoke Intent,
+	// Submitting and approving a message never needs a model call.
 	//    and leaves out the auto-issued grant's auto:<intent_id>, model and confidence.
 	getAgents := func() string {
 		t.Helper()
@@ -154,10 +137,7 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 		"Active Intents",
 		created.IntentID,
 		`<span class="pill">3h Idle</span>`,
-		"1 cached decision",
-		"Clear Cache",
 		"Revoke Intent",
-		`href="#intent-0-0"`, `id="intent-0-0"`,
 		`href="/approve/` + created.RequestID + `"`,
 	} {
 		if !strings.Contains(agentsBody, want) {
@@ -173,32 +153,13 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 		t.Errorf("agents page must not render intent Scope row\nbody:\n%s", agentsBody)
 	}
 
-	// 5. POST /intents/clear-cache clears the intent's cache.
 	snap, err := svc.StatusSnapshot(t.Context())
 	if err != nil || len(snap.Sessions) == 0 {
 		t.Fatalf("StatusSnapshot: %+v err=%v", snap, err)
 	}
 	sid := snap.Sessions[0].ID
-	clearFields := url.Values{"csrf_token": {statusform.CSRF(t, agentsBody)}, "authority_id": {sid}, "intent_id": {created.IntentID}}
-	clearReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/intents/clear-cache", strings.NewReader(clearFields.Encode()))
-	clearReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	clearReq.Header.Set("Origin", ts.URL)
-	clearReq.AddCookie(cookie)
-	clearResp, err := client.Do(clearReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clearResp.Body.Close()
-	if clearResp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("POST /intents/clear-cache = %d, want 303", clearResp.StatusCode)
-	}
-	agentsBody2 := getAgents()
-	if !strings.Contains(agentsBody2, "0 cached decisions") {
-		t.Errorf("expected 0 cached decisions after Clear Cache")
-	}
-
 	// 6. POST /revoke/intent revokes the active intent.
-	revokeFields := url.Values{"csrf_token": {statusform.CSRF(t, agentsBody2)}, "authority_id": {sid}, "intent_id": {created.IntentID}}
+	revokeFields := url.Values{"csrf_token": {statusform.CSRF(t, agentsBody)}, "authority_id": {sid}, "intent_id": {created.IntentID}}
 	revokeReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/revoke/intent", strings.NewReader(revokeFields.Encode()))
 	revokeReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	revokeReq.Header.Set("Origin", ts.URL)
@@ -217,7 +178,7 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	}
 }
 
-func TestIntentApprovalHidesCeilingAndChecksAuthz(t *testing.T) {
+func TestIntentApprovalIsOwnerOnly(t *testing.T) {
 	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
@@ -226,10 +187,10 @@ func TestIntentApprovalHidesCeilingAndChecksAuthz(t *testing.T) {
 	defer decSrv.Close()
 
 	cfg := testStatusConfig()
-	cfg.Access[config.BuiltinPermSessions] = &config.AccessEntry{Principals: []string{"user:approver-1", "user:viewer-2"}}
-	cfg.Decider = &config.DeciderConfig{FastCheck: &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"}, APIKey: secret.New("luna-key")}
-	cfg.CredentialGroups["auto-gh"] = []string{"github:contents:read acme/*", "github:pull-requests:write acme/*", "github:api"}
-	cfg.Access["auto-gh"] = &config.AccessEntry{Principals: []string{"user:approver-1"}, Auto: true}
+	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: secret.New("test"), DeciderPolicy: config.DeciderPolicy{Endpoint: decSrv.URL + "/v1/responses", Model: "gpt-5.4"}}
+	clientCfg := cfg.Clients[enrolled.Client]
+	clientCfg.Policy = `auto() :- request("gh.read"). approval() :- request("git.push").`
+	cfg.Clients[enrolled.Client] = clientCfg
 
 	var logBuf bytes.Buffer
 	log := auditlog.New(&logBuf, 100)
@@ -304,54 +265,17 @@ func TestIntentApprovalHidesCeilingAndChecksAuthz(t *testing.T) {
 		}
 	}
 
-	// viewer-2 cannot view or approve the intent, nor revoke or clear cache.
-	auth.mu.Lock()
-	auth.sub, auth.username = "viewer-2", "viewer-2"
-	auth.mu.Unlock()
-	cookie2 := signIn(t, client, ts.URL, auth)
-	if st2, _ := get("/approve/"+created.RequestID, cookie2); st2 != http.StatusForbidden {
-		t.Fatalf("viewer-2 GET approve = %d, want 403", st2)
+	if _, err := svc.ReviewRequest(t.Context(), created.RequestID, "viewer-2", []string{"approver-1"}); err == nil {
+		t.Fatal("unrelated user could review the policy")
 	}
-
 	// approver approves.
 	if st3, _ := post("/approve/"+created.RequestID+"/continue", cookie, statusform.Approval(t, body)); st3 != http.StatusOK {
 		t.Fatalf("approver POST approve = %d, want 200", st3)
 	}
 	snap, _ := svc.StatusSnapshot(t.Context())
 	sid := snap.Sessions[0].ID
-
-	// viewer-2 revoke / clear-cache rejected with 403; clear-cache emits intent_cache_clear_denied.
-	_, agentsV := get("/", cookie2)
-	if strings.Contains(agentsV, "Revoke Intent") {
-		t.Errorf("viewer-2 should not see Revoke Intent button")
-	}
-	if stR, _ := post("/revoke/intent", cookie2, url.Values{"csrf_token": {statusform.CSRF(t, agentsV)}, "authority_id": {sid}, "intent_id": {created.IntentID}}); stR != http.StatusForbidden {
-		t.Fatalf("viewer-2 revoke = %d, want 403", stR)
-	}
-	_, agentsV2 := get("/", cookie2)
-	if stC, _ := post("/intents/clear-cache", cookie2, url.Values{"csrf_token": {statusform.CSRF(t, agentsV2)}, "authority_id": {sid}, "intent_id": {created.IntentID}}); stC != http.StatusForbidden {
-		t.Fatalf("viewer-2 clear-cache = %d, want 403", stC)
-	}
-	if stN, _ := post("/revoke/intent", cookie, url.Values{"authority_id": {sid}, "intent_id": {created.IntentID}}); stN != http.StatusForbidden {
-		t.Fatalf("missing CSRF revoke = %d, want 403", stN)
-	}
-	// Wait briefly for the async audit drain to flush intent_cache_clear_denied.
-	deadline := time.Now().Add(2 * time.Second)
-	var sawClearDenied bool
-	for time.Now().Before(deadline) {
-		for _, e := range log.Tail() {
-			if e.Message == "intent_cache_clear_denied" {
-				sawClearDenied = true
-				break
-			}
-		}
-		if sawClearDenied {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !sawClearDenied {
-		t.Errorf("expected intent_cache_clear_denied audit event in log tail")
+	if err := svc.RevokeIntent(t.Context(), sid, created.IntentID, "viewer-2", nil); err == nil {
+		t.Fatal("unrelated user revoked approved message")
 	}
 }
 
@@ -367,9 +291,10 @@ func TestIntentR2PaddingRejectedAndFullTextRendered(t *testing.T) {
 	defer decSrv.Close()
 
 	cfg := testStatusConfig()
-	cfg.Decider = &config.DeciderConfig{FastCheck: &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"}, APIKey: secret.New("k")}
-	cfg.CredentialGroups["auto-gh"] = []string{"github:contents:read acme/*"}
-	cfg.Access["auto-gh"] = &config.AccessEntry{Principals: []string{"user:approver-1"}, Auto: true}
+	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: secret.New("test"), DeciderPolicy: config.DeciderPolicy{Endpoint: decSrv.URL + "/v1/responses", Model: "gpt-5.4"}}
+	clientCfg := cfg.Clients[enrolled.Client]
+	clientCfg.Policy = `auto() :- request("gh.read"). approval() :- request("git.push").`
+	cfg.Clients[enrolled.Client] = clientCfg
 
 	log := auditlog.New(&bytes.Buffer{}, 100)
 	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log,
@@ -467,9 +392,10 @@ func TestIntentApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T) {
 	cfg := testStatusConfig()
 	cfg.Lifetimes.Idle = new(config.Lifetime(8 * time.Hour))
 	cfg.Lifetimes.Max = new(config.Lifetime(24 * time.Hour))
-	cfg.Decider = &config.DeciderConfig{FastCheck: &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"}, APIKey: secret.New("k")}
-	cfg.CredentialGroups["auto-read"] = []string{"github:contents:read acme/*"}
-	cfg.Access["auto-read"] = &config.AccessEntry{Principals: []string{"user:approver-1"}, Auto: true}
+	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: secret.New("test"), DeciderPolicy: config.DeciderPolicy{Endpoint: decSrv.URL + "/v1/responses", Model: "gpt-5.4"}}
+	clientCfg := cfg.Clients[enrolled.Client]
+	clientCfg.Policy = `auto() :- request("gh.read"). approval() :- request("git.push").`
+	cfg.Clients[enrolled.Client] = clientCfg
 
 	log := auditlog.New(&bytes.Buffer{}, 100)
 	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log,
@@ -547,126 +473,6 @@ func TestIntentApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T) {
 	}
 }
 
-func TestMixedIntentAndPairsApprovalPageUI(t *testing.T) {
-	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, decisionsApproveJSON("gpt-6-luna-2026-12-14", 0.95))
-	}))
-	defer decSrv.Close()
-
-	cfg := testStatusConfig()
-	cfg.Lifetimes = config.LifetimesConfig{
-		LifetimeBounds: config.LifetimeBounds{
-			Idle: new(config.Lifetime(4 * time.Hour)),
-			Max:  new(config.Lifetime(24 * time.Hour)),
-		},
-	}
-	cfg.Decider = &config.DeciderConfig{
-		FastCheck: &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"},
-		APIKey:    secret.New("luna-key"),
-	}
-	cfg.CredentialGroups["auto-read"] = []string{"github:contents:read acme/*"}
-	cfg.CredentialGroups["manual-issues"] = []string{"github:issues:write acme/*"}
-	cfg.Access["auto-read"] = &config.AccessEntry{Principals: []string{"user:approver-1"}, Auto: true}
-	cfg.Access["manual-issues"] = &config.AccessEntry{Principals: []string{"user:approver-1"}}
-
-	log := auditlog.New(&bytes.Buffer{}, 100)
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log,
-		credservice.WithGitHubRepoResolver(githubrepo.Resolve),
-		credservice.WithDeciderHTTPClient(decSrv.Client()),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = svc.Close() })
-
-	auth := &stubUIAuth{sub: "approver-1", username: "approver-1"}
-	h := NewHandler(svc, auth, log, "gw1")
-	ts, client := newStatusTLSServer(t, h)
-	cookie := signIn(t, client, ts.URL, auth)
-	id := newUIIdentity(t, svc)
-
-	sub, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{
-		Identity: id,
-		Intent: &credservice.CreateIntentInput{
-			Text:     "Triage issues and check CI in acme/app",
-			Lifetime: "2h",
-		},
-		Pairs: []credservice.PairInput{
-			{Permission: "github:issues:write", Target: "acme/app"},
-		},
-	})
-	if err != nil {
-		t.Fatalf("RequestAccess mixed: %v", err)
-	}
-	if sub.Status != credservice.RequestPending || sub.IntentID == "" {
-		t.Fatalf("mixed RequestAccess = %+v", sub)
-	}
-
-	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+sub.RequestID, nil)
-	req.AddCookie(cookie)
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bodyBytes, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	body := string(bodyBytes)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET mixed /approve = %d\n%s", resp.StatusCode, body)
-	}
-	for _, want := range []string{
-		"Access Request",
-		`id="intent-heading"`,
-		"Triage issues and check CI in acme/app",
-		`<span class="pill">2h Idle</span>`,
-		`id="requested-permissions"`,
-		"acme/app",
-		`<span class="pill">4h Idle</span>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("mixed approval page missing %q\nbody:\n%s", want, body)
-		}
-	}
-	intentIdx := strings.Index(body, `id="intent-heading"`)
-	permsIdx := strings.Index(body, `id="requested-permissions"`)
-	if intentIdx < 0 || permsIdx < 0 || intentIdx >= permsIdx {
-		t.Fatalf("expected Intent section before Requested Permissions (intentIdx=%d permsIdx=%d)", intentIdx, permsIdx)
-	}
-
-	approveFields := statusform.Approval(t, body)
-	postReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/approve/"+sub.RequestID+"/continue", strings.NewReader(approveFields.Encode()))
-	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	postReq.Header.Set("Origin", ts.URL)
-	postReq.AddCookie(cookie)
-	postResp, err := client.Do(postReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	postBytes, _ := io.ReadAll(postResp.Body)
-	postResp.Body.Close()
-	postBody := string(postBytes)
-	if postResp.StatusCode != http.StatusOK || !strings.Contains(postBody, "Access Approved") || strings.Contains(postBody, "grants are active") {
-		t.Fatalf("POST approve mixed = %d\n%s", postResp.StatusCode, postBody)
-	}
-
-	// Verify both the intent and the grant are active on the Agents page.
-	agReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
-	agReq.AddCookie(cookie)
-	agResp, err := client.Do(agReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	agBytes, _ := io.ReadAll(agResp.Body)
-	agResp.Body.Close()
-	agBody := string(agBytes)
-	for _, want := range []string{"Active Intents", sub.IntentID, "acme/app"} {
-		if !strings.Contains(agBody, want) {
-			t.Errorf("agents page after mixed approval missing %q", want)
-		}
-	}
-}
-
 func TestMessageApprovalPageUI(t *testing.T) {
 	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -675,12 +481,10 @@ func TestMessageApprovalPageUI(t *testing.T) {
 	defer decSrv.Close()
 
 	cfg := testStatusConfig()
-	cfg.Decider = &config.DeciderConfig{
-		FastCheck: &config.DeciderFastCheck{Endpoint: decSrv.URL + "/v1/decisions", Model: "gpt-6-luna"},
-		APIKey:    secret.New("luna-key"),
-	}
-	cfg.CredentialGroups["auto-read"] = []string{"github:contents:read acme/*"}
-	cfg.Access["auto-read"] = &config.AccessEntry{Principals: []string{"user:approver-1"}, Auto: true}
+	cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: secret.New("test"), DeciderPolicy: config.DeciderPolicy{Endpoint: decSrv.URL + "/v1/responses", Model: "gpt-5.4"}}
+	clientCfg := cfg.Clients[enrolled.Client]
+	clientCfg.Policy = `auto() :- request("gh.read"). approval() :- request("git.push").`
+	cfg.Clients[enrolled.Client] = clientCfg
 
 	log := auditlog.New(&bytes.Buffer{}, 200)
 	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log,

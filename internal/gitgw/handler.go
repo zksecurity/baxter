@@ -1337,8 +1337,6 @@ func authFailure(err error) (auditlog.DenialCode, string) {
 	switch {
 	case errors.As(err, &autoRL):
 		return auditlog.DenialLimitReached, "Baxter: " + autoRL.Error()
-	case errors.Is(err, credservice.ErrStandingLimit):
-		return auditlog.DenialLimitReached, "Baxter: standing access limit reached: every standing access record of this identity is in use; retry when one of its operations or bearers ends"
 	case errors.Is(err, credservice.ErrActiveIdentityLimit):
 		return auditlog.DenialLimitReached, "Baxter: this client has too many active identities; release unused access and retry"
 	case errors.Is(err, credservice.ErrConfigChanged):
@@ -1382,7 +1380,7 @@ func repoFailure(err error, cause credservice.RepositoryCause, owner, repo strin
 	case credservice.RepositoryLookupRefused:
 		return auditlog.DenialUpstreamForbidden, "Baxter: GitHub refused the repository lookup: Baxter's GitHub credential may lack access to it, or GitHub may be applying a secondary rate limit; retrying immediately will not help"
 	default:
-		return auditlog.DenialRepositoryIdentityChanged, "Baxter: GitHub repository " + slug + " is no longer the repository the grant was approved for (deleted and recreated, or another repository took its name); remove the grant with bx rm and request it again with bx add"
+		return auditlog.DenialRepositoryIdentityChanged, "Baxter: GitHub repository " + slug + " is no longer the repository the grant was approved for (deleted and recreated, or another repository took its name). Ask the owner to review the repository and revoke the previous policy"
 	}
 }
 

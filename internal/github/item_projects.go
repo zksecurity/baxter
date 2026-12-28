@@ -325,7 +325,7 @@ func (s *Service) IssueEdit(ctx context.Context, identity credservice.Identity, 
 	if err != nil {
 		return nil, err
 	}
-	auth, err := s.authorizePair(ctx, identity, tool, grants.Pair{
+	auth, err := s.authorizePair(numberedWrite(ctx, "gh.issue.edit", in.Number), identity, tool, grants.Pair{
 		Permission: githubpolicy.PermIssuesWrite,
 		Target:     grants.Target{Kind: grants.TargetRepo, Owner: owner, Repo: repo},
 	})

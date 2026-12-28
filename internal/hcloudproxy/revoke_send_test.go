@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zksecurity/baxter/internal/credservice"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
 
@@ -29,23 +28,23 @@ func (w statusNotifier) WriteHeader(status int) {
 // transport connects. The goroutines that watch the grants are held back until
 // the request has reached Hetzner or the proxy has refused it.
 func TestRevokeBeforeSendStopsRequest(t *testing.T) {
-	read := credservice.PairInput{Permission: "hcloud:read", Target: "staging"}
-	write := credservice.PairInput{Permission: "hcloud:write", Target: "staging[env=dev]"}
-	dns := credservice.PairInput{Permission: "hcloud:dns", Target: "staging/example.com"}
+	read := fixturePair{Permission: "hcloud:read", Target: "staging"}
+	write := fixturePair{Permission: "hcloud:write", Target: "staging[env=dev]"}
+	dns := fixturePair{Permission: "hcloud:dns", Target: "staging/example.com"}
 	const cert = `{"name":"c","type":"managed","domain_names":["www.example.com"],"labels":{"env":"dev"}}`
 	for _, tc := range []struct {
 		name               string
-		grants             []credservice.PairInput
+		grants             []fixturePair
 		revoke             int // index in grants
 		method, path, body string
 		before             int // upstream requests before the revoke
 	}{
-		{"read", []credservice.PairInput{read}, 0, http.MethodGet, "/servers", "", 0},
-		{"pre-flight", []credservice.PairInput{write}, 0, http.MethodPut, "/servers/10", `{"name":"x"}`, 0},
-		{"pre-flight, one of two grants", []credservice.PairInput{write, read}, 0, http.MethodPut, "/servers/10", `{"name":"x"}`, 0},
-		{"write", []credservice.PairInput{write}, 0, http.MethodPut, "/servers/10", `{"name":"x"}`, 1},
-		{"first of two grants", []credservice.PairInput{write, dns}, 0, http.MethodPost, "/certificates", cert, 1},
-		{"second of two grants", []credservice.PairInput{write, dns}, 1, http.MethodPost, "/certificates", cert, 1},
+		{"read", []fixturePair{read}, 0, http.MethodGet, "/servers", "", 0},
+		{"pre-flight", []fixturePair{write}, 0, http.MethodPut, "/servers/10", `{"name":"x"}`, 0},
+		{"pre-flight, one of two grants", []fixturePair{write, read}, 0, http.MethodPut, "/servers/10", `{"name":"x"}`, 0},
+		{"write", []fixturePair{write}, 0, http.MethodPut, "/servers/10", `{"name":"x"}`, 1},
+		{"first of two grants", []fixturePair{write, dns}, 0, http.MethodPost, "/certificates", cert, 1},
+		{"second of two grants", []fixturePair{write, dns}, 1, http.MethodPost, "/certificates", cert, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTestHarness(t)
@@ -53,8 +52,8 @@ func TestRevokeBeforeSendStopsRequest(t *testing.T) {
 			var sessionID string
 			var grantIDs []string
 			for _, pair := range tc.grants {
-				res, err := approveAccess(h.svc, t.Context(), credservice.RequestAccessInput{
-					Lifetime: "default", Identity: identity, Pairs: []credservice.PairInput{pair},
+				res, err := approveAccess(h.svc, t, fixtureInput{
+					Identity: identity, Pairs: []fixturePair{pair},
 				})
 				if err != nil {
 					t.Fatal(err)

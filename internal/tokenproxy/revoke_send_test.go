@@ -2,6 +2,7 @@ package tokenproxy
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
 
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/credservice"
@@ -49,13 +52,9 @@ func TestRevokeBeforeSendStopsRequest(t *testing.T) {
 	// A name, so that the transport asks the resolver.
 	origin = strings.Replace(origin, "127.0.0.1", "api.example.com", 1)
 	cfg := &config.Config{
-		Instance:         "revoke-before-send",
-		Lifetimes:        config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
-		CredentialGroups: map[string][]string{"api": {"token:use api"}},
-		Access: map[string]*config.AccessEntry{
-			config.BuiltinPermRevoke: {Principals: []string{"user:approver"}},
-			"api":                    {None: true},
-		},
+		Instance:  "revoke-before-send",
+		Lifetimes: config.LifetimesConfig{LifetimeBounds: config.LifetimeBounds{Idle: new(config.Lifetime(time.Hour))}},
+		Owner:     "approver", Clients: map[string]config.ClientConfig{enrolled.Client: {Policy: `approval() :- request(_).`}},
 		Secrets: map[string]secretpolicy.SecretConfig{"api": {
 			Value: secret.New(reviewSecret), Destinations: []string{origin},
 			DestinationCAs: map[string]string{origin: caPEM},
@@ -69,13 +68,7 @@ func TestRevokeBeforeSendStopsRequest(t *testing.T) {
 	defer svc.Close()
 	auth := &fixtureAuthority{svc: svc}
 	identity := auth.admit(t)
-	grant, err := svc.RequestAccess(t.Context(), credservice.RequestAccessInput{Identity: identity, Pairs: []credservice.PairInput{
-		{Permission: "token:use", Target: "api@" + origin, Lifetime: "1h"},
-	}})
-	if err != nil || !grant.GrantedImmediately {
-		t.Fatalf("grant: %+v, %v", grant, err)
-	}
-
+	policy := policytest.Approve(t, svc, identity, fmt.Sprintf(`allow() :- request("secret.use","api",%q).`, origin))
 	var revoked atomic.Bool
 	h := NewHandler(auth, nil, WithClock(func() time.Time {
 		// After the revoke only the watcher still asks for the time.
@@ -85,7 +78,7 @@ func TestRevokeBeforeSendStopsRequest(t *testing.T) {
 		return time.Now()
 	}), WithResolver(resolverFunc(func(context.Context, string) ([]net.IPAddr, error) {
 		revoked.Store(true)
-		if err := svc.RevokeGrant(t.Context(), grant.SessionID, grant.GrantID, "approver", nil); err != nil {
+		if err := svc.RevokeIntent(t.Context(), policy.SessionID, policy.IntentID, "approver", nil); err != nil {
 			t.Errorf("revoke: %v", err)
 		}
 		// Connect only after a cancelled request had the time to give up.
