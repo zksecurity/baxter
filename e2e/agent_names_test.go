@@ -119,7 +119,7 @@ func TestE2EGatewayChosenNamesAndAutoEnroll(t *testing.T) {
 		t.Fatalf("enroll with a slug = %q (%q), want invalid_json", errEnv.Error.Code, errEnv.Error.Message)
 	}
 
-	// 1b. Old gw (v0.2.3) is rejected with HTTP 426 before reserving a name.
+	// 1b. The last client with pair requests needs an upgrade before reserving a name.
 	oldBody, err := json.Marshal(enrollproto.EnrollRequest{
 		Origin: f.agentOrigin,
 		CSR:    string(csr),
@@ -133,15 +133,15 @@ func TestE2EGatewayChosenNamesAndAutoEnroll(t *testing.T) {
 	}
 	oldReq.Header.Set("Authorization", "Bearer "+token)
 	oldReq.Header.Set("Content-Type", "application/json")
-	oldReq.Header.Set("User-Agent", "gw/v0.2.3")
+	oldReq.Header.Set("User-Agent", "bx/v0.9.0-rc.1")
 	oldResp, err := bootstrap.Do(oldReq)
 	if err != nil {
-		t.Fatalf("old gw enroll request: %v", err)
+		t.Fatalf("rc.1 bx enroll request: %v", err)
 	}
 	oldRaw, _ := io.ReadAll(oldResp.Body)
 	oldResp.Body.Close()
 	if oldResp.StatusCode != http.StatusUpgradeRequired || oldResp.Header.Get(gwcompat.MinimumHeader) != gwcompat.Minimum {
-		t.Fatalf("old gw enroll = %d hdr=%v body=%q, want 426 %s=%s",
+		t.Fatalf("rc.1 bx enroll = %d hdr=%v body=%q, want 426 %s=%s",
 			oldResp.StatusCode, oldResp.Header, string(oldRaw), gwcompat.MinimumHeader, gwcompat.Minimum)
 	}
 

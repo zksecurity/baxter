@@ -13,10 +13,9 @@ import (
 	"github.com/zksecurity/baxter/internal/errcode"
 )
 
-// v0.9.0-rc.1 is the first release that knows references such as
-// bxref:stored/brisk-otter/1. An older bx would store a secret and then
-// refuse its reference.
-const Minimum = "v0.9.0-rc.1"
+// rc.2 replaces pair requests with reviewed Datalog policies and messages.
+// Reject older clients before enrollment so they get an upgrade hint.
+const Minimum = "v0.9.0-rc.2"
 
 const MinimumHeader = "X-Min-Gw-Version"
 
