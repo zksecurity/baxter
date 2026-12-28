@@ -17,6 +17,7 @@ import (
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
+	"github.com/zksecurity/baxter/internal/testfixture/policytest"
 )
 
 // runListFixture serves the runs of branch main. Each entry of sources is the
@@ -30,18 +31,17 @@ type runListFixture struct {
 
 const runListSlug = "acme/widgets"
 
-func newRunListFixture(t *testing.T, granted ...string) *runListFixture {
+func newRunListFixture(t *testing.T) *runListFixture {
 	t.Helper()
 	mgr := newLiveManager(t)
 	f := &runListFixture{identity: enrollGitHub(t, mgr)}
-	grantLive(t, mgr, f.identity, [2]string{githubpolicy.PermActionsRead, runListSlug})
-	for batch := range slices.Chunk(granted, 10) {
-		var pairs [][2]string
-		for _, repo := range batch {
-			pairs = append(pairs, [2]string{githubpolicy.PermContentsRead, repo})
-		}
-		grantLive(t, mgr, f.identity, pairs...)
-	}
+	// All readable forks live under other/, all unreadable ones under hidden/.
+	// Keep the policy size fixed while varying how many sources GitHub returns.
+	rules := livePolicy(t, [2]string{githubpolicy.PermActionsRead, runListSlug})
+	rules += `
+allow() :- request("gh.read", R), matches(R, "other/.*"),
+           operation(Op), matches(Op, "gh[.](repo|release)[.].+").`
+	policytest.Approve(t, mgr, f.identity, rules)
 	f.svc = NewService(mgr, auditlog.New(io.Discard, 10), WithBaseURL(liveAPIBase), WithHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		f.requests++
 		query := r.URL.Query()
@@ -185,7 +185,7 @@ func TestScopedRunListIsCompleteOrFails(t *testing.T) {
 // The runs of many unreadable forks must not use up the limit on related
 // repositories, which would hide the runs of a readable one.
 func TestScopedRunListManyForks(t *testing.T) {
-	f := newRunListFixture(t, "other/fork")
+	f := newRunListFixture(t)
 	for i := range maxRelatedRepositories + 1 {
 		f.sources = append(f.sources, fmt.Sprintf("hidden/r%d", i))
 	}
@@ -202,7 +202,7 @@ func TestScopedRunListReadableForkLimit(t *testing.T) {
 	for i := range maxRelatedRepositories + 1 {
 		forks = append(forks, fmt.Sprintf("other/r%d", i))
 	}
-	f := newRunListFixture(t, forks...)
+	f := newRunListFixture(t)
 	f.sources = append(slices.Clone(forks[:maxRelatedRepositories]), "hidden/fork")
 	if runs, status := f.follow(t, branchRuns+"&per_page=100"); runs != maxRelatedRepositories || status != http.StatusOK {
 		t.Errorf("at the limit: %d runs, HTTP %d", runs, status)
