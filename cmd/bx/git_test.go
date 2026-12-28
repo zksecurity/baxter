@@ -175,7 +175,7 @@ func (s *recordingGitSSHServer) run(ctx context.Context, ch ssh.Channel, op reco
 	}
 	barePath, ok := s.repos[slug]
 	if !ok {
-		_, _ = io.WriteString(ch.Stderr(), "Baxter: access denied: missing github:contents:read "+slug+"; run: bx add github:contents:read="+slug+"\n")
+		_, _ = io.WriteString(ch.Stderr(), "Baxter: access denied: git.fetch github.com/"+slug+"\n")
 		_ = ch.CloseWrite()
 		writeExitStatus(ch, 1)
 		return
@@ -1178,8 +1178,8 @@ esac
 	}
 
 	// Denied grant hint on stderr + exit 128.
-	gitSrv.setDenied("octo/widgets", "Baxter: access denied: missing github:contents:read octo/widgets; run: bx add github:contents:read=octo/widgets")
-	if code, _, errOut := runSubprocess(t, dualRepo, gwEnv, nil, gwBin, "git", "fetch", "origin"); code != 128 || !strings.Contains(string(errOut), "bx add github:contents:read=octo/widgets") {
+	gitSrv.setDenied("octo/widgets", "Baxter: access denied: git.fetch github.com/octo/widgets. See bx docs policy")
+	if code, _, errOut := runSubprocess(t, dualRepo, gwEnv, nil, gwBin, "git", "fetch", "origin"); code != 128 || !strings.Contains(string(errOut), "See bx docs policy") {
 		t.Fatalf("denied fetch: code=%d err=%q", code, errOut)
 	}
 	gitSrv.setDenied("octo/widgets", "")

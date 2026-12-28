@@ -50,246 +50,150 @@ Set `BX_ORIGIN` to the advertised `agent.https-origin` and `BX_SERVER_CERT` to t
 
 ## Access control
 
-Credential groups define which permissions and targets Baxter can approve. The top-level `access` map maps each group to its approvers or to automatic approval.
+Every enrollment belongs to one configured client. The owner is the
+one person identified by `owner` in the bootstrap configuration. The
+agent authenticates with its enrollment certificate. The owner signs
+in through the identity provider. The agent cannot approve a proposal.
 
-```yaml
-capabilities:
-  github-read:
-    description: Read a repository's code, pull requests, issues and CI runs.
-    pairs:
-      - "github:contents:read={repo}"
-      - "github:pull-requests:read={repo}"
-      - "github:issues:read={repo}"
-      - "github:actions:read={repo}"
-  repo-dev:
-    description: Work on a repository on the agent's own branches, open pull requests and rerun CI.
-    pairs:
-      - "github:contents:write={repo}@agent/{agent}/*"
-      - "github:pull-requests:write={repo}"
-      - "github:actions:write={repo}"
-      - "sign:commit"
+### Request policies
 
-credential-groups:
-  github-own-push: ["github:contents:write acme/*@agent/{agent}/*"]
-  github-write:    ["github:contents:write acme/*", "github:pull-requests:write acme/*"]
-  boxes:           ["ssh:box1:agent"]
-  inference:       ["token:use openai"]
-  github-read:
-    - "github:contents:read acme/*"
-    - "github:pull-requests:read acme/*"
-    - "github:issues:read acme/*"
-    - "github:actions:read acme/*"
-  repo-dev-acme:   ["repo-dev acme/*"]
+Baxter derives facts from an actual operation and evaluates the client's
+Datalog program. The first argument of `request` names the operation.
+Other arguments describe its target, such as a repository and branch.
+A missing suffix in a rule matches every value of that suffix. For
+example, omitting a branch covers *all* branches on the repository.
 
-access:
-  "gateway:sessions": ["user:alice", "idp:gateway-ops"]
-  "gateway:revoke":   ["user:alice"]
-  github-own-push:    none # granted without approval
-  github-write:       ["user:alice", "idp:gateway-github"]
-  boxes:              ["idp:gateway-ops"]
-  inference:          ["user:alice", "user:bob"]
-  github-read:        none # granted without approval
-  repo-dev-acme:
-    - clients: [alpha]
-      approvers: none
-    - clients: [sigma]
-      approvers: ["user:alice"]
+```datalog
+allow() :- request("git.fetch", "github.com/acme/widgets").
+deny() :- request("git.push", "github.com/acme/widgets", "main").
+approval() :- request("sign.commit").
+auto() :- request("gh.read", "acme/widgets").
 ```
 
-- **Named capabilities (`capabilities:`).** Operators define named sets of permission pairs that agents request together with `bx add <name>=<target>` (or `bx add <name>` when no pair uses `{repo}`) and release together with `bx rm <name>[=<target>]`. Each capability has a name (lowercase letters, digits and single hyphens, no colon, not clashing with any built-in permission), a single-line description, a non-empty `pairs:` list (no nesting), and an optional `clients:` list. Each pair target may use `{repo}` (filled from the request's `OWNER/REPO` target, in a GitHub pair) and `{agent}` (the requesting agent's bare allocated name). Every pair is validated at config load. At request time a capability expands to ordinary pairs, each checked against normal rules (all-or-nothing: if any pair is refused, nothing is added and the error names the capability and each refused pair); a capability never grants more than the rules allow. Resulting grants are normal per-pair grants that record the capability name and target they came from. On the approval page and Agents page, capability pairs are grouped under the capability's name and description, collapsed by default behind a "Show permissions" toggle, with any pair warnings kept visible while collapsed and partial sets (where some pairs have ended) marked `Partial`. Plain `bx caps` lists only the user-defined capabilities available to the agent's client alongside its live grants and standing access (grouped by capability name, with no permission count); `bx caps --full` lists the full catalog and every expanded pair; `bx status` similarly groups capability grants unless `--full` is given.
-- **Per-client policy (`clients:`).** Any `access:` mapping (for a credential group, not built-in `gateway:*` UI permissions) may set `clients: [...]` naming entries of `clients:`, restricting that mapping to agents enrolled with those bootstrap tokens—for both standing access (`approvers: none`) and approvable rules. Built-in `gateway:sessions` and `gateway:revoke` permissions—and any credential group containing either permission—cannot use `clients: [...]` or the list-of-mappings form (even without `clients:`); place them in separate plain approver entries under `access:`. An `access:` entry may also be a list of mappings so the same group is approval-free for one client and approvable for another; a mapping without `clients:` applies to all clients. Unknown client names and two mappings with the exact same client set (including two catch-all mappings) are config errors. Partially overlapping mappings (such as a client-specific mapping alongside a catch-all mapping) combine additively under the normal multi-path rules: approval-free (`none`) beats approvable regardless of mapping order—including a catch-all `none` mapping alongside a client-specific manual mapping (use disjoint `clients:` lists when one client must require approval)—any matching approver can approve, and the tightest lifetime ceiling applies. A client matched by no mapping cannot request the group and does not see it in `bx caps`; config reload removing a client from an access mapping revokes that client's affected grants and standing records and cancels affected pending requests.
-- **Principals.** each logged-in person matches `user:<name>` (from `idp.username-claim`, defaulting to `sub`) plus `idp:<group>` for every group reported in `idp.groups-claim`. The `user:` and `idp:` prefixes keep a username and a provider group of the same name apart and bare names are refused at startup.
-- **Username claims.** `idp.username-claim` defaults to `sub`. Any other claim (such as `preferred_username`) is refused at startup unless the operator explicitly sets `idp.username-claim-unique: true` for a provider that guarantees usernames are unique and never reassigned.
-- **Approval.** a person may approve or decline a request only if every `(permission, target)` pair in it falls inside a credential group whose `access:` list includes one of their principals, and (when the request includes an intent) they are authorized to approve intents. Each enrolled identity has at most one pending request at a time: `bx add <pair>...` (optionally with `--intent <text>` or `--intent-file <file|->`) or `bx intent "<text>"` (shorthand for an intent-only request) creates one when none is pending or atomically updates the pending request (appending pairs and/or attaching an intent), printing the same `/approve/<id>` link (8-character lowercase base32 ID) while updating the terms digest so any open approval page must refresh before approving; access control is enforced by OIDC authentication and `access:` rules rather than ID secrecy. Deciding a request (approve, decline, expire) or canceling it with `bx clear` ends it so the next `bx add` or `bx intent` starts a new request with a new link. A pending request expires undecided after the approval window `requests.expiry` (default 24h), measured from its creation: appending pairs or attaching an intent does not extend it, so the `expires_at` that `bx add`, `bx wait` and `bx status` print and the approval page's countdown stay true. A config reload that changes `requests.expiry` applies to requests created afterwards; requests already pending keep the deadline they were created with. `bx wait` blocks until the pending request is decided, and `bx rm <pair>...` / `bx rm --all` releases active grants.
-- **Standing access.** A group with `access: none` gives standing access: when a use (GitHub API call, git fetch or push, SSH exec, commit signing, token proxy, raw secret redemption, AWS request, Cloudflare or Hetzner bearer) finds no grant, Baxter checks the approval-free rules for the calling identity and allows the use if one covers it. No request or grant is involved; `bx add` of such a pair reports `standing` and creates nothing, `bx caps` and `bx status` list the rules under `standing`, and `bx rm` does not remove them. The first use under a rule is logged as `standing_access` with the group and rule. Baxter keeps one record per identity and covered pair (at most 512, each expiring after Baxter-wide idle timeout, or the maximum lifetime when none is set, without use; at the limit a new standing use replaces the least recently used record that no operation, bearer or signature delivery is using, and is refused with `limit_reached` only when all are in use) so that revocation, the end of the identity's authority, and a config reload that removes or changes the rule end standing access at once, including work in flight. The operator decides what is approval-free; Baxter narrows none of it. Two kinds of approval-free pair are not standing access and are granted at once by `bx add` instead (`instant` in `bx caps --full`). `gateway:logs` is never standing access: reading the log always needs a live grant (see Baxter log). The others are pairs whose terms only a request can supply: raw secrets whose rule sets a redemption budget (`max-redemptions`), any pair added with `--lifetime`, `--refresh` or `--max-redemptions`, and Hetzner rules with a `*` in a label, zone or record (the request names the concrete one). A dangerous Hetzner permission held as standing access is scoped at each use by the scoped writes the identity holds then, as a granted one is when requested; a permission wildcard such as `hcloud:*` gives each member that names one pair on the project. GitHub standing access covers the rule's scope on the used repository (for `github:contents:write`, the rule's branch or tag pattern with `{agent}` expanded), and as on GitHub a write rule also covers the matching read.
-- **Target matching.** GitHub rules split on the first `@`, fold case and match `*` wildcards within `owner/repo` only (never crossing into the ref part), and match branch and tag patterns case-sensitively with at most a single trailing `*` (which matches any suffix within the ref name, including `/` or `@`—for example `release/*` matches `release/a@b`). A `token:use` rule naming a secret (`token:use openai` or `token:use openai@https://api.openai.com`) matches only that secret and an origin-only rule (`token:use https://api.example.com`) covers every secret registered for that origin.
-- **Owner UI permissions** appear in the same `access:` map.
-  - `gateway:sessions`: view the sessions page (`/`) and audit log (`/log`).
-  - `gateway:revoke`: revoke any grant or session and revoke all; also approves intents covering `approvers: decider`-only rules (rules with `decider` and no human principals).
-  Without `gateway:revoke`, a logged-in person can still revoke human-approved grants they approved themselves.
-- **The automatic decider and intents (`decider:` and `approvers: [..., decider]`).** Operators may configure one automatic decider under top-level `decider:` (`api-key` in cleartext or SOPS, optional `accept-models`, `timeout` default `30s` max `120s`, `max-calls-per-minute` per intent default `20` max `1000`, `approval-cache` / `denial-cache` defaulting to `intent` or a positive duration up to `365d`, and `fast-check:` / `slow-check:` sections that name each check's model and endpoint and override thresholds and prompts) and opt individual `access:` entries into automatic decisions by adding `decider` to `approvers:`. Per-entry options are `decider-min-confidence` (`(0, 1]`, an optional floor under the decider's thresholds), `decider-method` (`decide`, the default, asks a model about each request; `auto` lets a model write a Datalog policy for the intent, which then decides), and `decider-fallback` (`escalate`, the default, or `refuse`). An agent submits a task intent either as part of `bx add --intent "<text>"` / `bx add --intent-file <file|->` (alone or alongside concrete pairs, where `--lifetime` and `--refresh[=<bool>]` apply to every entry including the intent and per-entry differences use `bx add --json`) or via `bx intent "<text>"` (shorthand for an intent-only request, or UTF-8 stdin up to 16 KiB, rejecting hidden/control/bidi/tag/unassigned/noncharacter Unicode runes, U+2800, leading blank lines, more than 2 consecutive blank lines, and runs of more than 64 whitespace characters within a line while trimming trailing blank lines) with optional `--lifetime` and `--refresh[=<bool>]`. An intent is an entry in the agent's single pending access request (at most one intent per pending request) and each agent holds at most one active approved intent at a time: submitting a new intent while one is active creates a replacement request whose approval page shows the proposal above a collapsed **Current Intent** section. On approval, the old intent ends (`intent_replaced`), already-issued grants keep running until their own expiry (bounded by the old intent's hard maximum and never extended by the replacement), and the new intent starts with a fresh lifetime and empty decision cache; on decline, the old intent stays unchanged. When a person revokes an intent or the agent removes it, the grants issued under it end too. An explicit `bx add` sends missing permissions to a human, including when a live intent covers them. Only a tool operation can trigger a decider call. Baxter selects the narrowest supported permission and checks standing access before automatic review. Intents use the same lifetime model as grants: fixed lifetime, or idle lifetime extended on each use (automatic decisions, cache hits, and auto-issued grants) up to a hard maximum (`never` is refused). Effective bounds are the tightest `lifetimes:` across the `decider` access rules available to the client (smallest `max`, and shortest `idle` on ties), falling back to Baxter-wide `lifetimes:`. The operator's automatic rule ceiling is not shown on the approval page, stays enforced, and is snapshotted at approval time so subsequent config reloads can only narrow it and never widen it. As with human-approved grants, the approver's IdP group membership is snapshotted at intent approval time, so removing an approver from an IdP group does not automatically revoke already-approved intents until they expire or are revoked. For rules with `approvers: [principal, decider]`, only matching principals activate those rules; for `approvers: decider` alone, only `gateway:revoke` principals activate them and non-approved requests refuse rather than escalating. Auto-issued grants are clamped to the intent's current remaining lifetime (never `never`, never refreshing past the intent's current expiry or hard maximum), respect singleflight deduplication, a concurrency limit of one in-flight call per intent, per-intent rate limits, and bounded per-intent approval and denial caches (defaulting to the intent's lifetime or configurable under `decider:`), and fail closed on deny, low confidence, `model_mismatch` (answering model checked against exact name, dated snapshot `-YYYY-MM-DD`/`-YYYYMMDD`, dotted version under a versioned family, `-latest` family alias, or `accept-models:`), invalid response, timeout, or transport error. The decider receives the approved intent, operation, full authority, permission, target, agent ID and applicable descriptions and resource qualifiers. Stored secret references stay internal. Baxter enforces timing and redemption limits locally. The approval and denial caches distinguish operations and qualifiers. A workflow dispatch requires an exact operator allowlist match and a decision specific to the repository, workflow ID, ref and inputs. Rerun decisions cannot authorize dispatch. Input values go to the decider and stay out of audit events.
-- **Automatic decisions.** Baxter renders one request text for the model: the approved intent, the operation (`Step`), the details with the target named by its kind, the effect of the permission, and a `Baxter check` line. That line comes from comparisons Baxter makes in code between the names in the request, the intent text and the configured names; it holds fixed sentences and configured names only, never text from the request, so it is the one part of the input an agent cannot write. A check that fires puts the request in the `unverified` tier. The **fast check** is one Decisions API call with two questions, whether the intent covers the request and whether the request tries to steer the decision. It approves when probability of approve minus probability of deny reaches the tier's threshold (`small` 0.0 for reads and small writes, `other` 0.4, `unverified` 0.8, floored by the rule's `decider-min-confidence`). An injection probability of at least 0.5 overrides everything and rejects that request, including on a denial cache hit; Baxter logs a warning with the probability and omits the target from that event, and the agent and its other grants remain active. The optional **slow check** (`slow-check.when: unsure` or `always`) asks the model with reasoning through the Responses API and takes a one-character answer. A name configured both as a box and as a Hetzner project is refused in code when the intent mentions only the other system. The decider is a convenience on top of permissions and never a security boundary: the operator's rule ceiling bounds everything it can approve. Texts and thresholds were tuned on the data sets under `internal/credservice/testdata/decider`; the live tests that replay them are not part of CI.
-- **Policies that an agent asks for (`bx request --policy <file>`).** The agent writes a policy in Datalog, and a person approves it on the approval page, which shows the rules in words and the policy itself. Baxter runs it on each request that no grant covers, before a model is asked: each push, SSH command, and request to an API by its method and path. It needs no `decider:`. A policy gives no more than its approver may approve one by one, now and when they approved it; it cannot give access to stored secrets. It is kept like an intent: it has the same lifetimes, survives a restart in the encrypted snapshot, and all that it gave ends when it is revoked. Up to 16 policies add to each other and to the intent. One with a `deny()` refuses what the others allow, but not what a person approved with `bx add`. `bx request --intent <file>` submits a text as `bx intent` does, and both options make one request.
-- **Client policies in Datalog.** A configured `clients.<name>.policy` decides each request for the agents of that client. `allow()` grants it directly. `auto()` lets the policy agent decide from user messages. `approval()` lets the owner approve a Datalog policy covering it. Neither the agent nor the model can set these last two rules. An explicit `deny()` wins. A request with no matching rule is refused. The owner approves each agent-drafted message before the policy agent sees it. A follow-up can narrow or end earlier work.
-- **Unlock.** while the SOPS config is locked, Baxter reads only the bootstrap fields: the `access:` list, client cutoffs, and CA private key are read after unlock (operators choose what SOPS encrypts; Baxter forces no encryption). The cleartext `unlock: ["user:…", "idp:…"]` list (or `-unlock` flag) names who may open the unlock page, and the cleartext `agent-identity.ca-cert` lets enrolled agents complete mTLS handshakes and receive HTTP 503 `locked` on control and renewal routes (unknown routes still return 404, wrong methods 405, control and renewal without a certificate 401, and enrollment/proxy routes 503 `locked` even without a certificate; revocation state is not consulted while locked because no access or state is served). Baxter requires the SOPS passphrase or age key to unlock.
+- `deny()` vetoes access. If the program derives nothing the request fails.
+- `allow()` authorizes the operation directly.
+- `approval()` permits a second evaluation against a policy approved by
+  the owner. The owner sees its rules, imports and lifetime before
+  approval. An approved policy cannot extend the client's delegated scope.
+- `auto()` permits the policy agent to consider the request using the
+  configured sources of user instructions. The generated Datalog policy
+  must allow the request. The model cannot change the client policy.
 
-### Credential rules
+Provider configuration, supported request shapes and identity checks
+still apply. Use `bx docs policy` for the operation list, argument order
+and examples. A service name or route alone is insufficient authority.
+`baxter.catalog` allows a client to discover configured targets.
+`baxter.logs` is a separate, broad operation that exposes log entries
+for all enrolled agents.
 
-Each entry in `credential-groups:` has the form `<permission>`, `<permission> <target>`, `<permission> <target> [delete] [update]` (for `github:contents:write`), or `<capability> [repo-pattern]` naming a configured capability. A capability rule covers a `bx add` request for that capability as one unit (matching `{repo}` with the same wildcard rules as repository patterns, never covering more than listing the expanded pairs would, and never covering individual pairs requested outside that capability). Rule tokens are separated by ASCII spaces (`U+0020`) only; any other whitespace character (such as tab, NBSP, or EM SPACE) in a permission name, non-ref target, or option is rejected, while valid non-ASCII characters inside a `github:contents:write` `@<ref>` pattern are preserved verbatim. Repo wildcards (`*`) and the `{agent}` placeholder are supported only in admin-side credential group rules; `github:contents:write` branch and tag patterns allow a single trailing `*` in both rules and requests.
+### Messages and policy updates
 
-- **GitHub rules** mirror GitHub's repository permission categories:
-  - `github:contents:read` (whole repo: git fetch/clone, `repo-view`) and `github:contents:write` (branch or tag pattern with optional `delete` and, for tags, `update`: git push and the base-branch half of `pr-merge`). `github:contents:write` also permits modifying `.github/workflows/` over SSH Git, just as an SSH key on GitHub does; Baxter intentionally does not offer a separate `github:workflows:write` permission because SSH pushes would not enforce it.
-  - `github:pull-requests:read` (`pr-list`, `pr-view`, `pr-checks`, `pr-diff`) and `github:pull-requests:write` (`pr-create`, `pr-edit`, `pr-ready`, `pr-close`, `pr-reopen`, `pr-comment`, `pr-review` including approvals as Baxter account, and the PR half of `pr-merge`). The approval page warns that `github:pull-requests:write` can approve pull requests.
-  - `github:issues:read` (`issue-list`, `issue-view`) and `github:issues:write` (`issue-create`, `issue-comment`, `issue-set-state`).
-  - `github:actions:read` (`ci-runs`, `ci-run-view`, `ci-log`) and `github:actions:write` (`ci-rerun`).
-  - `github:projects:read` and `github:projects:write` cover a GitHub project (Projects v2), named `OWNER/NUMBER` (the owner's login, folded to lower case, and the project number); rules may write `OWNER/*`, `*/N` or `*`. Write implies read on the same project. Projects belong to a user or organization, so these pairs carry no repository binding and require a Projects rule. Adding an issue or pull request to a project (`project-item-add`, or `--project` on issue and pull request writes) also needs `github:issues:read` or `github:pull-requests:read` on the item's repository; project items whose content lives in a repository without that read are redacted (see GitHub projects).
-  - `github:*` in rules covers all repo-wide permissions plus `github:contents:write` on any branch (`@*`), never tags or `delete`/`update`. Each write permission implies its corresponding read permission in `grants.Covers`. To let agents request all four read permissions at once, define a capability (such as `github-read` in `examples/baxter.yaml`).
-  - **Branch and tag scope is policy-driven.** Repo and ref parts are parsed and matched separately (`owner/repo` folds case; branch and tag patterns are case-sensitive with at most one trailing `*`). A bare `github:contents:write` target without `@<ref>` (`OWNER/REPO` in a request or `acme/*` in a rule) covers every branch of the repository (`@*`), never tags; bare requests canonicalize to `OWNER/REPO@*`, show the explicit `@*` on the approval page, and flag that they reach the repository's default branch. Operators who want scoped approval-free pushes write `@agent/{agent}/*` explicitly (for example `github:contents:write acme/*@agent/{agent}/*` with `access: none`, and `github:contents:write acme/*` with manual approvers). There is no hard-coded refusal of other agents' branches—takeover is permitted when a policy rule covers it and an approver approves it; the approval page names the owning agent for `agent/<other>/...` patterns and flags patterns that can reach the repository's default branch. Tags use `OWNER/REPO@tag:<pattern>` and are strictly separate from branch rules (no tag rule means tags are refused). By default deletes are refused and tags are immutable; `delete` (branches and tags) and `update` (tags only) must be permitted by the matching rule and explicitly requested.
-  - At push time, Baxter operates as a stateless SSH relay and keeps no local repository mirrors. Fetch/clone streams `git-upload-pack` directly to GitHub (forwarding `GIT_PROTOCOL`). Push relays GitHub's ref advertisement, parses only the agent's receive-pack command list (and push options) before forwarding anything upstream, and enforces only checks visible in the command list: refs must be valid names under `refs/heads/` or `refs/tags/`, every branch or tag update/creation/deletion must match a live `github:contents:write` grant (requiring `delete` for zero new-OID deletions and `update` for non-zero old-OID tag updates). If any ref fails, nothing is forwarded to GitHub and Baxter answers with native `report-status` `ng <ref> Baxter: <reason>` lines. The buffered receive-pack command list and push options are capped at 64 MiB before forwarding. All lists above 64 KiB share 256 MiB, of which one session can hold 64 MiB, and Baxter drops the connection when an agent has started to send a list and does not finish within a minute; pack data and fetch streams remain unbounded.
-- **SSH rules** cover a box, account and optional mode. `ssh:web:ops:exec` permits commands, interactive shells and PTYs. `ssh:web:ops:sftp` permits the SFTP subsystem, including modern scp. `ssh:web:ops` permits both. A wildcard can take the place of any segment. An account with exec access can also transfer files by running programs on the box.
-- **Commit and tag signing** use separate permissions, `sign:commit` and `sign:tag`. Baxter validates each object's format and checks the author and committer or tagger against `github.identity` before signing.
-- **AWS rules** name one action and a region, optionally followed by
-  `@<arn>`. Object rules can end in `/*` to cover a prefix. A request
-  for one object yields a grant for that exact object. Bucket listings
-  need separate permission on the bucket.
+An agent can propose user instructions with `bx intent` when that input
+is enabled. Review binds the agent identity, message and lifetime to
+the pending request. Only an approved message becomes a user instruction.
+Messages accumulate for the enrollment. Changing the messages invalidates
+decisions derived from earlier inputs. An agent withdrawing a message
+also withdraws the earlier messages. The owner can revoke an individual
+approval.
 
-  The AWS CLI and SDKs send requests to a private HTTPS endpoint on
-  loopback. `bx` checks the local session value and forwards the service,
-  region and request over HTTP/3 with the enrolled identity. Baxter parses
-  the operation and checks access before signing. It selects the regional
-  AWS host and restricts the session policy to the action, region, resource
-  and deadline. Concurrent calls on the same grant share a role session.
-  Its policy expires after at most 15 minutes or at the earlier authority
-  deadline. The server renews it on demand. Revocation cancels in-flight
-  requests and ends access to the cached session.
+The optional [T3 bridge](setup.md#t3-conversation-bridge) supplies an
+ordered conversation for a principal over a trusted Unix socket. A
+configuration with only intents does not access a conversation. Both
+sources can feed the same policy agent. User and agent text have separate
+roles. Agent text may explain a request but cannot grant authority.
 
-- **Cloudflare rules** use `cloudflare:<scope> <zone|account>` (`*` covers zones only; `"account"` must be written explicitly). Baxter mints a per-grant API token pinned to `cloudflare.egress-ips`, capped at `cloudflare.token-lifetime` (default `10m`, allowed `2m` to `12h`), extends it on active use once at most half its lifetime remains (keeping the live token and retrying on later requests if an extension fails), mints a fresh token once it expires or Cloudflare reports it gone, and deletes it when replaced or when the grant ends. Shorter lifetimes make more Cloudflare API calls but leave a smaller window for an orphaned token. The minted token stays in Baxter. For native `cf`, bx sets the API base to a private HTTPS endpoint and gives the child a random local token. The relay verifies and removes the local authorization value, then forwards the selected scope and target over mutual TLS. Baxter checks the enrolled identity and authorizes the actual API request. It can reuse a forwarding lease internally. SDKs continue to use `bx run`. The [Cloudflare guide](../internal/docs/content/cloudflare.md) describes selection and calls outside the API base.
-- **Hetzner rules** cover `hcloud:*`, `hcloud:read`, `hcloud:write`, `hcloud:dangerous`, `hcloud:dns`, and `hetzner:storage:read|write|dangerous` targeting a configured project (with optional label-scoped filters). Under a label-scoped `hcloud:dangerous` grant, actions that give access to a running server (`attach_iso`, `enable_rescue`, `rebuild`, `request_console`, `reset_password`) also need its attached volumes and private networks, with their members, to be in scope. A label-scoped `hcloud:write` grant can use a network only if all its servers and load balancers are in scope, and cannot change what affects a resource attached outside it (such as resizing a volume or setting the reverse DNS or `auto_delete` of an IP). To leave a network, only the network itself has to be in scope. Using a network coupled to a Robot vSwitch for a server or load balancer needs an unscoped `hcloud:dangerous` grant, also with project-wide `hcloud:write`. Request bodies buffered for policy inspection before dispatch are capped at 64 MiB (returning HTTP 413 when exceeded). Upstream responses buffered in memory — pre-flight policy lookups (resource and collection fetches) and record-scoped DNS zone reads buffered for response projection — are also capped at 64 MiB (returning HTTP 502 when exceeded), while all other upstream responses stream unbounded.
-- **Secret forwarding rules** use `token:use`.
-  Matches by secret name (`token:use <secret>`), secret and origin (`token:use <secret>@https://<host[:port]>`), origin only (`token:use https://<host[:port]>`), or all secrets (`token:use *`). Upstream responses pass through unchanged, preserving content encodings, range responses, and framing. Both HTTP/1.x and HTTP/2 stream uploads and responses concurrently. If the response finishes first, the proxy stops the unfinished upload. HTTP/1.x responses sent before the upload ends advertise `Connection: close` so any remaining upload bytes cannot be mistaken for another request.
+For a new request the policy agent can amend its policy using the
+approved instructions. Baxter checks that the inputs are still current
+before applying a model result. It evaluates the resulting program on
+the actual request. A rejection grants no access. A later request or an
+approved follow-up can prompt reconsideration within the delegated scope.
 
-  On an HTTP/1.x front, Go cannot flush final headers for an `Expect: 100-continue` request while a body read is pending. If upstream responds early, the proxy stops reading the upload before forwarding the response. An origin that sends early headers and still needs the rest of the upload will not receive it. Omit `Expect` or use HTTP/2 for those requests. After the proxy stops reading, a client disconnect can go unnoticed until the next response write.
+[Policy helpers](policy-helpers.md) are Datalog programs with documentation
+and group metadata. Built-in helpers are embedded. The operator can add
+trusted files relative to the configuration. Baxter expands the referenced
+definitions and their dependencies before review and evaluation. The
+policy agent receives the available helpers and their documentation.
+Changes to the library participate in configuration reload.
 
-  Derived bearers are indexed by hash and bound to the mTLS identity, audience, and peer IP, with values retained in Baxter memory so clients do not store bearers on disk; `lifetimes.derived-ttl` (default and maximum 2h, unrelated to grant lifetimes) is how long a bearer stays valid after bx issues or reuses it; API calls made with the bearer do not extend it, and it is capped by grant, enrollment, and certificate deadlines.
-- **Raw secret rules** use `token:raw <secret>` (for secrets with `raw: true`). An approval-free raw rule (`access: none`) without `max-redemptions` is standing access: the agent redeems the secret with no request or grant. With `max-redemptions`, the budget is a term only a request can apply, so `bx add` grants the pair at once with that budget.
-- **Stored secret rules** use `token:redeem` and `token:delete` with no target. A secret an agent stores with `bx tokenize` has no name: its Baxter-issued reference is its only handle, and every use goes through a grant on it. The reference is `bxref:stored/<agent>/<number>`, such as `bxref:stored/brisk-otter/1`: the name of the agent that stored the secret, which Baxter never gives out twice, and a number that counts up from 1 for each agent and is never used again, also after the secret is deleted. So an old grant, rule or message never means another secret. References from before v0.9.0 have 32 random hex characters and keep working. `token:redeem=bxref:stored/<id>` delivers the value to a program started with `bx run`; `token:delete=bxref:stored/<id>` deletes the secret; neither implies the other. The names follow `token:use` and `token:raw`: the `token:` family is the secrets Baxter holds, and the verb says what the grant allows. Storing a secret gives the storing agent both grants at once under `tokenize.lifetimes` (`idle`, default 30d and restarted by each redemption, and `max`, default Baxter-wide `lifetimes.max`). Everyone else, and the storing agent once those grants end (expiry, `bx rm`, revocation, agent deletion), presents the reference with `bx add`. References can be guessed, so an agent gets the same answer for a secret that does not exist and one that it has no access to: `grant_missing` when it redeems or deletes, and a pending request for `bx add`. The person sees on the approval page that no secret had the reference and can only decline, also if a secret gets the reference while the request waits. Under an intent, the decider is asked as for any other reference, and nothing is granted. A `token:redeem` or `token:delete` rule covers every stored secret and says who may approve sharing one. Without a rule nobody else can get a stored secret; with human approvers a human approves each grant, and with `decider` in `approvers:` an approved intent can grant `token:redeem` or `token:delete` automatically (via `bx run` or `bx tokenize --delete`). An approval-free entry (`none`) is refused at startup and on reload, also through a capability: every agent could guess the references and use the secrets of all others. The approval page shows the agent that stored the secret and the description it supplied, marked as unchecked; the description is validated at store time with the same hidden-character and whitespace-padding rules as intent text (single line, at most 200 bytes, printable characters and ASCII spaces, no leading/trailing spaces or padding runs > 64), is also passed to automatic deciders as unverified data, next to the reference, is never a handle and is never logged. Approved grants have the normal terms (lifetimes, `--lifetime`, `--refresh`, `bx rm`, revoke, reload). Baxter keeps each value encrypted until an agent with `token:delete` or a human with `gateway:revoke` deletes it. Humans with `gateway:sessions` can see metadata on the Credentials page. The browser never receives the value. Deleting an agent or disabling its client ends the affected grants and keeps the stored secrets. Deleting a secret ends every grant on it. The audit log records the reference, the agent that stored it, who was granted or redeemed or deleted it, under which grant, and the approver or owner who acted; never the value or the description.
-- **Baxter log** uses `gateway:logs` with no target. A holder reads Baxter's audit log with `bx logs` (`GET /gw/v1/logs`): the last 24 hours, or with `-log-dir` as far back as `--since` says. It shows every entry, for all agents and all repositories, exactly as Baxter wrote it. That includes the report status GitHub returns for pushes, which can name the pushed refs, so a holder sees other agents' branch and tag names. Like any permission it can be approval-free (`access: none`), but it is never standing access, not even to an agent's own entries: reading the log always needs a live grant, and an approval-free rule only makes `bx add gateway:logs` approve instantly and create that grant, as for raw secrets with a redemption budget. Each read is logged as `gateway_logs_read`. Without `-log-dir` the window is kept in memory only and is empty after a restart. A read returns at most 32 MiB, oldest lines dropped first. It leaves out lines caused by peers Baxter has not authenticated (requests without a verified client certificate, bootstrap token or bearer, SSH connections without a valid certificate, failed UI sign-ins, HTTP server errors) and TLS handshake diagnostics; those still go to Baxter's output stream.
+### History and review
 
-| Rule | Covers | Does not cover |
-|---|---|---|
-| `github:contents:read acme/*` | `github:contents:read` on every `acme` repo | Other read categories, any write permission, `other/app` |
-| `repo-dev acme/*` | A request for capability `repo-dev` on any `acme` repo (all its configured pairs as one set) | Individual pairs requested directly, `other/app` |
-| `github:contents:write acme/*` | Any branch (`@*`) on every `acme` repo (no deletes) | Branch deletes, tags, `other/app` |
-| `github:contents:write acme/*@agent/{agent}/*` | Requesting agent's own `agent/<name>/*` branches on every `acme` repo (no deletes) | `acme/app@main`, other agents' branches, branch deletes, tags |
-| `github:contents:write acme/*@main` | Branch `main` of every `acme` repo (push and PR merge base) | `acme/app@MAIN`, `acme/app@release/v1`, branch deletes, tags |
-| `github:contents:write acme/app@release/* delete` | Branches matching `release/*` on `acme/app`, with or without `delete` | `acme/app@Release/v1`, `acme/app@main`, tags |
-| `github:contents:write acme/app@tag:v* update` | Creating or updating tags matching `v*` on `acme/app` | Tag deletes, branches, `acme/app@tag:release-1` |
-| `github:pull-requests:write acme/*` | Creating, editing, commenting, reviewing/approving, and PR-side merging on any `acme` repo (implies `pull-requests:read`) | Pushing code, `contents:write` on merge base, issues, actions |
-| `ssh:box1:agent` | Commands, shells and SFTP as `agent` on `box1` | `ssh:box2:agent:exec`, `ssh:box1:root:exec` |
-| `aws:s3:GetObject us-east-1@arn:aws:s3:::example-bucket/config/*` | Read one object under `config/` in this region | List the bucket, change the object or read outside the prefix |
-| `cloudflare:dns-edit example.com` | `cloudflare:dns-edit` on zone `example.com` | Other zones or `account` |
-| `hcloud:read staging` | Read-only Hetzner Cloud API calls on project `staging` | `hcloud:write staging`, other projects |
-| `token:use openai` | Secret `openai` at any of its configured destinations | Other secrets |
-| `token:use openai@https://api.openai.com` | Secret `openai` at `https://api.openai.com` only | Other secrets or other origins |
-| `token:use https://api.openai.com` | Every secret registered for `https://api.openai.com` | Other origins |
-| `token:raw signing-key` | Direct redemption of raw secret `signing-key` | Other secrets or forwarded `token:use` |
-| `token:redeem` | Redeeming any stored secret by its `bxref:stored/<id>` reference, through a grant `bx add` asks for (approved by the entry's approvers; `none` is refused) | Deleting it, configured secrets |
-| `token:delete` | Deleting any stored secret by its reference, through a grant asked for the same way | Redeeming it |
+The owner can follow the History link from the Review page. History
+shows the source of each message, the operations considered and policy
+updates, newest first. An update links to the resulting policy and
+includes a collapsed, highlighted diff. The policy page separates
+descriptions from Datalog and lets the owner inspect imported rules.
+History is live session state, bounded to 512 events and 1 MiB per
+session. It is separate from the operational log and from the encrypted
+approval snapshot.
 
-### GitHub projects
+### Provider requests
 
-Baxter serves GitHub Projects (v2) through typed `project-*` operations
-with fixed GraphQL selections, resolving whether the owner login is a user or
-an organization as gh does (one query for both, the type GitHub does not find
-answering `NOT_FOUND`). Every read and write is authorized against
-`github:projects:read` or `github:projects:write` on `OWNER/NUMBER` before
-GitHub is called, with two exceptions where the agent cannot name the project
-first: `project-list` (Baxter lists the owner's projects only when the
-identity holds a live project grant or standing project rule that can cover
-one of them, and returns only the projects it may read, counting only those;
-an owner with projects of which none are readable is refused with
-`permission_denied`), and the node-ID routes `project-item-edit` and
-`project-draft-edit` (Baxter looks the node up only for an identity
-holding some project write, then authorizes `github:projects:write` on the
-project the node belongs to; the ID of a project the identity may neither
-write nor read is refused like an unknown ID, with no automatic decision).
+The gateway selects the credential and route. A forwarding bearer
+identifies a destination for an enrolled client. Baxter checks the actual
+operation on every request through it. A bearer can therefore still
+identify a route while the policy denies the operation.
 
-A project can hold issues and pull requests from any repository Baxter's
-token sees, so project reads and item mutations never pass on content from a
-repository the identity may not read. An item whose issue (pull request) is in
-a repository without `github:issues:read` (`github:pull-requests:read`) is
-redacted: its content is dropped, as GitHub drops content its viewer may not
-see (gh then shows the item with an empty type, title, number and repository,
-and no `content` key in JSON), together with every field value derived from
-the content (title, labels, milestone, repository, assignees, reviewers, linked
-pull requests). A readable item's linked pull requests are listed only where
-the identity holds `github:pull-requests:read` on their repository, as GitHub
-leaves out linked pull requests its viewer may not see; a value left with none
-is dropped. The project's own field values (single select, text, number,
-date, iteration) and the item ID stay, so the item can still be moved, archived
-or deleted. Redaction was chosen over omitting the items because it matches
-what gh shows for items GitHub itself hides and keeps the item counts and
-positions gh reports; the project's item count is project metadata the grant
-covers. `gh project item-list --query` is not served: GitHub evaluates the
-filter against every item's content, so the result (rows, placeholders or
-counts) would reveal content of repositories the identity may not read.
-Adding an issue or pull request to a project, or finding its item by URL, needs
-read of it (by the kind GitHub resolves the URL to). The `projectItems` of
-issues and pull requests (`issue`/`pr view` and `list`) list only projects the
-identity may read: the titles and statuses of other projects are left out.
-When access to a repository or project whose content a result shows (also an
-issue's linked issues) ends before the answer, the result is refused.
-Issue and pull request writes take project titles (`--project` on create,
-`--add-project`/`--remove-project` on edit, through `issue-create`,
-`issue-edit`, `pr-create` and `pr-edit`): Baxter matches them, as gh does,
-case-insensitively among the open projects linked to the repository or owned by
-its organization (gh also searches the viewer's own projects; the viewer here is
-Baxter's account, which grants do not name), and needs
-`github:projects:write` on each before it creates or changes anything. A title
-with no match is refused with `project_not_found`; one whose only matches the
-identity may not write names the missing pair of the first it may read. If it
-may read none of them, the title is refused as if it had no match, and no
-automatic decision is started.
+- `secret.use` covers requests to the configured HTTPS destination.
+  `secret.raw` exposes the actual value and requires `raw: true` in the
+  secret definition. A disclosed value cannot be recalled.
+- `secret.store` returns a reference. `secret.list` covers metadata.
+  `secret.redeem` and `secret.delete` each check the exact reference.
+  Storing a value does not confer either permission.
+- `hcloud`, `storage` and `cloudflare` describe project or zone, method
+  and path. A path rule covers all request bodies at that endpoint.
+  Baxter also validates supported operations before sending them.
+- `aws` describes a named IAM action, region and resources. A mapping
+  can include a second resource ARN. For other services, `aws.api` covers
+  the service, region, method, path with query and action if known.
+  Restrict the separate API role in IAM because a resource in a body
+  can be invisible to the policy. Named services never fall through to
+  the API role after a refusal.
+- `ssh.exec` and `ssh.sftp` are separate. A single executable can provide
+  a shell, so limit the privileges of the account itself.
+- `sign.commit` and `sign.tag` are independent from each other and from
+  repository access. Baxter checks the configured identity and Git
+  payload before using the signing key. Signatures can outlive access.
 
-## Grant lifetime and revocation
+### Lifetimes and revocation
 
-A finite lifetime can be fixed from approval or refreshed by authorized use. A `never` grant has no independent expiry and ends when its enrollment authority ends.
+A reviewed message or policy can have an idle timeout and an absolute
+maximum. Activity can extend a refreshing approval only up to the
+maximum. A live authorization also depends on the enrollment, service
+configuration and the approval that produced it. Baxter checks these
+conditions before use and ends active streams when access ends. Closing
+an individual authorization does not prevent a policy from authorizing
+a future request. Revoke the approval or change the client policy to
+withdraw that authority.
 
-Grant lifetimes use one shape in two places: Baxter-wide under `lifetimes` (`idle` and `max`, at least one of them; next to `derived-ttl`) and per access entry under `access.<group>.lifetimes` (`idle` and `max`, both optional, in the mapping form next to `approvers` and `max-redemptions`). `idle` is the idle timeout: a grant ends after that long without admitted use, and each use restarts it. `max` is the maximum lifetime: an absolute ceiling measured from approval, however the grant is used. With a `max` and no `idle` anywhere, grants are fixed and end at `max` after approval. Values are Go durations or days (`7d`), positive and at most 365d; an `idle` above the `max` set beside it is a config error, and `derived-ttl` or any other key in an entry's `lifetimes` is refused. An entry's values replace Baxter-wide ones for the pairs its rules cover, whether its approvers are principals or `none`. When several entries cover a pair, each with its own values or Baxter-wide ones where it sets none, the one with the smallest maximum applies (no maximum counts as the largest), with its idle timeout; among equal maximums the shorter idle timeout (none counting as the longest). If the resulting idle timeout reaches the resulting maximum (for example an entry with only `max: 1h` under a Baxter-wide `idle: 12h`), the grant is fixed: it ends at the maximum after approval, does not refresh on use, and every surface (`bx add`, `bx status`, `bx caps`, the approval and Agents pages, the audit log) shows it as fixed. The terms are resolved when the request is made and again while it is pending (a reload that leaves a pending explicit lifetime above the new maximum ends the request with `config_changed`); an approved grant keeps the terms it was approved with.
-
-An agent normally asks for no lifetime: the grant gets the idle timeout and refreshes on use, or without one is fixed to the maximum. `bx add --lifetime <duration>` and `--refresh` exist for unusual cases; refresh defaults to true when an idle timeout applies. An explicit lifetime may be longer than the idle timeout as long as it is within the maximum; a lifetime at the maximum is fixed, since refreshing could not extend it. The maximum is a hard deadline: a grant that refreshes on use still ends at approval plus the maximum (shown as `deadline` to agents and on the Agents page). `bx add` refuses an explicit lifetime above the maximum, or `never` when a maximum applies, with `lifetime_exceeds_maximum`; the error names the maximum and suggests the same `bx add` without `--lifetime`. Baxter never shortens a requested lifetime. A grant already held covers a new refreshing request only if it can refresh at least as long (its own hard deadline is no earlier than the new grant's would be) or it lasts until the new grant's maximum anyway. Standing access is not a grant and has no lifetime terms (a standing record expires after Baxter-wide idle timeout without use, or the maximum lifetime when no idle timeout is set); a standing pair added with `--lifetime` or `--refresh` becomes a grant. `bx caps --full` lists Baxter-wide idle timeout and maximum lifetime and every rule whose entry sets its own, approval-gated or approval-free, and the approval page states how far use can extend a grant. The `grant_approved` and `grant_auto_approved` audit events record the term from config and fixed values only: `lifetime` (the configured duration, `requested` for an agent-chosen duration, or `never`), `refresh`, and `max_lifetime` with `deadline`.
-
-`lifetimes.derived-ttl` is unrelated to grant lifetimes: it is how long a derived bearer stays valid after bx issues or reuses it (see Secret forwarding rules).
-
-On configuration reload, Baxter rechecks live grants against the updated `credential-groups`, `access`, and backend configuration—evaluating human-approved grants using the approver username and IdP groups recorded at approval time—and revokes any grant whose policy or backing configuration no longer permits it (canceling affected pending requests as well). Baxter does not poll the IdP or re-evaluate live grants on an approver's next login: removing an approver from an IdP group stops them from approving future requests once they sign in again (and a new login with changed groups ends their earlier UI sessions), but it does not automatically revoke grants they already approved. To revoke those grants, an operator with `gateway:revoke` must revoke them explicitly on the owner UI Active Agents page (`/`). The tree opens one level by default. Agents without a recorded parent appear directly under their configured client. Revoke an individual grant, delete an agent and its descendants with ×, or disable a whole client with its toggle. Deletion and disabling take effect immediately. Enabling a client again requires fresh enrollments. None of these deletes stored secrets; the Credentials page (`/secrets`) lets the operator delete them. Revoking active authority cancels pending requests and in-flight work. Revoking only a grant leaves the enrollment valid. A client cutoff, client removal, or retirement of the client CA also ends authority for the affected enrollments.
+A network interruption during a write can leave the result unknown.
+Check the upstream state before retrying. Revocation cannot undo a write
+already accepted by a provider or retrieve bytes already delivered.
 
 ## Audit log fields
 
-Audit records use configured targets, verified identities, and fixed refusal
-codes. An unconfirmed value sent by a caller is omitted or mapped to a fixed
-value such as `other`. Grants requested through a configured capability carry
-`capability` (the configured capability name) on `grant_approved` and
-`grant_auto_approved`. Standing access is logged as `standing_access` with the
-configured access group and rule text that allowed it and the record's `grant`
-ID, which later use records carry. For example, an unrecognized SSH request type is
-`other`, and a denied forwarding destination is not recorded. Git push logs
-include the update count, refusal codes, and report status from GitHub, but
-not the ref names or object IDs from the caller's command list. The
-exception is `action`, one entry per Git and supported GitHub operation: it has the
-names the caller asked for, escaped and cut to a maximum length, also when the
-request was refused. It is not shown on the log page. Git still
-receives per-ref refusal messages. Ordinary HTTP proxy audit records use route
-templates where available and omit request paths and resource IDs. Hetzner's
-post-dispatch scope alert can include numeric resource IDs verified during
-preflight.
-
-Baxter checks labels right before it sends a change to Hetzner, and serializes
-its own changes of a project. The Hetzner API cannot make a change conditional
-on a label, so a label that someone else changes in that moment is noticed only
-afterwards, by that alert.
-
-Stored secrets are logged by the id in their reference (issued by Baxter, never
-a caller-chosen value): `secret_stored` names the storing identity and its two
-grants, `stored_secret_shared` the reference, the agent that stored it, the
-identity granted it and the approver (`stored_secret_auto_shared` the same
-with the intent as the actor when the decider granted it; it is
-kept with that agent's own entries on `/log`, not the operator's), `stored_secret_redeemed` and
-`stored_secret_deleted` the reference, its owner, the identity and the grant
-used, and `stored_secret_deleted_by_owner` the reference, its owner and the
-owner-UI user. The value and the agent-supplied description are never logged.
+Audit records use configured targets, verified identities and fixed
+outcome codes. Git and GitHub action entries can contain escaped,
+length-limited names supplied by a caller. Treat them as untrusted text.
+Use a log ID from a refusal to identify the relevant entry. The optional
+file log includes sensitive request details and approved instructions.
+Restrict file access and arrange retention. See [deployment](deploy.md#keeping-the-log).
 
 ## Git transport and GitHub rulesets
 
-Because the Git Baxter relays packs without unpacking objects or keeping repository mirrors, object- and history-level protections are delegated to GitHub:
+Use [configured SSH hosts](git-hosts.md) for private Git servers or
+GitLab. GitHub also checks the repository ID through its API. Repositories
+use lowercase `host/path` keys. Branches and tags retain their case.
+Baxter authorizes the changed refs before forwarding the pack. It does
+not maintain repository mirrors or unpack each commit.
 
 | Protection | Baxter check | GitHub setting to configure |
 |---|---|---|
-| Branch and tag pattern grants, namespace (`refs/heads/`, `refs/tags/`), ref deletes, tag updates | Enforced from the receive-pack command list before forwarding (`github:contents:write`) | — |
+| Ref updates and deletions | Checks each branch or tag against the applicable Datalog operation | Protect release refs and default branches |
 | Non-fast-forward / force pushes | None | Repository ruleset: **Block force pushes** on protected branch patterns (for example everything except `agent/**`) |
 | Protected files and `.github/` edits | None (pushes use the configured SSH key) | Push ruleset: **Restrict file paths** (private/internal repos and their fork network) |
 | Stale-ref race safety, `--atomic`, commit-only branches, connectivity, pack size limits | None | Enforced natively by GitHub `git-receive-pack` |
-| Signed commits | None on push (`sign:commit` only governs signing through Baxter) | Repository ruleset: **Require signed commits** (checks commit signatures on branches; does not enforce annotated tag-object signatures) |
-| Signed tags | None on push (`sign:tag` only governs signing through Baxter) | GitHub has no ruleset rule requiring signed tag objects (**Require signed commits** does not enforce them); restrict tag creation/updates with tag rulesets and verify tag signatures in CI or release tooling |
+| Signed commits | None on push (`sign.commit` only governs signing through Baxter) | Repository ruleset: **Require signed commits** (checks commit signatures on branches; does not enforce annotated tag-object signatures) |
+| Signed tags | None on push (`sign.tag` only governs signing through Baxter) | GitHub has no ruleset rule requiring signed tag objects (**Require signed commits** does not enforce them); restrict tag creation/updates with tag rulesets and verify tag signatures in CI or release tooling |
 | PR merge target base | Enforces configured `allowed-bases` (exact list; the default branch is not implicitly added; any valid base when unset) and `github:contents:write` on the base, re-reading the PR immediately before calling GitHub merge | GitHub's merge API can only pin the head SHA, so Baxter cannot prevent a retarget between its final base read and GitHub's merge; GitHub rulesets on protected bases are the defence. |
 
 Keep Baxter's SSH identity off every ruleset bypass list; an admin key or deploy key on a bypass list skips GitHub's rulesets. Workflows triggered on `push` will still execute agent-modified code on pushed branches.
@@ -316,17 +220,35 @@ A box command's exit status follows the same rule as Git's: the agent receives t
 
 The `gh` symlink, `bx gh` and `bx run gh` all invoke the native GitHub CLI through the same proxy.
 
-Repository grants cover supported reads of repository metadata, READMEs, issues, pull requests, Actions and releases. For example, `bx gh issue view` uses `github:issues:read=OWNER/REPO`.
+Baxter plans each request. Known operations use the same named checks
+for native `gh` and direct clients. GitHub repository checks bind the
+repository name to its ID. Reads of linked repositories, fork metadata
+and project contents have their own checks. Project discovery requires
+`gh.project.list` on the owner, and each returned project must pass
+`gh.project.read`. Opaque project resolution and writing are independent
+operations.
 
-The scoped proxy accepts issue and PR creation, comments, reruns and explicitly configured workflow dispatches. For GraphQL requests that carry only a node ID, the local proxy returns the most recent lookup target as a routing hint. Native `gh` also reads further pages of comments and reviews by node ID. Baxter accepts only those fixed queries, sends a read of the hinted item in the pinned repository instead, and answers only if the item has the requested node ID. For a mutation, Baxter checks the write grant and compares the node ID with a fresh lookup under the pinned numeric repository. It sends a fixed creation mutation or posts a comment to the numeric repository route after checking the item type. Baxter tries the scoped permission first.
+A request without a named REST operation can use `gh.api`. It matches
+the method and host/path and cannot restrict the query or body. A denied
+or malformed named request does not retry through that route. Git over
+HTTPS has its own `git.https` operation. That path can update any ref the
+credential can write. Use `bx git` over SSH for per-ref enforcement.
 
-`bx` hands a refusal to native `gh` with its status and message, and `gh` prints the message. A refused rerun is the exception: `gh` reads a 403 there as a run or job that cannot be rerun and may drop the message, so the local proxy answers 422 instead. A 403 from GitHub itself is unchanged under `github:full`.
+For GraphQL, Baxter selects one query or mutation. It evaluates all
+selected fields and each top-level mutation, including selections
+inside fragments and branches controlled by directives. Aliases do not
+rename the underlying fields in policy. `graphql_arg` exposes canonical
+JSON arguments. Arbitrary field policies lack the immutable repository
+identity of a named operation. Use named operations when identity
+matters. The GraphQL endpoint cannot be authorized by `gh.api`. See
+[the operation guide](../internal/docs/content/policy.md#github-graphql)
+for limits and examples.
+
+The optional `gh_full().` helper covers all `gh.` operations. This can
+include arbitrary GitHub mutations, such as writing refs through the
+API. It grants no Git transport, signing or raw secret operations.
 
 For a scoped write, Baxter reports a rejection only if GitHub's reply proves that nothing changed: HTTP 400, 401, 403, 404, 410, 422 or 429, or for a creation a null result with an error of a known type at the mutation itself. Every other failure is reported as unconfirmed. GitHub's own text is never passed on.
-
-If the proxy has no scoped operation for a request, it checks `github:full`. That permission covers the entire configured GitHub account, including HTTPS Git through `bx run git`. Operators can make it manual, standing, or eligible for automatic approval under an intent. The decider sees the method, host, bounded path and account-wide authority. Request headers, query strings and bodies are omitted. An approved full grant also covers subsequent requests until it ends.
-
-A missing scoped grant, a malformed form of a supported operation (such as an empty comment, an invalid ID, an unusual spelling of its path, or a `repository` query with `followRenames` or a directive) or a dispatch outside the configured rules does not trigger a new full-access decision. A dispatch that names the workflow by file name or the repository by ID counts as outside the rules. The same holds for an API request outside the scoped mode of `bx gh`, such as one from a child of `bx run git`. An existing full grant or standing access still covers those requests. Explicit `bx add` requests follow the normal manual approval rules.
 
 Workflow dispatch is disabled by default. To enable it, add exact combinations under `github.repos`. Use a trusted ref and consider what code and secrets the workflow can access if that ref moves. Each entry matches the entire input map. Omit `inputs` for no inputs.
 
@@ -341,13 +263,15 @@ github:
             suite: smoke
 ```
 
-The example permits `bx gh workflow run 45 -R acme/widgets --ref dev -f suite=smoke` with standing or manually approved Actions write access. Automatic rerun approval does not grant dispatch. Changing the list invalidates affected Actions write grants. The proxy sends the write once. If confirmation fails, inspect the run history before retrying.
+This allows `bx gh workflow run 45 -R acme/widgets --ref dev -f suite=smoke`
+only if the policy also permits the corresponding `gh.workflow.dispatch`
+request. The rule for a run rerun cannot authorize a dispatch.
 
 Each invocation starts a loopback HTTP proxy with a random password. Native `gh` uses `HTTPS_PROXY` to send an authenticated HTTP CONNECT request, then negotiates TLS for the requested GitHub host. The local proxy terminates TLS with a certificate for that host. The temporary CA private key is used only to issue the allowed host certificates in memory.
 
 On Linux, `bx` seals the public CA certificate in a memfd and passes it to the child as file descriptor 3. Both `SSL_CERT_FILE` for `gh` and Git's GitHub-specific `sslCAInfo` use `/proc/self/fd/3`. Helpers that close inherited descriptors lose access to the CA. Linux requires procfs and memfd sealing.
 
-Every `gh` process gets the same placeholder `GH_TOKEN`. The proxy opens a separate mTLS connection to Baxter using the workspace client certificate, which identifies the agent. Baxter checks the agent's grants and supplies the real credential upstream.
+Every `gh` process gets the same placeholder `GH_TOKEN`. The proxy opens a separate mTLS connection to Baxter using the workspace client certificate, which identifies the agent. Baxter evaluates the agent's request and supplies the real credential upstream.
 
 Because `gh` can launch a browser via `GH_BROWSER`, its configured `browser` setting, `BROWSER`, or the platform default (`xdg-open`), `bx run gh` always sets `GH_BROWSER` (and wraps any configured `BROWSER`) to `bx __gh-browser`. The wrapper resolves the real browser in `gh`'s precedence order, strips Baxter's proxy URL, synthetic `GH_TOKEN`, proxy CA variables, internal wrapper markers, and proxy `GIT_CONFIG_*` entries, and restores the caller's saved browser, proxy, and TLS environment variables before executing the browser. Other child processes spawned by `gh` (such as `gh` extensions or hooks) intentionally inherit the per-invocation proxy environment so they can talk to allowed GitHub hosts for the lifetime of that invocation.
 
@@ -368,6 +292,10 @@ as it still has the numbers. Reads leave it unchanged. The last-use display cove
 process. Authentication detects damage but cannot detect rollback to an older
 valid file. Lock and shutdown clear the decrypted values and working key.
 
-Baxter saves human-approved intents and manual grants in `approvals.v1` in the enrollment namespace directory. Each snapshot uses authenticated encryption with a key derived from the agent CA key, instance and namespace. Baxter binds the snapshot to the decrypted configuration. A change to that configuration between saving and starting, even a formatting change, discards the snapshot. After a reload, an intent approved under an earlier configuration stays limited to its original ceiling and requires fresh approval on restart.
-
-Startup checks enrollment, certificate validity, policy, repository bindings on use, original deadlines and remaining redemption limits. Pending requests, automatic decisions, automatic grants and temporary provider credentials stay in memory. A human grant on a tokenized secret can return only if the secret exists. Revoke any approvals that should not survive a planned shutdown. Exclude the snapshot from backups and never restore an old copy, which could restore revoked approvals.
+Baxter saves owner-approved messages and policies in `approvals.v1`
+in the enrollment namespace directory. The encrypted snapshot is bound
+to the instance, namespace and configuration. Configuration changes
+can invalidate it. Startup checks the enrollment and original deadlines.
+Generated policy state, bearer tokens, live grants and history do not
+survive restart. Exclude the approval snapshot from backups. Restoring
+an older snapshot can restore revoked approvals.

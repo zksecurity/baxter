@@ -29,7 +29,7 @@ GW_GH_ORACLE="$PWD/.oracle-gh/bin/gh" GW_REQUIRE_GH_ORACLE=1 \
 
 The local tests run native gh against simulated GitHub endpoints. They check
 scoped reads and writes, denied requests, repository identity, response filtering and
-the broader proxy grant. Verbose output pairs native `gh` requests with
+unrestricted API access. Verbose output pairs native `gh` requests with
 `upstream` requests. It shows paths, query keys, GraphQL operations and
 variable names. Headers, query values and request bodies are omitted.
 For example, use `-run '^TestNativeGitHubScopedCommands/pr_create'` to inspect
@@ -48,7 +48,7 @@ operation against the policy inventory and reads back the results of writes.
 
 The live suite runs the complete scenario once with the classic token that
 can read Checks. The agent has repository grants and never receives a GitHub
-token or `github:full`. All three token profiles also exercise private repo
+token or unrestricted API access. All three token profiles also exercise private repo
 metadata, a signed push and the heartbeat README. Git checks cover fetch,
 fast-forward pull, shallow and partial clones, submodules, signed tags,
 collaborator repositories, refused pushes and deletion of disposable refs.

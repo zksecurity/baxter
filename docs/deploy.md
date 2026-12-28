@@ -2,6 +2,16 @@
 
 Complete example configuration files live in [examples/baxter.yaml](../examples/baxter.yaml) and [examples/.sops.yaml](../examples/.sops.yaml).
 
+## Upgrading to v0.9.0-rc.2
+
+Upgrade `baxter` and `bx` together and reinstall the agent skill. Preserve
+the encrypted state and key material. Review the
+[release notes](../release-notes/v0.9.0-rc.2.md) before writing state with
+the new version. Replace older permission sets with a `policy` under
+each client and choose a single `owner` matching the identity provider.
+An omitted policy denies every operation. Use the
+[configuration example](../examples/baxter.yaml) as a starting point.
+
 ## Upgrading from v0.5
 
 Upgrade `baxter` and every `bx` together. The agent transport changed, so a
@@ -155,8 +165,8 @@ BIN_DIR="/usr/local/bin"
 - `bx skill install` replaces `SKILL_DIR` in one step: the new skill is written
   next to it and swapped in, so no file of an older version remains. Pass
   `--intent-first` (`bx skill install --intent-first "$SKILL_DIR"`) to install
-  the alternative intent-first skill instead of the default
-  permission-by-permission skill; installing one replaces the other. It refuses
+  the variant that starts with a proposed message. Installing either
+  variant replaces the other. The installer refuses
   a directory that is neither empty nor an earlier skill install (one with a
   `SKILL.md`). The tarball's `skill/` and `skill-intent-first/` hold the same
   two skill variants, for hosts that copy them with their own tooling.
@@ -206,7 +216,7 @@ cp examples/baxter.yaml baxter.sops.yaml
 cp examples/.sops.yaml .sops.yaml
 ```
 
-**TLS certificates.** Use ECDSA certificates for both `listen` and `status-page` (for example `prime256v1` or `secp384r1`). Both listeners serve TLS 1.3 with `X25519MLKEM768`. The [TLS certificate instructions](design.md#tls-certificates) include Bash commands to issue both certificates with a private CA. Install that CA in the approvers' browser trust stores and provision the agent listener’s server leaf certificate as the agent pin. Sending `SIGHUP` reloads the certificate files from disk.
+**TLS certificates.** Use ECDSA certificates for both `listen` and `status-page` (for example `prime256v1` or `secp384r1`). Both listeners serve TLS 1.3 with `X25519MLKEM768`. The [TLS certificate instructions](design.md#tls-certificates) include Bash commands to issue both certificates with a private CA. Install that CA in the owner's browser trust store and provision the agent listener’s server leaf certificate as the agent pin. Sending `SIGHUP` reloads the certificate files from disk.
 
 **Passphrase-protected age identity.** Generate a hybrid ML-KEM-768/X25519 age identity and armor it with passphrase encryption. The default `age-keygen` in age v1.4 produces this key type. Baxter also accepts classic X25519 keys generated with `age-keygen -pq=false`. The scrypt work-factor ceiling is 18, which matches the age CLI default. Run this in Bash so a failure in either command surfaces.
 
@@ -267,9 +277,12 @@ status-page:
 
 **UI connections.** The owner UI holds 128 connections. When all places are taken, a new connection takes the place of one on which nobody has signed in: from the IPv4 address or IPv6 `/64` network that has the most of those, the oldest without a running request, or else the oldest. So nobody can keep owners out from a few addresses without signing in. Baxter logs `status_connections_full` with the address that lost a connection, at most once a minute. A connection on which someone has signed in is never closed for this; if all 128 are, Baxter refuses new ones. A connection on which nobody has signed in is closed after 10 seconds without a request, others after 2 minutes.
 
-Someone with very many addresses can still push out owners before they sign in, so let only the devices of operators and approvers reach the UI. Behind a reverse proxy, all connections come from the proxy's address and Baxter cannot tell its clients apart: limit the connections of each client in the proxy.
+Someone with very many addresses can still push out owners before they sign in, so let only the devices of the owner reach the UI. Behind a reverse proxy, all connections come from the proxy's address and Baxter cannot tell its clients apart: limit the connections of each client in the proxy.
 
-**Approval window.** A pending access request waits `requests.expiry` for a person to approve or decline it, measured from when the agent created it; later `bx add` calls that append pairs do not extend it. Without `requests` the window is 24h. The value is a Go duration or days (`7d`), positive and at most 365d. A config reload applies a new value to requests created afterwards; requests already pending keep their deadline. A shorter window means an agent waits less for a human who is away, while a longer one leaves an unanswered approval link usable for longer.
+**Approval window.** A proposal waits for the owner for `requests.expiry`
+after submission. Retries do not extend that window. The default is 24h.
+Use a positive Go duration or days (`7d`), up to 365d. A changed value
+applies to proposals created after the reload.
 
 ```yaml
 requests:
@@ -278,25 +291,34 @@ requests:
 
 ## 3. Encrypt the config with SOPS
 
-Fill in the copied examples with your deployment settings. Remove integrations you do not use and their corresponding `credential-groups` rules and `access` entries. Remove any unused example client entries.
+Remove unused integrations from the copied example. Set `owner` to the
+unique username that can unlock the UI and approve requests. Leave
+bootstrap fields readable as marked in the example SOPS configuration.
 
-**GitHub permissions and push rules.** GitHub permissions mirror GitHub's repository categories (`github:contents:read|write`, `github:pull-requests:read|write`, `github:issues:read|write`, `github:actions:read|write`). Branch and tag write scope is controlled by `github:contents:write` rules using branch patterns, `{agent}` (expanding to the requesting agent's bare allocated name), tag patterns (`@tag:v*`), and optional `delete` / `update` flags:
+**Client policy.** Give each client a Datalog program. The example below
+permits GitHub API reads, Git fetches and pushes to the agent's own
+namespace in one repository. Other branches require an explicit policy
+review, and `main` is always denied.
 
 ```yaml
-credential-groups:
-  github-own-branches:
-    - "github:contents:write acme/*@agent/{agent}/*"
-  github-push-protected:
-    - "github:contents:write acme/*"
-    - "github:contents:write acme/*@tag:v*"
-access:
-  github-own-branches: none
-  github-push-protected: ["user:alice"]
+clients:
+  build:
+    token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    policy: |
+      gh_read_repo("acme/widgets").
+      allow() :- request("git.fetch", "github.com/acme/widgets").
+      allow() :- request("git.push", "github.com/acme/widgets", Branch),
+                 matches(Branch, "agent/{agent}/.*").
+      approval() :- request("git.push", "github.com/acme/widgets").
+      deny() :- request("git.push", "github.com/acme/widgets", "main").
 ```
 
-Repo names fold case (`acme/widgets`), while branch and tag patterns are case-sensitive and support at most a single trailing `*`. A bare `github:contents:write` target without `@<ref>` (`acme/*` in a rule or `OWNER/REPO` in a request) covers every branch (`@*`), never tags; write `@agent/{agent}/*` explicitly for scoped approval-free pushes. By default branch and tag deletions are refused and tags are immutable; add `delete` (branches/tags) or `update` (tags) to a rule to allow requesting those operations. There is no hard-coded refusal of another agent's `agent/<other>/...` branches: a rule covering them lets a human approver grant takeover access, and the approval page names the owning agent and flags patterns that can reach the default branch, `delete`/`update` options, and PR write approval capability. `github:contents:write` also allows modifying `.github/workflows/` over SSH Git; enforce force-push and protected-path controls with GitHub repository rulesets ("Block force pushes", "Restrict file paths").
-
-**Named capabilities and per-client policy.** Define reusable permission sets under `capabilities:` (a lowercase hyphenated name without colons, a single-line `description`, `pairs:` with `{repo}` and `{agent}` placeholders, and optional `clients:`; no nesting). Agents request a capability with `bx add <name>[=OWNER/REPO]` and release it with `bx rm <name>[=OWNER/REPO]`; `bx caps` lists the capabilities available to the agent's client, and `bx caps --full` lists the full catalog. A rule in `credential-groups:` may name a capability (`<name> [repo-pattern]`) to cover requests for that capability as one unit. Any `access:` entry for a credential group may set `clients: [...]` or use a list of mappings with different `clients:` and `approvers` (`none` or principal list) so, for example, one client gets automatic approval while another needs human review. Identical client sets in the same entry are a config error; partial overlaps (such as a client-specific mapping alongside a catch-all mapping) follow the normal multi-path rules (approval-free beats approvable, any matching approver can approve, tightest lifetime applies). A client matched by no mapping cannot request or see the group; removing a client on reload revokes its affected grants and standing access.
+Replace the example token hash. Each tag operation, branch deletion
+and signature has a separate rule. Use [Git hosts](git-hosts.md) to
+route other SSH remotes. See [policy helpers](policy-helpers.md) for
+reusable rules and [policy agent setup](setup.md#policy-agent) for
+approved messages and the optional conversation bridge. Agent input
+cannot change the configured client policy.
 
 **GitHub token scopes.** `github.token` serves every `bx gh` read and write. Git pushes and fetches use `github.ssh-key` instead. The token needs the following access. Without it, the listed reads degrade or fail as they do in `gh`:
 
@@ -328,25 +350,21 @@ needs. Keep credential issuance, delegation and IAM administration
 out of the API role unless they are essential. Revocation cannot recall
 credentials already created through AWS.
 
-For example, the `aws-read` group in [the example](../examples/baxter.yaml)
-allows reads under one S3 prefix. Add each action as a separate rule,
-then choose its approvers or automatic decision policy. Baxter uses
-separate role sessions for different grants. Agents need network access
-only to Baxter for these operations.
+Use one Datalog rule for each action. Agents need network access only
+to Baxter for these operations. The example permits sending to a queue
+and lets the owner review a mapping to a particular function.
 
-Queue and function rules use IAM actions and regional ARNs. For example,
-to send messages and allow a specific Lambda function to consume them,
-put these rules in a group and assign approvers for it.
-
-```yaml
-jobs:
-  - "aws:sqs:SendMessage us-west-2@arn:aws:sqs:us-west-2:123456789012:jobs"
-  - "aws:lambda:CreateEventSourceMapping us-west-2@arn:aws:sqs:us-west-2:123456789012:jobs@arn:aws:lambda:us-west-2:123456789012:function:worker"
+```datalog
+allow() :- request("aws", "sqs", "SendMessage", "us-west-2",
+                   "arn:aws:sqs:us-west-2:123456789012:jobs").
+approval() :- request("aws", "lambda", "CreateEventSourceMapping", "us-west-2",
+                      "arn:aws:sqs:us-west-2:123456789012:jobs",
+                      "arn:aws:lambda:us-west-2:123456789012:function:worker").
 ```
 
 Review the execution role before allowing function creation, code updates
 or invocation. Code can exercise that role's permissions. Grant
-`aws:iam:PassRole` only for individual execution roles. A deployment that
+the `iam` action `PassRole` only for individual execution roles. A deployment that
 also supplies tags needs separate tag access. Queue policies can grant
 other principals access, so restrict `CreateQueue`, `SetQueueAttributes`
 and `AddPermission` accordingly.
@@ -433,14 +451,16 @@ Baxter never deletes a file, so watch the disk; you can delete or compress the f
 | Source | Destination | Port / Protocol | Purpose |
 |---|---|---|---|
 | Agents | Baxter `listen.addr` | UDP `8443` (QUIC, TLS 1.3) | Enrollment, approvals, HTTP/3 APIs, SDK relays, SSH, Git and signing |
-| Approvers / Operators | Baxter `status-page.addr` | TCP `8444` (example; HTTPS, TLS 1.3) | Web UI (`/`, `/unlock`, `/approve/<id>`, `/log`) |
-| Approvers / Operators | IdP `idp.issuer` | TCP `443` (HTTPS) | Browser OIDC sign-in |
+| Owner | Baxter `status-page.addr` | TCP `8444` (example; HTTPS, TLS 1.3) | Web UI (`/`, `/unlock`, `/approve/<id>`, `/log`) |
+| Owner | IdP `idp.issuer` | TCP `443` (HTTPS) | Browser OIDC sign-in |
 | Baxter | IdP `idp.issuer` | TCP `443` (HTTPS) | OIDC discovery, JWKS, and code exchange |
 | Baxter | GitHub (`api.github.com`, `github.com`, `uploads.github.com`) | TCP `443` (HTTPS), TCP `22` (SSH) | GitHub API operations and upstream Git SSH fetch/push relay |
 | Baxter | AWS STS and the selected regional service endpoints | TCP `443` (HTTPS) | Assume the role and forward authorized requests |
 | Baxter | Cloudflare API | TCP `443` (HTTPS) | Per-grant token minting and cleanup |
 | Baxter | Hetzner API | TCP `443` (HTTPS) | Proxied Hetzner Cloud/Storage operations |
-| Baxter | Configured `decider.fast-check.endpoint` and `decider.slow-check.endpoint` (default: `api.openai.com`) | TCP `443` (HTTPS) | Automatic decisions for rules whose `approvers` include `decider` |
+| Baxter | Configured `policy-agent.endpoint` (default `api.openai.com`) | TCP `443` (HTTPS) | Generate policies for `auto()` requests |
+| Baxter | Optional `policy-agent.t3.socket` | Local Unix socket | Read a complete conversation bound to the enrollment |
+| Baxter | Configured Git upstreams | TCP `22` or configured SSH port | Git fetch and push with pinned host keys |
 | Baxter | Configured `secrets.*.destinations` | TCP `443` (HTTPS) | Forwarded secret requests (`/fwd/`) |
 | Baxter | Configured `boxes.*.host` | TCP `22` (or configured `port`, SSH) | SSH commands, shells and SFTP |
 
@@ -536,11 +556,8 @@ published release.
    filename rule and bootstrap comments to match `# baxter-bootstrap`,
    then re-encrypt and check that the required bootstrap fields remain
    readable. The older release notes use earlier service and file names.
-3. Replace each `github:read` rule with contents, pull requests, issues and
-   Actions read rules for the same target. See the [github-read capability](../examples/baxter.yaml)
-   for requesting these together. If testing an earlier build, remove any
-   `github:token` rules. Only use `github:full` for deliberate account-wide
-   access. Scoped rules never imply it.
+3. Translate each client's intended access to Datalog. Review
+   [policy helpers](policy-helpers.md) for GitHub reads and discovery.
 4. Switch launchers and tool links to `bx`. Rename `GW_*` settings to
    `BX_*`, forwarded bearer variables to `<VAR>_BX_URL` and `<VAR>_BX_CA_FILE`,
    secret references to `bxref:` and the signing sentinel to `bx:baxter`.
@@ -549,14 +566,13 @@ published release.
 5. Check `bx --version` and run `bx init` without `--name` in a fresh
    workspace per agent. Baxter assigns the name. Use a new absolute `BX_DIR`
    if overriding discovery. A renamed `.gw` directory cannot be reused.
-   Use `bx caps` to check standing access and request fresh grants.
-6. Install the selected skill as described above. Use `--intent-first` if
-   agents should start with a task description. See [setting up intents](setup.md#operator-configuration-for-the-automatic-decider-decider)
-   for the operator configuration.
+   Verify the policy with `bx caps` and check the permitted operations.
+6. Install the selected skill as described above. See
+   [policy agent setup](setup.md#policy-agent) if agents should propose
+   instructions or use a trusted conversation source.
 
-Baxter stores human-approved intents and manual grants in an encrypted
-`approvals.v1` file under `agent-identity.name-state-dir`. Changes to the
-decrypted configuration between shutdown and startup, even formatting,
-invalidate the approvals snapshot. Human grants on stored secrets also require
-the reference to exist. Automatic grants, including the creator’s initial
-grants, and decision caches start empty.
+Baxter stores approved messages and reviewed policies in the encrypted
+`approvals.v1` file under `agent-identity.name-state-dir`. Changes to
+the decrypted configuration between shutdown and startup can invalidate
+this snapshot. Live grants, generated policies, history and decision
+caches start empty. A stored secret requires a fresh policy check on use.

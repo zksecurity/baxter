@@ -27,13 +27,11 @@ bx --version
 bx skill install "$HOME/.claude/skills/bx-github-ssh-cloud-access"
 ```
 
-`bx skill install <dir>` writes the default permission-by-permission skill
-(`SKILL.md` and `references/`) that tells agents how to use `bx` as the
-directory `<dir>`, wherever your agents read skills, replacing an earlier copy
-completely; pass `--intent-first` (`bx skill install --intent-first <dir>`) to
-install the alternative intent-first skill instead (switching replaces the
-other copy so an agent never has both). `bx skill` (or `bx skill --intent-first`)
-prints `SKILL.md`.
+`bx skill install <dir>` writes `SKILL.md` and `references/` in the
+directory your agents use for skills. It replaces an earlier installation
+completely. Use `bx skill install --intent-first <dir>` if agents should
+begin by proposing a message. Both variants describe the same policy
+system. `bx skill` and `bx skill --intent-first` print the respective guide.
 Linux releases ship `bx_<tag>_linux_<arch>.tar.gz` with the `bx` binary and both skill variants.
 [deploy.md](deploy.md#install-the-bx-cli-and-wrapper-symlinks) shows how
 to verify the download and install `bx` and the selected skill.
@@ -71,7 +69,7 @@ from every child process it starts.
 | --- | --- | --- |
 | `BX_SSH_HOST` | host of `BX_ORIGIN` | Alias for explicit Baxter SSH destinations. Box names and hostnames come from the catalog. |
 | `BX_HCLOUD_PROJECT` | — | Select a Hetzner project when several are available. |
-| `BX_CLOUDFLARE_GRANT` | — | Select a Cloudflare grant for `bx cf` (`<scope>@<zone>` or `<scope>@account`). |
+| `BX_CLOUDFLARE_GRANT` | — | Select a Cloudflare route for `bx cf` (`<scope>@<zone>` or `<scope>@account`). |
 | `BX_ALLOW_MISSING` | unset | `1`: `bx run` omits variables whose raw grants or stored secrets are unavailable. |
 | `BX_WRAP_DEPTH` | internal, managed by `bx` | Internal wrapper nesting counter (max 16). Do not set it yourself; omitted from `bx --help`. |
 
@@ -123,7 +121,7 @@ link comes first in `PATH`, so it would hide Cloud Foundry's `cf`.
 ```sh
 export BX_CLIENT_TOKEN_FILE=/run/secrets/bx_token
 bx init     # optional: the first command that needs Baxter enrolls too
-bx caps     # capabilities, live grants and standing access (use --full for full catalog)
+bx caps     # client policy and message availability
 bx status   # grants and requests
 ```
 
@@ -146,7 +144,7 @@ bx status   # grants and requests
   stops when the command exits. It cannot enroll or switch identities.
   The first authenticated request with the replacement retires the previous
   key, including on existing connections. The agent keeps its identity,
-  current grants and intent. An open SSH stream still ends by the expiry of
+  current authorizations and messages. An open SSH stream still ends by the expiry of
   the certificate it presented when it connected.
 - **Idle workspaces.** Between commands there is no timer. Once the
   certificate expires, the workspace needs a new enrollment. The same applies
@@ -186,22 +184,25 @@ git config --global commit.gpgSign true          # optional: sign every commit
 git config --global tag.gpgSign true             # optional: sign every annotated tag
 ```
 
-Commit signing needs a `sign:commit` grant, tag signing needs a separate
-`sign:tag` grant. Both use the enrolled identity and pinned QUIC endpoint.
+Commit and tag signing require separate `sign.commit` and `sign.tag`
+decisions. Both use the enrolled identity and pinned QUIC endpoint.
 With `user.signingKey bx:baxter`, native `git` outside `bx`'s environment
 fails to sign.
 Signed pushes are not supported.
 
-**Walkthrough.** Use `bx git` (or the `git` symlink) for GitHub remotes.
-Replace `OWNER/REPO` with your repository; `branch_prefix` from `bx caps --full`
-already ends with `/`. If `bx add` prints an approval URL, send
-`Please approve <approval_url>` with the full URL inside the angle brackets,
-then run `bx wait`.
+**Walkthrough.** Substitute your repository below. If the task requires
+a new user instruction and `bx caps` reports `intents: true`, submit a
+message first. Send the full approval URL to the owner, then run `bx wait`.
+
+```sh
+bx intent "Clone OWNER/REPO, sign a commit and push a change to my own branch."
+bx wait
+```
+
+Run these commands once the policy permits the task.
 
 ```sh
 PREFIX=$(bx caps --full | awk '/^branch_prefix: / { print $2; exit }')
-bx add github:contents:read=OWNER/REPO "github:contents:write=OWNER/REPO@${PREFIX}*" sign:commit
-bx wait
 bx git clone https://github.com/OWNER/REPO.git
 bx git -C REPO checkout -b "${PREFIX}change"
 bx git -C REPO commit --allow-empty -S -m "fix: handle empty response"
@@ -228,11 +229,11 @@ wrapped `bx git` inherits its routing environment). With the `ssh` symlink on
 `PATH`, any `git` that talks SSH to Baxter host, `/usr/bin/git` included,
 goes through `bx ssh`.
 
-**Pushing.** A push needs a `github:contents:write` grant covering each ref:
-`github:contents:write=OWNER/REPO@agent/<name>/*` covers branches under your
-`branch_prefix`, `@BRANCH` or `@PATTERN*` covers other branches, a bare
-`OWNER/REPO` covers every branch, and `@tag:PATTERN` covers tags. Deleting a
-ref needs the `delete` option and moving an existing tag needs `update`.
+**Pushing.** Each branch update needs `git.push` on the destination
+repository and branch. Use `git.delete_branch` for branch deletion.
+Tags have separate `git.create_tag`, `git.move_tag` and `git.delete_tag`
+operations. Review the [custom Git host setup](git-hosts.md) for private
+servers, host keys and case handling.
 
 **Registering the key on GitHub.** `bx caps --full` prints `signing_public_key` and a
 ready-made `git_signing_config` line. Add `signing_public_key` to GitHub as an
@@ -247,96 +248,105 @@ Details: `bx docs git`, `bx docs ssh`.
 
 ## 6. Requesting access
 
-| Command | Purpose |
-| --- | --- |
-| `bx caps [--full] [--json]` | Capabilities, live grants and standing access (`--full` adds the permission catalog, `standing` and `instant` rules, and each pair of every capability and grant). |
-| `bx add [--intent <text>\|--intent-file <file\|->] [<perm>[=<target>]...]` | Request human approval for the selected permissions and any intent together. Standing access, approval-free rules and sufficient existing manual grants still apply immediately. Explicit requests skip automatic decisions and their caches. For a decider-only rule, use the tool under an approved intent. A pending request exits with code 10. Options: `--intent`, `--intent-file`, `--lifetime`, `--refresh`, `--max-redemptions` (`--lifetime` and `--refresh` apply to every entry including any intent; use `--json` for per-entry terms). |
-| `bx add --json <file\|->` | Submit a raw JSON request from a file or stdin (supports per-entry terms on pairs and any `intent` entry). Separate form: rejects positional pairs, intent flags, and term flags (`--intent`, `--intent-file`, `--lifetime`, `--refresh`, `--max-redemptions`). |
-| `bx intent "<text>" \| list \| rm <id>` | Shorthand for an intent-only request (`bx add --intent`), reading the argument or UTF-8 stdin up to 16 KiB with optional `--lifetime <duration>` and `--refresh[=<bool>]` for rules whose `approvers:` include `decider`, or list/revoke intents. `bx add` still works without an intent. |
-| `bx wait` | Wait for the most recent request to be decided. |
-| `bx status [--full] \| <request_id>` | List live grants and requests (`--full` expands capability groups into their pairs), or inspect one request. |
-| `bx clear` | Cancel the pending request without touching active grants. |
-| `bx rm <perm>[=<target>]... \| --grant <id> [--grant <id> ...] \| --all` | Release active grants (repeat `--grant` for each grant ID). |
+`bx caps` shows your identity, client policy and whether the client can
+submit messages. `bx caps --full` adds connection and signing details.
+The optional `baxter.catalog` operation exposes configured targets.
+`bx status` shows the session and requests. See `bx docs requests`
+for the exact commands and refusal codes.
 
-Exit codes: `0` approved/done (including pairs approved automatically under an intent), `1` refused, `10` pending approval, `11` declined, `12`
-expired, `13` pending request gone, `4` no matching provider grant. Details: `bx docs requests`.
+Each client has a Datalog policy. An `allow()` decision permits a request.
+A `deny()` decision vetoes it. Without a matching decision, Baxter denies
+the request. The operator can delegate individual operations through
+`approval()`, `auto()` or both.
 
-### Operator configuration for the automatic decider (`decider:`)
+### Owner review
 
-To enable intents and automatic permission decisions, add a top-level `decider:` section and opt specific `access:` entries in by adding `decider` to `approvers:`. Each `access:` key must name a credential group that exists under `credential-groups:` (built-in `gateway:*` permissions cannot use `decider`). Merge these entries into your existing `credential-groups:` and `access:` maps; do not add second copies of those keys.
+For operations covered by `approval()`, submit a Datalog proposal. The
+owner can inspect the policy, its imports and its lifetime before deciding.
+The approved rules can authorize only operations the client policy
+routes to that review.
 
-A decider needs only an `api-key`. Baxter asks a model through the OpenAI [Decisions API](https://developers.openai.com/api/docs/guides/decisions); the default, `gpt-6-luna`, is the model the thresholds and prompts were tuned for and, at the time of writing, the only one the Decisions API serves. Each check has its own `model` and `endpoint`. When upgrading from named deciders: replace `deciders: {<name>: {...}}` with a single `decider: {...}` section and remove Jev deciders; move `model:` and `endpoint:` into `fast-check:` (or drop them to use the defaults); delete the `kind:` line and any old Chat Completions endpoint override; in `access:`, write `decider` instead of `auto` in `approvers:`, delete the `decider: <name>` key, and rename `auto-min-confidence` and `auto-fallback` to `decider-min-confidence` and `decider-fallback`.
-
-```yaml
-decider:
-  api-key: "<secret>"           # cleartext or SOPS-encrypted
-  # accept-models: []           # optional extra answering models/families to accept
-  # timeout: 30s              # per call; default 30s, max 120s (effective cap ~22s on bx add: 25s budget minus 3s reserve)
-  # max-calls-per-minute: 20  # optional per-intent rate limit; default 20, max 1000
-  # approval-cache: intent    # optional; "intent" (default) or duration (e.g. 10m, max 365d)
-  # denial-cache: intent      # optional; "intent" (default) or duration (e.g. 30s, max 365d)
-  # fast-check:               # every key is optional; the values shown are the defaults
-  #   model: gpt-6-luna
-  #   endpoint: https://api.openai.com/v1/decisions
-  #   approve-confidence:
-  #     small: 0.0            # reads and small writes on targets the intent names
-  #     other: 0.4            # every other operation on targets the intent names
-  #     unverified: 0.8       # a request one of Baxter's checks raised a doubt about
-  #   deny-confidence: 0.6    # only used when slow-check.when is unsure or always
-  #   injection-threshold: 0.5
-  #   instructions: |         # replaces the decision question
-  #   injection-instructions: |  # replaces the injection question
-  # slow-check:
-  #   when: never             # never (default), unsure or always
-  #   model: gpt-6-luna
-  #   endpoint: https://api.openai.com/v1/responses
-  #   effort: medium
-  #   prompt: |               # replaces the rules; Baxter appends the request and the answer format
-  # policy:                   # for rules with decider-method: auto
-  #   model: gpt-6-luna
-  #   endpoint: https://api.openai.com/v1/responses
-  #   effort: low
-
-credential-groups:
-  auto-read:                  # the pairs automatic decisions may grant; must exist
-    - "github:issues:write acme/*"
-    - "github:actions:write acme/*"
-  auto-stored-secrets:        # optional: allow intents to auto-grant stored secrets
-    - "token:redeem"
-
-access:
-  auto-read:
-    approvers: ["user:alice", "decider"]
-    # decider-method: decide       # decide (default) or auto, see below
-    # decider-min-confidence: 0.9  # optional floor in (0, 1] under the decider's thresholds; not with auto
-    decider-fallback: escalate     # escalate (default) or refuse
-  auto-stored-secrets:
-    approvers: ["user:alice", "decider"]
+```sh
+printf '%s\n' 'allow() :- request("sign.commit").' >signing.dl
+bx request --policy signing.dl
+bx wait
 ```
 
-- **Audit logs.** Baxter logs the full intent text when submitted, including intents later declined or expired. Keep secrets out of intents. The server flag `-verbose` adds the request details and check results to the log, and `-log-dir` keeps [the whole log](deploy.md#keeping-the-log) in files. It omits workflow inputs and agent-supplied stored secret descriptions. For each Git and supported GitHub operation, however it was allowed or refused, the log has an `action` entry: the operation, repository, branch or tag, number, pull request branches, workflow, and the result. These names are what the agent asked for, not confirmed by GitHub.
-- **Two methods.** `decider-method` of an access rule chooses how requests under an intent are decided, so you can try the new way on some rules and keep the old one on others. The rules under `access:` limit both.
-  - `decide`, the default, asks a model about each request, as described below.
-  - `auto` lets a model write a policy in Datalog from the text of the intent. The policy then decides, and the model is only asked again about a request that the policy neither allows nor denies. Work on many files of one bucket so needs one call, not one for each file. Only calls that write a policy count for `max-calls-per-minute`. The policy ends with the intent.
-  - With `auto`, each request to Hetzner, to Cloudflare and with a secret (`token:use`) is decided by its method and path. The tool gets its bearer at once, and this bearer gives nothing itself. So "no deletions" in an intent holds. A policy does not decide about a whole Cloudflare scope, as `bx add` asks for: that goes to a person. The policy does not see the body or the query, and an ID in a path does not say what it stands for. Baxter refuses headers that change the method. The status page shows for each such grant which request it is for.
-  - With `auto`, each SSH command is a request of its own: a grant from a policy is for one command, and a shell needs a policy that allows all of them. This helps with narrow tasks and is not a barrier: whoever can run a command can mostly run anything. The account is the limit, so give agents one that can only do what you accept. Access that a person approves is for all commands, as with `decide`.
-  - With `auto`, a second, small call asks the injection question of the fast check, for each request that the model is asked about and for up to 100 per intent that a policy refuses by itself. The answer is only a warning in the log, `auto_decision` with the reason `deception`, and changes no decision. A request that a policy allows by itself is not checked.
-  - Over `max-calls-per-minute`, a request is not decided and no person is asked: the agent hears how long to wait. AWS clients get a throttling error and try again by themselves.
-- **How `decide` works.** Baxter selects the narrowest supported permission for the operation within the approved rules. The model can only approve or deny that scope. Baxter compares the names in the request with the intent text and with the names you configured. It then asks the model one **fast check** with two questions: does the intent cover this request, and does the request try to steer the decision.
-  - *Checks in code.* A doubt is raised when a repository, branch, tag, box, project, zone, bucket, object, workflow, ref or workflow input name in the request is not in the intent text; when a branch or tag pattern is not written out in it; when the requested role, login account or secret is not named in it (the model is then also told whether the intent names a different configured one); and when the name is configured in two systems (a box and a Hetzner project both called `staging`) and the intent does not make clear which is meant. The model is told about each doubt in a line it is instructed to rely on, and the request moves to the `unverified` tier. One case is refused without asking the model: a name configured in two systems, when the intent mentions only the other system (an `hcloud` request on `staging` under an intent that talks about SSH and never about Hetzner).
-  - *Tiers.* The fast check approves when it answers approve and its confidence (probability of approve minus probability of deny) reaches the threshold of the request's tier. `small` covers GitHub reads, `hcloud:read`, issue and pull request comments, opening an issue or pull request, and rerunning CI. `other` covers everything else: pushes, tags, deletions, workflow dispatch, SSH, AWS, Cloudflare, other Hetzner access and secrets. `unverified` applies whenever a check raised a doubt. An access rule's `decider-min-confidence`, when set, is a floor under all three. It does not bind the slow check, so leave `slow-check.when` at `never` when rules rely on the floor.
-  - *Injection.* A probability at or above `injection-threshold` refuses the request whatever else was answered, logs a warning and keeps the target out of that event.
-  - *Slow check.* `slow-check.when: unsure` asks `slow-check.model` with reasoning (Responses API) about requests the fast check neither approved nor refused with `deny-confidence`; its one-character answer decides. `always` asks it about every request the fast check did not refuse, and the fast check no longer approves on its own. It is slower (about two seconds) and costs about twice the fast check per request it sees.
-  - *What to expect.* On Baxter's data sets of agent-written intents, the defaults refuse about one valid request in eight; `unsure` brings that to about one in forty for one extra call on roughly a tenth of requests; `always` refuses about one in twenty and approves the fewest requests it should not. Raise `approve-confidence.other` to trade valid refusals for fewer unrequested writes.
-  - *Turning it off.* `slow-check.when: never` is the default. Remove `decider` from a rule's `approvers:` to stop automatic decisions for that rule, or set top-level `intents: false` to disable intents and automatic decisions altogether.
-  - Any failure (timeout, HTTP error, an answer that is not exactly as expected, a refusal by the model, another model answering) refuses the request and follows `decider-fallback`.
-- **Answering model matching (`fast-check.model`, `slow-check.model` and `accept-models:`):** Baxter accepts an answering `model` only when it matches the check's `model:` (or an entry in `accept-models:`) by exact match, dated snapshot suffix (`-YYYY-MM-DD` or `-YYYYMMDD`, e.g., `gpt-5` matches `gpt-5-2025-08-07`), dotted version under a versioned family (`luna-1` matches `luna-1.14.0`, never `luna-10.0`), or a `-latest` family alias (`luna-latest` matches `luna-1.14.0` and `luna-2026-12-01`). Each check matches against its own `model` and the decider's `accept-models:` this way. Sibling models (such as `gpt-5-mini` when `gpt-5` is configured) are rejected with `model_mismatch`.
-- Baxter enables intents per client when an applicable rule uses `decider` and a human can approve the intent. Set top-level `intents: false` to disable them globally. Removing the last applicable rule or disabling intents cancels affected intents, including pending requests.
-- With `approvers: [user:alice, decider]`, Alice can approve a task intent or individual permissions. With `approvers: decider` alone, a `gateway:revoke` principal must approve the intent. Use the actual tool to request automatic access.
-- On restart Baxter restores valid human approvals from the encrypted `approvals.v1` file in the namespace directory. A changed configuration at startup invalidates the snapshot. Automatic grants and decision caches start empty. A restored intent can support a new decision.
-- **Intent lifetimes:** Intents use the same lifetime model as grants (fixed lifetime, or an idle lifetime extended on each use — automatic decisions, cache hits, or grants issued under the intent — up to a hard maximum; `never` is not allowed). Effective intent lifetime bounds come from the tightest `lifetimes:` among the `decider` access rules available to the client (smallest `max`, and shortest `idle` among equal maximums), falling back to Baxter-wide `lifetimes:`. Agents can override with `--lifetime` / `--refresh` on `bx intent` or `bx add` (or per-entry in `bx add --json`) within those bounds. An intent is submitted as part of the agent's single pending access request (alone or alongside concrete pairs), shown at the top of the approval page and approved or declined together with any requested pairs. Each agent holds at most one active intent at a time: submitting a new intent while one is active creates a replacement request showing the proposal above a collapsed **Current Intent** section. Approving ends the old intent (`intent_replaced`), starts the new intent with a fresh lifetime and empty decision cache, and lets already-issued grants finish within the old intent's hard maximum, while declining leaves the old intent unchanged.
-- Auto-issued grants are clamped to the intent's current remaining lifetime (never `never`, never refreshing past the intent's current expiry or hard maximum). Config reloads can only narrow an already-approved intent's ceiling and never widen it. Deciders receive the approved intent text, the operation, the permission and what it reaches, the target named by its kind (`repository`, `host` and `login_account`, `project`, `zone`, `role`, `stored_secret` and `destination`, or `reference` for a secret that an agent stored), the requesting `agent_id`, the result of Baxter's own checks, resource qualifiers (including the workflow ID, ref and exact inputs for a dispatch), and any credential `description`; Baxter enforces the rule ceiling and all lifetime, refresh, redemption-budget, and AWS source-IP constraints itself.
-- Stored secrets (`token:redeem` and `token:delete` on `bxref:stored/<id>`) can be auto-granted under an approved intent when a `decider` access rule covers them, through `bx run` or `bx tokenize --delete`. For any credential or resource with a description (operator-configured `description:` on secrets, SSH boxes, Hetzner projects, Cloudflare scopes, and named capabilities, or a stored secret's `--description`), Baxter sends the description in the decider request and includes it in the decision cache key (omitted when empty); operator-written descriptions are shown to the decider, so operators should describe what each resource is for. For stored secrets, the decider also gets the `bxref:stored/<agent>/<number>` reference, which names the agent that stored it. It is asked in the same way about a reference that no secret has, but nothing is granted then. Every auto-shared stored secret emits `stored_secret_auto_shared` in the audit log (without the value or description).
+Use `bx intent list` to inspect approvals. `bx intent rm <id>` withdraws
+a reviewed policy, or a message and all earlier messages. This prevents
+an agent from selectively undoing a later restriction. Ending a single
+live authorization with `bx rm --grant <id>` cannot prevent a policy
+from allowing another call.
+
+### Policy agent
+
+For operations covered by `auto()`, Baxter uses a policy agent. Configure
+the sources of user instructions in the same `policy-agent` section.
+Choose either source or both.
+
+- `intents: true` lets the agent propose a message with `bx intent`. The
+  owner must approve its exact text. Approved messages accumulate and
+  stay available for later policy updates until withdrawn or expired.
+  With only intents enabled, Baxter never reads a conversation.
+- `t3.socket` enables a trusted local conversation bridge, described below.
+  A conversation-only installation can omit `intents`.
+
+```yaml
+owner: alice
+clients:
+  build:
+    token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    policy: |
+      gh_read_repo("acme/widgets").
+      allow() :- request("git.fetch", "github.com/acme/widgets").
+      approval() :- request("sign.commit").
+      auto() :- request("git.push", "github.com/acme/widgets", Branch),
+                matches(Branch, "agent/{agent}/.*").
+policy-agent:
+  api-key: REPLACE_ME
+  intents: true
+  # t3:
+  #   socket: /run/baxter/t3.sock
+```
+
+Replace the example token hash and protect the API key with SOPS.
+Keep the client policy narrow. The model receives the instructions,
+request facts and [helper documentation](policy-helpers.md). It can
+update its policy when another request needs consideration. A refused
+operation remains refused unless a later evaluation permits it. The model
+cannot change the client policy. The owner's History page records
+messages by source, requests and resulting policies for the live session.
+
+### T3 conversation bridge
+
+The operator supplies a local HTTP service listening on the configured
+Unix socket. This is an integration contract. Installing Baxter alone
+does not install a T3 bridge. Protect the socket from the agent. Bind
+each authenticated enrollment principal to its thread on the trusted side.
+The client cannot select a thread or upload a transcript.
+
+Baxter calls `GET /v1/conversation?principalId=<url-encoded-principal>`.
+Return the same principal, `hasMore: false` and all messages oldest first.
+A minimal response has this shape.
+
+```json
+{
+  "principalId": "sha256:<enrollment-digest>",
+  "hasMore": false,
+  "items": [
+    {"type":"user_message","createdBy":"user","creationSource":"web",
+     "text":"Read the widgets repository.","textTruncated":false,
+     "updatedAt":"2026-01-01T00:00:00Z"}
+  ]
+}
+```
+
+Only direct user messages from `web` or `mobile` carry user authority.
+Agent text, tools and messages relayed by other threads cannot grant
+access. Supply complete text and ordered timestamps. Baxter rejects
+redirects, incomplete or mismatched responses and responses over 8 MiB.
+The request timeout is five seconds. This integration does not traverse
+child threads.
 
 ## 7. Other tools
 
@@ -374,8 +384,8 @@ See `bx docs aws` for the supported requests.
 | `... holds the enrollment <name> for <origin>, not for <BX_ORIGIN> ...` / `Baxter no longer accepts <name> (...), and its enrollment is in the parent directory ...` | `bx` does not replace these on its own. Run `bx init --replace` to replace that enrollment, or set `BX_DIR` to a different directory to keep it. |
 | `the Baxter server is locked; an operator must unlock it before agents can use it` | Ask the operator to unlock Baxter. Offline `bx git` commands still work. |
 | `bx <version> is too old. Upgrade bx to <min> or later.` | Install a newer `bx` (Baxter returned HTTP 426). |
-| `missing sign:commit grant` | `bx add sign:commit` then `bx wait`, or commit with `--no-gpg-sign`. |
-| `missing sign:tag grant` | `bx add sign:tag` then `bx wait`, or tag with `git tag --no-sign` (or `tag.gpgSign=false`). |
+| `missing sign:commit grant` | Check the `sign.commit` decision and the advice returned by Baxter. |
+| `missing sign:tag grant` | Check the `sign.tag` decision. Commit signing does not cover tags. |
 | `bx <tool>: <tool> not found in PATH` | Install the native tool; the wrapper directory alone is not enough. |
 | `wrapper nesting limit exceeded (max 16); check PATH for duplicate bx binaries` | Remove duplicate `bx` installs or wrapper directories from `PATH`. |
 | `SSH destination host does not match Baxter SSH host; ...` | Use the Baxter SSH hostname in the destination and in `BX_SSH_HOST`. |
