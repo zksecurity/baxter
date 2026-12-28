@@ -112,11 +112,12 @@ func (e *RepoLookupStatusError) Is(target error) bool {
 // RepoResolver resolves an exact, case-preserving owner/name to its immutable ID.
 type RepoResolver func(context.Context, string) (int64, error)
 
-// RepoIdentity holds the immutable repository ID and (when available) default
-// branch name returned by GitHub's GET /repos/{owner}/{repo} endpoint.
+// RepoIdentity holds GitHub's immutable ID and current metadata. Visibility
+// and the default branch can change while the ID stays the same.
 type RepoIdentity struct {
 	ID            int64
 	DefaultBranch string
+	Public        bool
 }
 
 // RepoIdentityResolver resolves an owner/name, matched case-insensitively as
@@ -161,6 +162,8 @@ func NewRepoIdentityResolverTransport(cfg GitHubConfig, transport http.RoundTrip
 	}
 	baseURL := cfg.EffectiveAPIBaseURL()
 	token := strings.TrimSpace(cfg.Token.Reveal())
+	// Scope validators to this origin, token and API representation.
+	var cache repoCache
 	return func(ctx context.Context, slug string) (RepoIdentity, error) {
 		target, err := ParseRepoTarget(slug)
 		if err != nil {
@@ -183,12 +186,24 @@ func NewRepoIdentityResolverTransport(cfg GitHubConfig, transport http.RoundTrip
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 		req.Header.Set("User-Agent", "baxter")
+		req.Header.Set("Cache-Control", "no-cache")
+		cacheKey := target.String()
+		previous := cache.take(cacheKey)
+		if previous.tag != "" {
+			req.Header.Set("If-None-Match", previous.tag)
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			return RepoIdentity{}, ErrRepoLookupFailed
 		}
 		defer resp.Body.Close()
 		switch resp.StatusCode {
+		case http.StatusNotModified:
+			if !previous.matches(resp.Header) {
+				return RepoIdentity{}, ErrInvalidRepoResponse
+			}
+			cache.keep(cacheKey, previous, resp.Header)
+			return previous.identity, nil
 		case http.StatusNotFound, http.StatusGone:
 			return RepoIdentity{}, ErrRepoNotFound
 		case http.StatusMovedPermanently, http.StatusPermanentRedirect:
@@ -215,6 +230,8 @@ func NewRepoIdentityResolverTransport(cfg GitHubConfig, transport http.RoundTrip
 			ID            int64  `json:"id"`
 			FullName      string `json:"full_name"`
 			DefaultBranch string `json:"default_branch"`
+			Visibility    string `json:"visibility"`
+			Private       *bool  `json:"private"`
 		}
 		if err := strictjson.Unmarshal(raw, &result); err != nil {
 			return RepoIdentity{}, fmt.Errorf("%w: %w", ErrInvalidRepoResponse, err)
@@ -235,6 +252,10 @@ func NewRepoIdentityResolverTransport(cfg GitHubConfig, transport http.RoundTrip
 			}
 			defaultBranch = ""
 		}
-		return RepoIdentity{ID: result.ID, DefaultBranch: defaultBranch}, nil
+		// An internal repository is not public, even if private is false.
+		identity := RepoIdentity{ID: result.ID, DefaultBranch: defaultBranch,
+			Public: result.Visibility == "public" && result.Private != nil && !*result.Private}
+		cache.keep(cacheKey, cachedRepo{identity, resp.Header.Get("ETag")}, resp.Header)
+		return identity, nil
 	}
 }
