@@ -8,21 +8,6 @@ import (
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
 
-type CapabilityRef struct {
-	Name   string
-	Target string
-}
-
-// IsZero reports whether r names no capability.
-func (r CapabilityRef) IsZero() bool { return r.Name == "" }
-
-func (r CapabilityRef) String() string {
-	if r.Target == "" {
-		return r.Name
-	}
-	return r.Name + "=" + r.Target
-}
-
 func (c *Config) Catalog() *grants.Catalog {
 	if c.catalog != nil {
 		return c.catalog

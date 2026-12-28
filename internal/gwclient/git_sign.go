@@ -163,11 +163,7 @@ func (e *UnsupportedSignPayloadError) hasRemediationHint() bool {
 // Baxter reports that the workspace lacks a live sign:commit grant.
 type MissingSignCommitGrantError struct {
 	Operation string
-	// Refused is set when Baxter policy refuses the agent sign:commit, so
-	// the message describes the policy decision.
-	Refused        bool
-	RequiresIntent bool
-	Ask            grantval.Ask
+	Ask       grantval.Ask
 }
 
 func (e *MissingSignCommitGrantError) Error() string {
@@ -176,13 +172,6 @@ func (e *MissingSignCommitGrantError) Error() string {
 		op = "commit signing"
 	}
 	request := e.Ask.Text()
-	switch {
-	case e.Ask != "":
-	case e.Refused:
-		request = grantval.AskNobody.Text()
-	case e.RequiresIntent:
-		request = grantval.IntentHint
-	}
 	return fmt.Sprintf("%s failed: missing %s grant; %s, or commit without signing with \"git commit --no-gpg-sign\" (or set commit.gpgSign=false)",
 		op, sshpolicy.PermSignCommit, request)
 }
@@ -194,11 +183,7 @@ func (e *MissingSignCommitGrantError) hasRemediationHint() bool { return true }
 // Baxter reports that the workspace lacks a live sign:tag grant.
 type MissingSignTagGrantError struct {
 	Operation string
-	// Refused is set when Baxter policy refuses the agent sign:tag, so
-	// the message describes the policy decision.
-	Refused        bool
-	RequiresIntent bool
-	Ask            grantval.Ask
+	Ask       grantval.Ask
 }
 
 func (e *MissingSignTagGrantError) Error() string {
@@ -207,13 +192,6 @@ func (e *MissingSignTagGrantError) Error() string {
 		op = "tag signing"
 	}
 	request := e.Ask.Text()
-	switch {
-	case e.Ask != "":
-	case e.Refused:
-		request = grantval.AskNobody.Text()
-	case e.RequiresIntent:
-		request = grantval.IntentHint
-	}
 	return fmt.Sprintf("%s failed: missing %s grant; %s, or tag without signing with \"git tag --no-sign\" (or set tag.gpgSign=false)",
 		op, sshpolicy.PermSignTag, request)
 }
@@ -869,13 +847,9 @@ func RunSignHelper(ctx context.Context, args []string, opts SignHelperOptions) (
 
 	signPerm := sshpolicy.PermSignCommit
 	signCmd := "sign"
-	signRefused := caps.SignCommitRefused
-	signRequiresIntent := caps.SignCommitRequiresIntent
 	if parsed.isTag {
 		signPerm = sshpolicy.PermSignTag
 		signCmd = "sign-tag"
-		signRefused = caps.SignTagRefused
-		signRequiresIntent = caps.SignTagRequiresIntent
 	}
 
 	_, grantErr := inspectSignGrant(caps.LiveGrants, signPerm)
@@ -918,11 +892,10 @@ func RunSignHelper(ctx context.Context, args []string, opts SignHelperOptions) (
 	}
 	if code != int(sshpolicy.SignExitOK) {
 		return mapSignServerFailure(code, signFailureContext{
-			isTag:   parsed.isTag,
-			refused: signRefused, ask: ask,
-			requiresIntent: signRequiresIntent,
-			wantName:       wantName,
-			wantEmail:      wantEmail,
+			isTag:     parsed.isTag,
+			ask:       ask,
+			wantName:  wantName,
+			wantEmail: wantEmail,
 		}, errOut.String(), opts.Stderr)
 	}
 	if sigOut.overflow {
@@ -1022,12 +995,10 @@ func (s *GatewaySession) runSignCommand(ctx context.Context, command string, pay
 }
 
 type signFailureContext struct {
-	ask            grantval.Ask
-	isTag          bool
-	refused        bool
-	requiresIntent bool
-	wantName       string
-	wantEmail      string
+	ask       grantval.Ask
+	isTag     bool
+	wantName  string
+	wantEmail string
 }
 
 func mapSignServerFailure(code int, fctx signFailureContext, rawStderr string, stderr io.Writer) (SignHelperResult, error) {
@@ -1039,16 +1010,14 @@ func mapSignServerFailure(code int, fctx signFailureContext, rawStderr string, s
 		if fctx.isTag {
 			return SignHelperResult{Action: SignHelperActionDone, ExitCode: code},
 				&MissingSignTagGrantError{
-					Operation:      "tag signing",
-					Refused:        fctx.refused,
-					RequiresIntent: fctx.requiresIntent, Ask: fctx.ask,
+					Operation: "tag signing",
+					Ask:       fctx.ask,
 				}
 		}
 		return SignHelperResult{Action: SignHelperActionDone, ExitCode: code},
 			&MissingSignCommitGrantError{
-				Operation:      "commit signing",
-				Refused:        fctx.refused,
-				RequiresIntent: fctx.requiresIntent, Ask: fctx.ask,
+				Operation: "commit signing",
+				Ask:       fctx.ask,
 			}
 	case sshpolicy.SignExitRateLimited:
 		return SignHelperResult{Action: SignHelperActionDone, ExitCode: code},

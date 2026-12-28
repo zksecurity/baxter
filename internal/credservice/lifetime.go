@@ -114,20 +114,6 @@ func allowsAutoDecide(ctx context.Context) bool {
 	return !skip
 }
 
-// termLogArgs are the audit log fields of g's term, from config and fixed
-// values only (an agent-chosen duration is never logged): the default
-// lifetime's duration, "requested" for a duration the agent chose within
-// the maximum, or "never"; whether the grant refreshes on use; and its
-// maximum lifetime and hard deadline when it has one.
-// capabilityLogArgs names the capability g was requested through. The name
-// comes from config, never from the agent.
-func (g *grantState) capabilityLogArgs() []any {
-	if g.capability.IsZero() {
-		return nil
-	}
-	return []any{"capability", g.capability.Name}
-}
-
 func (g *grantState) termLogArgs() []any {
 	lifetime := "requested"
 	switch {

@@ -308,19 +308,19 @@ func TestScopedGrantRefusal(t *testing.T) {
 			err: &credservice.MissingGrantError{
 				Pair:   pair,
 				Pairs:  []grants.Pair{pair},
-				Advice: []credservice.PairAdvice{{Refused: false}},
+				Advice: []credservice.PairAdvice{{Ask: "policy"}},
 			},
 			wantStatus:       http.StatusForbidden,
 			wantCode:         errcode.GrantMissing,
-			wantBodyContains: "Run bx add github:contents:read=acme/widgets",
+			wantBodyContains: "bx request --policy",
 		},
 		{
 			// Such as a possible injection, or a grant that just ended.
 			name:             "access_denied",
 			err:              credservice.ErrAccessDenied,
 			wantStatus:       http.StatusForbidden,
-			wantCode:         errcode.GrantMissing,
-			wantBodyContains: "Run bx add github:contents:read=acme/widgets",
+			wantCode:         errcode.PermissionDenied,
+			wantBodyContains: "GitHub request denied by the client policy.",
 		},
 		{
 			name:               "locked",

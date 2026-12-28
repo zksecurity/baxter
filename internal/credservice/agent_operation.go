@@ -17,20 +17,10 @@ import (
 type AgentOperation func(http.ResponseWriter, *http.Request, Identity) int
 
 // GrantNeed names a missing grant when its target can be safely disclosed.
-// MaxRedemptions is the requested raw redemption budget. Refused is set when
-// Baxter policy would refuse a request for the pair, so the agent must ask
-// the human; Alternative is then an allowed pair serving the same purpose,
-// if there is one. Standing is set on an alternative that standing access
-// covers, so the agent uses it without bx add.
 type GrantNeed struct {
-	Permission     string     `json:"permission"`
-	Target         string     `json:"target"`
-	Capability     bool       `json:"capability,omitzero"`
-	MaxRedemptions int        `json:"max_redemptions,omitzero"`
-	Refused        bool       `json:"refused,omitzero"`
-	RequiresIntent bool       `json:"requires_intent,omitzero"`
-	Standing       bool       `json:"standing,omitzero"`
-	Alternative    *GrantNeed `json:"alternative,omitempty"`
+	Permission string `json:"permission"`
+	Target     string `json:"target"`
+	Refused    bool   `json:"refused,omitzero"`
 	// Ask says what helps, if a policy decides about the client.
 	Ask grantval.Ask `json:"ask,omitzero"`
 }

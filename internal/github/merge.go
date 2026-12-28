@@ -124,7 +124,7 @@ func (s *Service) PRMerge(ctx context.Context, in PRMergeInput) (*api.PRMergeRes
 	}
 	// The PR fixes the base branch: Contents write on another branch would
 	// not merge it.
-	contentsAuth, err := s.authorizeToolPair(ctx, in.Identity, "pr_merge", basePair, fixedTarget)
+	contentsAuth, err := s.authorizePair(ctx, in.Identity, "pr_merge", basePair)
 	if err != nil {
 		return nil, err
 	}

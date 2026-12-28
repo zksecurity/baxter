@@ -174,7 +174,7 @@ var callOfAll call
 // credentialDescriptionLocked returns the description attached to the target
 // credential (a stored secret's agent-provided description, or an operator-
 // configured description on a secret, SSH box, Hetzner project,
-// Cloudflare scope, or named capability), or "" when none is configured.
+// or Cloudflare scope), or "" when none is configured.
 // Callers hold c.mu.
 func (c *memoryCore) credentialDescriptionLocked(ps pairWithSpec) string {
 	var resDesc string
@@ -198,16 +198,7 @@ func (c *memoryCore) credentialDescriptionLocked(ps pairWithSpec) string {
 			}
 		}
 	}
-	resDesc = strings.TrimSpace(resDesc)
-	capDesc := strings.TrimSpace(ps.capabilityDescription)
-	switch {
-	case capDesc == "":
-		return resDesc
-	case resDesc == "" || resDesc == capDesc:
-		return capDesc
-	default:
-		return capDesc + "\n" + resDesc
-	}
+	return strings.TrimSpace(resDesc)
 }
 
 func formatScopeList(scope []grants.Pair) string {
@@ -866,7 +857,7 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 // requesting agent's gateway-allocated ID, any
 // credential description, and resource qualifiers (Hetzner scope, Cloudflare
 // resource). Baxter enforces the rule ceiling and all lifetime, refresh,
-// and redemption-budget constraints itself.
+// constraints itself.
 func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, agentName string) decider.Input {
 	t := ps.pair.Target
 	target := t.String()
@@ -1226,39 +1217,33 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 	}
 	g := &grantState{
 		id: grantID, policy: policy,
-		repoBindings:          bindingsForPairs(map[string]repoBinding{repoSlug(ps.pair): binding}, []grants.Pair{ps.pair}),
-		branchPrefix:          s.principal.BranchPrefix(),
-		agentName:             s.principal.Name(),
-		client:                s.client,
-		capability:            ps.capability,
-		capabilityDescription: ps.capabilityDescription,
-		capabilityPairs:       slices.Clone(ps.capabilityPairs),
-		capabilityDefID:       ps.capabilityDefID,
-		sessionID:             s.id,
-		approvedBy:            "auto:" + meta.intentID,
-		intentApprover:        meta.intentApprover,
-		approverGroups:        slices.Clone(meta.approverGroups),
-		approverIssuer:        meta.approverIssuer,
-		approverSub:           meta.approverSub,
-		autoIntentID:          meta.intentID,
-		byManualPolicy:        meta.manual,
-		fromChat:              !meta.manual && c.cfg.HasConversation(),
-		operation:             ps.operation,
-		autoModel:             meta.model,
-		byPolicy:              meta.byPolicy && ps.maxRedemptions == 0, // a new one would have a new budget
-		autoConfidence:        confCopy,
-		pairs:                 []grants.Pair{ps.pair},
-		hetznerScope:          ps.scope,
-		cloudflareResource:    ps.cloudflareResource,
-		maxRedemptions:        ps.maxRedemptions,
-		rawRemaining:          ps.maxRedemptions,
-		lifetime:              ps.spec.lifetimeLabel,
-		accessDuration:        ps.spec.accessDur,
-		maxLifetime:           ps.spec.maxDur,
-		approvedAt:            now,
-		refreshable:           ps.spec.refresh,
-		ctx:                   gCtx,
-		cancel:                gCancel,
+		repoBindings:       bindingsForPairs(map[string]repoBinding{repoSlug(ps.pair): binding}, []grants.Pair{ps.pair}),
+		branchPrefix:       s.principal.BranchPrefix(),
+		agentName:          s.principal.Name(),
+		client:             s.client,
+		sessionID:          s.id,
+		approvedBy:         "auto:" + meta.intentID,
+		intentApprover:     meta.intentApprover,
+		approverGroups:     slices.Clone(meta.approverGroups),
+		approverIssuer:     meta.approverIssuer,
+		approverSub:        meta.approverSub,
+		autoIntentID:       meta.intentID,
+		byManualPolicy:     meta.manual,
+		fromChat:           !meta.manual && c.cfg.HasConversation(),
+		operation:          ps.operation,
+		autoModel:          meta.model,
+		byPolicy:           meta.byPolicy,
+		autoConfidence:     confCopy,
+		pairs:              []grants.Pair{ps.pair},
+		hetznerScope:       ps.scope,
+		cloudflareResource: ps.cloudflareResource,
+		lifetime:           ps.spec.lifetimeLabel,
+		accessDuration:     ps.spec.accessDur,
+		maxLifetime:        ps.spec.maxDur,
+		approvedAt:         now,
+		refreshable:        ps.spec.refresh,
+		ctx:                gCtx,
+		cancel:             gCancel,
 	}
 	s.grants[grantID] = g
 	s.grantOrder = append(s.grantOrder, grantID)
@@ -1281,7 +1266,6 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		args = append(args, "confidence", *confCopy)
 	}
 	args = append(args, g.termLogArgs()...)
-	args = append(args, g.capabilityLogArgs()...)
 	c.queueInfoLocked("grant_auto_approved", args...)
 	c.auditGrantDetailLocked(s.id, g)
 

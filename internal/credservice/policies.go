@@ -82,10 +82,6 @@ func canApproveIntent(cfg *config.Config, it *pendingIntent, client, username st
 	return username != "" && len(ceilingOf(cfg, it.text, it.policy, client, username, groups)) != 0
 }
 
-func termsFor(s *sessionState, pair grants.Pair) config.ApprovalPair {
-	return config.ApprovalPair{Pair: pair, BranchPrefix: s.principal.BranchPrefix(), AgentName: s.principal.Name(), Client: s.client}
-}
-
 // decideByPoliciesLocked asks the policies about a request, and returns a grant if one allows
 // it. denied says that nothing else can allow it. Otherwise an intent still can.
 // It may release and take c.mu.
@@ -119,7 +115,7 @@ func (c *memoryCore) decideByPoliciesLocked(ctx context.Context, s *sessionState
 
 // grantByPolicyLocked gives what an approved policy allows, or that of the client if it is nil.
 func (c *memoryCore) grantByPolicyLocked(s *sessionState, it *intentState, ps pairWithSpec, binding repoBinding, now time.Time) (*grantState, error) {
-	spec, err := parseGrantSpec("default", nil, c.cfg.GrantLifetime(termsFor(s, ps.pair)))
+	spec, err := parseGrantSpec("default", nil, c.cfg.GatewayLifetime())
 	if err != nil {
 		return nil, nil
 	}

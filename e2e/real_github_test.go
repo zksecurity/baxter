@@ -1343,9 +1343,6 @@ func TestCanaryRefusalAdvice(t *testing.T) {
 			if !tc.refusal.advice.Refused {
 				t.Fatal("advice does not mark the pair refused")
 			}
-			if tc.refusal.advice.HasAlternative() {
-				t.Fatal("unexpected alternative for literal canary rules")
-			}
 			if got := tc.refusal.message(); got != tc.want {
 				t.Fatalf("message = %q\nwant      %q", got, tc.want)
 			}

@@ -38,17 +38,11 @@ func printControlAPIError(stderr io.Writer, prefix string, err error, isRequestS
 			} else {
 				fmt.Fprintf(stderr, "pair[%d]: %s\n", issue.Index, msg)
 			}
-			if name := gwclient.SanitizeDisplayText(issue.Capability); name != "" {
-				fmt.Fprintf(stderr, "  capability: %s\n", name)
-			}
 			if pair := gwclient.SanitizeDisplayText(issue.Pair); pair != "" {
 				fmt.Fprintf(stderr, "  pair: %s\n", pair)
 			}
 			if sug := gwclient.SanitizeDisplayText(issue.Suggestion); sug != "" {
 				fmt.Fprintf(stderr, "  suggestion: %s\n", sug)
-			}
-			if alt := issue.AlternativeHint(); alt != "" {
-				fmt.Fprintf(stderr, "  alternative: %s\n", alt)
 			}
 			if usage := gwclient.SanitizeDisplayText(issue.Usage); usage != "" {
 				fmt.Fprintf(stderr, "  usage: %s\n", usage)
@@ -147,12 +141,6 @@ func appendGrantTerms(parts []string, grant gwclient.RequestPairResult) []string
 	}
 	if grant.Deadline != nil && !grant.Deadline.IsZero() && (grant.ExpiresAt == nil || !grant.Deadline.Equal(*grant.ExpiresAt)) {
 		parts = append(parts, "deadline="+grant.Deadline.UTC().Format(time.RFC3339))
-	}
-	if grant.MaxRedemptions > 0 {
-		parts = append(parts, fmt.Sprintf("max_redemptions=%d", grant.MaxRedemptions))
-	}
-	if grant.RemainingRedemptions != nil {
-		parts = append(parts, fmt.Sprintf("remaining_redemptions=%d", *grant.RemainingRedemptions))
 	}
 	if grant.RawDeliverable && grant.Permission != "token:raw" {
 		parts = append(parts, "raw_deliverable=true")

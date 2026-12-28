@@ -78,9 +78,6 @@ const (
 	DispositionGrantedNow      Disposition = grantval.DispositionGrantedNow
 	DispositionHeld            Disposition = grantval.DispositionHeld
 	DispositionSentForApproval Disposition = grantval.DispositionSentForApproval
-	// DispositionStanding marks an added pair that is standing access: an
-	// approval-free rule covers it at use time, so it needs no grant (§5.1a).
-	DispositionStanding Disposition = grantval.DispositionStanding
 )
 
 // PairOutcome describes the effect of a requested pair relative to existing grants.
@@ -90,7 +87,6 @@ const (
 	PairOutcomeNew       PairOutcome = grantval.PairOutcomeNew
 	PairOutcomeExtension PairOutcome = grantval.PairOutcomeExtension
 	PairOutcomeHeld      PairOutcome = grantval.PairOutcomeHeld
-	PairOutcomeStanding  PairOutcome = grantval.PairOutcomeStanding
 )
 
 // IntentDeleteStatus is the status returned by DELETE /gw/v1/intents/{id}.
@@ -104,17 +100,13 @@ const (
 // PairIssue describes one rejected pair in a batch error response, identified
 // by its zero-based position in the submitted batch.
 type PairIssue struct {
-	Index       int          `json:"index"`
-	Code        errcode.Code `json:"code"`
-	RawCode     string       `json:"-"`
-	Message     string       `json:"message"`
-	Usage       string       `json:"usage"`
-	Suggestion  string       `json:"suggestion"`
-	Alternative *GrantNeed   `json:"alternative"`
-	// Capability names the capability the refused input requested, and
-	// Pair the expanded pair the issue is about.
-	Capability string `json:"capability"`
-	Pair       string `json:"pair"`
+	Index      int          `json:"index"`
+	Code       errcode.Code `json:"code"`
+	RawCode    string       `json:"-"`
+	Message    string       `json:"message"`
+	Usage      string       `json:"usage"`
+	Suggestion string       `json:"suggestion"`
+	Pair       string       `json:"pair"`
 }
 
 // DisplayCode returns the wire error code for display, preferring the
@@ -127,85 +119,31 @@ func (p PairIssue) DisplayCode() string {
 	return p.RawCode
 }
 
-// AlternativeHint returns the `gw add` command for the allowed pair the
-// Baxter named instead of a refused one, or "" when it named none. The
-// hint is terminal-safe and must not be sanitized again.
-func (p PairIssue) AlternativeHint() string {
-	if p.Alternative == nil {
-		return ""
-	}
-	return formatGrantHintNeeds(sanitizeGrantNeeds([]GrantNeed{*p.Alternative}))
-}
-
 // PairInput is one requested (permission, target) pair and optional per-pair terms.
 type PairInput struct {
-	Permission     string `json:"permission"`
-	Target         string `json:"target"`
-	Lifetime       string `json:"lifetime,omitempty"`
-	Refresh        *bool  `json:"refresh,omitzero"`
-	MaxRedemptions *int   `json:"max_redemptions,omitzero"`
+	Permission string `json:"permission"`
+	Target     string `json:"target"`
+	Lifetime   string `json:"lifetime,omitempty"`
+	Refresh    *bool  `json:"refresh,omitzero"`
 }
 
 // RequestPairResult describes the effective terms and outcome of a requested or live pair.
 type RequestPairResult struct {
-	Permission           string      `json:"permission"`
-	Target               string      `json:"target"`
-	RepoFullName         string      `json:"repo_full_name,omitempty"`
-	RepoID               int64       `json:"repo_id,omitzero"`
-	RawDeliverable       bool        `json:"raw_deliverable,omitempty"`
-	Lifetime             string      `json:"lifetime"`
-	AccessDuration       string      `json:"access_duration,omitempty"`
-	MaxLifetime          string      `json:"max_lifetime,omitempty"`
-	Refresh              bool        `json:"refresh"`
-	Scope                *[]string   `json:"scope,omitzero"`
-	Disposition          Disposition `json:"disposition,omitempty"`
-	Outcome              PairOutcome `json:"outcome,omitempty"`
-	GrantID              string      `json:"grant_id,omitempty"`
-	ExpiresAt            *time.Time  `json:"expires_at,omitzero"`
-	Deadline             *time.Time  `json:"deadline,omitzero"`
-	MaxRedemptions       int         `json:"max_redemptions,omitzero"`
-	RemainingRedemptions *int        `json:"remaining_redemptions,omitzero"`
-	// Capability names the capability the pair was requested through.
-	Capability *CapabilityRef `json:"capability,omitzero"`
-}
-
-// CapabilityRef names a capability and the target it was requested for.
-type CapabilityRef struct {
-	Name   string `json:"name"`
-	Target string `json:"target,omitempty"`
-}
-
-// CapabilityDescription describes a capability the agent can request: its
-// name, description, the target a request names (OWNER/REPO or none) and
-// the pairs it expands to.
-type CapabilityDescription struct {
-	Name                   string   `json:"name"`
-	Description            string   `json:"description"`
-	TargetFormat           string   `json:"target_format,omitempty"`
-	Pairs                  []string `json:"pairs"`
-	AvailabilityUnverified bool     `json:"availability_unverified,omitzero"`
-}
-
-// CapabilityAccess is the agent's access from one capability on one
-// target: grants requested through it, or standing access covering it.
-type CapabilityAccess struct {
-	Name        string                 `json:"name"`
-	Description string                 `json:"description,omitempty"`
-	Target      string                 `json:"target,omitempty"`
-	Standing    bool                   `json:"standing,omitempty"`
-	Partial     bool                   `json:"partial,omitempty"`
-	ExpiresAt   *time.Time             `json:"expires_at,omitzero"`
-	Deadline    *time.Time             `json:"deadline,omitzero"`
-	Pairs       []CapabilityAccessPair `json:"pairs"`
-}
-
-// CapabilityAccessPair is one pair of a capability and whether it is live.
-type CapabilityAccessPair struct {
-	Permission string `json:"permission"`
-	Target     string `json:"target,omitempty"`
-	Live       bool   `json:"live"`
-	Standing   bool   `json:"standing,omitempty"`
-	GrantID    string `json:"grant_id,omitempty"`
+	Permission     string      `json:"permission"`
+	Target         string      `json:"target"`
+	RepoFullName   string      `json:"repo_full_name,omitempty"`
+	RepoID         int64       `json:"repo_id,omitzero"`
+	RawDeliverable bool        `json:"raw_deliverable,omitempty"`
+	Lifetime       string      `json:"lifetime"`
+	AccessDuration string      `json:"access_duration,omitempty"`
+	MaxLifetime    string      `json:"max_lifetime,omitempty"`
+	Refresh        bool        `json:"refresh"`
+	Scope          *[]string   `json:"scope,omitzero"`
+	Disposition    Disposition `json:"disposition,omitempty"`
+	Outcome        PairOutcome `json:"outcome,omitempty"`
+	GrantID        string      `json:"grant_id,omitempty"`
+	ExpiresAt      *time.Time  `json:"expires_at,omitzero"`
+	Deadline       *time.Time  `json:"deadline,omitzero"`
 }
 
 // RequestView describes a pending or recent terminal request returned by
@@ -307,15 +245,6 @@ type HetznerProjectCapability struct {
 	// as permission=target (label-restricted targets, DNS zones or
 	// records); a target may hold patterns ('*') or <zone>.
 	AllowedGrants []string `json:"allowed_grants,omitempty"`
-	// Standing lists the project's standing access as gw add pairs.
-	Standing []string `json:"standing,omitempty"`
-}
-
-// RuleSummary names an approval-free policy rule: a permission and its
-// target pattern.
-type RuleSummary struct {
-	Permission string `json:"permission"`
-	Target     string `json:"target,omitempty"`
 }
 
 // CommitIdentityCapability describes the author/committer identity used for Baxter commit signing.
@@ -365,38 +294,30 @@ type CloudflareCapability struct {
 type CapabilitiesResponse struct {
 	Services []string `json:"services,omitempty"`
 
-	GatewayVersion           string                     `json:"gateway_version"`
-	MinGWVersion             string                     `json:"min_gw_version"`
-	PrincipalID              string                     `json:"principal_id"`
-	Name                     string                     `json:"name"`
-	Client                   string                     `json:"client"`
-	EnrolledAt               time.Time                  `json:"enrolled_at"`
-	NotBefore                time.Time                  `json:"not_before"`
-	NotAfter                 time.Time                  `json:"not_after"`
-	EnrollmentExpiresAt      time.Time                  `json:"enrollment_expires_at"`
-	Permissions              []PermissionCapability     `json:"permissions,omitempty"`
-	GitHubScope              string                     `json:"github_scope"`
-	RepoPolicies             []RepoPolicyCapability     `json:"repo_policies"`
-	Boxes                    []BoxCapability            `json:"boxes"`
-	Secrets                  []SecretCapability         `json:"secrets"`
-	HetznerProjects          []HetznerProjectCapability `json:"hetzner_projects,omitempty"`
-	Standing                 []RuleSummary              `json:"standing,omitempty"`
-	Instant                  []RuleSummary              `json:"instant,omitempty"`
-	SigningPublicKey         string                     `json:"signing_public_key,omitempty"`
-	SignCommitRefused        bool                       `json:"sign_commit_refused,omitempty"`
-	SignTagRefused           bool                       `json:"sign_tag_refused,omitempty"`
-	SignCommitRequiresIntent bool                       `json:"sign_commit_requires_intent,omitempty"`
-	SignTagRequiresIntent    bool                       `json:"sign_tag_requires_intent,omitempty"`
-	HasAutoRules             bool                       `json:"has_auto_rules,omitempty"`
-	Policy                   string                     `json:"policy,omitempty"`
-	CommitIdentity           *CommitIdentityCapability  `json:"commit_identity,omitzero"`
-	Lifetimes                LifetimesCapability        `json:"lifetimes"`
-	Agent                    *AgentCapability           `json:"agent,omitzero"`
-	BranchPrefix             string                     `json:"branch_prefix,omitempty"`
-	LiveGrants               []RequestPairResult        `json:"live_grants"`
-	Cloudflare               *CloudflareCapability      `json:"cloudflare,omitzero"`
-	Capabilities             []CapabilityDescription    `json:"capabilities,omitempty"`
-	CapabilityAccess         []CapabilityAccess         `json:"capability_access"`
+	GatewayVersion      string                     `json:"gateway_version"`
+	MinGWVersion        string                     `json:"min_gw_version"`
+	PrincipalID         string                     `json:"principal_id"`
+	Name                string                     `json:"name"`
+	Client              string                     `json:"client"`
+	EnrolledAt          time.Time                  `json:"enrolled_at"`
+	NotBefore           time.Time                  `json:"not_before"`
+	NotAfter            time.Time                  `json:"not_after"`
+	EnrollmentExpiresAt time.Time                  `json:"enrollment_expires_at"`
+	Permissions         []PermissionCapability     `json:"permissions,omitempty"`
+	GitHubScope         string                     `json:"github_scope"`
+	RepoPolicies        []RepoPolicyCapability     `json:"repo_policies"`
+	Boxes               []BoxCapability            `json:"boxes"`
+	Secrets             []SecretCapability         `json:"secrets"`
+	HetznerProjects     []HetznerProjectCapability `json:"hetzner_projects,omitempty"`
+	SigningPublicKey    string                     `json:"signing_public_key,omitempty"`
+	Intents             bool                       `json:"intents,omitempty"`
+	Policy              string                     `json:"policy,omitempty"`
+	CommitIdentity      *CommitIdentityCapability  `json:"commit_identity,omitzero"`
+	Lifetimes           LifetimesCapability        `json:"lifetimes"`
+	Agent               *AgentCapability           `json:"agent,omitzero"`
+	BranchPrefix        string                     `json:"branch_prefix,omitempty"`
+	LiveGrants          []RequestPairResult        `json:"live_grants"`
+	Cloudflare          *CloudflareCapability      `json:"cloudflare,omitzero"`
 }
 
 func getCapabilities(ctx context.Context, client *http.Client, origin string) (CapabilitiesResponse, error) {
@@ -956,8 +877,6 @@ func SanitizeCapabilities(caps CapabilitiesResponse) CapabilitiesResponse {
 	caps.GitHubScope = SanitizeDisplayText(caps.GitHubScope)
 	caps.SigningPublicKey = SanitizeDisplayText(caps.SigningPublicKey)
 	caps.BranchPrefix = SanitizeDisplayText(caps.BranchPrefix)
-	caps.Standing = sanitizeRuleSummaries(caps.Standing)
-	caps.Instant = sanitizeRuleSummaries(caps.Instant)
 
 	caps.Lifetimes.Idle = SanitizeDisplayText(caps.Lifetimes.Idle)
 	caps.Lifetimes.Max = SanitizeDisplayText(caps.Lifetimes.Max)
@@ -1045,7 +964,6 @@ func SanitizeCapabilities(caps CapabilitiesResponse) CapabilitiesResponse {
 				ScopeLabelKeys:     sanitizeStringSlice(hp.ScopeLabelKeys),
 				RefusedPermissions: sanitizeStringSlice(hp.RefusedPermissions),
 				AllowedGrants:      sanitizeStringSlice(hp.AllowedGrants),
-				Standing:           copyStringSlice(hp.Standing),
 			}
 		}
 		caps.HetznerProjects = hps
@@ -1074,17 +992,4 @@ func SanitizeCapabilities(caps CapabilitiesResponse) CapabilitiesResponse {
 		caps.LiveGrants = lgs
 	}
 	return caps
-}
-
-// sanitizeRuleSummaries sanitizes permission names and keeps targets verbatim
-// for escaping at render time, like grant targets.
-func sanitizeRuleSummaries(rules []RuleSummary) []RuleSummary {
-	if rules == nil {
-		return nil
-	}
-	out := make([]RuleSummary, len(rules))
-	for i, r := range rules {
-		out[i] = RuleSummary{Permission: SanitizeDisplayText(r.Permission), Target: r.Target}
-	}
-	return out
 }

@@ -8,9 +8,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/zksecurity/baxter/internal/agentpki"
-	"github.com/zksecurity/baxter/internal/grants"
-
 	"github.com/zksecurity/baxter/internal/config/cfgval"
 
 	"github.com/zksecurity/baxter/internal/convscope"
@@ -112,14 +109,6 @@ func IntersectCeilings(approved, current []RuleSummary) []RuleSummary {
 	return out
 }
 
-type ApprovalPair struct {
-	Pair           grants.Pair
-	MaxRedemptions int
-	BranchPrefix   agentpki.BranchPrefix
-	AgentName      string
-	Client         string
-	Capability     CapabilityRef
-}
 type RuleSummary struct {
 	Permission string `json:"permission"`
 	Target     string `json:"target,omitempty"`

@@ -102,7 +102,7 @@ func TestMergeBaseNeedNamesNoAlternative(t *testing.T) {
 		t.Fatalf("PRMerge into main = %v, want a missing grant for acme/widgets@main", err)
 	}
 	need := missing.Needs()[0]
-	if !need.Refused || need.Alternative != nil {
+	if !need.Refused {
 		t.Fatalf("merge base need = %+v, want refused with no alternative", need)
 	}
 }

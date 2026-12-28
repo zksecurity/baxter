@@ -24,7 +24,6 @@ type approvalTargetService struct {
 	pair           grants.Pair
 	approved       bool
 	omitLifetime   bool
-	rawLimit       int
 	rawDeliverable bool
 	// override replaces the view of pair when set.
 	override *credservice.ApprovePairView
@@ -50,7 +49,6 @@ func (s *approvalTargetService) ReviewRequest(ctx context.Context, _ string, _ s
 			pv := credservice.ApprovePairView{Pair: pair, AccessDuration: time.Hour}
 			if pair == s.pair {
 				pv.RawDeliverable = s.rawDeliverable
-				pv.MaxRedemptions = s.rawLimit
 			}
 			if pair.Target.Kind == grants.TargetCloudflare {
 				pv.CloudflareResource = "cloudflare-zone-id"
@@ -237,31 +235,27 @@ func TestApprovePageRefusesMissingPairLifetime(t *testing.T) {
 	}
 }
 
-func TestRawSecretApprovalShowsDeliveryAndBudget(t *testing.T) {
+func TestRawSecretApprovalShowsDelivery(t *testing.T) {
 	for _, tc := range []struct {
 		permission string
 		target     grants.Target
-		limit      int
 		want       []string
 		absent     []string
 	}{
-		{"token:raw", grants.Target{Kind: grants.TargetRawSecret, Secret: "deploy-key"}, 3,
+		{"token:raw", grants.Target{Kind: grants.TargetRawSecret, Secret: "deploy-key"},
 			[]string{
 				"Secret:Raw",
 				`<span class="pill danger" tabindex="0" aria-describedby="unsafe-tip-1">Unsafe</span>`,
 				`<span class="tip-body" role="tooltip" id="unsafe-tip-1">When the agent redeems this grant, its process receives the secret value.`,
 				"Revoking access cannot recall copies.",
-				"Redemption Limit 3",
 			},
 			[]string{`<span class="term danger-text">When the agent redeems this grant`},
 		},
-		{"token:raw", grants.Target{Kind: grants.TargetRawSecret, Secret: "deploy-key"}, 0,
-			[]string{`Redemption Limit <strong class="warning-text">Unlimited</strong>`}, nil},
-		{"token:use", grants.Target{Kind: grants.TargetDestination, Secret: "deploy-key", Destination: "https://api.example.com"}, 0,
+		{"token:use", grants.Target{Kind: grants.TargetDestination, Secret: "deploy-key", Destination: "https://api.example.com"},
 			[]string{"This secret can also be shared through a separate raw grant. This permission only forwards requests."}, nil},
 	} {
 		svc := &approvalTargetService{
-			pair: grants.Pair{Permission: tc.permission, Target: tc.target}, rawLimit: tc.limit, rawDeliverable: true,
+			pair: grants.Pair{Permission: tc.permission, Target: tc.target}, rawDeliverable: true,
 		}
 		h, cookie := newApprovalTargetHandler(t, svc)
 		got := getApprovalTargetPage(h, cookie)

@@ -250,19 +250,17 @@ type permissionRow struct {
 	RawDeliverable bool
 	// Stored secret pairs: who stored it, the description that agent
 	// supplied (shown as unverified) and whether it is deleted.
-	StoredRedeem         bool
-	StoredBy             string
-	StoredLabel          string
-	StoredDescription    string
-	StoredGone           bool
-	StoredMissing        bool
-	MaxRedemptions       int
-	RemainingRedemptions *int
-	Scoped               bool
-	Scope                []string
-	Extension            bool
-	Term                 grantTerm
-	Grant                *grantAction
+	StoredRedeem      bool
+	StoredBy          string
+	StoredLabel       string
+	StoredDescription string
+	StoredGone        bool
+	StoredMissing     bool
+	Scoped            bool
+	Scope             []string
+	Extension         bool
+	Term              grantTerm
+	Grant             *grantAction
 }
 
 func (r permissionRow) Warnings() []permissionWarning {
@@ -350,16 +348,13 @@ type revokeContext struct {
 }
 
 func (v permissionListView) SingleRepoTerm() *grantTerm {
-	if v.CardClass == "card permissions" && len(v.Capabilities) == 0 && len(v.Entries) == 1 && v.Entries[0].Repo != nil {
+	if v.CardClass == "card permissions" && len(v.Entries) == 1 && v.Entries[0].Repo != nil {
 		return v.SharedTerm
 	}
 	return nil
 }
 
 type permissionListView struct {
-	// Capabilities are the sets of pairs requested through a capability,
-	// listed before Entries.
-	Capabilities   []capabilityGroupView
 	Entries        []permissionEntry
 	SharedTerm     *grantTerm
 	SharedApprover *grantAction
@@ -635,13 +630,8 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		inputs = append(inputs, permissionInput{PairView: pv, Row: row})
 	}
 	colliding := collidingRepoNames(view.PairViews)
-	keys := make([]capabilityGroupKey, len(view.PairViews))
-	for i, pv := range view.PairViews {
-		keys[i] = capabilityGroupKey{Ref: pv.Capability, DefID: pv.CapabilityDefID}
-	}
-	groups, grouped, rest := splitCapabilityInputs(inputs, keys)
 	sharedTerm, _ := sharedTermAndApprover(inputs)
-	entries, ok := buildPermissionEntriesWith(rest, colliding, sharedTerm, nil)
+	entries, ok := buildPermissionEntriesWith(inputs, colliding, sharedTerm, nil)
 	if !ok {
 		return data, approvalTargetError
 	}
@@ -649,36 +639,6 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		Entries:    entries,
 		SharedTerm: sharedTerm,
 		CardClass:  "card permissions",
-	}
-	for _, key := range groups {
-		groupInputs := grouped[key]
-		description := ""
-		for _, in := range groupInputs {
-			if in.PairView.CapabilityDescription != "" {
-				description = in.PairView.CapabilityDescription
-				break
-			}
-		}
-		if description == "" {
-			for _, d := range view.Capabilities {
-				if d.Name == key.Ref.Name {
-					description = d.Description
-					break
-				}
-			}
-		}
-		groupShared, _ := sharedTermAndApprover(groupInputs)
-		if sharedTerm != nil {
-			groupShared = sharedTerm
-		}
-		group, ok := buildCapabilityGroup(key.Ref, description, groupInputs, colliding, permissionListView{SharedTerm: groupShared})
-		if !ok {
-			return data, approvalTargetError
-		}
-		if sharedTerm == nil && groupShared != nil {
-			group.SharedTerm = groupShared
-		}
-		data.Permissions.Capabilities = append(data.Permissions.Capabilities, group)
 	}
 	data.CanDecide = view.State == credservice.RequestPending
 	return data, ""
@@ -964,8 +924,6 @@ func reviewPermission(pv credservice.ApprovePairView) (permissionRow, bool) {
 	row.StoredRedeem = pv.Pair.Permission == secretpolicy.PermTokenRedeem
 	row.StoredBy, row.StoredDescription, row.StoredGone = pv.StoredBy, pv.StoredDescription, pv.StoredGone
 	row.StoredMissing = pv.StoredMissing
-	row.MaxRedemptions = pv.MaxRedemptions
-	row.RemainingRedemptions = pv.RemainingRedemptions
 	row.RepoID = pv.RepoID
 	row.CloudflareResource = pv.CloudflareResource
 	switch {
@@ -1307,10 +1265,8 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			display = label.ID
 		}
 		inputs := make([]permissionInput, 0, len(identity.Grants))
-		var keys []capabilityGroupKey
 		itemIdx := 0
 		for _, grant := range identity.Grants {
-			groupKey := capabilityGroupKey{Ref: grant.Capability, DefID: grant.CapabilityDefID}
 			term := grantTerm{Lifetime: grantLifetime(grant.Lifetime, grant.AccessDuration, grant.Refreshable, grant.MaxLifetime)}
 			if !grant.ExpiresAt.IsZero() {
 				term.ExpiresAt = displayDate(grant.ExpiresAt)
@@ -1357,7 +1313,6 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				action.RevokeText = grantRevokeText(1)
 				row.Grant = &action
 				inputs = append(inputs, permissionInput{Row: row})
-				keys = append(keys, groupKey)
 				itemIdx++
 				continue
 			}
@@ -1393,44 +1348,12 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			}
 			inputs = append(inputs, grantInputs...)
 			for range grantInputs {
-				keys = append(keys, groupKey)
 			}
 		}
-		groups, grouped, rest := splitCapabilityInputs(inputs, keys)
 		sharedTerm, sharedApprover := sharedTermAndApprover(inputs)
-		entries, ok := buildPermissionEntriesWith(rest, colliding, sharedTerm, sharedApprover)
+		entries, ok := buildPermissionEntriesWith(inputs, colliding, sharedTerm, sharedApprover)
 		if !ok {
-			entries = plainEntries(rest)
-		}
-		var capabilityGroups []capabilityGroupView
-		for _, key := range groups {
-			groupInputs := grouped[key]
-			access := sessionCapability(identity, key, groupInputs)
-			description := access.Description
-			if description == "" {
-				for _, in := range groupInputs {
-					if in.PairView.CapabilityDescription != "" {
-						description = in.PairView.CapabilityDescription
-						break
-					}
-				}
-			}
-			list := permissionListView{SharedTerm: sharedTerm, SharedApprover: sharedApprover, CSRFToken: page.CSRFToken}
-			group, ok := buildCapabilityGroup(key.Ref, description, groupInputs, colliding, list)
-			if !ok {
-				group = capabilityGroupView{Name: key.Ref.Name, Target: key.Ref.Target, Description: description, List: list}
-				group.List.Entries, group.List.CardClass = plainEntries(groupInputs), "capability-pairs"
-			}
-			group.Partial = access.Partial
-			for _, pair := range access.Pairs {
-				if !pair.Live {
-					group.Ended = append(group.Ended, strings.TrimSpace(pair.Permission+" "+pair.Target))
-				}
-			}
-			if access.ExpiresAt != nil {
-				group.Term = "Expires " + displayDate(*access.ExpiresAt)
-			}
-			capabilityGroups = append(capabilityGroups, group)
+			entries = plainEntries(inputs)
 		}
 		summary := agentSummary(identity)
 		activeIntents := make([]activeIntentView, 0, len(identity.Intents))
@@ -1467,7 +1390,6 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 			RiskMarkers:   agentRiskMarkers(inputs),
 			ActiveIntents: activeIntents,
 			Permissions: permissionListView{
-				Capabilities:   capabilityGroups,
 				Entries:        entries,
 				SharedTerm:     sharedTerm,
 				SharedApprover: sharedApprover,

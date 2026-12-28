@@ -196,23 +196,15 @@ func (s pairGrantSpec) expiry(now time.Time) time.Time {
 }
 
 type pairWithSpec struct {
-	operation    toolOperation
-	pair         grants.Pair
-	spec         pairGrantSpec
-	scope        []grants.Pair
-	branchPrefix agentpki.BranchPrefix
-	agentName    string
-	client       string
-	// capability names the capability the pair was requested through, along
-	// with the description, expanded membership, and definition identity at
-	// issuance.
-	capability            config.CapabilityRef
-	capabilityDescription string
-	capabilityPairs       []grants.Pair
-	capabilityDefID       string
-	cloudflareResource    string
-	maxRedemptions        int
-	rawDeliverable        bool
+	operation          toolOperation
+	pair               grants.Pair
+	spec               pairGrantSpec
+	scope              []grants.Pair
+	branchPrefix       agentpki.BranchPrefix
+	agentName          string
+	client             string
+	cloudflareResource string
+	rawDeliverable     bool
 }
 
 func (g *grantState) matchesOperation(operation toolOperation, pair grants.Pair) bool {
@@ -242,36 +234,28 @@ func (g *grantState) allowsCall(operation toolOperation) bool {
 
 type grantState struct {
 	// A decision may be reused until its own deadline or the end of the reviewed policy.
-	policy       *intentState
-	operation    toolOperation
-	repoBindings map[string]repoBinding
-	branchPrefix agentpki.BranchPrefix
-	agentName    string
-	client       string
-	// capability names the capability the grant was requested through;
-	// capabilityDescription, capabilityPairs, and capabilityDefID preserve
-	// the definition at issuance so later reloads cannot misrepresent or
-	// merge incompatible live grants.
-	capability            config.CapabilityRef
-	capabilityDescription string
-	capabilityPairs       []grants.Pair
-	capabilityDefID       string
-	id                    string
-	sessionID             string
-	approvedBy            string
-	intentApprover        string
-	approverGroups        []string
-	approverIssuer        string
-	approverSub           string
-	autoIntentID          string
-	autoModel             string
-	autoConfidence        *float64
-	fromChat              bool // re-read the thread before authorizing a new operation
-	byManualPolicy        bool // of an approved policy, see policies.go
-	byPolicy              bool // a Datalog policy gave it, and can give it again without a model
-	pairs                 []grants.Pair
-	lifetime              string
-	accessDuration        time.Duration
+	policy         *intentState
+	operation      toolOperation
+	repoBindings   map[string]repoBinding
+	branchPrefix   agentpki.BranchPrefix
+	agentName      string
+	client         string
+	id             string
+	sessionID      string
+	approvedBy     string
+	intentApprover string
+	approverGroups []string
+	approverIssuer string
+	approverSub    string
+	autoIntentID   string
+	autoModel      string
+	autoConfidence *float64
+	fromChat       bool // re-read the thread before authorizing a new operation
+	byManualPolicy bool // of an approved policy, see policies.go
+	byPolicy       bool // a Datalog policy gave it, and can give it again without a model
+	pairs          []grants.Pair
+	lifetime       string
+	accessDuration time.Duration
 	// maxLifetime bounds the grant to approvedAt+maxLifetime however it
 	// refreshes; zero for no maximum.
 	maxLifetime  time.Duration
@@ -280,9 +264,6 @@ type grantState struct {
 	refreshable  bool
 	autoApproved bool
 	revoked      bool
-
-	maxRedemptions int // Frozen approved limit. Zero denotes unlimited.
-	rawRemaining   int
 
 	awsLease           *aws.SigningLease
 	hetznerScope       []grants.Pair
@@ -1441,7 +1422,7 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 		LiveGrantTerms:      []RequestPairResult{},
 		GitHubScope:         githubpolicy.Scope,
 		SigningPublicKey:    c.signingPubKey, Policy: c.cfg.ClientPolicy(p.Client()),
-		HasAutoRules: len(c.cfg.AutoCeiling(p.Client())) > 0 && c.cfg.HasIntentApprover(p.Client()),
+		Intents: len(c.cfg.AutoCeiling(p.Client())) > 0 && c.cfg.HasIntentApprover(p.Client()),
 		CommitIdentity: sshpolicy.NewCommitIdentityCapability(
 			c.signingPubKey, c.cfg.GitHub.Identity.Name, c.cfg.GitHub.Identity.Email),
 		Lifetimes: lifetimesCapability(c.cfg, p.Client()),
@@ -1759,8 +1740,7 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 					details := ApprovePairView{
 						Pair: pair, RepoFullName: binding.slug, RepoID: binding.id,
 						CloudflareResource: g.cloudflareResource, Scope: view.Scope,
-						RawDeliverable: rawDeliverable,
-						MaxRedemptions: g.maxRedemptions, RemainingRedemptions: g.remainingRawBudget(),
+						RawDeliverable:     rawDeliverable,
 						OutsideAgentPrefix: flags.outsideAgentPrefix,
 						DefaultBranch:      flags.defaultBranch,
 						DefaultBranchName:  flags.defaultBranchName,
@@ -1817,26 +1797,23 @@ func grantToView(g *grantState) GrantView {
 		confCopy = &v
 	}
 	return GrantView{
-		ID:                    g.id,
-		Only:                  g.operation.call.String(),
-		ApprovedBy:            g.approvedBy,
-		Pairs:                 append([]grants.Pair(nil), g.pairs...),
-		Lifetime:              g.lifetime,
-		ApprovedAt:            g.approvedAt,
-		LastUsedAt:            g.lastUsedAt.at(),
-		AccessDuration:        g.accessDuration,
-		MaxLifetime:           g.maxLifetime,
-		Deadline:              g.hardDeadline(),
-		ExpiresAt:             g.expiry(),
-		Refreshable:           g.refreshable,
-		AutoApproved:          g.autoApproved,
-		AutoIntentID:          g.autoIntentID,
-		AutoModel:             g.autoModel,
-		AutoConfidence:        confCopy,
-		Scope:                 slices.Clone(g.hetznerScope),
-		Capability:            g.capability,
-		CapabilityDescription: g.capabilityDescription,
-		CapabilityDefID:       g.capabilityDefID,
+		ID:             g.id,
+		Only:           g.operation.call.String(),
+		ApprovedBy:     g.approvedBy,
+		Pairs:          append([]grants.Pair(nil), g.pairs...),
+		Lifetime:       g.lifetime,
+		ApprovedAt:     g.approvedAt,
+		LastUsedAt:     g.lastUsedAt.at(),
+		AccessDuration: g.accessDuration,
+		MaxLifetime:    g.maxLifetime,
+		Deadline:       g.hardDeadline(),
+		ExpiresAt:      g.expiry(),
+		Refreshable:    g.refreshable,
+		AutoApproved:   g.autoApproved,
+		AutoIntentID:   g.autoIntentID,
+		AutoModel:      g.autoModel,
+		AutoConfidence: confCopy,
+		Scope:          slices.Clone(g.hetznerScope),
 	}
 }
 

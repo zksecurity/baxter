@@ -299,7 +299,7 @@ func repositoryProblem(e *credservice.RepositoryError) credservice.AgentProblem 
 		return upstreamForbiddenProblem()
 	default:
 		return credservice.AgentProblem{Status: http.StatusConflict, Code: errcode.RepositoryIdentityChanged,
-			Message: "GitHub repository " + e.Repository + " is no longer the repository the grant was approved for: it was deleted and recreated, or another repository took its name. Remove the grant with bx rm and request it again with bx add."}
+			Message: "GitHub repository " + e.Repository + " is no longer the repository the grant was approved for: it was deleted and recreated, or another repository took its name. Verify the repository with the owner before requesting access again."}
 	}
 }
 
@@ -340,7 +340,7 @@ func githubProblem(err error, perm, target, invalid string) credservice.AgentPro
 	case errors.As(err, new(*projectTitleNotFoundError)):
 		var nf *projectTitleNotFoundError
 		errors.As(err, &nf)
-		p := problem(http.StatusBadRequest, errcode.ProjectNotFound, fmt.Sprintf("'%s' not found among the open projects linked to the repository or owned by its organization, or you may not see it. Ask the human for its owner and number and add github:projects:write=OWNER/NUMBER.", nf.Title))
+		p := problem(http.StatusBadRequest, errcode.ProjectNotFound, fmt.Sprintf("'%s' not found among the open projects linked to the repository or owned by its organization, or you may not see it. Check the owner, project number and gh.project.write policy.", nf.Title))
 		p.ProjectTitle, p.ItemURL = nf.Title, nf.ItemURL
 		return p
 	case errors.As(err, new(*projectNumberNotFoundError)):
@@ -358,13 +358,13 @@ func githubProblem(err error, perm, target, invalid string) credservice.AgentPro
 	case errors.Is(err, errProjectItemMissing):
 		return problem(http.StatusNotFound, errcode.ProjectItemNotFound, "The item ID names no item GitHub can resolve.")
 	case errors.Is(err, errProjectDraftMissing):
-		return problem(http.StatusNotFound, errcode.ProjectDraftNotFound, "The draft issue ID names no draft issue GitHub can resolve, or its project is one you may not see. Ask the human for the project's owner and number and add github:projects:write=OWNER/NUMBER.")
+		return problem(http.StatusNotFound, errcode.ProjectDraftNotFound, "The draft issue ID names no draft issue GitHub can resolve, or its project is one you may not see. Check the owner, project number and gh.project.write policy.")
 	case errors.Is(err, errProjectIDMissing):
-		return problem(http.StatusNotFound, errcode.ProjectIDNotFound, "The project ID names no project GitHub can resolve, or one you may not see. Ask the human for its owner and number and add github:projects:write=OWNER/NUMBER.")
+		return problem(http.StatusNotFound, errcode.ProjectIDNotFound, "The project ID names no project GitHub can resolve, or one you may not see. Check the owner, project number and gh.project.write policy.")
 	case errors.Is(err, errProjectsNoneReadable):
-		return problem(http.StatusForbidden, errcode.PermissionDenied, "bx gh project list shows only projects you may read, and you may read none of this owner's projects. Ask the human for the project number and add github:projects:read=OWNER/NUMBER.")
+		return problem(http.StatusForbidden, errcode.PermissionDenied, "bx gh project list shows only projects you may read, and you may read none of this owner's projects. Check gh.project.read for the project number.")
 	case errors.Is(err, errProjectNoCoverage):
-		return problem(http.StatusForbidden, errcode.PermissionDenied, "You hold no GitHub project grant that covers this. Ask the human for the project's owner and number and add github:projects:read=OWNER/NUMBER (or github:projects:write=OWNER/NUMBER to change it).")
+		return problem(http.StatusForbidden, errcode.PermissionDenied, "Check the owner, project number and gh.project.read or gh.project.write policy.")
 	case errors.Is(err, errProjectOwnerUnknown):
 		return problem(http.StatusBadGateway, errcode.UpstreamUnavailable, "GitHub could not complete the request.")
 	case errors.Is(err, errWorkflowAmbiguous):

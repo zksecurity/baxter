@@ -363,8 +363,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return c("aws", service, action, req.AWSRegion, strings.TrimSuffix(req.AWSResource, ":$LATEST"), strings.TrimSuffix(req.AWSFunctionARN, ":$LATEST"))
 	}
 	if strings.HasPrefix(perm, cloudflare.PermissionPrefix) {
-		// The request says what happens. A request for a whole scope, such as from bx add, does
-		// not: a rule for one scope would also give the others.
+		// An API call needs its actual method and path.
 		if req.Method == "" {
 			return call{}, errOneThing
 		}

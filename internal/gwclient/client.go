@@ -49,20 +49,10 @@ const (
 
 // GrantNeed names a missing grant returned by Baxter when safe to
 // disclose.
-// MaxRedemptions is set for a raw secret's redemption budget. Refused is set when
-// Baxter policy refuses a request for the pair, so the agent must ask the
-// human; Alternative is then an allowed pair serving the same purpose, if
-// there is one. Standing is set on an alternative that standing access
-// covers, so the agent uses it without gw add.
 type GrantNeed struct {
-	Permission     string     `json:"permission"`
-	Target         string     `json:"target"`
-	Capability     bool       `json:"capability,omitzero"`
-	MaxRedemptions int        `json:"max_redemptions,omitzero"`
-	Refused        bool       `json:"refused,omitzero"`
-	RequiresIntent bool       `json:"requires_intent,omitzero"`
-	Standing       bool       `json:"standing,omitzero"`
-	Alternative    *GrantNeed `json:"alternative,omitempty"`
+	Permission string `json:"permission"`
+	Target     string `json:"target"`
+	Refused    bool   `json:"refused,omitzero"`
 	// Ask says what helps, if a policy decides about the client.
 	Ask grantval.Ask `json:"ask,omitzero"`
 }
@@ -343,8 +333,7 @@ var remoteErrors = []remoteErrorInfo{
 	{http.StatusConflict, errcode.MergeQueue, "pull request uses a merge queue; merge it on GitHub", true},
 	{http.StatusConflict, errcode.MergeRefused, "GitHub refused to merge this pull request", false},
 	{http.StatusNotFound, errcode.RepoNotFound, "GitHub repository not found, or Baxter's GitHub credential cannot access it; check OWNER/REPO", true},
-	{http.StatusConflict, errcode.RepositoryIdentityChanged, "the repository is no longer the one the grant was approved for (deleted and recreated, or another repository took its name); remove the grant with \"bx rm\" and request it again with \"bx add\"", true},
-	{http.StatusConflict, errcode.PendingRepoChanged, "the repository is no longer the one the pending request named (deleted and recreated, or another repository took its name); clear the pending request with \"bx clear\" and run \"bx add\" again", true},
+	{http.StatusConflict, errcode.RepositoryIdentityChanged, "the repository identity changed. Verify the repository with the owner before requesting access again", true},
 	{http.StatusConflict, errcode.WorkflowAmbiguous, "more than one workflow matches; use its ID or file name", true},
 	{http.StatusConflict, errcode.PRClosed, "the pull request is closed", false},
 	{http.StatusConflict, errcode.PRRevisionChanged, "the pull request changed while loading the result; retry the request", true},
@@ -438,14 +427,12 @@ func safeRemoteErrorInfo(status int, code errcode.Code) (desc string, hasHint bo
 }
 
 type wirePairIssue struct {
-	Index       int        `json:"index"`
-	Code        string     `json:"code"`
-	Message     string     `json:"message"`
-	Usage       string     `json:"usage"`
-	Suggestion  string     `json:"suggestion"`
-	Alternative *GrantNeed `json:"alternative"`
-	Capability  string     `json:"capability"`
-	Pair        string     `json:"pair"`
+	Index      int    `json:"index"`
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	Usage      string `json:"usage"`
+	Suggestion string `json:"suggestion"`
+	Pair       string `json:"pair"`
 }
 
 type apiErrorEnvelope struct {

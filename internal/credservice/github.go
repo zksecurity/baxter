@@ -94,21 +94,6 @@ func RepositoryCauseOf(err error) (RepositoryCause, bool) {
 	return "", false
 }
 
-// RepositoryIdentityChangedError reports that a GitHub repository resolved to a
-// different repository ID than the one already bound to a live grant or pending request.
-type RepositoryIdentityChangedError struct {
-	Repository string
-	ExpectedID int64
-	ActualID   int64
-	// Pending is set when the binding is the pending request's, not a
-	// live grant's: clearing the request releases it.
-	Pending bool
-}
-
-func (e *RepositoryIdentityChangedError) Error() string {
-	return fmt.Sprintf("GitHub repository %s identity changed (bound to %d, now resolves to %d)", e.Repository, e.ExpectedID, e.ActualID)
-}
-
 // ApprovalEvidenceError identifies the binding that failed a decision-time check.
 type ApprovalEvidenceError struct {
 	Repository string // Canonical owner/repository key for a GitHub binding.

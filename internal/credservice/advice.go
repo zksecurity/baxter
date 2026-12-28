@@ -1,7 +1,6 @@
 package credservice
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/zksecurity/baxter/internal/agentpki"
@@ -15,55 +14,13 @@ type PairAdvice struct {
 	// Refused is set when Baxter policy would refuse a request for the
 	// pair: no rule approves it automatically and no approver may approve it.
 	Refused bool
-	// RequiresIntent is set when the pair is reachable only through an
-	// approvers: decider rule (no standing access, no approval-free rule, no
-	// human approver) and the session has no live approved intent covering it.
-	RequiresIntent bool
-	// MaxRedemptions is the redemption budget to request a raw secret
-	// with: zero (no budget) unless only access entries that configure
-	// max-redemptions would grant it, then one of their caps.
-	MaxRedemptions int
-	// Alternative is an allowed pair that serves the same purpose when the
-	// pair is refused, such as a branch under the agent's own prefix or the
-	// same raw secret with a redemption budget. It is the zero Pair when
-	// there is none.
-	Alternative grants.Pair
-	// AlternativeMaxRedemptions is the redemption budget to request
-	// Alternative with; zero for anything but a raw secret.
-	AlternativeMaxRedemptions int
-	// AlternativeStanding is set when standing access covers Alternative:
-	// the agent uses it without gw add.
-	AlternativeStanding bool
 	// Ask is set, together with Refused, if a policy decides about the client.
 	Ask grantval.Ask
 }
 
-// HasAlternative reports whether a names an allowed alternative pair.
-func (a PairAdvice) HasAlternative() bool { return a.Alternative.Permission != "" }
-
-// NeedFor returns the wire form of a missing pair with the policy advice
-// for it: the pair to `gw add`, or, when policy refuses it, that the agent
-// must ask the human and the allowed alternative if there is one. A raw
-// secret is named with the redemption budget the configured rule needs.
+// NeedFor reports the failed operation and the route allowed by its policy.
 func NeedFor(pair grants.Pair, advice PairAdvice) GrantNeed {
-	need := GrantNeed{
-		Ask:            advice.Ask,
-		Permission:     pair.Permission,
-		Target:         pair.Target.String(),
-		Refused:        advice.Refused,
-		RequiresIntent: advice.RequiresIntent,
-		MaxRedemptions: advice.MaxRedemptions,
-	}
-	if advice.Refused && advice.HasAlternative() {
-		alt := advice.Alternative
-		need.Alternative = &GrantNeed{
-			Permission:     alt.Permission,
-			Target:         alt.Target.String(),
-			MaxRedemptions: advice.AlternativeMaxRedemptions,
-			Standing:       advice.AlternativeStanding,
-		}
-	}
-	return need
+	return GrantNeed{Ask: advice.Ask, Permission: pair.Permission, Target: pair.Target.String(), Refused: advice.Refused}
 }
 
 // AdviceText describes the only remediation the policy permits.
@@ -132,20 +89,7 @@ func MissingGrantMessage(pair grants.Pair, advice PairAdvice) string {
 	return "Baxter: access denied for " + termtext.EscapeDisplayName(pair.String()) + ". " + advice.Ask.Text()
 }
 
-// WithoutAlternatives returns a copy of e naming no alternative pairs, for
-// pairs whose target the operation fixes (such as the base branch of a
-// merge), where an allowed pair on another target would not serve.
-func (e *MissingGrantError) WithoutAlternatives() *MissingGrantError {
-	pairs := e.MissingPairs()
-	out := &MissingGrantError{Pair: e.Pair, Pairs: slices.Clone(pairs), Advice: make([]PairAdvice, len(pairs))}
-	for i := range pairs {
-		a := e.AdviceFor(i)
-		out.Advice[i] = PairAdvice{Refused: a.Refused, MaxRedemptions: a.MaxRedemptions, Ask: a.Ask}
-	}
-	return out
-}
-
-// WithRepoSpelling returns a copy of e with every pair and alternative
+// WithRepoSpelling returns a copy of e with every pair
 // naming the repository as the agent wrote it, for errors shown back to the
 // agent.
 func (e *MissingGrantError) WithRepoSpelling(owner, repo string) *MissingGrantError {
@@ -165,8 +109,5 @@ func WithRepoSpelling(pair grants.Pair, advice PairAdvice, owner, repo string) (
 		return pair, advice
 	}
 	pair.Target.Owner, pair.Target.Repo = owner, repo
-	if advice.HasAlternative() {
-		advice.Alternative.Target.Owner, advice.Alternative.Target.Repo = owner, repo
-	}
 	return pair, advice
 }

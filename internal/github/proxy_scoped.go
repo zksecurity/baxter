@@ -537,9 +537,6 @@ func scopedGrantRefusal(w http.ResponseWriter, err error, pair grants.Pair) int 
 		return proxyRefusal(w, http.StatusForbidden, errcode.RepositoryIdentityChanged, "The GitHub repository could not be verified.")
 	case errors.As(err, &missing):
 		advice := missing.AdviceFor(0)
-		if advice.RequiresIntent {
-			return proxyRefusal(w, http.StatusForbidden, errcode.GrantMissing, credservice.MissingGrantMessage(pair, advice))
-		}
 		if advice.Refused {
 			p := missing.Pair
 			if p.Permission == "" {
@@ -547,17 +544,12 @@ func scopedGrantRefusal(w http.ResponseWriter, err error, pair grants.Pair) int 
 			}
 			return proxyRefusal(w, http.StatusForbidden, errcode.PermissionDenied, credservice.MissingGrantMessage(p, advice))
 		}
-		return missingScopedGrant(w, pair)
+		return proxyRefusal(w, http.StatusForbidden, errcode.GrantMissing, credservice.MissingGrantMessage(pair, advice))
 	case errors.Is(err, credservice.ErrAccessDenied):
-		// proxyGrantRefusal would suggest account-wide access.
-		return missingScopedGrant(w, pair)
+		return proxyRefusal(w, http.StatusForbidden, errcode.PermissionDenied, "GitHub request denied by the client policy.")
 	default:
 		return proxyGrantRefusal(w, err)
 	}
-}
-
-func missingScopedGrant(w http.ResponseWriter, pair grants.Pair) int {
-	return proxyRefusal(w, http.StatusForbidden, errcode.GrantMissing, fmt.Sprintf("Missing GitHub grant. Run bx add %s=%s", pair.Permission, pair.Target.String()))
 }
 
 func (s *Service) scopedUpstream(ctx context.Context, base, token, method string, segments []string, query url.Values, payload []byte) ([]byte, http.Header, error) {

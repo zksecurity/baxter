@@ -35,7 +35,6 @@ func TestGenerateAgentsPreviews(t *testing.T) {
 	}
 
 	base := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
-	remOne := 1
 	gatewayRepo := grants.Target{Kind: grants.TargetRepo, Owner: "acme", Repo: "baxter"}
 	infraRepo := grants.Target{Kind: grants.TargetRepo, Owner: "acme", Repo: "infra-deploy"}
 
@@ -138,7 +137,6 @@ func TestGenerateAgentsPreviews(t *testing.T) {
 			ExpiresAt: base.Add(15 * time.Minute), AccessDuration: 15 * time.Minute, OwnedByActor: true,
 			ReviewPairs: []credservice.ApprovePairView{{
 				Pair: rawPair, AccessDuration: 15 * time.Minute,
-				MaxRedemptions: 1, RemainingRedemptions: &remOne,
 			}},
 		},
 	}

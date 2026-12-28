@@ -198,30 +198,10 @@ type CapabilitiesResult struct {
 	Boxes               []sshpolicy.BoxCapability                `json:"boxes"`
 	Secrets             []secretpolicy.SecretCapability          `json:"secrets"`
 	HetznerProjects     []hetznerpolicy.HetznerProjectCapability `json:"hetzner_projects,omitempty"`
-	// Standing lists the rules that give standing access: used without a
-	// request or grant. Instant lists the other approval-free rules, whose
-	// pairs gw add grants at once (§5.1a).
-	Standing         []config.RuleSummary `json:"standing,omitempty"`
-	Instant          []config.RuleSummary `json:"instant,omitempty"`
-	SigningPublicKey string               `json:"signing_public_key,omitempty"`
-	// SignCommitRefused is set when Baxter policy refuses the agent a
-	// request for sign:commit.
-	SignCommitRefused bool `json:"sign_commit_refused,omitempty"`
-	// SignTagRefused is set when Baxter policy refuses the agent a
-	// request for sign:tag.
-	SignTagRefused bool `json:"sign_tag_refused,omitempty"`
-	// SignCommitRequiresIntent is set when sign:commit is reachable only
-	// through an approvers: decider rule and the session has no live approved
-	// intent covering it.
-	SignCommitRequiresIntent bool `json:"sign_commit_requires_intent,omitempty"`
-	// SignTagRequiresIntent is set when sign:tag is reachable only through
-	// an approvers: decider rule and the session has no live approved intent
-	// covering it.
-	SignTagRequiresIntent bool `json:"sign_tag_requires_intent,omitempty"`
-	// HasAutoRules reports whether at least one approvable "decider" access
-	// rule applies to the requesting client.
-	HasAutoRules bool `json:"has_auto_rules,omitempty"`
-	// Policy decides about the client, if it has one. Then there are no rules.
+	SigningPublicKey    string                                   `json:"signing_public_key,omitempty"`
+	// Intents reports whether this client can submit a message for review.
+	Intents bool `json:"intents,omitempty"`
+	// Policy is the operator's Datalog policy for this client.
 	Policy string `json:"policy,omitempty"`
 	// CommitIdentity is the author and committer identity of commits the
 	// Baxter signs (github.identity). Present only when signing is configured.
@@ -232,31 +212,24 @@ type CapabilitiesResult struct {
 	LiveGrants     []GrantView                         `json:"-"`
 	LiveGrantTerms []RequestPairResult                 `json:"live_grants"`
 	Cloudflare     *cloudflare.Capability              `json:"cloudflare,omitzero"`
-	// Capabilities lists the capabilities the agent's client sees.
-	// CapabilityAccess groups the agent's grants requested through a
-	// capability, and the capabilities standing access fully covers.
-	Capabilities     []CapabilityDescription `json:"capabilities,omitempty"`
-	CapabilityAccess []CapabilityAccess      `json:"capability_access"`
 }
 
 // PairInput is an unparsed (permission, target) pair submitted by an agent.
 type PairInput struct {
-	Permission     string `json:"permission"`
-	Target         string `json:"target"`
-	Lifetime       string `json:"lifetime,omitempty"`
-	Refresh        *bool  `json:"refresh,omitzero"`
-	MaxRedemptions *int   `json:"max_redemptions,omitzero"`
+	Permission string `json:"permission"`
+	Target     string `json:"target"`
+	Lifetime   string `json:"lifetime,omitempty"`
+	Refresh    *bool  `json:"refresh,omitzero"`
 }
 
 // RequestAccessInput is the request payload for RequestAccess.
 type RequestAccessInput struct {
 	Identity Identity
 
-	Pairs          []PairInput
-	Intent         *CreateIntentInput
-	Lifetime       string // default, a positive duration, or never
-	Refresh        *bool  // nil: true where an idle timeout applies (and the lifetime is below the maximum)
-	MaxRedemptions *int
+	Pairs    []PairInput
+	Intent   *CreateIntentInput
+	Lifetime string // default, a positive duration, or never
+	Refresh  *bool  // nil: true where an idle timeout applies (and the lifetime is below the maximum)
 }
 
 // RequestState represents the lifecycle state of a pending approval request (§5.2).
@@ -277,7 +250,6 @@ const (
 	DispositionGrantedNow      Disposition = grantval.DispositionGrantedNow
 	DispositionHeld            Disposition = grantval.DispositionHeld
 	DispositionSentForApproval Disposition = grantval.DispositionSentForApproval
-	DispositionStanding        Disposition = grantval.DispositionStanding
 )
 
 // PairOutcome describes the effect of a requested pair relative to existing grants.
@@ -287,7 +259,6 @@ const (
 	PairOutcomeNew       PairOutcome = grantval.PairOutcomeNew
 	PairOutcomeExtension PairOutcome = grantval.PairOutcomeExtension
 	PairOutcomeHeld      PairOutcome = grantval.PairOutcomeHeld
-	PairOutcomeStanding  PairOutcome = grantval.PairOutcomeStanding
 )
 
 // IntentDeleteStatus is the status returned by DELETE /gw/v1/intents/{id}.
@@ -420,20 +391,18 @@ type ApprovePairView struct {
 	AccessDuration     time.Duration
 	// MaxLifetime is the grant's maximum lifetime from approval; zero for
 	// none.
-	MaxLifetime          time.Duration
-	Lifetime             string
-	Refresh              bool
-	Scope                []grants.Pair
-	Extension            bool
-	RawDeliverable       bool
-	MaxRedemptions       int // Zero is unlimited for token:raw.
-	RemainingRedemptions *int
-	OutsideAgentPrefix   bool
-	DefaultBranch        DefaultBranchEvidence
-	DefaultBranchName    string
-	BranchOwner          string
-	AllowDelete          bool
-	AllowUpdate          bool
+	MaxLifetime        time.Duration
+	Lifetime           string
+	Refresh            bool
+	Scope              []grants.Pair
+	Extension          bool
+	RawDeliverable     bool
+	OutsideAgentPrefix bool
+	DefaultBranch      DefaultBranchEvidence
+	DefaultBranchName  string
+	BranchOwner        string
+	AllowDelete        bool
+	AllowUpdate        bool
 	// StoredBy names the agent that stored the secret a token:redeem or
 	// token:delete pair targets, and StoredDescription is the description
 	// that agent supplied (display-only, unverified). StoredGone is set
@@ -443,12 +412,6 @@ type ApprovePairView struct {
 	StoredDescription string
 	StoredGone        bool
 	StoredMissing     bool
-
-	// Capability names the capability the pair was requested through, along
-	// with the description and definition identity recorded at request time.
-	Capability            config.CapabilityRef
-	CapabilityDescription string
-	CapabilityDefID       string
 }
 
 // approvedMessage binds the review digest to the active instructions.
@@ -484,9 +447,6 @@ type ApprovePageView struct {
 	SessionShort         string
 	Pairs                []grants.Pair
 	PairViews            []ApprovePairView
-	// Capabilities describes the capabilities named by PairViews, as
-	// configured now; a capability no longer configured is left out.
-	Capabilities []CapabilityDescription
 	// Intent is non-nil when this approval request is for an agent intent.
 	Intent      *ApproveIntentView
 	Lifetime    string
@@ -633,8 +593,6 @@ type SessionView struct {
 	Grants           []GrantView
 	// Intents lists active approved intents for this session.
 	Intents []IntentView
-	// Capabilities groups the grants requested through a capability.
-	Capabilities []CapabilityAccess
 }
 
 // IntentView is a non-secret view of one active or pending intent.
@@ -685,9 +643,4 @@ type GrantView struct {
 	AutoConfidence *float64      `json:"auto_confidence,omitempty"`
 	Scope          []grants.Pair `json:"-"` // Additional restrictions shown in the owner UI.
 	OwnedByActor   bool          `json:"-"` // Set only on status snapshots for a verified actor.
-	// Capability names the capability the grant was requested through,
-	// along with its recorded description and definition identity.
-	Capability            config.CapabilityRef
-	CapabilityDescription string
-	CapabilityDefID       string `json:"-"`
 }

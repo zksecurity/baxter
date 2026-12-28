@@ -29,13 +29,11 @@ const (
 )
 
 var (
-	errLiveGrantLimit            = errors.New("identity live grant limit reached")
-	errSubmissionLimit           = errors.New("identity submission limit reached")
-	errInvalidDefaultLifetime    = errors.New("invalid defaults.lifetime")
-	errInvalidDefaultRedemptions = errors.New("invalid defaults.max_redemptions")
-	errEmptyRequest              = errors.New("at least one pair is required")
-	errOperationFenced           = errors.New("access changed during the request")
-	errRequestIDCollision        = errors.New("request ID collision retry limit exceeded")
+	errLiveGrantLimit     = errors.New("identity live grant limit reached")
+	errSubmissionLimit    = errors.New("identity submission limit reached")
+	errEmptyRequest       = errors.New("at least one pair is required")
+	errOperationFenced    = errors.New("access changed during the request")
+	errRequestIDCollision = errors.New("request ID collision retry limit exceeded")
 )
 
 // ErrActiveIdentityLimit reports that the client already has max_sessions
@@ -50,14 +48,7 @@ type PairIssue struct {
 	Message    string       `json:"message"`
 	Usage      string       `json:"usage,omitempty"`
 	Suggestion string       `json:"suggestion,omitempty"`
-	// Alternative is an allowed pair to request instead of a pair policy
-	// refuses, when one exists.
-	Alternative *GrantNeed `json:"alternative,omitempty"`
-	// Capability names the capability the input at Index requested and
-	// Pair the expanded pair the issue is about. Both come from config and
-	// the validated target, never echoing unvalidated input.
-	Capability string `json:"capability,omitempty"`
-	Pair       string `json:"pair,omitempty"`
+	Pair       string       `json:"pair,omitempty"`
 }
 
 type batchError struct {
@@ -71,24 +62,20 @@ func (e *batchError) Error() string { return "The batch was rejected. See the li
 
 // RequestPairResult describes the terms of a requested or live pair.
 type RequestPairResult struct {
-	Permission           string `json:"permission"`
-	Target               string `json:"target"`
-	RepoFullName         string `json:"repo_full_name,omitempty"`
-	RepoID               int64  `json:"repo_id,omitzero"`
-	RawDeliverable       bool   `json:"raw_deliverable,omitempty"`
-	MaxRedemptions       int    `json:"max_redemptions,omitzero"`
-	RemainingRedemptions *int   `json:"remaining_redemptions,omitzero"`
-	Lifetime             string `json:"lifetime"`
-	AccessDuration       string `json:"access_duration,omitempty"`
-	MaxLifetime          string `json:"max_lifetime,omitempty"`
-	Refresh              bool   `json:"refresh"`
-	// Capability names the capability the pair was requested through.
-	Capability  *CapabilityRefView `json:"capability,omitzero"`
-	Scope       *[]string          `json:"scope,omitzero"`
-	Disposition Disposition        `json:"disposition,omitempty"`
-	Outcome     PairOutcome        `json:"outcome,omitempty"`
-	GrantID     string             `json:"grant_id,omitempty"`
-	ExpiresAt   *time.Time         `json:"expires_at,omitzero"`
+	Permission     string      `json:"permission"`
+	Target         string      `json:"target"`
+	RepoFullName   string      `json:"repo_full_name,omitempty"`
+	RepoID         int64       `json:"repo_id,omitzero"`
+	RawDeliverable bool        `json:"raw_deliverable,omitempty"`
+	Lifetime       string      `json:"lifetime"`
+	AccessDuration string      `json:"access_duration,omitempty"`
+	MaxLifetime    string      `json:"max_lifetime,omitempty"`
+	Refresh        bool        `json:"refresh"`
+	Scope          *[]string   `json:"scope,omitzero"`
+	Disposition    Disposition `json:"disposition,omitempty"`
+	Outcome        PairOutcome `json:"outcome,omitempty"`
+	GrantID        string      `json:"grant_id,omitempty"`
+	ExpiresAt      *time.Time  `json:"expires_at,omitzero"`
 	// Deadline is when a live grant ends at the latest, however it
 	// refreshes: approval plus its maximum lifetime.
 	Deadline *time.Time `json:"deadline,omitzero"`
@@ -114,9 +101,8 @@ func deadlinePointer(t time.Time) *time.Time {
 func pairResult(ps pairWithSpec) RequestPairResult {
 	res := RequestPairResult{
 		Permission: ps.pair.Permission, Target: ps.pair.Target.String(),
-		RawDeliverable: ps.rawDeliverable, MaxRedemptions: ps.maxRedemptions,
-		Lifetime: ps.spec.lifetimeLabel, Refresh: ps.spec.refresh,
-		Capability: capabilityRefView(ps.capability),
+		RawDeliverable: ps.rawDeliverable,
+		Lifetime:       ps.spec.lifetimeLabel, Refresh: ps.spec.refresh,
 	}
 	if ps.spec.accessDur != 0 {
 		res.AccessDuration = grantval.FormatLifetime(ps.spec.accessDur)
@@ -143,9 +129,7 @@ func (c *memoryCore) effectiveGrantSpecLocked(g *grantState, pair grants.Pair) p
 		branchPrefix:       g.branchPrefix,
 		agentName:          g.agentName,
 		client:             g.client,
-		capability:         g.capability,
 		cloudflareResource: g.cloudflareResource,
-		maxRedemptions:     g.maxRedemptions,
 		rawDeliverable:     rawDeliverable,
 	}
 }
@@ -155,7 +139,6 @@ func (c *memoryCore) liveGrantResultLocked(s *sessionState, g *grantState, pair 
 	b := g.repoBindings[repoSlug(pair)]
 	res.RepoFullName, res.RepoID = b.slug, b.id
 	res.GrantID = g.id
-	res.RemainingRedemptions = g.remainingRawBudget()
 	res.ExpiresAt = deadlinePointer(earliestDeadline(g.expiry(), s.deadline))
 	res.Deadline = deadlinePointer(g.hardDeadline())
 	return res
@@ -282,7 +265,7 @@ func (c *memoryCore) createIntent(ctx context.Context, identity Identity, in Cre
 
 		return nil, &intentValidationError{code: errcode.PermissionDenied, status: http.StatusForbidden, message: "Approved messages are disabled for this client. See bx caps for its policy."}
 	}
-	intentSpec, err := parseIntentSpec(in.Lifetime, in.Refresh, cfg.IntentLifetime(identity.Client()))
+	intentSpec, err := parseIntentSpec(in.Lifetime, in.Refresh, cfg.GatewayLifetime())
 	if err != nil {
 		return nil, &intentValidationError{code: errcode.InvalidLifetime, status: http.StatusBadRequest, message: err.Error()}
 	}

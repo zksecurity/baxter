@@ -9,7 +9,7 @@ import (
 
 func TestCapabilitiesShowPolicyWithoutCredentials(t *testing.T) {
 	for _, policy := range []string{"", `allow() :- request("sign.commit").`} {
-		c := gwclient.CapabilitiesResponse{Name: "alice", Client: "cli", Policy: policy, Services: []string{"github"}, HasAutoRules: true}
+		c := gwclient.CapabilitiesResponse{Name: "alice", Client: "cli", Policy: policy, Services: []string{"github"}, Intents: true}
 		summary := summarizeCapabilities(c)
 		if summary.Name != c.Name || summary.Policy != policy || !summary.Intents || summary.Client != "cli" {
 			t.Fatalf("summary: %+v", summary)

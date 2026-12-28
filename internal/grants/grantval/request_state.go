@@ -18,7 +18,6 @@ const (
 	DispositionGrantedNow      Disposition = "granted_now"
 	DispositionHeld            Disposition = "held"
 	DispositionSentForApproval Disposition = "sent_for_approval"
-	DispositionStanding        Disposition = "standing"
 )
 
 // PairOutcome describes the effect of a requested pair relative to the
@@ -29,7 +28,6 @@ const (
 	PairOutcomeNew       PairOutcome = "new"
 	PairOutcomeExtension PairOutcome = "extension"
 	PairOutcomeHeld      PairOutcome = "held"
-	PairOutcomeStanding  PairOutcome = "standing"
 )
 
 // IntentDeleteStatus is the status returned by DELETE /gw/v1/intents/{id}.

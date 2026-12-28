@@ -203,9 +203,6 @@ func (v *permissionListView) applyLabels(op operatorService) {
 			row.StoredLabel = op.OperatorInfo(row.StoredBy, "").Label
 		}
 	}
-	for i := range v.Capabilities {
-		v.Capabilities[i].List.applyLabels(op)
-	}
 }
 
 func (v logEntryView) ServiceIcon() string {

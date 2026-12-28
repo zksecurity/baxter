@@ -139,10 +139,7 @@ func (g GrantLifetime) Default() (d time.Duration, refresh bool) {
 	return g.Max, false
 }
 
-// looser reports whether g is a looser choice than than: a larger maximum
-// (none counts as the largest), or the same maximum with a longer idle
-// timeout (none, a fixed grant for the maximum, counts as the longest).
-
+// GatewayLifetime resolves a single lifetime for approved policies and messages.
 func (c *Config) GatewayLifetime() GrantLifetime {
 	lt := GrantLifetime{Idle: c.Lifetimes.Idle.Std(), Max: c.Lifetimes.Max.Std()}
 	if lt.HasMax() && lt.Idle >= lt.Max {
@@ -150,9 +147,6 @@ func (c *Config) GatewayLifetime() GrantLifetime {
 	}
 	return lt
 }
-
-func (c *Config) GrantLifetime(_ ApprovalPair) GrantLifetime { return c.GatewayLifetime() }
-func (c *Config) IntentLifetime(_ string) GrantLifetime      { return c.GatewayLifetime() }
 
 func decodeRuleLifetimes(node *yaml.Node, path string) (LifetimeBounds, error) {
 	var b LifetimeBounds

@@ -240,7 +240,7 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		}
 		end = earliestDeadline(end, msg.expiryOnUse(now))
 	}
-	spec, err := parseGrantSpec("default", nil, cfg.GrantLifetime(termsFor(s, pair)))
+	spec, err := parseGrantSpec("default", nil, cfg.GatewayLifetime())
 	if err != nil {
 		return nil, nil
 	}

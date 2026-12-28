@@ -42,18 +42,6 @@ type rawRedeemResult struct {
 	Error *apiProblem `json:"error,omitzero"`
 }
 
-func (g *grantState) coversRawBudget(limit int) bool {
-	return g.maxRedemptions == 0 || (limit > 0 && g.rawRemaining >= limit)
-}
-
-func (g *grantState) remainingRawBudget() *int {
-	if g.maxRedemptions == 0 {
-		return nil
-	}
-	remaining := g.rawRemaining
-	return &remaining
-}
-
 func (c *memoryCore) serveRawRedeem(w http.ResponseWriter, r *http.Request, identity Identity) int {
 	var in rawRedeemInput
 	if status := readBoundedControlJSON(w, r, &in, maxRawRequestBytes, true); status != 0 {
@@ -330,16 +318,8 @@ func (c *memoryCore) redeemRaw(ctx context.Context, identity Identity, in rawRed
 		}
 	}
 	for g := range chosen {
-		if g.maxRedemptions != 0 {
-			g.rawRemaining--
-		}
-		if g.maxRedemptions != 0 && g.rawRemaining == 0 {
-			c.revokeGrantLocked(g)
-			s.lastUsedAt.record(now)
-		} else {
-			g.use(s, now)
-			backing = append(backing, g.ctx)
-		}
+		g.use(s, now)
+		backing = append(backing, g.ctx)
 		c.queueInfoLocked("raw_redeemed", "principal_id", identity.ID(), "grant", g.id, "client", identity.principal().Client())
 	}
 	for g, sec := range storedChosen {
@@ -426,7 +406,7 @@ func rawSizeFailure() ([]byte, []context.Context, apiProblem, int, error) {
 func (c *memoryCore) rawGrantLocked(s *sessionState, pair grants.Pair, pin *string, now time.Time) *grantState {
 	var best *grantState
 	for _, g := range s.grantIndex[pairIndexKey(pair)] {
-		if (pin != nil && g.id != *pin) || !c.isGrantLiveLocked(g, now) || !g.coversRawBudget(1) {
+		if (pin != nil && g.id != *pin) || !c.isGrantLiveLocked(g, now) {
 			continue
 		}
 		if best == nil || rawGrantBefore(g, best, s.deadline) {
@@ -440,12 +420,6 @@ func rawGrantBefore(a, b *grantState, deadline time.Time) bool {
 	ae, be := earliestDeadline(a.expiry(), deadline), earliestDeadline(b.expiry(), deadline)
 	if !ae.Equal(be) {
 		return ae.Before(be)
-	}
-	if (a.maxRedemptions == 0) != (b.maxRedemptions == 0) {
-		return a.maxRedemptions != 0
-	}
-	if a.rawRemaining != b.rawRemaining {
-		return a.rawRemaining < b.rawRemaining
 	}
 	return a.id < b.id
 }

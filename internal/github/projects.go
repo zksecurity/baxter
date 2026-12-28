@@ -906,7 +906,10 @@ func (s *Service) ProjectList(ctx context.Context, identity credservice.Identity
 	if err := countResultBytes(out); err != nil {
 		return nil, err
 	}
-	return out, credservice.CheckAgentOperation(ctx, discovery)
+	if err := credservice.CheckAgentOperation(ctx, discovery); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *Service) authorizeDiscovery(ctx context.Context, id credservice.Identity, pair grants.Pair) (*credservice.AuthorizationResult, error) {

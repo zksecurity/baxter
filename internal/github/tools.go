@@ -266,25 +266,12 @@ func (s *Service) checkReady() error {
 
 type toolRepositoryKey struct{}
 
-// targetChoice says whether the agent chose the target of a pair a tool
-// authorizes. When the operation fixes it (the base branch of a merge), a
-// missing pair names no alternative: another target would not serve.
-type targetChoice bool
-
-const (
-	agentTarget targetChoice = false
-	fixedTarget targetChoice = true
-)
-
-func (s *Service) authorizeForTool(ctx context.Context, identity credservice.Identity, pair grants.Pair, choice targetChoice) (*credservice.AuthorizationResult, error) {
+func (s *Service) authorizeForTool(ctx context.Context, identity credservice.Identity, pair grants.Pair) (*credservice.AuthorizationResult, error) {
 	auth, err := s.auth.Authorize(ctx, identity, pair)
 	var missing *credservice.MissingGrantError
 	if errors.As(err, &missing) {
 		// Name the missing pair with the repository as the agent wrote it.
 		missing = missing.WithRepoSpelling(pair.Target.Owner, pair.Target.Repo)
-		if choice == fixedTarget {
-			missing = missing.WithoutAlternatives()
-		}
 		var repoErr *credservice.RepositoryError
 		if errors.As(err, &repoErr) {
 			return nil, fmt.Errorf("%w: %w", withRepoSpelling(repoErr, pair), missing)
@@ -324,12 +311,6 @@ func withRepoSpelling(e *credservice.RepositoryError, pair grants.Pair) *credser
 }
 
 func (s *Service) authorizePair(ctx context.Context, identity credservice.Identity, tool string, pair grants.Pair) (*credservice.AuthorizationResult, error) {
-	return s.authorizeToolPair(ctx, identity, tool, pair, agentTarget)
-}
-
-// authorizeToolPair is authorizePair with the target's origin; see
-// targetChoice.
-func (s *Service) authorizeToolPair(ctx context.Context, identity credservice.Identity, tool string, pair grants.Pair, choice targetChoice) (*credservice.AuthorizationResult, error) {
 	// Use the same read operation names as the native GitHub proxy.
 	switch pair.Permission {
 	case githubpolicy.PermIssuesRead, githubpolicy.PermPullRequestsRead, githubpolicy.PermContentsRead, githubpolicy.PermActionsRead:
@@ -340,7 +321,7 @@ func (s *Service) authorizeToolPair(ctx context.Context, identity credservice.Id
 			ctx = linkedRead(ctx, pair)
 		}
 	}
-	auth, err := s.authorizeForTool(ctx, identity, pair, choice)
+	auth, err := s.authorizeForTool(ctx, identity, pair)
 	if err != nil {
 		s.logWarn(identity.Client(), "github_tool_denied", "tool", tool, "reason", auditlog.DenialAccessDenied)
 		return nil, err

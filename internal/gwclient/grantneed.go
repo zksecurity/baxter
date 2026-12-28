@@ -1,26 +1,18 @@
 package gwclient
 
 import (
-	"math"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/zksecurity/baxter/internal/errcode"
-	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
-	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
-
-var reCapabilityHintName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
 // maxGrantNeeds bounds the missing pairs gw prints from one Baxter error.
 const maxGrantNeeds = 16
 
-// sanitizeGrantNeeds keeps the missing pairs that are valid grant selectors,
-// so a hint never prints anything Baxter would not accept as a pair. An
-// alternative that is not a valid selector is dropped.
+// Check the operation identifiers before displaying advice from the gateway.
 func sanitizeGrantNeeds(in []GrantNeed) []GrantNeed {
 	var out []GrantNeed
 	for _, n := range in {
@@ -30,37 +22,13 @@ func sanitizeGrantNeeds(in []GrantNeed) []GrantNeed {
 		if !isValidGrantNeed(n) {
 			continue
 		}
-		if alt := n.Alternative; alt != nil {
-			n.Alternative = nil
-			if n.Refused && alt.Alternative == nil && !alt.Refused && isValidGrantNeed(*alt) {
-				a := *alt
-				n.Alternative = &a
-			}
-		}
 		out = append(out, n)
 	}
 	return out
 }
 
 func isValidGrantNeed(n GrantNeed) bool {
-	if n.Capability {
-		if len(n.Permission) > 64 || !reCapabilityHintName.MatchString(n.Permission) {
-			return false
-		}
-		if n.Target != "" {
-			if _, err := githubpolicy.ParseRepoTarget(n.Target); err != nil {
-				return false
-			}
-		}
-		if n.MaxRedemptions < 0 || n.MaxRedemptions > math.MaxInt32 {
-			return false
-		}
-		return true
-	}
 	if _, err := grants.ParsePair(n.Permission, n.Target, nil); err != nil {
-		return false
-	}
-	if n.MaxRedemptions != 0 && (n.Permission != secretpolicy.PermTokenRaw || n.MaxRedemptions < 0 || n.MaxRedemptions > math.MaxInt32) {
 		return false
 	}
 	return true
@@ -81,7 +49,7 @@ func (e *RemoteAPIError) isMissingGrant() bool {
 	return e != nil && e.Status == http.StatusForbidden && e.Code == errcode.GrantMissing
 }
 
-// grantHint returns the `gw add` command for the pairs a grant_missing
+// grantHint returns the advice for the pairs a grant_missing
 // denial names, or "" when Baxter named none.
 func (e *RemoteAPIError) grantHint() string {
 	if !e.isMissingGrant() {

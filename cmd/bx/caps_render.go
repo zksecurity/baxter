@@ -16,10 +16,10 @@ type capsSummary struct {
 }
 
 func summarizeCapabilities(caps gwclient.CapabilitiesResponse) capsSummary {
-	return capsSummary{Name: caps.Name, Client: caps.Client, Policy: caps.Policy, Intents: caps.HasAutoRules}
+	return capsSummary{Name: caps.Name, Client: caps.Client, Policy: caps.Policy, Intents: caps.Intents}
 }
 func printCapabilitySummary(w io.Writer, caps gwclient.CapabilitiesResponse) {
-	fmt.Fprintf(w, "name: %s\nclient: %s\nintents: %t\n", gwclient.SanitizeDisplayText(caps.Name), gwclient.SanitizeDisplayText(caps.Client), caps.HasAutoRules)
+	fmt.Fprintf(w, "name: %s\nclient: %s\nintents: %t\n", gwclient.SanitizeDisplayText(caps.Name), gwclient.SanitizeDisplayText(caps.Client), caps.Intents)
 	printClientPolicy(w, caps.Policy)
 }
 func printClientPolicy(w io.Writer, policy string) {

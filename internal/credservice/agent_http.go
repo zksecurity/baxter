@@ -440,7 +440,6 @@ func writeOperationError(w http.ResponseWriter, err error) int {
 	var auth *enroll.APIError
 	var batch *batchError
 	var intentErr *intentValidationError
-	var repoChanged *RepositoryIdentityChangedError
 	var autoRL *AutoDecideRateLimitError
 	switch {
 	case errors.Is(err, gwcompat.ErrUpgradeRequired):
@@ -471,7 +470,7 @@ func writeOperationError(w http.ResponseWriter, err error) int {
 				if status == http.StatusForbidden {
 					code = errcode.UpstreamForbidden
 				}
-			case errcode.PermissionDenied, errcode.NoBatchApprover:
+			case errcode.PermissionDenied:
 			default:
 				status, code = http.StatusBadRequest, errcode.InvalidPairs
 			}
@@ -497,12 +496,6 @@ func writeOperationError(w http.ResponseWriter, err error) int {
 		return writeControlError(w, http.StatusNotFound, errcode.RequestNotFound, "Request not found.", nil)
 	case errors.Is(err, ErrGrantNotFound):
 		return writeControlError(w, http.StatusNotFound, errcode.GrantNotFound, "No live grant matches that ID.", nil)
-	case errors.As(err, &repoChanged) && repoChanged.Pending:
-		return writeControlError(w, http.StatusConflict, errcode.PendingRepoChanged,
-			"A GitHub repository's identity changed since the pending request named it. Clear the pending request with \"bx clear\", then run \"bx add\" again.", nil)
-	case errors.As(err, &repoChanged):
-		return writeControlError(w, http.StatusConflict, errcode.RepositoryIdentityChanged,
-			"A GitHub repository's identity changed since it was bound to a live grant. Release the matching grants with \"bx rm\", then run \"bx add\" again.", nil)
 	case errors.Is(err, errOperationFenced), errors.Is(err, ErrConfigChanged):
 		return writeControlError(w, http.StatusConflict, errcode.AccessChanged, "Access changed during the request. Check capabilities and try again.", nil)
 	case errors.Is(err, errPollLimit):
@@ -528,10 +521,6 @@ func writeOperationError(w http.ResponseWriter, err error) int {
 		return writeControlError(w, http.StatusBadRequest, errcode.InvalidRequest, "Use full grant IDs from live_grants.", nil)
 	case errors.Is(err, errReleaseLimit):
 		return writeControlError(w, http.StatusBadRequest, errcode.InvalidRequest, "Submit at most 128 release selectors.", nil)
-	case errors.Is(err, errInvalidDefaultLifetime):
-		return writeControlError(w, http.StatusBadRequest, errcode.InvalidRequest, "Use default, never, or a positive duration up to 365d for defaults.lifetime.", nil)
-	case errors.Is(err, errInvalidDefaultRedemptions):
-		return writeControlError(w, http.StatusBadRequest, errcode.InvalidRequest, "Use a positive integer up to 2147483647 for defaults.max_redemptions.", nil)
 	case errors.Is(err, ErrTooManyPairs):
 		return writeControlError(w, http.StatusBadRequest, errcode.TooManyPairs, "Submit at most 128 pairs in a batch.", nil)
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):

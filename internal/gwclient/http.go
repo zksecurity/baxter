@@ -345,15 +345,13 @@ func parseRemoteAPIError(resp *http.Response, body []byte) *RemoteAPIError {
 			for i, wp := range env.Error.Pairs {
 				parsed, _ := errcode.Parse(wp.Code)
 				apiErr.Pairs[i] = PairIssue{
-					Index:       wp.Index,
-					Code:        parsed,
-					RawCode:     wp.Code,
-					Message:     wp.Message,
-					Usage:       wp.Usage,
-					Suggestion:  wp.Suggestion,
-					Alternative: wp.Alternative,
-					Capability:  wp.Capability,
-					Pair:        wp.Pair,
+					Index:      wp.Index,
+					Code:       parsed,
+					RawCode:    wp.Code,
+					Message:    wp.Message,
+					Usage:      wp.Usage,
+					Suggestion: wp.Suggestion,
+					Pair:       wp.Pair,
 				}
 			}
 		}

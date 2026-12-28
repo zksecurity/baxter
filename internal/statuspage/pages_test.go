@@ -504,7 +504,6 @@ func TestRawSecretInventoryAndLiveGrant(t *testing.T) {
 		`data-icon="secret-raw"`,
 		`<span class="pill danger" tabindex="0" aria-describedby="unsafe-tip-0-0">Unsafe</span>`,
 		`<span class="tip-body" role="tooltip" id="unsafe-tip-0-0">When the agent redeems this grant`,
-		`Redemption Limit <strong class="warning-text">Unlimited</strong>`,
 	}, []string{"never-render-raw-value", "0 stored secret", "Key Type", identity.KeyType})
 	expectPage(t, request(http.MethodGet, "/secrets", nil), http.StatusOK, []string{"<caption>Configured Secrets</caption>", ">Direct to agent<", ">Direct to agent or via proxy<", "Last Used"}, []string{"never-render-raw-value", "https://api.example.net", "https://forward.example.net"})
 }
@@ -1255,7 +1254,6 @@ func TestPermissionGroupsRenderIcons(t *testing.T) {
 
 func TestSessionsPageCollapsedGroupedAndRevokeForms(t *testing.T) {
 	base := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
-	remOne := 1
 	repo1 := grants.Target{Kind: grants.TargetRepo, Owner: "acme", Repo: "gateway"}
 	repo2 := grants.Target{Kind: grants.TargetRepo, Owner: "acme", Repo: "infra"}
 	branches := []string{
@@ -1330,7 +1328,7 @@ func TestSessionsPageCollapsedGroupedAndRevokeForms(t *testing.T) {
 			ID: "gr-a2-raw", ApprovedBy: "approver-1", ApprovedAt: base,
 			ExpiresAt: base.Add(15 * time.Minute), AccessDuration: 15 * time.Minute, OwnedByActor: true,
 			ReviewPairs: []credservice.ApprovePairView{{
-				Pair: rawPair, AccessDuration: 15 * time.Minute, MaxRedemptions: 1, RemainingRedemptions: &remOne,
+				Pair: rawPair, AccessDuration: 15 * time.Minute,
 			}},
 		},
 	}

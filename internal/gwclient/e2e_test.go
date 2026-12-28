@@ -59,16 +59,12 @@ type testGateway struct {
 	renewHits   atomic.Int64
 	capsHits    atomic.Int64
 
-	liveGrants               []RequestPairResult
-	signingPublicKey         string
-	commitIdentity           *CommitIdentityCapability
-	signCommitRefused        bool
-	signTagRefused           bool
-	signCommitRequiresIntent bool
-	signTagRequiresIntent    bool
-	signHandler              http.HandlerFunc
-	renewHandler             http.HandlerFunc
-	rawHandler               http.HandlerFunc
+	liveGrants       []RequestPairResult
+	signingPublicKey string
+	commitIdentity   *CommitIdentityCapability
+	signHandler      http.HandlerFunc
+	renewHandler     http.HandlerFunc
+	rawHandler       http.HandlerFunc
 
 	onClientHello func(*tls.ClientHelloInfo) error
 	onVerifyConn  func(tls.ConnectionState) error
@@ -248,10 +244,6 @@ func startTestGatewayWithEnrollHook(t *testing.T, baseNow time.Time, onEnroll fu
 		grants := make([]RequestPairResult, len(gw.liveGrants))
 		copy(grants, gw.liveGrants)
 		signPub := gw.signingPublicKey
-		signCommitRefused := gw.signCommitRefused
-		signTagRefused := gw.signTagRefused
-		signCommitRequiresIntent := gw.signCommitRequiresIntent
-		signTagRequiresIntent := gw.signTagRequiresIntent
 		var commitIdent *CommitIdentityCapability
 		if gw.commitIdentity != nil {
 			cp := *gw.commitIdentity
@@ -262,23 +254,19 @@ func startTestGatewayWithEnrollHook(t *testing.T, baseNow time.Time, onEnroll fu
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(CapabilitiesResponse{
-			PrincipalID:              p.ID(),
-			Name:                     p.Name(),
-			Client:                   p.Client(),
-			EnrolledAt:               p.EnrolledAt(),
-			NotBefore:                p.NotBefore(),
-			NotAfter:                 p.NotAfter(),
-			EnrollmentExpiresAt:      exp,
-			Permissions:              []PermissionCapability{},
-			RepoPolicies:             []RepoPolicyCapability{},
-			Boxes:                    []BoxCapability{},
-			Secrets:                  []SecretCapability{},
-			SigningPublicKey:         signPub,
-			CommitIdentity:           commitIdent,
-			SignCommitRefused:        signCommitRefused,
-			SignTagRefused:           signTagRefused,
-			SignCommitRequiresIntent: signCommitRequiresIntent,
-			SignTagRequiresIntent:    signTagRequiresIntent,
+			PrincipalID:         p.ID(),
+			Name:                p.Name(),
+			Client:              p.Client(),
+			EnrolledAt:          p.EnrolledAt(),
+			NotBefore:           p.NotBefore(),
+			NotAfter:            p.NotAfter(),
+			EnrollmentExpiresAt: exp,
+			Permissions:         []PermissionCapability{},
+			RepoPolicies:        []RepoPolicyCapability{},
+			Boxes:               []BoxCapability{},
+			Secrets:             []SecretCapability{},
+			SigningPublicKey:    signPub,
+			CommitIdentity:      commitIdent,
 			Lifetimes: LifetimesCapability{
 				Idle: "1h",
 				Max:  "365d",

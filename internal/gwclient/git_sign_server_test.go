@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/zksecurity/baxter/internal/errcode"
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 )
 
@@ -84,6 +85,16 @@ func TestRunSignHelperServerDecidedSigning(t *testing.T) {
 				t.Error(detail)
 				w.WriteHeader(http.StatusBadRequest)
 			}
+		}
+	}
+
+	setDenial := func(permission string, ask grantval.Ask) {
+		gw.mu.Lock()
+		defer gw.mu.Unlock()
+		gw.signHandler = func(w http.ResponseWriter, r *http.Request) {
+			signCalls.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprintf(w, `{"error":{"code":"grant_missing","message":"unrelated server message","need":[{"permission":%q,"target":"","ask":%q}]}}`, permission, ask)
 		}
 	}
 
@@ -167,8 +178,8 @@ func TestRunSignHelperServerDecidedSigning(t *testing.T) {
 		if !errors.As(err, &missingErr) || !errors.Is(err, ErrMissingSignCommitGrant) {
 			t.Fatalf("err = %v, want *MissingSignCommitGrantError", err)
 		}
-		if missingErr.Refused || missingErr.RequiresIntent {
-			t.Fatalf("missingErr = %+v, want Refused=false RequiresIntent=false", missingErr)
+		if missingErr.Ask != "" {
+			t.Fatalf("missingErr = %+v, want no review advice", missingErr)
 		}
 		for _, want := range []string{"commit signing", "Baxter policy denies this request", "git commit --no-gpg-sign", "commit.gpgSign=false"} {
 			if !strings.Contains(err.Error(), want) {
@@ -177,20 +188,8 @@ func TestRunSignHelperServerDecidedSigning(t *testing.T) {
 		}
 	})
 
-	// 3. Auto-only with no live intent (sign_commit_requires_intent in caps) ->
-	// mapped to *MissingSignCommitGrantError{RequiresIntent: true} from caps + SignExitGrantMissing.
 	t.Run("no-grant-server-requires-intent", func(t *testing.T) {
-		gw.mu.Lock()
-		gw.signCommitRequiresIntent = true
-		gw.mu.Unlock()
-		defer func() {
-			gw.mu.Lock()
-			gw.signCommitRequiresIntent = false
-			gw.mu.Unlock()
-		}()
-		setHandler(func(cmd string, payload []byte) (string, string, uint32) {
-			return "", "unrelated server message\n", uint32(sshpolicy.SignExitGrantMissing)
-		})
+		setDenial(sshpolicy.PermSignCommit, grantval.AskIntent)
 		buf := writeBuf("requires-intent", testUnsignedCommitPayload("Signer One", "one@example.com"))
 		_, err := RunSignHelper(context.Background(), []string{"-Y", "sign", "-n", "git", "-f", GitSigningKeySentinel, buf}, SignHelperOptions{
 			Cwd:     workDir,
@@ -199,28 +198,16 @@ func TestRunSignHelperServerDecidedSigning(t *testing.T) {
 			Now:     gw.Now,
 		})
 		var missingErr *MissingSignCommitGrantError
-		if !errors.As(err, &missingErr) || !missingErr.RequiresIntent || missingErr.Refused {
-			t.Fatalf("err = %v (%+v), want MissingSignCommitGrantError{RequiresIntent:true}", err, missingErr)
+		if !errors.As(err, &missingErr) || missingErr.Ask != grantval.AskIntent {
+			t.Fatalf("err = %v (%+v), want commit signing message advice", err, missingErr)
 		}
 		if !strings.Contains(err.Error(), "bx intent") {
 			t.Fatalf("error %q missing bx intent hint", err.Error())
 		}
 	})
 
-	// 4. Policy-refused sign:tag (sign_tag_refused in caps) ->
-	// mapped to *MissingSignTagGrantError{Refused: true} from caps + SignExitGrantMissing.
 	t.Run("no-grant-server-policy-refused-tag", func(t *testing.T) {
-		gw.mu.Lock()
-		gw.signTagRefused = true
-		gw.mu.Unlock()
-		defer func() {
-			gw.mu.Lock()
-			gw.signTagRefused = false
-			gw.mu.Unlock()
-		}()
-		setHandler(func(cmd string, payload []byte) (string, string, uint32) {
-			return "", "unrelated server message\n", uint32(sshpolicy.SignExitGrantMissing)
-		})
+		setDenial(sshpolicy.PermSignTag, grantval.AskNobody)
 		buf := writeBuf("refused-tag", testUnsignedTagPayload("Signer One", "one@example.com"))
 		_, err := RunSignHelper(context.Background(), []string{"-Y", "sign", "-n", "git", "-f", GitSigningKeySentinel, buf}, SignHelperOptions{
 			Cwd:     workDir,
@@ -229,8 +216,8 @@ func TestRunSignHelperServerDecidedSigning(t *testing.T) {
 			Now:     gw.Now,
 		})
 		var missingErr *MissingSignTagGrantError
-		if !errors.As(err, &missingErr) || !errors.Is(err, ErrMissingSignTagGrant) || !missingErr.Refused {
-			t.Fatalf("err = %v (%+v), want MissingSignTagGrantError{Refused:true}", err, missingErr)
+		if !errors.As(err, &missingErr) || !errors.Is(err, ErrMissingSignTagGrant) || missingErr.Ask != grantval.AskNobody {
+			t.Fatalf("err = %v (%+v), want an explicit tag signing refusal", err, missingErr)
 		}
 		if strings.Contains(err.Error(), "bx request") || !strings.Contains(err.Error(), "Baxter policy denies this request. Tell the user") {
 			t.Fatalf("unexpected refused tag error: %q", err.Error())
@@ -342,12 +329,12 @@ func TestMapSignServerFailureExitContract(t *testing.T) {
 						}
 						if isTag {
 							var e *MissingSignTagGrantError
-							if !errors.As(err, &e) || !errors.Is(err, ErrMissingSignTagGrant) || e.Refused || e.RequiresIntent {
+							if !errors.As(err, &e) || !errors.Is(err, ErrMissingSignTagGrant) || e.Ask != "" {
 								t.Fatalf("err = %T (%+v), want MissingSignTagGrantError{false,false}", err, e)
 							}
 						} else {
 							var e *MissingSignCommitGrantError
-							if !errors.As(err, &e) || !errors.Is(err, ErrMissingSignCommitGrant) || e.Refused || e.RequiresIntent {
+							if !errors.As(err, &e) || !errors.Is(err, ErrMissingSignCommitGrant) || e.Ask != "" {
 								t.Fatalf("err = %T (%+v), want MissingSignCommitGrantError{false,false}", err, e)
 							}
 						}
@@ -356,18 +343,18 @@ func TestMapSignServerFailureExitContract(t *testing.T) {
 				{
 					name:      "grant_missing_refused",
 					code:      int(sshpolicy.SignExitGrantMissing),
-					fctx:      signFailureContext{isTag: isTag, refused: true},
+					fctx:      signFailureContext{isTag: isTag, ask: grantval.AskNobody},
 					rawStderr: unrelatedStderr,
 					check: func(t *testing.T, res SignHelperResult, err error, _ string) {
 						if isTag {
 							var e *MissingSignTagGrantError
-							if !errors.As(err, &e) || !e.Refused || e.RequiresIntent {
-								t.Fatalf("err = %T (%+v), want MissingSignTagGrantError{Refused:true}", err, e)
+							if !errors.As(err, &e) || e.Ask != grantval.AskNobody {
+								t.Fatalf("err = %T (%+v), want MissingSignTagGrantError{Ask: nobody}", err, e)
 							}
 						} else {
 							var e *MissingSignCommitGrantError
-							if !errors.As(err, &e) || !e.Refused || e.RequiresIntent {
-								t.Fatalf("err = %T (%+v), want MissingSignCommitGrantError{Refused:true}", err, e)
+							if !errors.As(err, &e) || e.Ask != grantval.AskNobody {
+								t.Fatalf("err = %T (%+v), want MissingSignCommitGrantError{Ask: nobody}", err, e)
 							}
 						}
 					},
@@ -375,18 +362,18 @@ func TestMapSignServerFailureExitContract(t *testing.T) {
 				{
 					name:      "grant_missing_requires_intent",
 					code:      int(sshpolicy.SignExitGrantMissing),
-					fctx:      signFailureContext{isTag: isTag, requiresIntent: true},
+					fctx:      signFailureContext{isTag: isTag, ask: grantval.AskIntent},
 					rawStderr: unrelatedStderr,
 					check: func(t *testing.T, res SignHelperResult, err error, _ string) {
 						if isTag {
 							var e *MissingSignTagGrantError
-							if !errors.As(err, &e) || e.Refused || !e.RequiresIntent {
-								t.Fatalf("err = %T (%+v), want MissingSignTagGrantError{RequiresIntent:true}", err, e)
+							if !errors.As(err, &e) || e.Ask != grantval.AskIntent {
+								t.Fatalf("err = %T (%+v), want MissingSignTagGrantError{Ask: intent}", err, e)
 							}
 						} else {
 							var e *MissingSignCommitGrantError
-							if !errors.As(err, &e) || e.Refused || !e.RequiresIntent {
-								t.Fatalf("err = %T (%+v), want MissingSignCommitGrantError{RequiresIntent:true}", err, e)
+							if !errors.As(err, &e) || e.Ask != grantval.AskIntent {
+								t.Fatalf("err = %T (%+v), want MissingSignCommitGrantError{Ask: intent}", err, e)
 							}
 						}
 					},
@@ -472,7 +459,7 @@ func TestMapSignServerFailureExitContract(t *testing.T) {
 				{
 					name:       "refused_ignores_misleading_stderr_keywords",
 					code:       int(sshpolicy.SignExitRefused),
-					fctx:       signFailureContext{isTag: isTag, refused: true, requiresIntent: true},
+					fctx:       signFailureContext{isTag: isTag, ask: grantval.AskNobody},
 					rawStderr:  misleadingStderr,
 					withWriter: true,
 					check: func(t *testing.T, res SignHelperResult, err error, written string) {

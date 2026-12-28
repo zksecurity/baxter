@@ -431,7 +431,7 @@ func TestRequestDenialCannotEscalate(t *testing.T) {
 	svc, _, identity, _ := newScopedIntentProxy(t, slug)
 	svc.auth = deniedAuthorizer{svc.auth}
 	for target, want := range map[string]string{
-		"/repos/" + slug + "/actions/runs/43": "Run bx add github:actions:read=acme/widgets",
+		"/repos/" + slug + "/actions/runs/43": "GitHub request denied by the client policy.",
 		"/repos/" + slug + "/actions/runs/x":  "the path has an invalid ID",
 		"/repos/" + slug + "/branches":        "Baxter policy refused this request",
 	} {

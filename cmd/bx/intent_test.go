@@ -277,7 +277,7 @@ func TestBXIntentNoAutoRulesNotice(t *testing.T) {
 	}
 
 	// Server with NO auto rules configured for this client:
-	// Capabilities reports has_auto_rules=false, bx intent prints the clear no-auto notice
+	// Capabilities reports intents=false, bx intent prints the clear no-auto notice
 	// and still attempts submission (which the server rejects with permission_denied).
 	rawLn := quictest.Listen(t)
 	origin := "https://" + rawLn.LocalAddr().String()

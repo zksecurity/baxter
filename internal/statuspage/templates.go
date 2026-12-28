@@ -401,33 +401,11 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 {{else if .Scoped}}
 <span class="term">The requested labels do not match any resources allowed by this grant.</span>
 {{end}}
-{{if .Extension}}<span class="term">Extends existing grant{{if .RemainingRedemptions}} ({{.RemainingRedemptions}} remaining){{end}}</span>{{end}}
-{{- end -}}
-{{- define "capabilityGroup" -}}
-<li class="permission-row capability-group">
-  <div class="permission-main">
-    <div class="permission-heading">{{icon "generic"}}<strong><bdi>{{.Name}}</bdi></strong>{{if .Target}} <code class="target"><bdi>{{.Target}}</bdi></code>{{end}}{{if .Partial}} <span class="pill warning">Partial</span>{{end}}</div>
-    {{if .Description}}<span class="term capability-description"><bdi>{{.Description}}</bdi></span>{{end}}
-    {{with .SharedTerm}}
-    <div class="shared-lifetime">
-      {{template "lifetime" .Lifetime}}
-      {{if .Lifetime.Note}}<span class="term-inline">{{.Lifetime.Note}}</span>{{end}}
-    </div>
-    {{end}}
-    {{if .Term}}<span class="term">{{.Term}}</span>{{end}}
-    {{range .Warnings}}{{template "capabilityWarning" .}}{{end}}
-    {{range .Ended}}<span class="term warning-text">Ended: <code><bdi>{{.}}</bdi></code></span>{{end}}
-    <details class="capability-details">
-      <summary>Show permissions</summary>
-      {{template "permissionList" .List}}
-    </details>
-  </div>
-</li>
+{{if .Extension}}<span class="term">Extends existing grant</span>{{end}}
 {{- end -}}
 {{- define "permissionList" -}}
 {{$list := .}}
 <ul class="{{.CardClass}}">
-  {{range .Capabilities}}{{template "capabilityGroup" .}}{{end}}
   {{range .Entries}}
   {{if .Repo}}
   {{$repo := .Repo}}
@@ -575,7 +553,7 @@ const approvePageHTML = `
     <div>
       <div class="page-heading"><h1>{{.Title}}</h1></div>
       <p class="decision-subtitle">{{if eq .View.State "approved"}}Approved.{{else}}Declined.{{end}} You can close this tab.</p>
-      {{if or .Permissions.Entries .Permissions.Capabilities}}
+      {{if .Permissions.Entries}}
         {{if eq .View.State "approved"}}
           {{if not .View.ApprovedGrantsActive}}
             <p>{{if .Intent}}This intent and grants were approved.{{else}}Grants were created for the permissions below.{{end}}</p>
@@ -611,7 +589,7 @@ const approvePageHTML = `
   </section>
   {{end}}
   {{end}}
-  {{if or .Permissions.Entries .Permissions.Capabilities}}
+  {{if .Permissions.Entries}}
   <section id="requested-permissions" aria-label="Requested Permissions">
     {{if not .Permissions.SingleRepoTerm}}
       {{with .Permissions.SharedTerm}}
@@ -733,7 +711,7 @@ const sessionsPageHTML = `
         </ul>
       </div>
       {{end}}
-      {{if or .Permissions.Entries .Permissions.Capabilities}}
+      {{if .Permissions.Entries}}
       {{with .Permissions.SharedTerm}}<div class="shared-lifetime">{{template "lifetime" .Lifetime}}{{if .ExpiresAt}}<span class="term">Expires {{.ExpiresAt}}{{if .EndsBy}}, no later than {{.EndsBy}}{{end}}</span>{{end}}</div>{{end}}
       {{with .Permissions.SharedApprover}}{{if .IntentAnchor}}{{template "approver" .}}{{end}}{{end}}
       {{template "permissionList" .Permissions}}

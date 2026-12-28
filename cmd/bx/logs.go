@@ -18,7 +18,7 @@ func printLogsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --since <duration>  Go back further or less far, such as 30d or 1h. More than")
 	fmt.Fprintln(w, "                      24 hours needs a Baxter that keeps its log (-log-dir).")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Needs a gateway:logs grant (bx add gateway:logs). Run \"bx docs logs\" for details.")
+	fmt.Fprintln(w, "The policy must allow baxter.logs. Run \"bx docs logs\" for details.")
 }
 
 var logsFlagSpecs = []flagSpec{{name: "since", kind: flagString}}
