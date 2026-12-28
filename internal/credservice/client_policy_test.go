@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -94,8 +93,24 @@ func TestClientPolicyAllows(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Errorf("asked a model %d times", calls.Load())
 	}
-	if !strings.Contains(log.String(), `"intent":"policy:`+enrolled.Client+`"`) {
-		t.Error("the log does not name the policy of the client")
+	var approved, denied bool
+	for _, entry := range logLines(t, []byte(log.String())) {
+		if entry["msg"] != "auto_decision" && entry["msg"] != "grant_auto_approved" {
+			continue
+		}
+		if _, ok := entry["intent"]; ok {
+			t.Error("a client policy decision or grant was attributed to an intent")
+		}
+		if entry["client"] != enrolled.Client || entry["agent_id"] != id.AgentID() {
+			t.Error("missing client or agent on policy event")
+		}
+		if entry["msg"] == "auto_decision" && entry["decided_by"] == "policy" {
+			approved = approved || entry["decision"] == "approve"
+			denied = denied || entry["decision"] == "deny"
+		}
+	}
+	if !approved || !denied {
+		t.Error("the log must identify both approvals and denials by the client policy")
 	}
 	// Legacy pair requests have no route.
 	peer, _ := enrollTestPeer(t, m)
