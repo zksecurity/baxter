@@ -16,6 +16,8 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
+const pocketOwner = "alice"
+
 type pocketIDSetup struct {
 	issuerURL string
 	clientID  string
@@ -144,7 +146,7 @@ func provisionPocketID(t *testing.T, pki *e2ePKI, backendHTTP, proxyAddr, apiKey
 		return ctx
 	}
 
-	aliceCtx := enrollPasskey("alice", "alice@example.com", "Alice", []string{grpResp.ID})
+	aliceCtx := enrollPasskey(pocketOwner, "alice@example.com", "Alice", []string{grpResp.ID})
 	bobCtx := enrollPasskey("bob", "bob@example.com", "Bob", nil)
 
 	return &pocketIDSetup{
@@ -215,8 +217,7 @@ func signInViaPocketID(t *testing.T, ctx context.Context, startURL, uiBaseURL st
 		time.Sleep(300 * time.Millisecond)
 	}
 	loc, _ := chromedp.Run(ctx, chromedp.Location())
-	body, _ := chromedp.Run(ctx, chromedp.OuterHTML(chromedp.CSS("body")))
-	t.Fatalf("Pocket ID passkey login did not return to Baxter %s (last=%q)\nbody: %.800s", uiBaseURL, loc, body)
+	t.Fatalf("Pocket ID passkey login did not return to Baxter %s (last=%q)", uiBaseURL, loginLocation(loc))
 }
 
 type keycloakSetup struct {
@@ -373,5 +374,25 @@ func signInViaKeycloak(t *testing.T, ctx context.Context, startURL, uiBaseURL, u
 		time.Sleep(200 * time.Millisecond)
 	}
 	loc, _ := chromedp.Run(ctx, chromedp.Location())
-	t.Fatalf("Keycloak login did not return to %s (last=%q)", uiBaseURL, loc)
+	t.Fatalf("Keycloak login did not return to %s (last=%q)", uiBaseURL, loginLocation(loc))
+}
+
+// Login pages can carry authorization codes and state in the URL or HTML.
+// Keep only the origin and path when reporting a failed redirect.
+func loginLocation(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return "(unavailable)"
+	}
+	return u.Scheme + "://" + u.Host + u.EscapedPath()
+}
+
+func TestLoginLocationOmitsCredentialsAndQuery(t *testing.T) {
+	const input = "https://user:pass@localhost:8444/login/callback?code=private&state=secret#token"
+	if got := loginLocation(input); got != "https://localhost:8444/login/callback" {
+		t.Errorf("unexpected login location %q", got)
+	}
+	if got := loginLocation("data:text/plain,private"); got != "(unavailable)" {
+		t.Error("exposed opaque browser location")
+	}
 }

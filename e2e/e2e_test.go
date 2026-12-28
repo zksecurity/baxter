@@ -43,7 +43,7 @@ func TestE2E_PocketID_And_Keycloak(t *testing.T) {
 		f := newLifecycle(t, pki)
 		pocket := provisionPocketID(t, pki, pocketBackend, "127.0.0.1:"+pocketProxyPort, pocketAPIKey, []string{f.uiOrigin + "/login/callback"})
 		ca := enrolled.Namespace(t, time.Now())
-		plain := f.yaml(pocket.issuerURL, pocket.clientID, "groups", "owner", "", ca, enrolled.Token, "")
+		plain := f.yaml(pocket.issuerURL, pocket.clientID, "groups", pocketOwner, "", ca, enrolled.Token, "")
 		dir := t.TempDir()
 		path := filepath.Join(dir, "baxter.yaml")
 		enrolled.WritePrivateFile(t, path, encryptSOPSConfig(t, []byte(plain), []string{testSymRecipient}, map[string]string{testSymRecipient: lifecyclePassphrase}))

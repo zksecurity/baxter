@@ -550,8 +550,7 @@ func waitForURLContains(t *testing.T, ctx context.Context, substr string, timeou
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	body, _ := chromedp.Run(ctx, chromedp.OuterHTML(chromedp.CSS("body")))
-	t.Fatalf("timed out waiting for URL containing %q (last=%q)\nbody snippet: %.800s", substr, last, body)
+	t.Fatalf("timed out waiting for URL containing %q (last=%q)", substr, loginLocation(last))
 	return ""
 }
 
@@ -592,8 +591,7 @@ func waitAndClickButton(t *testing.T, ctx context.Context, label string, timeout
 		time.Sleep(200 * time.Millisecond)
 	}
 	loc, _ := chromedp.Run(ctx, chromedp.Location())
-	body, _ := chromedp.Run(ctx, chromedp.OuterHTML(chromedp.CSS("body")))
-	t.Fatalf("failed clicking button %q at %s: %v\nbody snippet: %.800s", label, loc, lastErr, body)
+	t.Fatalf("failed clicking button %q at %s: %v", label, loginLocation(loc), lastErr)
 }
 
 func waitForBodyText(t *testing.T, ctx context.Context, want string, timeout time.Duration) string {
@@ -611,7 +609,7 @@ func waitForBodyText(t *testing.T, ctx context.Context, want string, timeout tim
 		time.Sleep(150 * time.Millisecond)
 	}
 	loc, _ := chromedp.Run(ctx, chromedp.Location())
-	t.Fatalf("timed out waiting for text %q at %s; got: %.800s", want, loc, last)
+	t.Fatalf("timed out waiting for text %q at %s; got: %.800s", want, loginLocation(loc), last)
 	return ""
 }
 
