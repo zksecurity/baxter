@@ -6,9 +6,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zksecurity/baxter/internal/testfixture/sockettest"
 )
 
 func TestSourceRequiresACompleteBoundConversation(t *testing.T) {
@@ -31,7 +34,12 @@ func TestSourceRequiresACompleteBoundConversation(t *testing.T) {
 		{"partial", valid[:len(valid)-1], false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			socket := filepath.Join(t.TempDir(), "t3.sock")
+			dir, err := os.MkdirTemp(sockettest.Use(t), "t3-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(dir) })
+			socket := filepath.Join(dir, "t3.sock")
 			ln, err := net.Listen("unix", socket)
 			if err != nil {
 				t.Fatal(err)
