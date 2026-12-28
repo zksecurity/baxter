@@ -90,6 +90,8 @@ var (
 	ErrStaleCutoff         = errors.New("namestore: cutoff must be at least the client durable watermark")
 	ErrReaddCutoff         = errors.New("namestore: re-adding a removed client requires a fresh cutoff beyond prior cutoff and watermark")
 	ErrClientEnrollmentCap = errors.New("namestore: client active enrollment quota exceeded")
+	ErrBound               = errors.New("namestore: external identifier already in use")
+	ErrBadBinding          = errors.New("namestore: invalid external identifier, source or key")
 	ErrNamesExhausted      = errors.New("namestore: no name left to allocate")
 	ErrSnapshotTooLarge    = errors.New("namestore: encoded snapshot exceeds maximum size")
 )
@@ -113,6 +115,8 @@ type ClientRecord struct {
 // Expiry, cutoff, and removal policy are evaluated at request time against the
 // active runtime configuration.
 type EnrollmentRecord struct {
+	ExternalSource     string `json:"external_source,omitempty"`
+	ExternalID         string `json:"external_id,omitempty"`
 	Parent             string `json:"parent,omitempty"`
 	PrincipalID        string `json:"principal_id,omitempty"`
 	PendingSPKI        string `json:"pending_spki,omitempty"`
@@ -124,6 +128,15 @@ type EnrollmentRecord struct {
 	IssuerSPKI         string `json:"issuer_spki"`
 }
 
+// RetiredBinding prevents reuse after revocation or expiry. It carries no
+// certificate, renewal authority or other session state.
+type RetiredBinding struct {
+	Name        string `json:"name"`
+	Client      string `json:"client"`
+	PrincipalID string `json:"principal_id"`
+	LeafSPKI    string `json:"leaf_spki"`
+}
+
 // Snapshot is the on-disk versioned namespace state.
 type Snapshot struct {
 	Version              int                         `json:"version"`
@@ -133,6 +146,7 @@ type Snapshot struct {
 	Slugs                map[string]uint32           `json:"slugs"`
 	Clients              map[string]ClientRecord     `json:"clients"`
 	Enrollments          map[string]EnrollmentRecord `json:"enrollments"`
+	RetiredBindings      map[string]RetiredBinding   `json:"retired_bindings,omitempty"`
 }
 
 func (s *Snapshot) clone() *Snapshot {
@@ -145,6 +159,7 @@ func (s *Snapshot) clone() *Snapshot {
 		Clients:              make(map[string]ClientRecord, len(s.Clients)),
 		Enrollments:          make(map[string]EnrollmentRecord, len(s.Enrollments)),
 	}
+	out.RetiredBindings = maps.Clone(s.RetiredBindings)
 	maps.Copy(out.Slugs, s.Slugs)
 	maps.Copy(out.Clients, s.Clients)
 	maps.Copy(out.Enrollments, s.Enrollments)
@@ -177,6 +192,9 @@ type VerificationReport struct {
 // ReserveParams specifies the identity metadata committed atomically with a
 // name and timestamp reservation before signing.
 type ReserveParams struct {
+	LeafPublicKey  []byte // original public SPKI for the permanent binding
+	ExternalSource string
+	ExternalID     string
 	Parent         string // Authenticated parent enrollment name, empty for a client enrollment.
 	Client         string
 	LeafSPKI       string
@@ -474,6 +492,7 @@ func worstCaseCutoffSnapshotBytes(snap *Snapshot) (int, error) {
 		Slugs:                snap.Slugs,
 		Clients:              make(map[string]ClientRecord, len(snap.Clients)),
 		Enrollments:          snap.Enrollments,
+		RetiredBindings:      snap.RetiredBindings,
 	}
 	for name := range snap.Clients {
 		// "false" (5 bytes) is strictly longer than "true" (4 bytes), and
@@ -606,7 +625,33 @@ func parseAndValidateSnapshot(raw []byte, maxGlobalSlugs, maxSnapshotBytes int) 
 		return nil, "", fmt.Errorf("namestore: enrollment record count (%d active + %d compacted) does not equal total allocated names (%d)", len(snap.Enrollments), snap.CompactedEnrollments, allocatedTotal)
 	}
 
+	seenBindings := map[string]bool{}
+	if uint64(len(snap.RetiredBindings)) > snap.CompactedEnrollments {
+		return nil, "", ErrBadBinding
+	}
+	retiredNames := map[string]bool{}
+	for id, binding := range snap.RetiredBindings {
+		slug, seq, err := agentpki.ValidateName(binding.Name)
+		_, active := snap.Enrollments[binding.Name]
+		_, client := snap.Clients[binding.Client]
+		_, badPrincipal := agentpki.ValidateSPKIDigest(binding.PrincipalID)
+		_, badKey := agentpki.ValidateSPKIDigest(binding.LeafSPKI)
+		if !agentpki.ValidExternalID(id) || err != nil || seq >= snap.Slugs[slug] || active || !client || retiredNames[binding.Name] || badPrincipal != nil || badKey != nil {
+			return nil, "", ErrBadBinding
+		}
+		retiredNames[binding.Name] = true
+		seenBindings[id] = true
+	}
 	for name, enr := range snap.Enrollments {
+		if enr.ExternalSource != "" || enr.ExternalID != "" {
+			if !agentpki.ValidExternalID(enr.ExternalSource) || !agentpki.ValidExternalID(enr.ExternalID) || enr.PrincipalID == "" {
+				return nil, "", ErrBadBinding
+			}
+			if seenBindings[enr.ExternalID] {
+				return nil, "", ErrBound
+			}
+			seenBindings[enr.ExternalID] = true
+		}
 		if snap.Clients[enr.Client].Blocked {
 			return nil, "", ErrClientRemoved
 		}
@@ -1093,6 +1138,8 @@ func (s *Store) LookupEnrollment(name string) (agentpki.IdentityClaims, bool) {
 		return agentpki.IdentityClaims{}, false
 	}
 	return agentpki.IdentityClaims{
+		ExternalSource:     enr.ExternalSource,
+		ExternalID:         enr.ExternalID,
 		Name:               name,
 		Client:             enr.Client,
 		EnrolledAtUnixNano: enr.EnrolledAtUnixNano,
@@ -1102,6 +1149,20 @@ func (s *Store) LookupEnrollment(name string) (agentpki.IdentityClaims, bool) {
 		PendingSPKI:        enr.PendingSPKI,
 		IssuerSPKIDigest:   enr.IssuerSPKI,
 	}, true
+}
+
+// LookupBinding finds an active record when a client never received its
+// assigned name. The caller must still check the client, key and source.
+func (s *Store) LookupBinding(id string) (agentpki.IdentityClaims, bool) {
+	snapshot := s.readSnapshot.Load()
+	if snapshot != nil && id != "" && !s.fenced.Load() {
+		for name, rec := range snapshot.Enrollments {
+			if rec.ExternalID == id {
+				return s.LookupEnrollment(name)
+			}
+		}
+	}
+	return agentpki.IdentityClaims{}, false
 }
 
 // maxEnrollBytes reserves 1/8 of maxSnapshotBytes (2 MiB of 16 MiB by default)
@@ -1177,6 +1238,10 @@ func enrollmentEntryBytes(name string, rec EnrollmentRecord) int {
 		raw, _ := json.Marshal(rec.DisplayName)
 		extra = len(raw) + len("      \"display_name\": ,\n")
 	}
+	if rec.ExternalID != "" {
+		extra += len(rec.ExternalID) + len("      \"external_id\": \"\",\n")
+		extra += len(rec.ExternalSource) + len("      \"external_source\": \"\",\n")
+	}
 	if rec.Parent != "" {
 		extra += len(rec.Parent) + len("      \"parent\": \"\",\n")
 	}
@@ -1187,6 +1252,18 @@ func enrollmentEntryBytes(name string, rec EnrollmentRecord) int {
 		extra += len(rec.PendingSPKI) + len("      \"pending_spki\": \"\",\n")
 	}
 	return extra + 140 + len(name) + len(rec.Client) + digits + len(rec.NonceHex) + len(rec.LeafSPKI) + len(rec.IssuerSPKI)
+}
+
+func (s *Snapshot) retire(name string) {
+	e := s.Enrollments[name]
+	if e.ExternalID != "" {
+		if s.RetiredBindings == nil {
+			s.RetiredBindings = map[string]RetiredBinding{}
+		}
+		s.RetiredBindings[e.ExternalID] = RetiredBinding{Name: name, Client: e.Client, PrincipalID: e.PrincipalID, LeafSPKI: e.LeafSPKI}
+	}
+	delete(s.Enrollments, name)
+	s.CompactedEnrollments++
 }
 
 func activeClientCountWith(clients map[string]ClientRecord, include string) int {
@@ -1213,8 +1290,7 @@ func compactRetiredEnrollments(snap *Snapshot, now time.Time) {
 		cutOff := cRec.Removed || (cRec.HasCutoff && enr.EnrolledAtUnixNano <= cRec.CutoffUnixNano)
 		beyondMax := !now.Before(time.Unix(0, enr.EnrolledAtUnixNano).UTC().Add(maxPossibleIdentityAge))
 		if cutOff || beyondMax {
-			delete(snap.Enrollments, enrName)
-			snap.CompactedEnrollments++
+			snap.retire(enrName)
 		}
 	}
 }
@@ -1229,8 +1305,7 @@ func compactExpiredEnrollments(snap *Snapshot, now time.Time, maxIdentityAge tim
 	compacted := 0
 	for enrName, enr := range snap.Enrollments {
 		if !now.Before(time.Unix(0, enr.EnrolledAtUnixNano).UTC().Add(maxIdentityAge)) {
-			delete(snap.Enrollments, enrName)
-			snap.CompactedEnrollments++
+			snap.retire(enrName)
 			compacted++
 		}
 	}
@@ -1263,8 +1338,15 @@ func (s *Store) checkEnrollmentCapacityLocked(nextSnap *Snapshot, client string)
 				clientEnrollBytes += enrollmentEntryBytes(enrName, enr)
 			}
 		}
+		// Permanent bindings also count against the client's share.
+		for id, binding := range nextSnap.RetiredBindings {
+			if binding.Client == client {
+				raw, _ := json.MarshalIndent(binding, "    ", "  ")
+				clientEnrollBytes += len(id) + len(raw) + len("    \"\": ,\n")
+			}
+		}
 		if clientEnrollBytes > clientShare {
-			return fmt.Errorf("%w: client %q live enrollments (%d bytes) exceed fair share (%d bytes across %d active clients)",
+			return fmt.Errorf("%w: client %q enrollments and permanent bindings (%d bytes) exceed fair share (%d bytes across %d active clients)",
 				ErrClientEnrollmentCap, client, clientEnrollBytes, clientShare, activeClients)
 		}
 	}
@@ -1342,6 +1424,19 @@ func (s *Store) Reserve(params ReserveParams, nowFn func() time.Time) (Reservati
 		}
 	}
 
+	if params.ExternalSource != "" || params.ExternalID != "" {
+		if !agentpki.ValidExternalID(params.ExternalSource) || !agentpki.ValidExternalID(params.ExternalID) || len(params.LeafPublicKey) == 0 || agentpki.SPKIDigest(params.LeafPublicKey) != params.LeafSPKI {
+			return Reservation{}, ErrBadBinding
+		}
+		if _, retired := nextSnap.RetiredBindings[params.ExternalID]; retired {
+			return Reservation{}, ErrBound
+		}
+		for _, old := range nextSnap.Enrollments {
+			if old.ExternalID == params.ExternalID {
+				return Reservation{}, ErrBound
+			}
+		}
+	}
 	slug, err := s.chooseSlug(nextSnap)
 	if err != nil {
 		return Reservation{}, err
@@ -1372,7 +1467,15 @@ func (s *Store) Reserve(params ReserveParams, nowFn func() time.Time) (Reservati
 			return Reservation{}, ErrUnknownRecord
 		}
 	}
+	var principalID string
+	if params.ExternalID != "" {
+		issuer, _ := agentpki.ValidateSPKIDigest(params.IssuerSPKI) // verified at admission
+		principalID = agentpki.ComputePrincipalID(params.Nonce, issuer, params.LeafPublicKey, name, params.Client, nowNs)
+	}
 	nextSnap.Enrollments[name] = EnrollmentRecord{
+		PrincipalID:        principalID,
+		ExternalSource:     params.ExternalSource,
+		ExternalID:         params.ExternalID,
 		Parent:             params.Parent,
 		Client:             params.Client,
 		EnrolledAtUnixNano: nowNs,

@@ -84,8 +84,7 @@ func (s *Store) SetBlocked(client string, blocked bool) error {
 		if blocked {
 			for name, enr := range next.Enrollments {
 				if enr.Client == client {
-					delete(next.Enrollments, name)
-					next.CompactedEnrollments++
+					next.retire(name)
 				}
 			}
 		}
@@ -121,8 +120,7 @@ func (s *Store) DeleteTree(name string) (map[string]bool, error) {
 		for len(queue) > 0 {
 			id := queue[0]
 			queue = append(queue[1:], children[id]...)
-			delete(next.Enrollments, id)
-			next.CompactedEnrollments++
+			next.retire(id)
 			removed[id] = true
 		}
 		return nil

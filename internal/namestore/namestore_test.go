@@ -1043,6 +1043,9 @@ func TestEnrollmentEntryBytesAccuracy(t *testing.T) {
 	}
 	withEnr := base.clone()
 	withEnr.Enrollments["app"] = EnrollmentRecord{
+		ExternalID:         "thread-a",
+		ExternalSource:     "t3:" + strings.Repeat("a", 64),
+		PrincipalID:        "sha256:" + strings.Repeat("b", 64),
 		Client:             "client-a",
 		EnrolledAtUnixNano: 1780315201000000000,
 		NonceHex:           strings.Repeat("a", 32),

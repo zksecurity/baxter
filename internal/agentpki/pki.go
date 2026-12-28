@@ -60,7 +60,10 @@ var (
 // IdentityClaims holds the durable enrollment metadata stored in namestore
 // keyed by certificate CN and bound to the leaf's SPKI and issuer SPKI.
 type IdentityClaims struct {
-	// PrincipalID is pinned by the store at the first key rotation.
+	ExternalSource string
+	ExternalID     string
+	// PrincipalID is pinned at enrollment for a bound agent, otherwise
+	// at the first key rotation.
 	PrincipalID        string
 	PendingSPKI        string
 	Name               string
@@ -134,6 +137,8 @@ func (p BranchPrefix) IsForeignAgentBranch(branch string) bool {
 // Its fields are unexported so authority cannot be forged from headers, IDs, or
 // request bodies.
 type SealedPrincipal struct {
+	externalSource     string
+	externalID         string
 	id                 string
 	client             string
 	name               string
@@ -148,6 +153,8 @@ type SealedPrincipal struct {
 	leafDER            []byte
 }
 
+func (p SealedPrincipal) ExternalSource() string     { return p.externalSource }
+func (p SealedPrincipal) ExternalID() string         { return p.externalID }
 func (p SealedPrincipal) ID() string                 { return p.id }
 func (p SealedPrincipal) Client() string             { return p.client }
 func (p SealedPrincipal) Name() string               { return p.name }
@@ -303,6 +310,20 @@ func ParseNonceHex(raw string) ([16]byte, error) {
 // FloorWholeSecond rounds t down to whole UTC seconds for X.509 validity.
 func FloorWholeSecond(t time.Time) time.Time {
 	return time.Unix(t.Unix(), 0).UTC()
+}
+
+// ValidExternalID restricts opaque identifiers to a short, unambiguous ASCII
+// representation that both sides can compare byte for byte.
+func ValidExternalID(id string) bool {
+	if len(id) == 0 || len(id) > 128 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.:", r)) {
+			return false
+		}
+	}
+	return true
 }
 
 // ValidClientName reports whether name is a valid configured client identifier:
@@ -971,6 +992,8 @@ func VerifyLeafIdentity(leaf, issuer *x509.Certificate, claims IdentityClaims, n
 		return SealedPrincipal{}, errors.New("invalid enrolled principal ID")
 	}
 	return SealedPrincipal{
+		externalSource:     claims.ExternalSource,
+		externalID:         claims.ExternalID,
 		id:                 id,
 		client:             claims.Client,
 		name:               claims.Name,
