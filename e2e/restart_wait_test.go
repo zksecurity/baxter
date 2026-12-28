@@ -4,6 +4,8 @@ package e2e_test
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,9 +58,11 @@ func TestIntegrationWaitAcrossGatewayRestart(t *testing.T) {
 		t.Helper()
 		return runCommand(t, work, append(slices.Clone(env), extra...), gwBin, args...)
 	}
-	if got := runGW([]string{"BX_CLIENT_TOKEN=" + enrolled.Token}, "init"); got.code != 0 || got.err != "" {
-		t.Fatalf("bx init: %+v", got)
+	initResult := runGW([]string{"BX_CLIENT_TOKEN=" + enrolled.Token}, "init")
+	if initResult.code != 0 || initResult.err != "" {
+		t.Fatalf("bx init: %+v", initResult)
 	}
+	agent := extractCLIField(t, initResult.out, "name: ")
 	request := func() {
 		t.Helper()
 		if got := runGW(nil, "request", "--policy", policyPath(t, reviewPolicy)); got.code != 10 || got.err != "" {
@@ -79,12 +83,25 @@ func TestIntegrationWaitAcrossGatewayRestart(t *testing.T) {
 		_ = wait.Wait()
 		close(done)
 	}()
-	// Let bx wait reach its long poll before Baxter goes away: the
-	// Baxter logs bx wait's listing of requests when it has answered it,
-	// and bx wait starts the long poll next. (The poll itself is logged
-	// only when it ends.)
+	// bx wait lists requests before starting the long poll. The listing
+	// is logged on completion, while the poll is only logged when it ends.
+	listed := func() bool {
+		for line := range strings.SplitSeq(proc.logs.String(), "\n") {
+			var event struct {
+				Msg, Method, Route string
+				AgentID            string `json:"agent_id"`
+				Status             int
+			}
+			if json.Unmarshal([]byte(line), &event) == nil && event.Msg == "agent_control" &&
+				event.Method == http.MethodGet && event.Route == "/gw/v1/requests" &&
+				event.AgentID == agent && event.Status == http.StatusOK {
+				return true
+			}
+		}
+		return false
+	}
 	deadline := time.Now().Add(10 * time.Second)
-	for !strings.Contains(proc.logs.String(), `"method":"GET","route":"/gw/v1/requests","principal_id"`) {
+	for !listed() {
 		if time.Now().After(deadline) {
 			t.Fatal("bx wait did not list its requests within 10s")
 		}
