@@ -1067,6 +1067,9 @@ func cleanupStaleRecordTempsLocked(genFD int) {
 // GenerationRecord is the single atomic JSON file storing one generation's
 // certificate, issuer certificate, identity metadata, origin, and creation path.
 type GenerationRecord struct {
+	// A bound workspace can resume only its original enrollment. The
+	// external identifier itself is kept by Baxter.
+	Bound    bool     `json:"bound,omitempty"`
 	GitHosts []string `json:"git_hosts,omitempty"`
 	// The enrollment key is public and binds the stable principal ID.
 	OriginalSPKI   []byte `json:"original_spki,omitempty"`
@@ -1925,12 +1928,16 @@ func generateMLDSA65Key() (*mldsa.PrivateKey, []byte, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("generate ML-DSA-65 key: %w", err)
 	}
+	keyPEM, err := encodePrivateKey(priv)
+	return priv, keyPEM, err
+}
+
+func encodePrivateKey(priv *mldsa.PrivateKey) ([]byte, error) {
 	der, err := x509.MarshalPKCS8PrivateKey(priv)
 	if err != nil {
-		return nil, nil, fmt.Errorf("marshal ML-DSA-65 PKCS#8 key: %w", err)
+		return nil, fmt.Errorf("marshal ML-DSA-65 PKCS#8 key: %w", err)
 	}
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	return priv, keyPEM, nil
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
 }
 
 func parseMLDSA65PrivateKeyPEM(raw []byte) (*mldsa.PrivateKey, error) {

@@ -100,6 +100,8 @@ func (u *UTCTimestamp) UnmarshalYAML(value *yaml.Node) error {
 
 // ClientConfig configures one authenticated agent client.
 type ClientConfig struct {
+	// Derived from the operator's conversation source on enrollment.
+	ExternalSource      string        `yaml:"-"`
 	TokenHash           string        `yaml:"token-hash"`
 	MaxSessions         int           `yaml:"max-sessions,omitempty"`
 	IdentitiesNotBefore *UTCTimestamp `yaml:"identities-not-before,omitempty"`

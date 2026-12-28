@@ -48,7 +48,17 @@ by `bx caps --full` and `bx status`.
 again then reports the existing name (`status: unchanged`) and changes
 nothing; use a different `BX_DIR` for a second identity.
 
-When Baxter rejects the identity (its enrollment expired, its client was
+For a client connected directly to T3, the first enrollment binds the thread
+permanently. `bx` uses `T3CODE_THREAD_ID` automatically. Run `bx init` at
+startup to claim the thread early, or let the first operation enroll.
+Before sending the thread ID, `bx` saves a private pending key. If interrupted,
+run `bx init` again in the same workspace and T3 session to finish enrollment.
+Keep the original workspace. Its key and the bootstrap credential can
+resume the same agent after certificate expiry (`status: resumed`), within
+the original enrollment lifetime. Changing the environment cannot redirect
+an existing enrollment. A retired agent's thread cannot be enrolled again.
+
+For ordinary clients, when Baxter rejects the identity (its enrollment expired, its client was
 cut off or removed, its certificate expired, or the client CA was rotated),
 `bx init` replaces it with a new identity and a new name, and prints
 `bx: Baxter no longer accepts <old> (<reason>); enrolled as <new>`. A
@@ -86,6 +96,13 @@ certificate:
 2. Send `POST /gw/v1/enroll` with `Authorization: Bearer <bootstrap-token>` and
    JSON `{"origin":"https://baxter.example:8443","csr":"<PEM CSR>"}`. The
    response's `name` is the name Baxter chose.
+   For a direct T3 client, `400 external_id_required` means no name was
+   allocated. Include `external_id` with the thread ID on the next POST.
+   Save the private key durably before sending this claim. If the reply
+   is lost, use the same key and `external_id` on the next attempt.
+   Baxter checks for an existing claim before allocating a name.
+   After certificate expiry omit `external_id` and use `resume` with
+   the assigned name and a CSR signed by the current or staged key.
    (`POST /gw/v1/enroll/check` with `{"origin":"..."}` verifies the bootstrap
    token and returns the current client issuer SPKI digest without allocating a
    name.)

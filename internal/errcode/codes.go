@@ -16,6 +16,8 @@ var (
 	ConfigChanged             = define("config_changed")
 	CutoffActive              = define("cutoff_active")
 	EnrollmentExpired         = define("enrollment_expired")
+	ExternalIDBound           = define("external_id_bound")
+	ExternalIDRequired        = define("external_id_required")
 	GithubNotConfigured       = define("github_not_configured")
 	GithubProxyHost           = define("github_proxy_host")
 	GithubProxyOperation      = define("github_proxy_operation")

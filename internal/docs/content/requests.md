@@ -163,7 +163,9 @@ GitHub operation errors below describe the direct API. Native `gh` prints its ow
 | `invalid_pairs`, `too_many_pairs` | Fix the pairs; at most 128 per request. |
 | `locked` | Baxter is locked. Ask the operator to unlock it, then retry. |
 | `unauthorized`, `certificate_invalid` | Workspace is not enrolled or the certificate is wrong. Ask the human; `bx init` if told to. |
-| `certificate_expired`, `issuer_changed`, `client_disabled`, `enrollment_expired`, `invalid_key` | Enrollment ended or its key is not one Baxter accepts. Run `bx init`: it replaces the identity, and you get a new name and no grants. (A 503 `certificate_expired` is a Baxter instance hiccup: retry.) |
+| `certificate_expired`, `issuer_changed`, `client_disabled`, `enrollment_expired`, `invalid_key` | Run `bx init` in the original workspace. An ordinary enrollment gets a fresh name and no grants. A bound T3 enrollment can resume after certificate expiry while the enrollment itself remains valid. Retry a 503 `certificate_expired`. |
+| `external_id_required` | This client requires a T3 thread. Use a current `bx` in the original T3 session. The launcher supplies `T3CODE_THREAD_ID` automatically. |
+| `external_id_bound` | The thread belongs to an existing agent. Use that workspace. If the agent was retired or its key is gone, start a new thread. |
 | `identity_inactive` | Access for this identity was ended. Ask the human. |
 | `cutoff_active` | The Baxter clock is behind. Retry later. |
 | `quota_exceeded` | Baxter cannot enroll more agents for now. Tell the human. |

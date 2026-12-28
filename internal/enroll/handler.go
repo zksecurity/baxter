@@ -215,10 +215,11 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 	// Fast admission check (lock, bearer auth, per-client admission rate limit)
 	// before doing body I/O or CSR verification.
 	var (
-		client     string
-		authOK     bool
-		startEpoch uint64
-		admitErr   *APIError
+		client      string
+		authOK      bool
+		boundClient bool
+		startEpoch  uint64
+		admitErr    *APIError
 	)
 	s.mu.Lock()
 	switch {
@@ -235,7 +236,10 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 		} else {
 			startEpoch = s.state.epoch
 			current := gwcompat.Check(r.Context()) == nil
-			if allowed, retryAfter := s.allowEnrollRateLocked(client, s.state.enrollRateLimit, s.now().UTC(), current); !allowed {
+			boundClient = s.state.clients[client].ExternalSource != ""
+			// A client that needs an ID gets a nonallocating challenge.
+			// Charge the actual attempt below, before verifying the CSR.
+			if allowed, retryAfter := s.allowEnrollRateLocked(client, s.state.enrollRateLimit, s.now().UTC(), current && !boundClient); !allowed {
 				admitErr = &APIError{Status: http.StatusTooManyRequests, Code: errcode.RateLimited, Message: "enrollment rate limit exceeded", RetryAfter: retryAfter}
 			} else if !current {
 				admitErr = upgradeRequired
@@ -260,6 +264,20 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 		s.logOutcome(r.Method, RouteEnroll, client, "", apiErr.Code.String(), start)
 		writeAPIError(w, apiErr)
 		return
+	}
+	if boundClient {
+		if req.ExternalID == "" && req.Resume == "" {
+			writeAPIError(w, &APIError{Status: http.StatusBadRequest, Code: errcode.ExternalIDRequired, Message: "this client requires T3CODE_THREAD_ID for enrollment"})
+			return
+		}
+		s.mu.Lock()
+		allowed, retryAfter := s.allowEnrollRateLocked(client, s.state.enrollRateLimit, s.now().UTC(), true)
+		s.unlock()
+		if !allowed {
+			s.logOutcome(r.Method, RouteEnroll, client, "", errcode.RateLimited.String(), start)
+			writeAPIError(w, &APIError{Status: http.StatusTooManyRequests, Code: errcode.RateLimited, Message: "enrollment rate limit exceeded", RetryAfter: retryAfter})
+			return
+		}
 	}
 	canonOrigin, err := tlsutil.CanonicalizeOrigin(req.Origin)
 	if err != nil {
@@ -363,7 +381,48 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 			apiErr = &APIError{Status: http.StatusServiceUnavailable, Code: errcode.ClockNotAdvanced, Message: "the Baxter clock is not valid for enrollment"}
 			return
 		}
-		nb, na, enrollmentExpiresAt, err := agentpki.ComputeLeafValidity(now, now.UnixNano(), s.state.certLifetime, s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
+		clientCfg := s.state.clients[client]
+		claims := agentpki.IdentityClaims{
+			ExternalSource: clientCfg.ExternalSource, ExternalID: req.ExternalID,
+			Client: client, EnrolledAtUnixNano: now.UnixNano(), Nonce: nonce,
+			LeafSPKIDigest: leafSPKIDigest, IssuerSPKIDigest: s.state.ca.SPKIDigest,
+		}
+		var old agentpki.IdentityClaims
+		var found bool
+		if req.Resume != "" {
+			if req.ExternalID != "" {
+				apiErr = &APIError{Status: http.StatusBadRequest, Code: errcode.InvalidInput, Message: "provide only one enrollment identifier"}
+				return
+			}
+			old, found = s.store.LookupEnrollment(req.Resume)
+		} else if req.ExternalID != "" {
+			// A crash can leave bx with the original key but no name.
+			// Under the same lock as Reserve, check for that exact claim
+			// before allocating anything. Never revive a retired key.
+			old, found = s.store.LookupBinding(req.ExternalID)
+			if found && (old.Client != client || old.ExternalSource != clientCfg.ExternalSource || old.LeafSPKIDigest != leafSPKIDigest) {
+				apiErr = mapReserveError(namestore.ErrBound)
+				return
+			}
+		}
+		if req.Resume != "" || found {
+			// A bootstrap credential and an ID alone can never recover an
+			// enrollment. The verified CSR must use its current or staged key.
+			if !found || old.ExternalID == "" || old.ExternalSource != clientCfg.ExternalSource ||
+				old.Client != client || old.IssuerSPKIDigest != s.state.ca.SPKIDigest ||
+				(old.LeafSPKIDigest != leafSPKIDigest && old.PendingSPKI != leafSPKIDigest) ||
+				clientCfg.IdentitiesNotBefore != nil && old.EnrolledAtUnixNano <= clientCfg.IdentitiesNotBefore.UnixNano() {
+				apiErr = &APIError{Status: http.StatusForbidden, Code: errcode.ClientDisabled, Message: "cannot resume this bound enrollment"}
+				return
+			}
+			if !now.Before(computeEnrollmentExpiresAt(old.EnrolledAtUnixNano, s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)) {
+				apiErr = &APIError{Status: http.StatusForbidden, Code: errcode.EnrollmentExpired, Message: "the bound enrollment has expired"}
+				return
+			}
+			claims = old
+			claims.LeafSPKIDigest = leafSPKIDigest
+		}
+		nb, na, enrollmentExpiresAt, err := agentpki.ComputeLeafValidity(now, claims.EnrolledAtUnixNano, s.state.certLifetime, s.state.maxIdentityAge, s.state.ca.Cert.NotAfter)
 		if err != nil {
 			apiErr = &APIError{Status: http.StatusServiceUnavailable, Code: errcode.IssuerUnavailable, Message: "cannot construct valid leaf lifetime"}
 			return
@@ -373,22 +432,29 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		res, err := s.store.Reserve(namestore.ReserveParams{
-			Client:         client,
-			LeafSPKI:       leafSPKIDigest,
-			IssuerSPKI:     s.state.ca.SPKIDigest,
-			Nonce:          nonce,
-			MaxIdentityAge: s.state.maxIdentityAge,
-		}, func() time.Time { return now })
-		if err != nil {
-			s.handleWriteFailureLocked(err)
-			apiErr = mapReserveError(err)
-			return
+		if !found {
+			res, err := s.store.Reserve(namestore.ReserveParams{
+				LeafPublicKey:  rawLeafSPKI,
+				ExternalSource: claims.ExternalSource,
+				ExternalID:     claims.ExternalID,
+				Client:         client,
+				LeafSPKI:       leafSPKIDigest,
+				IssuerSPKI:     s.state.ca.SPKIDigest,
+				Nonce:          nonce,
+				MaxIdentityAge: s.state.maxIdentityAge,
+			}, func() time.Time { return now })
+			if err != nil {
+				s.handleWriteFailureLocked(err)
+				apiErr = mapReserveError(err)
+				return
+			}
+			claims.Name = res.Name
+			claims.EnrolledAtUnixNano = res.EnrolledAtUnixNano
 		}
 
-		enrolledAt := time.Unix(0, res.EnrolledAtUnixNano).UTC()
+		enrolledAt := time.Unix(0, claims.EnrolledAtUnixNano).UTC()
 		leafPEM, leafCert, err := agentpki.IssueLeaf(s.state.ca, agentpki.LeafParams{
-			Name:      res.Name,
+			Name:      claims.Name,
 			PublicKey: pubKey,
 			Serial:    serialBig,
 			NotBefore: nb,
@@ -398,15 +464,8 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 			apiErr = &APIError{Status: http.StatusInternalServerError, Code: errcode.SigningFailed, Message: "failed to issue client certificate"}
 			return
 		}
-		s.lastIssue = enrolledAt
-		principal, err := agentpki.VerifyLeafIdentity(leafCert, s.state.ca.Cert, agentpki.IdentityClaims{
-			Name:               res.Name,
-			Client:             client,
-			EnrolledAtUnixNano: res.EnrolledAtUnixNano,
-			Nonce:              nonce,
-			LeafSPKIDigest:     leafSPKIDigest,
-			IssuerSPKIDigest:   s.state.ca.SPKIDigest,
-		}, enrolledAt)
+		s.lastIssue = now
+		principal, err := agentpki.VerifyLeafIdentity(leafCert, s.state.ca.Cert, claims, now)
 		if err != nil {
 			apiErr = &APIError{Status: http.StatusInternalServerError, Code: errcode.SigningFailed, Message: "issued leaf failed identity verification"}
 			return
@@ -440,7 +499,7 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 			Name:                principal.Name(),
 			Client:              principal.Client(),
 			PrincipalID:         principal.ID(),
-			Nonce:               hex.EncodeToString(nonce[:]),
+			Nonce:               hex.EncodeToString(claims.Nonce[:]),
 			Certificate:         string(leafPEM),
 			IssuerCert:          string(s.state.ca.CertPEM),
 			IssuerSPKI:          s.state.ca.SPKIDigest,
@@ -462,6 +521,10 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 
 func mapReserveError(err error) *APIError {
 	switch {
+	case errors.Is(err, namestore.ErrBound):
+		return &APIError{Status: http.StatusConflict, Code: errcode.ExternalIDBound, Message: "this thread is already bound to another enrollment. Use the original workspace or start a new thread"}
+	case errors.Is(err, namestore.ErrBadBinding):
+		return &APIError{Status: http.StatusBadRequest, Code: errcode.InvalidInput, Message: "external identifier cannot be used with this client"}
 	case errors.Is(err, namestore.ErrFenced):
 		return &APIError{Status: http.StatusServiceUnavailable, Code: errcode.StoreFenced, Message: "namespace store is fenced pending operator verification"}
 	case errors.Is(err, namestore.ErrWriteRefused):

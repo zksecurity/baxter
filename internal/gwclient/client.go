@@ -284,11 +284,13 @@ type remoteErrorInfo struct {
 // code against skill/ (see RemoteErrorCodes).
 var remoteErrors = []remoteErrorInfo{
 	{http.StatusUnauthorized, errcode.Unauthorized, "authentication required or bootstrap token rejected", false},
-	{http.StatusUnauthorized, errcode.CertificateExpired, "client certificate expired; run \"bx init\" to replace this identity", true},
-	{http.StatusUnauthorized, errcode.IssuerChanged, "client certificate issuer changed; run \"bx init\" to replace this identity", true},
+	{http.StatusUnauthorized, errcode.CertificateExpired, "client certificate expired. Run \"bx init\" in the original workspace", true},
+	{http.StatusUnauthorized, errcode.IssuerChanged, "client certificate issuer changed. Run \"bx init\". A retired T3 enrollment needs a new thread", true},
 	{http.StatusUnauthorized, errcode.CertificateInvalid, "client certificate does not match active enrollment", false},
-	{http.StatusForbidden, errcode.ClientDisabled, "enrollment is disabled; run \"bx init\" to replace this identity", true},
-	{http.StatusForbidden, errcode.EnrollmentExpired, "enrollment has expired; run \"bx init\" to replace this identity", true},
+	{http.StatusForbidden, errcode.ClientDisabled, "enrollment is disabled. Run \"bx init\". A retired T3 enrollment needs a new thread", true},
+	{http.StatusForbidden, errcode.EnrollmentExpired, "enrollment has expired. Run \"bx init\". A retired T3 enrollment needs a new thread", true},
+	{http.StatusBadRequest, errcode.ExternalIDRequired, "this client requires T3CODE_THREAD_ID. Run bx in the original T3 session", true},
+	{http.StatusConflict, errcode.ExternalIDBound, "this thread is permanently bound to another agent. Use the original workspace or start a new thread", true},
 	{http.StatusForbidden, errcode.IdentityInactive, "this identity no longer has active access", false},
 	{http.StatusForbidden, errcode.PermissionDenied, "request denied by Baxter policy", false},
 	{http.StatusForbidden, errcode.GrantMissing, "a matching grant is required", false},
@@ -776,7 +778,7 @@ func openGatewaySessionOnce(ctx context.Context, opts SessionOptions, ws *Worksp
 	// Gate local refusal strictly on the signed leaf certificate's validity.
 	now := nowFn().UTC()
 	if !now.Before(gen.NotAfter) {
-		return nil, withHint(fmt.Errorf("%w at %s; run \"bx init\" to enroll a new identity", ErrCertificateExpired, gen.NotAfter.Format(time.RFC3339)))
+		return nil, withHint(fmt.Errorf("%w at %s. Run \"bx init\" in the original workspace", ErrCertificateExpired, gen.NotAfter.Format(time.RFC3339)))
 	}
 	if now.Before(gen.NotBefore) {
 		return nil, safeSentinel(ErrCertificateNotYetValid, fmt.Sprintf(" until %s", gen.NotBefore.Format(time.RFC3339)))
@@ -1011,6 +1013,7 @@ func verifyAndBuildEnrollRecord(
 	expectedOrigin, expectedIssuerSPKI string,
 	pubKey *mldsa.PublicKey,
 	now time.Time,
+	resume *LoadedGeneration,
 ) (GenerationRecord, time.Time, error) {
 	if resp.Origin != expectedOrigin {
 		return GenerationRecord{}, time.Time{}, errors.New("origin returned by Baxter does not match the request")
@@ -1049,6 +1052,16 @@ func verifyAndBuildEnrollRecord(
 		Nonce:              nonce,
 		IssuerSPKIDigest:   resp.IssuerSPKI,
 	}
+	var original []byte
+	if resume != nil {
+		old := resume.Record
+		if old.Name != resp.Name || old.Client != resp.Client || old.PrincipalID != resp.PrincipalID ||
+			old.IssuerSPKI != resp.IssuerSPKI || old.Nonce != resp.Nonce || !resume.EnrolledAt.Equal(enrolledAt) {
+			return GenerationRecord{}, time.Time{}, errors.New("bound enrollment identity changed in the Baxter response")
+		}
+		claims.PrincipalID = old.PrincipalID
+		original = old.OriginalSPKI
+	}
 	principal, err := agentpki.VerifyEnrolledLeaf(
 		[]byte(resp.Certificate),
 		[]byte(resp.IssuerCert),
@@ -1065,6 +1078,7 @@ func verifyAndBuildEnrollRecord(
 	}
 
 	return GenerationRecord{
+		OriginalSPKI:   original,
 		Version:        recordSchemaVersion,
 		Origin:         resp.Origin,
 		GitHosts:       resp.GitHosts,

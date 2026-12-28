@@ -734,6 +734,7 @@ func (p Peer) CurrentEnrollment() bool {
 	}
 	claims, ok := p.store.LookupEnrollment(p.principal.Name())
 	return ok && claims.Client == p.principal.Client() &&
+		claims.ExternalSource == p.principal.ExternalSource() && claims.ExternalID == p.principal.ExternalID() &&
 		claims.EnrolledAtUnixNano == p.principal.EnrolledAtUnixNano() &&
 		claims.Nonce == p.principal.Nonce() &&
 		claims.LeafSPKIDigest == p.principal.LeafSPKIDigest() &&
@@ -927,7 +928,7 @@ func (s *Service) verifyEnrollmentLocked(leaf *x509.Certificate, now time.Time, 
 	}
 
 	clientCfg, ok := s.state.clients[principal.Client()]
-	if !ok {
+	if !ok || clientCfg.ExternalSource != principal.ExternalSource() {
 		return agentpki.SealedPrincipal{}, &APIError{
 			Status:  http.StatusForbidden,
 			Code:    errcode.ClientDisabled,

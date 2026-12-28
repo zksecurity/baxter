@@ -516,6 +516,8 @@ func initStatus(o gwclient.InitOutcome) string {
 	switch o {
 	case gwclient.InitKept:
 		return "unchanged"
+	case gwclient.InitResumed:
+		return "resumed"
 	case gwclient.InitReplaced:
 		return "replaced"
 	default:

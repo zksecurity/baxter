@@ -29,9 +29,12 @@ const (
 // 450 kbit/s.
 const LogsTransferTimeout = 10 * time.Minute
 
-// EnrollRequest is the JSON body for POST /gw/v1/enroll. Baxter
-// chooses the agent's name and returns it in EnrollResponse.Name.
+// EnrollRequest is the JSON body for POST /gw/v1/enroll. Baxter chooses
+// the agent name. An interrupted first claim may be completed with its
+// original key. Resume reissues a certificate for a known bound name.
 type EnrollRequest struct {
+	Resume             string `json:"resume,omitempty"`
+	ExternalID         string `json:"external_id,omitempty"`
 	Origin             string `json:"origin"`
 	CSR                string `json:"csr"`
 	ExpectedIssuerSPKI string `json:"expected_issuer_spki,omitempty"`

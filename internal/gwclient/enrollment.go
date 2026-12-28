@@ -2,6 +2,7 @@ package gwclient
 
 import (
 	"context"
+	"crypto/mldsa"
 	"errors"
 	"fmt"
 	"io"
@@ -352,6 +353,8 @@ const (
 	// InitReplaced: a rejected (or, with Replace, foreign) identity was
 	// replaced by a new one.
 	InitReplaced
+	// InitResumed reissued a certificate for the same bound identity.
+	InitResumed
 )
 
 // InitResult reports the public metadata of the workspace's enrollment after
@@ -379,9 +382,10 @@ type InitResult struct {
 // which chooses the agent's name. It never replaces an identity Baxter
 // accepts: then it reports that identity and changes nothing (InitKept).
 //
-// With no enrollment, it enrolls with the bootstrap token (InitEnrolled). An
-// enrollment Baxter rejects is replaced (InitReplaced) when the
-// rejection is authoritative:
+// With no enrollment, it enrolls with the bootstrap token (InitEnrolled). A
+// bound enrollment can resume under its existing name and key (InitResumed)
+// while the original enrollment remains valid. Other enrollments Baxter
+// rejects are replaced (InitReplaced) when the rejection is authoritative:
 //   - its signed leaf certificate is locally expired,
 //   - a pinned mTLS probe returns an authoritative server disable/expiry
 //     ((403, client_disabled), (403, enrollment_expired), or
@@ -452,9 +456,25 @@ func enrollWithGateway(
 	endpoint EndpointConfig,
 	token string,
 	expectedIssuerSPKI string,
+	externalID string,
+	resume *LoadedGeneration,
+	claim *pendingClaim,
 	nowFn func() time.Time,
 ) (keyPEM []byte, rec GenerationRecord, enrollmentExpiresAt time.Time, err error) {
-	privKey, keyPEM, err := generateMLDSA65Key()
+	var privKey *mldsa.PrivateKey
+	if resume != nil {
+		privKey = resume.PrivateKey
+		keyPEM, err = encodePrivateKey(privKey)
+		expectedIssuerSPKI = resume.Record.IssuerSPKI
+	} else if claim != nil {
+		keyPEM = claim.Key
+		privKey, err = parseMLDSA65PrivateKeyPEM(keyPEM)
+		if err != nil || externalID == "" {
+			return nil, GenerationRecord{}, time.Time{}, errors.New("invalid pending enrollment key or missing thread ID")
+		}
+	} else {
+		privKey, keyPEM, err = generateMLDSA65Key()
+	}
 	if err != nil {
 		return nil, GenerationRecord{}, time.Time{}, err
 	}
@@ -477,19 +497,34 @@ func enrollWithGateway(
 	}
 	defer bootstrapClient.CloseIdleConnections()
 
-	enrollResp, err := postEnroll(ctx, bootstrapClient, endpoint.Origin.Canonical, token, enrollproto.EnrollRequest{
+	req := enrollproto.EnrollRequest{
 		Origin:             endpoint.Origin.Canonical,
 		CSR:                string(csrPEM),
 		ExpectedIssuerSPKI: expectedIssuerSPKI,
-	})
+	}
+	if resume != nil {
+		req.Resume = resume.Record.Name
+	} else if claim != nil {
+		req.ExternalID = externalID
+	}
+	enrollResp, err := postEnroll(ctx, bootstrapClient, endpoint.Origin.Canonical, token, req)
+	// Only disclose the ID after a pinned gateway requests it and the
+	// caller has durably saved the key. A challenge allocates nothing.
+	if resume == nil && claim == nil && externalID != "" && requiresClaim(err) {
+		if !agentpki.ValidExternalID(externalID) {
+			return nil, GenerationRecord{}, time.Time{}, errors.New("invalid T3CODE_THREAD_ID")
+		}
+		return keyPEM, GenerationRecord{}, time.Time{}, err
+	}
 	if err != nil {
 		return nil, GenerationRecord{}, time.Time{}, err
 	}
 
-	rec, enrollmentExpiresAt, err = verifyAndBuildEnrollRecord(enrollResp, endpoint.Origin.Canonical, expectedIssuerSPKI, privKey.PublicKey(), nowFn().UTC())
+	rec, enrollmentExpiresAt, err = verifyAndBuildEnrollRecord(enrollResp, endpoint.Origin.Canonical, expectedIssuerSPKI, privKey.PublicKey(), nowFn().UTC(), resume)
 	if err != nil {
 		return nil, GenerationRecord{}, time.Time{}, err
 	}
+	rec.Bound = req.ExternalID != "" || resume != nil
 	return keyPEM, rec, enrollmentExpiresAt, nil
 }
 
@@ -498,12 +533,14 @@ func enrollWithGateway(
 //     matches its descriptor, and inspect stateDir read-only. If another init
 //     already published an enrolled workspace while we waited, adopt it. If
 //     stateDir is a non-empty incomplete directory, refuse without writing.
-//  2. Generate keys and perform POST /gw/v1/enroll entirely in memory (no
-//     staging directory exists on disk during any network or lock wait).
-//  3. After Baxter accepts, build the full workspace in a private sibling
+//  2. Generate the key and make the initial request in memory. An ordinary
+//     enrollment returns its certificate. A gateway requiring a permanent
+//     claim instead asks for the thread ID without reserving it.
+//  3. Build the complete enrollment or pending key in a private sibling
 //     stage and atomically rename it into place (RENAME_NOREPLACE / RENAME_EXCL
 //     for a missing destination; plain renameat(2) onto an empty directory),
 //     sync the parent, release the parent lock, and verify via normal discovery.
+//  4. Only now may bx submit a permanent claim with the saved key.
 func initNewWorkspace(
 	ctx context.Context,
 	stateDir string,
@@ -546,24 +583,45 @@ func initNewWorkspace(
 	//   - missing: stage and publish via RENAME_NOREPLACE / RENAME_EXCL;
 	//   - empty 0700 dir: stage and atomically replace via renameat(2);
 	//   - already enrolled (another concurrent init won): release parentLock and adopt;
+	//   - pending claim: complete it with its saved key under the workspace lock;
 	//   - any other non-empty dir: refuse cleanly without modifying anything.
 	replaceEmpty := false
 	existingFD, _, openErr := openDirNoFollow(stateDir, true)
 	if openErr == nil {
 		ws := &Workspace{Path: stateDir, dirFD: existingFD}
+		// Publication writes current before removing the pending file.
+		// Inspect them in the reverse order so a concurrent winner cannot
+		// leave us observing neither.
+		hadClaim := ws.hasPendingClaim()
 		enrolled, enrollErr := ws.hasEnrolledLayout()
 		if enrollErr != nil {
 			_ = ws.Close()
 			return InitResult{}, enrollErr
 		}
-		if enrolled {
+		pending := false
+		if !enrolled && hadClaim {
+			pending, err = ws.hasCompleteLayout()
+			if err != nil {
+				_ = ws.Close()
+				return InitResult{}, err
+			}
+		}
+		if enrolled || pending {
+			// A prior init may have exited after the rename but before the
+			// parent directory sync. Retry that sync before registering.
+			if pending {
+				if err := fsyncParentDirFunc(parentFD); err != nil {
+					_ = ws.Close()
+					return InitResult{}, fmt.Errorf("sync pending workspace: %w", err)
+				}
+			}
 			unlockParent()
 			lock, existing, err := lockAndLoadEnrollment(ctx, ws)
 			if err != nil {
 				_ = ws.Close()
 				return InitResult{}, err
 			}
-			if existing == nil {
+			if existing == nil && !pending {
 				rejectErr := ws.rejectNonWorkspaceDirError()
 				_ = lock.Unlock()
 				_ = ws.Close()
@@ -593,10 +651,12 @@ func initNewWorkspace(
 		warnLeftoverStageDirsAt(opts.Warnings, parentFD, parentDir, baseName)
 	}
 
-	// Generate keys and complete the enrollment POST entirely in memory before
-	// creating any staging directory on disk.
-	keyPEM, rec, enrollmentExpiresAt, err := enrollWithGateway(ctx, endpoint, token, "", nowFn)
-	if err != nil {
+	thread := defaultGetenv(opts.Getenv)("T3CODE_THREAD_ID")
+	keyPEM, rec, enrollmentExpiresAt, err := enrollWithGateway(ctx, endpoint, token, "", thread, nil, nil, nowFn)
+	var claim *pendingClaim
+	if requiresClaim(err) && keyPEM != nil {
+		claim = &pendingClaim{Scope: claimScope(stateDir, endpoint.Origin.Canonical, thread, nil), Key: keyPEM}
+	} else if err != nil {
 		return InitResult{}, err
 	}
 
@@ -671,7 +731,15 @@ func initNewWorkspace(
 		}
 	}
 
-	loaded, err := stageGenerationTracked(staged, stagePath, stateDir, genID, keyPEM, rec)
+	var loaded *LoadedGeneration
+	if claim != nil {
+		err = claim.save(stageFD)
+		if claim.file.name != "" {
+			staged.rootFiles = append(staged.rootFiles, claim.file)
+		}
+	} else {
+		loaded, err = stageGenerationTracked(staged, stagePath, stateDir, genID, keyPEM, rec)
+	}
 	if err != nil {
 		ret := cleanupStage(err)
 		return InitResult{}, &LocalCommitError{
@@ -717,6 +785,30 @@ func initNewWorkspace(
 	}
 	staged.Close()
 
+	// Always attempt the parent sync after rename, including when
+	// post-rename verification failed. Do not send a thread ID until
+	// the key and its directory are durable.
+	syncErr := fsyncParentDirFunc(parentFD)
+	unlockParent()
+	if claim != nil {
+		if err := errors.Join(syncErr, pubErr); err != nil {
+			return InitResult{}, fmt.Errorf("publish pending enrollment: %w", err)
+		}
+		if err := verifyDirPathMatchesStat(stateDir, true, stageSt, false); err != nil {
+			return InitResult{}, err
+		}
+		ws, err := openValidatedExistingWorkspace(stateDir)
+		if err != nil {
+			return InitResult{}, err
+		}
+		lock, current, err := lockAndLoadEnrollment(ctx, ws)
+		if err != nil {
+			_ = ws.Close()
+			return InitResult{}, err
+		}
+		return initExistingWorkspace(ctx, ws, lock, current, endpoint, token, nil, opts, nowFn)
+	}
+
 	res := InitResult{
 		Outcome:             InitEnrolled,
 		WorkspacePath:       stateDir,
@@ -730,10 +822,6 @@ func initNewWorkspace(
 		EnrollmentExpiresAt: enrollmentExpiresAt,
 	}
 
-	// Rename succeeded: ALWAYS attempt the parent sync and keep the published
-	// workspace even if post-rename verification returned an error.
-	syncErr := fsyncParentDirFunc(parentFD)
-	unlockParent()
 	if syncErr != nil {
 		return res, postPublishDurabilityError("sync parent directory", stateDir, loaded.ID, loaded.Record.Name, syncErr)
 	}
@@ -905,6 +993,9 @@ func initExistingWorkspace(
 		return InitResult{}, fmt.Errorf("stat workspace directory %s: %w", ws.Path, err)
 	}
 	wsPath := ws.Path
+	if err := ws.cleanPublishedClaim(existing); err != nil && opts.Warnings != nil {
+		fmt.Fprintf(opts.Warnings, "bx: warning: could not clean up the pending enrollment key (%s)\n", FormatClientError(err))
+	}
 
 	var currentExpect currentPointerExpectation
 	if existing != nil {
@@ -1004,7 +1095,46 @@ func initExistingWorkspace(
 		return InitResult{}, tokenErr
 	}
 
-	keyPEM, rec, enrollmentExpiresAt, err := enrollWithGateway(ctx, endpoint, token, expectedIssuerSPKI, nowFn)
+	var resume *LoadedGeneration
+	if existing != nil && existing.Record.Bound && existing.Record.Origin == endpoint.Origin.Canonical {
+		resume = existing
+	}
+	thread := defaultGetenv(opts.Getenv)("T3CODE_THREAD_ID")
+	var claim *pendingClaim
+	var err error
+	if resume == nil {
+		claim, err = ws.loadClaim()
+		if err != nil {
+			return InitResult{}, err
+		}
+		if existing == nil && claim == nil {
+			return InitResult{}, ws.rejectNonWorkspaceDirError()
+		}
+		if claim != nil {
+			if claim.Scope != claimScope(wsPath, endpoint.Origin.Canonical, thread, existing) {
+				return InitResult{}, errors.New("pending enrollment belongs to a different thread, origin or workspace. Restore the original session")
+			}
+			if err := ws.verifyPathMatchesOpenFDLocked(); err != nil {
+				return InitResult{}, err
+			}
+			if err := fsyncDirFunc(ws.dirFD); err != nil {
+				return InitResult{}, fmt.Errorf("sync pending enrollment: %w", err)
+			}
+		}
+	}
+	keyPEM, rec, enrollmentExpiresAt, err := enrollWithGateway(ctx, endpoint, token, expectedIssuerSPKI, thread, resume, claim, nowFn)
+	if requiresClaim(err) && keyPEM != nil {
+		// Replacing an unbound enrollment. Preserve its current generation
+		// until the new certificate has been verified and published.
+		if err := ws.verifyPathMatchesOpenFDLocked(); err != nil {
+			return InitResult{}, err
+		}
+		claim = &pendingClaim{Scope: claimScope(wsPath, endpoint.Origin.Canonical, thread, existing), Key: keyPEM}
+		if err := claim.save(ws.dirFD); err != nil {
+			return InitResult{}, fmt.Errorf("save pending enrollment: %w", err)
+		}
+		keyPEM, rec, enrollmentExpiresAt, err = enrollWithGateway(ctx, endpoint, token, expectedIssuerSPKI, thread, nil, claim, nowFn)
+	}
 	if err != nil {
 		return InitResult{}, err
 	}
@@ -1047,7 +1177,9 @@ func initExistingWorkspace(
 				NotAfter:            loaded.NotAfter,
 				EnrollmentExpiresAt: enrollmentExpiresAt,
 			}
-			if existing != nil {
+			if resume != nil {
+				res.Outcome = InitResumed
+			} else if existing != nil {
 				res.Outcome = InitReplaced
 				res.PreviousName = existing.Record.Name
 				res.PreviousOrigin = existing.Record.Origin
@@ -1065,6 +1197,11 @@ func initExistingWorkspace(
 		}
 	}
 
+	if claim != nil {
+		if err := claim.remove(ws); err != nil && opts.Warnings != nil {
+			fmt.Fprintf(opts.Warnings, "bx: warning: could not remove the pending enrollment key (%s)\n", FormatClientError(err))
+		}
+	}
 	if err := ws.pruneGenerationsLocked(); err != nil && opts.Warnings != nil {
 		fmt.Fprintf(opts.Warnings, "bx: warning: could not remove old workspace identities (%s)\n", FormatClientError(err))
 	}
@@ -1081,7 +1218,9 @@ func initExistingWorkspace(
 		NotAfter:            loaded.NotAfter,
 		EnrollmentExpiresAt: enrollmentExpiresAt,
 	}
-	if existing != nil {
+	if resume != nil {
+		res.Outcome = InitResumed
+	} else if existing != nil {
 		res.Outcome = InitReplaced
 		res.PreviousName = existing.Record.Name
 		res.PreviousOrigin = existing.Record.Origin
@@ -1519,6 +1658,8 @@ func EnrollmentNotice(res InitResult) string {
 	switch res.Outcome {
 	case InitEnrolled:
 		return fmt.Sprintf("bx: enrolled with Baxter as %s", name)
+	case InitResumed:
+		return fmt.Sprintf("bx: resumed enrollment as %s", name)
 	case InitReplaced:
 		prev := SanitizeDisplayText(res.PreviousName)
 		if errors.Is(res.ReplacedBecause, ErrOriginMismatch) {
