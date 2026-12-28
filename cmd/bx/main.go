@@ -276,7 +276,6 @@ func printTopicHelp(w io.Writer, cmd string) bool {
 	case "init":
 		printInitUsage(w)
 		return true
-		return true
 	case "intent":
 		printIntentUsage(w)
 		return true
