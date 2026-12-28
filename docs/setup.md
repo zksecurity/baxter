@@ -413,11 +413,12 @@ After saving the certificate, `bx` removes the pending file.
 For `auto()` Baxter reads the bound thread in message order from the
 beginning. It follows page and text continuations. If tool activity changes
 the thread timestamp during a multi-page read, Baxter requires a second
-matching message sequence. Only direct web and mobile messages written by
-the user can supply instructions. A failed, incomplete, closed or
-mismatched thread suspends conversation decisions, even when approved
-messages are also configured. The direct reader allows 20 seconds, 512
-reads and 8 MiB of message text per snapshot.
+matching message sequence. Only direct web and mobile user messages can
+supply instructions. When T3 combines an agent's question and the user's
+answer in one such message, Baxter treats both as user input. A failed,
+incomplete, closed or mismatched thread suspends conversation decisions,
+even when approved messages are also configured. Each read has a 20-second
+deadline and allows up to 512 thread calls and 8 MiB of text per snapshot.
 
 ### Long conversations
 

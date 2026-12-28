@@ -2,6 +2,14 @@
 
 Complete example configuration files live in [examples/baxter.yaml](../examples/baxter.yaml) and [examples/.sops.yaml](../examples/.sops.yaml).
 
+## Upgrading from v0.9.0-rc.2
+
+Direct T3 access is optional. Existing rc.2 configurations work unchanged.
+Upgrade both binaries before [enabling direct T3 access](setup.md#direct-t3-connections).
+After the first thread binding, rc.2 cannot read the enrollment snapshot.
+Keep the enrollment store and its checkpoints. See the
+[rc.3 release notes](../release-notes/v0.9.0-rc.3.md) for the upgrade details.
+
 ## Upgrading to v0.9.0-rc.2
 
 Upgrade `baxter` and `bx` together and reinstall the agent skill. Preserve
