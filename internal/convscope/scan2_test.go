@@ -222,11 +222,16 @@ func TestTimeIsUpSoon(t *testing.T) {
 	rule := func(conditions int) string {
 		return "allow() :- created(A, _, _)" + strings.Repeat(", A = A", conditions-1) + "."
 	}
-	if err := Check(rule(maxPremises + 1)); err == nil || !strings.Contains(err.Error(), "conditions") {
-		t.Errorf("a long rule: %v", err)
+	// Verify the limit without racing the interpreter's wall clock. Under
+	// the race detector, parsing 1,500 premises can use the entire budget.
+	for _, n := range []int{maxPremises + 1, 1500} {
+		if err := Check(rule(n)); err == nil || !strings.Contains(err.Error(), "conditions") {
+			t.Errorf("rule with %d conditions: %v", n, err)
+		}
 	}
-	if run := Evaluate(t.Context(), rule(1500), Facts{}, request("gh.read", "a/b", "", "")); run.Allow || !strings.Contains(run.Error, "conditions") {
-		t.Errorf("a long rule ran: %+v", run.Error)
+	run := Evaluate(t.Context(), rule(1500), Facts{}, request("gh.read", "a/b", "", ""))
+	if run.Allow || run.Error != errTimeout.Error() && !strings.Contains(run.Error, "conditions") {
+		t.Errorf("expected a refusal for excess conditions or a timeout, got %q", run.Error)
 	}
 	big := requestinfo.RequestInfo{Permission: "github:actions:write", Operation: "gh.workflow.dispatch", Target: "a/b",
 		Workflow: []byte(`{"id":"1","ref":"main","padding":"` + strings.Repeat("x", maxWorkflow) + `"}`)}
