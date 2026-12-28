@@ -38,6 +38,7 @@ import (
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/namestore"
 	"github.com/zksecurity/baxter/internal/testfixture/quictest"
+	"github.com/zksecurity/baxter/internal/testfixture/sshtest"
 	"github.com/zksecurity/baxter/internal/tlsutil"
 )
 
@@ -66,7 +67,7 @@ func (c *testClock) Advance(d time.Duration) {
 type enrollHarness struct {
 	t      *testing.T
 	clk    *testClock
-	logBuf *bytes.Buffer
+	logBuf *sshtest.SyncBuffer
 	svc    *Service
 	dir    string
 	nsID   string
@@ -96,7 +97,7 @@ func (h *enrollHarness) pickSlug() (string, error) {
 func newEnrollHarness(t *testing.T, baseTime time.Time) *enrollHarness {
 	t.Helper()
 	clk := newTestClock(baseTime)
-	var logBuf bytes.Buffer
+	var logBuf sshtest.SyncBuffer
 	log := auditlog.New(&logBuf, 200)
 
 	dir := filepath.Join(t.TempDir(), "names")
