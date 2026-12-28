@@ -29,6 +29,13 @@ const Client = "test-agent"
 const Token = "gwc_test_enrollment_fixture_0123456789________A"
 const Origin = "https://gateway.internal"
 
+// DatabaseKey is a deterministic 32-byte fixture. Restart tests reuse it.
+const DatabaseKey = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+
+func Database() config.DatabaseConfig {
+	return config.DatabaseConfig{EncryptionKey: secret.New(DatabaseKey)}
+}
+
 // TokenizeKey is a deterministic fixture for tests that enable bx tokenize.
 var TokenizeKey = secret.New("synthetic tokenize key for tests")
 
@@ -52,6 +59,7 @@ func Namespace(t testing.TB, now time.Time) *config.AgentIdentityConfig {
 func Config(t testing.TB, cfg *config.Config, now time.Time) *config.Config {
 	t.Helper()
 	cfg.AgentIdentity = Namespace(t, now)
+	cfg.Database = Database()
 	// Grant lifetime tests advance the clock by several days without running bx.
 	cfg.AgentIdentity.CertLifetime = config.Duration(7 * 24 * time.Hour)
 	cfg.Clients = map[string]config.ClientConfig{
@@ -75,7 +83,7 @@ func YAML(cfg *config.AgentIdentityConfig) string {
 	if cfg.EnrollRateLimit != 0 {
 		yaml += fmt.Sprintf("  enroll-rate-limit: %d\n", cfg.EnrollRateLimit)
 	}
-	return yaml
+	return "\ndatabase:\n  encryption-key: " + DatabaseKey + "\n" + yaml
 }
 
 func CSR(t testing.TB) (*mldsa.PrivateKey, string) {

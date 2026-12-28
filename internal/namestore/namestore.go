@@ -40,18 +40,18 @@ import (
 
 	"github.com/zksecurity/baxter/internal/agentname"
 	"github.com/zksecurity/baxter/internal/agentpki"
+	"github.com/zksecurity/baxter/internal/database"
 )
 
 const (
 	// SnapshotVersion is the on-disk schema version.
 	SnapshotVersion = 1
-	// SnapshotFilename is the canonical snapshot file inside name_state_dir.
+	// SnapshotFilename names the bootstrap snapshot before the first unlock.
 	SnapshotFilename = "snapshot.json"
 	// LockFilename is the process-lifetime flock file inside name_state_dir.
 	LockFilename = "lock"
 	// FencedFilename is the write-ahead dirty/fenced marker written and fsynced
-	// BEFORE mutating snapshot.json and cleared ONLY after snapshot.json and
-	// its directory entry are durably synced.
+	// before a namespace mutation and cleared only after its durable commit.
 	FencedFilename = "fenced"
 	// NamespaceIDPrefix is the required prefix for generated namespace IDs.
 	NamespaceIDPrefix = "ns_"
@@ -59,7 +59,7 @@ const (
 	// DefaultMaxGlobalSlugs caps distinct slugs across a namespace. Once it
 	// is reached, new names reuse a known slug with the next suffix.
 	DefaultMaxGlobalSlugs = 65536
-	// DefaultMaxSnapshotBytes bounds snapshot.json reads and writes (16 MiB).
+	// DefaultMaxSnapshotBytes bounds namespace reads and writes (16 MiB).
 	DefaultMaxSnapshotBytes = 16 << 20
 	// DefaultCompactThreshold is the enrollment count above which Reserve
 	// proactively compacts records past MaxIdentityAge to keep snapshot size
@@ -97,7 +97,7 @@ var (
 )
 
 // ClientRecord holds the durable per-client quota, watermark, cutoff, and
-// removal state committed atomically in snapshot.json. The original fields are always
+// removal state in the namespace snapshot. The original fields are always
 // emitted explicitly (no omitempty) so canonical round-trip validation detects
 // missing, null, or case-mismatched fields while preserving Unix epoch zero.
 type ClientRecord struct {
@@ -335,6 +335,8 @@ func WithNamePicker(pick func() (string, error)) Option {
 
 // Store owns the process-lifetime lock and allocator mutex for one namespace.
 type Store struct {
+	db               *database.Store
+	migrated         bool
 	dir              string
 	lockFile         *os.File
 	maxGlobalSlugs   int
@@ -395,9 +397,9 @@ func validateFileInfo0600(name string, info os.FileInfo) error {
 
 func acquireExclusiveLock(dir string, createExclusive bool) (*os.File, error) {
 	lockPath := filepath.Join(dir, LockFilename)
-	flags := os.O_RDWR | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+	flags := os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC | syscall.O_NONBLOCK
 	if createExclusive {
-		flags |= os.O_CREATE | os.O_EXCL
+		flags |= os.O_RDWR | os.O_CREATE | os.O_EXCL
 	}
 	f, err := os.OpenFile(lockPath, flags, 0o600)
 	if err != nil {
@@ -711,6 +713,18 @@ func parseAndValidateSnapshot(raw []byte, maxGlobalSlugs, maxSnapshotBytes int) 
 }
 
 func readSnapshotFile(dir string, maxBytes int) ([]byte, error) {
+	return readSnapshot(dir, maxBytes, false)
+}
+
+func readSnapshot(dir string, maxBytes int, recoverJournal bool) ([]byte, error) {
+	if _, err := os.Lstat(filepath.Join(dir, database.Filename)); err == nil {
+		if recoverJournal {
+			return database.RecoverNamespace(dir, maxBytes)
+		}
+		return database.Namespace(dir, maxBytes)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
 	snapPath := filepath.Join(dir, SnapshotFilename)
 	f, err := os.OpenFile(snapPath, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
@@ -997,7 +1011,7 @@ func openStore(dir, expectedNamespaceID string, recoveryCP *Checkpoint, opts ...
 		return fail(ErrFenced)
 	}
 
-	raw, err := readSnapshotFile(dir, s.maxSnapshotBytes)
+	raw, err := readSnapshot(dir, s.maxSnapshotBytes, true)
 	if err != nil {
 		return fail(err)
 	}
@@ -1020,6 +1034,8 @@ func openStore(dir, expectedNamespaceID string, recoveryCP *Checkpoint, opts ...
 	}
 
 	s.lockFile = lockFile
+	_, statErr := os.Lstat(filepath.Join(dir, database.Filename))
+	s.migrated = statErr == nil
 	s.snap = snap
 	s.readSnapshot.Store(snap)
 	s.sha256 = digest
@@ -1027,7 +1043,51 @@ func openStore(dir, expectedNamespaceID string, recoveryCP *Checkpoint, opts ...
 	return s, nil
 }
 
-// RecoverWithCheckpoint re-reads snapshot.json from disk under the already-held
+// OpenDatabase upgrades the store under the retained writer lock. Until
+// unlock, the offline namespace tools need only the public checkpoint.
+func (s *Store) OpenDatabase(opts database.Options) (*database.Store, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, ErrClosed
+	}
+	if s.fenced.Load() {
+		return nil, ErrFenced
+	}
+	if s.db != nil {
+		if err := s.db.Close(); err != nil {
+			return nil, err
+		}
+		s.db = nil
+	}
+	raw, _, err := encodeSnapshot(s.snap, s.maxSnapshotBytes)
+	if err != nil {
+		return nil, err
+	}
+	opts.Dir, opts.Namespace = s.dir, s.snap.NamespaceID
+	opts.Fenced = s.fenced.Load
+	db, err := database.Open(opts, raw)
+	if err != nil {
+		return nil, err
+	}
+	s.db, s.migrated = db, true
+	return db, nil
+}
+
+// CloseDatabase forgets the unlock key but retains the namespace lock.
+// The migrated latch forbids any fallback to the unkeyed bootstrap file.
+func (s *Store) CloseDatabase() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil
+	}
+	db := s.db
+	s.db = nil
+	return db.Close()
+}
+
+// RecoverWithCheckpoint re-reads the namespace from disk under the already-held
 // writer flock, verifies all three independent checkpoint fields, clears any
 // persistent dirty/fenced state on exact match, and reconciles the in-memory
 // snapshot. Fails closed without clearing the fence on any mismatch.
@@ -1040,7 +1100,7 @@ func (s *Store) RecoverWithCheckpoint(checkpoint Checkpoint) error {
 	if s.closed {
 		return ErrClosed
 	}
-	raw, err := readSnapshotFile(s.dir, s.maxSnapshotBytes)
+	raw, err := readSnapshot(s.dir, s.maxSnapshotBytes, true)
 	if err != nil {
 		return err
 	}
@@ -1075,13 +1135,17 @@ func (s *Store) Close() error {
 	}
 	s.closed = true
 	s.readSnapshot.Store(nil)
+	var dbErr error
+	if s.db != nil {
+		dbErr = s.db.Close()
+	}
 	if s.lockFile != nil {
 		_ = syscall.Flock(int(s.lockFile.Fd()), syscall.LOCK_UN)
 		err := s.lockFile.Close()
 		s.lockFile = nil
-		return err
+		return errors.Join(dbErr, err)
 	}
-	return nil
+	return dbErr
 }
 
 // Dir returns the absolute state directory path.
@@ -1177,6 +1241,9 @@ func (s *Store) maxEnrollBytes() int {
 }
 
 func (s *Store) persistNextLocked(nextSnap *Snapshot, sizeLimit int) error {
+	if s.migrated && s.db == nil {
+		return ErrWriteRefused
+	}
 	// 1. Check serialized size bound BEFORE touching disk; deterministic capacity
 	//    refusal preserves prior writable state without fencing.
 	data, digest, err := encodeSnapshot(nextSnap, sizeLimit)
@@ -1184,7 +1251,24 @@ func (s *Store) persistNextLocked(nextSnap *Snapshot, sizeLimit int) error {
 		return err
 	}
 
-	// 2. Write-ahead durable dirty fence marker BEFORE mutating snapshot.json.
+	if s.db != nil {
+		var retired []string
+		if s.snap.CompactedEnrollments != nextSnap.CompactedEnrollments {
+			for name := range s.snap.Enrollments {
+				if _, ok := nextSnap.Enrollments[name]; !ok {
+					retired = append(retired, name)
+				}
+			}
+		}
+		return s.db.WriteNamespace(data, retired, func(commit func() error) error {
+			return s.commitUnderFence(nextSnap, data, digest, commit)
+		})
+	}
+	return s.commitUnderFence(nextSnap, data, digest, func() error { return writeSnapshotAtomic(s.dir, s.ops, data) })
+}
+
+func (s *Store) commitUnderFence(nextSnap *Snapshot, data []byte, digest string, commit func() error) error {
+	// 2. Write the durable dirty fence marker before mutating the namespace.
 	//    A definite creation refusal (ErrWriteRefused) leaves disk untouched
 	//    and does not claim a restart-persistent fence; any error after the
 	//    marker exists fences both the running store and fresh Open.
@@ -1197,17 +1281,16 @@ func (s *Store) persistNextLocked(nextSnap *Snapshot, sizeLimit int) error {
 		return fmt.Errorf("%w: %v", ErrFenced, err)
 	}
 
-	// 3. Atomic snapshot temp/fsync/rename/dir-fsync. Any failure or crash here
-	//    leaves the durable fenced marker on disk so both the running store and
-	//    any fresh Open fail closed until checkpoint recovery.
-	if err := writeSnapshotAtomic(s.dir, s.ops, data); err != nil {
+	// 3. Commit under the same fence as the offline namespace format.
+	// The gateway always prepares the database before its first mutation.
+	// Any failure here leaves the fence in place until checkpoint recovery.
+	if err := commit(); err != nil {
 		s.fenced.Store(true)
 		s.fenceErr = err
 		return fmt.Errorf("%w: %v", ErrFenced, err)
 	}
 
-	// 4. Single commit point: snapshot.json and its directory entry are now
-	//    durably synced on disk. Advance in-memory state immediately so memory
+	// 4. The namespace has committed. Advance in-memory state immediately so memory
 	//    and disk match before removing the dirty marker.
 	s.snap = nextSnap
 	s.sha256 = digest

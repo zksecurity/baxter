@@ -94,6 +94,16 @@ func (c *Config) HelperDigest() [32]byte {
 	return c.helperDigest
 }
 
+// WithHelperDisplay returns an immutable copy with the new file fingerprints
+// and presentation metadata, provided the rules and model instructions match.
+// The watcher needs the new file fingerprints even for a purely visual edit.
+func (c Config) WithHelperDisplay(next *Config) Config {
+	if c.Library.Digest() == next.Library.Digest() {
+		c.Library, c.helperDigest = next.Library, next.helperDigest
+	}
+	return c
+}
+
 // ObserveHelpers lets the config watcher detect edits without compiling rules.
 func (c *Config) ObserveHelpers(dir string) ([32]byte, error) {
 	_, digest, err := c.helperFiles(dir)

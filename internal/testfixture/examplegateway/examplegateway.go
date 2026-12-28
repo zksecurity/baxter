@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"math/big"
 	"os"
@@ -34,10 +35,13 @@ func Filled(t testing.TB, root string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var dbKey [32]byte
+	rand.Read(dbKey[:])
 	replacements := []struct {
 		placeholder string
 		value       string
 	}{
+		{"REPLACE_ME_DATABASE_KEY", base64.StdEncoding.EncodeToString(dbKey[:])},
 		{"    REPLACE_ME_CLIENT_CA_CERT_PEM", Indent(string(clientCA.CertPEM), "    ")},
 		{"    REPLACE_ME_CLIENT_CA_KEY_PEM", Indent(string(clientCA.KeyPEM), "    ")},
 		{"    REPLACE_ME_GITHUB_SSH_PRIVATE_KEY", Indent(sshPrivateKeyPEM(t), "    ")},

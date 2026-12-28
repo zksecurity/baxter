@@ -168,13 +168,11 @@ lifetimes:
 # requests:
 #   expiry: 24h
 
-# To enable bx tokenize, put a unique high-entropy string in this SOPS
-# configuration. Baxter trims surrounding whitespace. Keep the same key
-# across restarts. A missing or blank key disables new tokenization.
-# Storing a secret, listing metadata, redemption and deletion are
-# separate policy decisions. A reference grants no access by itself.
-# tokenize:
-#   encryption-key: REPLACE_ME
+# Required. Generate once with openssl rand -base64 32. Keep the same
+# value in SOPS across restarts. For an upgrade, also keep the existing
+# tokenize.encryption-key until Baxter has imported tokenized.v1.
+database:
+  encryption-key: REPLACE_ME_DATABASE_KEY
 
 # GitHub credentials, commit identity, and repository PR policy.
 github:

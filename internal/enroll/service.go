@@ -336,6 +336,9 @@ func (s *Service) lockLocked() {
 			s.postUnlock = append(s.postUnlock, after)
 		}
 	}
+	if s.store != nil {
+		_ = s.store.CloseDatabase()
+	}
 }
 
 func (s *Service) fencedLocked() bool {
@@ -439,11 +442,11 @@ type Issuer struct {
 // Activate publishes enrollment and its consumer's configuration after durable
 // cutoff validation. prepare may read other state under the namespace lock
 // before committing cutoffs. publish must do no I/O and cannot fail.
-func (s *Service) Activate(rc RuntimeConfig, reload bool, prepare func() error, publish func(Issuer)) error {
+func (s *Service) Activate(rc RuntimeConfig, reload bool, prepare func(*namestore.Store) error, publish func(Issuer)) error {
 	return s.activate(rc, reload, nil, prepare, publish)
 }
 
-func (s *Service) activate(rc RuntimeConfig, isReload bool, recoveryCP *namestore.Checkpoint, prepare func() error, onPublish func(Issuer)) error {
+func (s *Service) activate(rc RuntimeConfig, isReload bool, recoveryCP *namestore.Checkpoint, prepare func(*namestore.Store) error, onPublish func(Issuer)) error {
 	s.mu.Lock()
 	startEpoch := s.state.epoch
 	startLockSeq := s.state.lockSeq
@@ -605,7 +608,12 @@ func (s *Service) activate(rc RuntimeConfig, isReload bool, recoveryCP *namestor
 			return ErrLocked
 		}
 		if prepare != nil {
-			if err := prepare(); err != nil {
+			defer func() {
+				if s.state.locked {
+					_ = s.store.CloseDatabase()
+				}
+			}()
+			if err := prepare(s.store); err != nil {
 				return err
 			}
 		}

@@ -6,6 +6,8 @@ import (
 
 func TestHetznerAgentLabelKeysValidation(t *testing.T) {
 	baseYAML := `instance: gw-test
+database:
+  encryption-key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
 owner: alice
 listen:
   addr: 127.0.0.1:8443

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -32,15 +31,12 @@ func TestAWSNativePolicy(t *testing.T) {
 
 // A configuration from before Baxter signed the requests says what to change.
 func TestOldAWSConfig(t *testing.T) {
-	example, err := os.ReadFile("../../examples/baxter.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	example := loadFilledExampleGatewayYAML(t)
 	const role = "  role-arn: arn:aws:iam::123456789012:role/baxter\n"
 	if strings.Count(string(example), role) != 1 {
 		t.Fatal("the example does not have the role once")
 	}
-	_, err = ParseStrict([]byte(strings.Replace(string(example), role, "  templates:\n    ci:\n      role-arn: arn:aws:iam::123456789012:role/ci\n", 1)))
+	_, err := ParseStrict([]byte(strings.Replace(string(example), role, "  templates:\n    ci:\n      role-arn: arn:aws:iam::123456789012:role/ci\n", 1)))
 	if err == nil || !strings.Contains(err.Error(), "Set aws.role-arn") {
 		t.Errorf("templates: %v", err)
 	}

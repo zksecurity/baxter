@@ -136,6 +136,8 @@ func sampleConfigYAML(t *testing.T, githubKeyPEM, signKeyPEM string) []byte {
 	}
 
 	return []byte(`instance: gw1
+database:
+  encryption-key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
 listen:
   addr: 100.64.0.10:8443
   cert: /etc/baxter/tls/cert.pem

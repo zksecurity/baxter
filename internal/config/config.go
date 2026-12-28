@@ -35,6 +35,7 @@ var ErrInvalidDerivedTTL = errors.New("config: lifetimes.derived-ttl (how long a
 // Config is the decrypted Baxter instance configuration (§12a).
 type Config struct {
 	sourceDigest     [32]byte
+	legacyDigest     [32]byte
 	helperDigest     [32]byte
 	expandedPolicies map[string]string
 	Library          *convscope.Library  `yaml:"-"`
@@ -45,6 +46,7 @@ type Config struct {
 	Listen        ListenConfig                         `yaml:"listen"`
 	Agent         AgentConfig                          `yaml:"agent,omitempty"`
 	AgentIdentity *AgentIdentityConfig                 `yaml:"agent-identity,omitempty"`
+	Database      DatabaseConfig                       `yaml:"database"`
 	StatusPage    StatusPageConfig                     `yaml:"status-page"`
 	IDP           IDPConfig                            `yaml:"idp"`
 	Clients       map[string]ClientConfig              `yaml:"clients,omitempty"`
@@ -216,6 +218,7 @@ func parseStrict(plaintext []byte, configDir string) (*Config, error) {
 	h.Write(digest[:])
 	h.Write(plaintext)
 	copy(cfg.sourceDigest[:], h.Sum(nil))
+	cfg.legacyDigest = beforeDatabase(plaintext, doc.Content[0], digest, cfg.sourceDigest)
 	cfg.LoadedAt = time.Now().UTC()
 	return &cfg, nil
 }
@@ -300,6 +303,11 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.Instance) == "" {
 		return cfgval.Required("instance")
 	}
+	key, err := c.Database.Key()
+	if err != nil {
+		return err
+	}
+	clear(key)
 	if err := cfgval.ValidateHostPort("listen.addr", c.Listen.Addr); err != nil {
 		return cfgval.Check("invalid listen.addr configuration", err)
 	}
@@ -460,13 +468,13 @@ func (c *Config) CredentialSummaries() []cfgval.CredentialSummary {
 	return out
 }
 
-// TokenizeConfig controls storage for bx tokenize.
+// TokenizeConfig provides the old key for the one-time tokenized.v1 import.
 type TokenizeConfig struct {
 	EncryptionKey secret.String `yaml:"encryption-key,omitempty"`
 }
 
 // StorageKey preserves internal whitespace, including in multiline keys.
-// A missing or blank key disables new tokenization.
+// Only the legacy importer uses this key.
 func (t TokenizeConfig) StorageKey() secret.String {
 	return secret.New(strings.TrimSpace(t.EncryptionKey.Reveal()))
 }

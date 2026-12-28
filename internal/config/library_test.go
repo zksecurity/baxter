@@ -33,6 +33,16 @@ func TestLoadPolicyLibrary(t *testing.T) {
 	if got, err := first.ObserveHelpers(dir); err != nil || got != first.HelperDigest() {
 		t.Fatal("wrong observed digest")
 	}
+	write(strings.Replace(source, "# @group", "# @risk: low\n# @group", 1))
+	rated, err := parseStrict(plain, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	display := first.WithHelperDisplay(rated)
+	if first.SourceDigest() != rated.SourceDigest() || first.HelperDigest() == rated.HelperDigest() ||
+		display.HelperDigest() != rated.HelperDigest() || display.Library != rated.Library {
+		t.Fatal("ratings should update the display and watcher without changing approval validity")
+	}
 	write("# maintenance(Repo)\ndeny() :- maintenance(Repo), request(\"gh.read\", Repo).")
 	if got, err := first.ObserveHelpers(dir); err != nil || got == first.HelperDigest() {
 		t.Fatal("file edit went unnoticed")

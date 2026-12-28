@@ -410,15 +410,31 @@ claim under the enrollment lock. It returns the same identity if the
 key matches, or registers the saved key if the claim never arrived.
 After saving the certificate, `bx` removes the pending file.
 
-For `auto()` Baxter reads the bound thread in message order from the
-beginning. It follows page and text continuations. If tool activity changes
-the thread timestamp during a multi-page read, Baxter requires a second
-matching message sequence. Only direct web and mobile user messages can
-supply instructions. When T3 combines an agent's question and the user's
-answer in one such message, Baxter treats both as user input. A failed,
-incomplete, closed or mismatched thread suspends conversation decisions,
-even when approved messages are also configured. Each read has a 20-second
-deadline and allows up to 512 thread calls and 8 MiB of text per snapshot.
+For `auto()` the first read starts at the beginning of the bound thread
+and follows T3's page and text continuations. Baxter saves the verified
+messages and cursor encrypted in SQLite. Subsequent checks reread the
+last eight messages and anything newer. The warmed connection belongs
+to that enrollment only. An unchanged short tail takes one HTTP request.
+When the policy agent writes a rule, Baxter checks again before publishing
+it. A new user instruction during the write supersedes the result.
+
+**Send a new message to change or withdraw instructions.** T3 does not
+supply a version for the older prefix. A changed tail or a rewind causes
+a fresh read. Silent edits before the overlap can go undetected.
+For a multi-page read, a moving thread timestamp requires another
+matching sequence. Only direct web and mobile user messages supply
+instructions. If T3 combines a question with the user's answer in a single
+user message, Baxter treats both as user input.
+
+A failed, incomplete, closed or mismatched thread suspends conversation
+decisions even when approved messages are also configured. A first read
+has up to a minute. Subsequent reads and individual RPCs have up to 20
+seconds. A read allows at most 512 thread calls and 8 MiB of text.
+The operational log's `auto_decision` events show the number of reads
+and pages and the time spent fetching, summarizing and writing policy.
+A disconnected caller cannot obtain a grant. A model call already in
+progress can finish the policy update for a later request while the
+session and instructions remain valid.
 
 ### Long conversations
 
@@ -427,10 +443,11 @@ history. Between them Baxter keeps the last three agent or tool messages,
 up to 8,000 characters apiece. When more than 64 KiB of new conversation
 has accumulated, the policy model summarizes older exchanges in batches
 and keeps about 24 KiB of recent exchanges. Each summary call counts
-toward `max-calls-per-minute`. Baxter caches the summary in memory for
-the session, checks its source on reuse and rebuilds it after edits.
-An edit or deletion also keeps the old goal and policy out of the
-next model request. An unchanged prefix lets the model amend both.
+toward `max-calls-per-minute`. Baxter saves the rolling summary with a
+fingerprint of the screened conversation prefix. After restart it
+reuses a matching checkpoint and rebuilds one whose input changed.
+Detected edits or withdrawals also invalidate the old goal and policy
+for the next model request.
 
 The summary provides background. Baxter checks policy quotes against
 original messages and keeps user instructions verbatim. A bare agreement

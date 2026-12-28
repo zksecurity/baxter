@@ -2,9 +2,64 @@
 
 Complete example configuration files live in [examples/baxter.yaml](../examples/baxter.yaml) and [examples/.sops.yaml](../examples/.sops.yaml).
 
+## Database setup and upgrade from v0.9.0-rc.3
+
+Every gateway needs a unique `database.encryption-key` in its encrypted
+configuration, even when agents never store secrets. Generate 32 random
+bytes once with `openssl rand -base64 32`. Put the base64 result in the
+following block, replacing the placeholder. The example SOPS rule
+encrypts this field. Do not mark the block as bootstrap data.
+
+```yaml
+database:
+  encryption-key: REPLACE_ME_DATABASE_KEY
+```
+
+Keep the key, instance name and namespace ID together in your recovery
+plan. A missing, malformed or incorrect key prevents unlock. Changing the
+key in the configuration does not re-encrypt an existing database.
+
+For a **new gateway**, follow the namespace initialization steps below.
+The first successful import converts the bootstrap snapshot to
+`baxter.db` in `agent-identity.name-state-dir`. Baxter owns this directory.
+Use a local filesystem, mode `0700` on the directory and `0600` on files.
+
+For an **existing gateway**, follow these steps.
+
+1. Stop Baxter. Record the output of `baxter verify-namespace` outside
+   the state volume. Make a protected, consistent copy of the complete
+   state directory and matching encrypted configuration.
+2. Add the two lines above at the top level. To carry over live human
+   approvals, keep every other decrypted byte and all policy helpers
+   unchanged, including whitespace. If `tokenized.v1` exists, retain its
+   original `tokenize.encryption-key`. Use a fresh database key.
+3. Upgrade the gateway and `bx`. At unlock, Baxter verifies and imports
+   the old namespace, stored secrets, reference counters and compatible
+   approvals. An unrelated configuration change or an unreadable rc.3
+   approval invalidates the old approval set. Review
+   `approval_snapshot_rejected` and approve again if necessary. A missing
+   or incorrect legacy secret key stops the import and leaves the original
+   files intact.
+4. Once the new database is durable, Baxter removes `snapshot.json`,
+   `approvals.v1` and `tokenized.v1`. A restart can finish interrupted
+   cleanup. Leave all files in place if unlock fails. Unexpected legacy
+   files alongside a completed database are an error.
+5. Check `bx caps` and the History link, then verify the expected
+   stored references. The legacy key is no longer used for storage.
+   Removing it later is a configuration edit that can invalidate human
+   approvals.
+
+Earlier binaries cannot read the database. For a rollback before resuming
+traffic, restore the complete matching pre-upgrade backup. After Baxter
+accepts new work, an old backup can revive revoked authority, restore a
+deleted secret or reissue a name or reference. Compare the independent
+namespace checkpoint before recovery. It covers the namespace only.
+Never delete a SQLite journal by hand, mix files from different snapshots
+or run two writers. Stop the gateway before copying its state.
+
 ## Upgrading from v0.9.0-rc.2
 
-Direct T3 access is optional. Existing rc.2 configurations work unchanged.
+Direct T3 access is optional. Apply the database steps above as well.
 Upgrade both binaries before [enabling direct T3 access](setup.md#direct-t3-connections).
 After the first thread binding, rc.2 cannot read the enrollment snapshot.
 Keep the enrollment store and its checkpoints. See the
@@ -36,10 +91,8 @@ v0.5 client cannot contact a v0.6 server to receive an upgrade message.
    Use `ssh:box1:agent:exec` for commands and shells or
    `ssh:box1:agent:sftp` for file transfers. Install OpenSSH on agents
    that use `bx ssh` or `bx scp`.
-4. To use `bx tokenize`, set a unique high-entropy `tokenize.encryption-key`
-   in SOPS before restarting. Existing v0.5 tokenized values live only in
-   memory and disappear at shutdown. A configuration change also invalidates
-   the saved approvals, so plan for fresh approvals.
+4. Add the required database key as described above. Existing v0.5
+   tokenized values live only in memory and disappear at shutdown.
 5. Install the matching Linux binaries and refresh the agent skill. Unlock
    Baxter and check connectivity from an agent with `bx status`.
 
@@ -530,30 +583,11 @@ toward the snapshot limit and client share. Keep the namespace and its
 checkpoints when upgrading. Once it contains thread bindings, earlier
 versions that cannot read those fields reject the snapshot.
 
-To enable `bx tokenize`, set `tokenize.encryption-key` in the SOPS-encrypted
-config to a unique, high-entropy string. Baxter trims surrounding whitespace.
-Keep internal spaces and line breaks unchanged. An omitted or blank key
-disables new tokenization and leaves any existing file untouched. Restart
-Baxter after adding the key.
-
-Baxter stores encrypted values and metadata in `tokenized.v1` under
-`agent-identity.name-state-dir`. Keep the key, instance name and namespace
-stable while the file exists. A mismatched key or damaged file blocks unlock.
-Restore the original key or recover the file from a trusted copy. Restoring
-an older copy can bring back deleted secrets, and give a number out again that
-a later secret had.
-
-The file also holds the last number that each agent used in a reference, such
-as 3 for `bxref:stored/brisk-otter/3`, and stays when all secrets are deleted.
-So to change the key, delete the stored secrets and all agents that stored one,
-stop Baxter, remove `tokenized.v1`, and start it with the new key. The agents
-enroll again under new names, so no old reference means a new secret. Then
-store the values again.
-
-Baxter before v0.9 cannot read the file once v0.9 has written it. v0.9 reads
-the older format, and its references keep working.
-
-Ordinary policy changes leave the values intact.
+The database stores encrypted values, descriptions and per-agent reference
+counters. Policy rules for `secret.store`, `secret.list`, `secret.redeem` and
+`secret.delete` control access independently. Deleting the last value keeps
+the counter so that a later value gets a new reference. Ordinary policy
+changes leave stored values intact.
 
 Secrets agents store with `bx tokenize` are bounded to 64 MiB globally, with a per-client cap of `64 MiB / configured_clients` and a per-identity cap of 1 MiB and 64 secrets, counted over the secrets an identity stored that are not yet deleted. Like namespace enrollment shares, per-client shares are admission caps rather than reservations: if a new client is added while existing clients hold more than their new share, the new client may be refused until existing secrets are deleted. Stored secrets survive lock, restart and agent revocation. Delete unused ones on the Credentials page (`/secrets`).
 
@@ -597,8 +631,9 @@ published release.
    [policy agent setup](setup.md#policy-agent) if agents should propose
    instructions or use a trusted conversation source.
 
-Baxter stores approved messages and reviewed policies in the encrypted
-`approvals.v1` file under `agent-identity.name-state-dir`. Changes to
-the decrypted configuration between shutdown and startup can invalidate
-this snapshot. Live grants, generated policies, history and decision
-caches start empty. A stored secret requires a fresh policy check on use.
+Owner-approved messages and reviewed policies can survive restart under
+the original enrollment, deadlines and configuration. Baxter restores
+policy history and conversation checkpoints separately. Live grants,
+generated policy authority, pending reviews and decision caches start
+empty. Stored secrets require a fresh policy check on use. Audit logs
+stay in the configured log directory or the in-memory ring.

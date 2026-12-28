@@ -2,6 +2,8 @@ package namestore
 
 import (
 	"errors"
+	"iter"
+	"maps"
 	"math"
 	"strings"
 	"unicode"
@@ -90,6 +92,16 @@ func (s *Store) SetBlocked(client string, blocked bool) error {
 		}
 		return nil
 	})
+}
+
+// EnrollmentNames iterates an immutable snapshot. The caller must still
+// look up the current record before using any information about a name.
+func (s *Store) EnrollmentNames() iter.Seq[string] {
+	snap := s.readSnapshot.Load()
+	if snap == nil || s.fenced.Load() {
+		return maps.Keys(map[string]EnrollmentRecord(nil))
+	}
+	return maps.Keys(snap.Enrollments)
 }
 
 // Parent returns the immutable enrollment link, never an operator label.
