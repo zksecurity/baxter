@@ -55,7 +55,7 @@ func kindOf(atom ast.Atom, i int) string {
 			return "Repository"
 		}
 		return "Owner"
-	case "workspace", "created":
+	case "workspace", "created", "public_repo":
 		if i == 0 {
 			return "Repository"
 		}

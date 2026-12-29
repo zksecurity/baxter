@@ -47,6 +47,7 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 		Decl graphql_arg(Path, Name, Value) bound [/string, /string, /string].
 		Decl graphql_string(Path, Name, Value) bound [/string, /string, /string].
 		Decl gh_owner(Repo, Owner) bound [/string, /string].
+		Decl public_repo(Repo) bound [/string].
 		Decl workspace(Repo) bound [/string].
 		Decl created(Repo, Number, Base) bound [/string, /string, /string].
 	`))
@@ -197,6 +198,9 @@ func evalDatalog(ctx context.Context, yes ast.Atom, info *analysis.ProgramInfo, 
 	if repo, owner, ok := asked.ghOwner(); ok {
 		add("gh_owner", repo, owner)
 	}
+	if asked.publicRepo {
+		add("public_repo", asked.arg(0))
+	}
 	for _, repo := range facts.Repos {
 		add("workspace", strings.ToLower(repo))
 	}
@@ -264,8 +268,8 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 			return fmt.Errorf("%s: rules with a time are not supported", clause)
 		case head.Symbol == "block": // it would do nothing
 			return errors.New("write deny() instead of block()")
-		case head.Symbol == "matches":
-			return errors.New("matches is given by Baxter and cannot be defined")
+		case head.Symbol == "matches" || head.Symbol == "public_repo":
+			return fmt.Errorf("%s is given by Baxter and cannot be defined", head.Symbol)
 		case (head.Symbol == "allow" || head.Symbol == "deny" || head.Symbol == "auto" || head.Symbol == "approval") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)
 		case head.Symbol == "intent":

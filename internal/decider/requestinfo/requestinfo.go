@@ -17,6 +17,9 @@ type RequestInfo struct {
 	Tag         string          `json:"tag,omitempty"`
 	AllowDelete bool            `json:"allow_delete,omitempty"`
 	AllowUpdate bool            `json:"allow_update,omitempty"`
+	// PublicRepo records provider confirmation for this particular read.
+	// It is never taken from an agent or a repository URL.
+	PublicRepo bool `json:"public_repo,omitempty"`
 	GitHubTarget
 	Description        string `json:"description,omitempty"`
 	AgentID            string `json:"agent_id"`

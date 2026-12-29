@@ -103,6 +103,16 @@ func (p Policies) Check() error {
 // NeedsModel reports whether a policy has a rule that a model has to decide.
 func NeedsModel(source string) bool { return defines(source, "auto") }
 
+// UsesPublicRepo includes indirect and negated uses, but ignores examples in
+// comments and string literals. An unreadable policy must never skip a check.
+func UsesPublicRepo(source string) bool {
+	if !strings.Contains(source, "public_repo") {
+		return false
+	}
+	unit, err := parse.Unit(strings.NewReader(source))
+	return err != nil || usedPredicates(unit.Clauses)["public_repo"]
+}
+
 // AllowsApproval reports whether any requests may go to the owner.
 func AllowsApproval(source string) bool { return defines(source, "approval") }
 
@@ -183,8 +193,7 @@ func checkProgram(source string, placeholder bool) error {
 	return nil
 }
 
-// checkUsed refuses a predicate that no decision needs, such as blok().
-func checkUsed(clauses []ast.Clause) error {
+func usedPredicates(clauses []ast.Clause) map[string]bool {
 	used := map[string]bool{"allow": true, "auto": true, "approval": true, "deny": true}
 	for changed := true; changed; {
 		changed = false
@@ -203,6 +212,12 @@ func checkUsed(clauses []ast.Clause) error {
 			}
 		}
 	}
+	return used
+}
+
+// checkUsed refuses a predicate that no decision needs, such as blok().
+func checkUsed(clauses []ast.Clause) error {
+	used := usedPredicates(clauses)
 	decides := false
 	for _, clause := range clauses {
 		name := clause.Head.Predicate.Symbol

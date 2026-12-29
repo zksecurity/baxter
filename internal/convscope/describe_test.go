@@ -12,6 +12,10 @@ func TestDescribe(t *testing.T) {
 	for rule, want := range map[string]string{
 		`allow() :- request("gh.read", "acme/widgets").`:                        "acme/widgets|Read|",
 		`allow() :- request("gh.read", R).`:                                     "|Read|",
+		`allow() :- request("git.fetch", R), public_repo(R).`:                   "|Fetch|",
+		`allow() :- request("gh.read", "a/b"), public_repo("a/b").`:             "a/b|Read if Public|",
+		`allow() :- request("gh.read", R), public_repo("a/b").`:                 "?",
+		`allow() :- request("git.push", R), public_repo(R).`:                    "?",
 		`allow() :- request("git.push", "github.com/acme/widgets", "dev").`:     "github.com/acme/widgets|Push|dev!",
 		`allow() :- request("git.push", "github.com/acme/widgets").`:            "github.com/acme/widgets|Push|!",
 		push + `, matches(B, "agent/ivy/.*").`:                                  "github.com/acme/widgets|Push|agent/ivy/*",

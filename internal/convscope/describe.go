@@ -69,7 +69,7 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 	if clause.Transform != nil || clause.HeadTime != nil {
 		return line, false
 	}
-	var request *ast.Atom
+	var request, public *ast.Atom
 	vars := map[string]*limits{}
 	of := func(t ast.BaseTerm) *limits {
 		v, ok := t.(ast.Variable)
@@ -105,6 +105,11 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 				l.matches = re
 			case "created":
 				made = append(made, p)
+			case "public_repo":
+				if public != nil || len(p.Args) != 1 {
+					return line, false
+				}
+				public = &p
 			default:
 				return line, false
 			}
@@ -175,6 +180,12 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 	}
 
 	name, ok := words(request.Args[0])
+	if public != nil {
+		if len(request.Args) != 2 || !same(public.Args[0], request.Args[1]) ||
+			name != "git.fetch" && name != "gh.read" {
+			return line, false
+		}
+	}
 	if !ok {
 		// request(_, Target) is every operation on it.
 		if v, _ := request.Args[0].(ast.Variable); v.Symbol != "_" || len(request.Args) > 3 {
@@ -225,6 +236,13 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 	}
 	if len(parts) > 0 {
 		line.Target, parts = parts[0], parts[1:]
+	}
+	if public != nil {
+		if line.Target == "" {
+			line.Any = "Any Public Repository"
+		} else {
+			line.Action += " if Public"
+		}
 	}
 	for len(parts) > 0 && parts[len(parts)-1] == "" {
 		parts = parts[:len(parts)-1]

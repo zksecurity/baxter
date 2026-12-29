@@ -174,6 +174,9 @@ func (c call) requestFacts() string {
 	if repo, owner, ok := c.ghOwner(); ok {
 		out.WriteString("gh_owner(" + quoted(repo, owner) + ")\n")
 	}
+	if c.publicRepo {
+		out.WriteString("public_repo(" + quoted(c.arg(0)) + ")\n")
+	}
 	if c.exact != c.op {
 		out.WriteString("operation(" + quoted(c.exact) + ")\n")
 	}

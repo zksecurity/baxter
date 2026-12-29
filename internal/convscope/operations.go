@@ -117,6 +117,7 @@ type call struct {
 	op         string
 	args       []string
 	exact      string                  // which of the reads it is, for operation(Name)
+	publicRepo bool                    // the provider confirmed public visibility for this read
 	selections []requestinfo.Selection // checked independently for a GraphQL document
 	arguments  []requestinfo.Argument  // document table, or this selection’s arguments
 }
@@ -147,6 +148,7 @@ func callOf(req requestinfo.RequestInfo) (call, error) {
 	if c.exact == "" {
 		c.exact = c.op
 	}
+	c.publicRepo = req.PublicRepo && (c.op == "gh.read" || c.op == "git.fetch")
 	return c, nil
 }
 

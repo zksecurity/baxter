@@ -62,6 +62,9 @@ Baxter gives these facts:
   A rule can leave out the last ones, which allows all of them. So does `_` at the end.
 - `workspace(Repo)`
 - `gh_owner(Repo, Owner)` gives the owner of the GitHub repository in the request.
+- `public_repo(Repo)` means the provider confirms public visibility for this `gh.read`
+  or `git.fetch`. Use the same Repo variable as in the request. If the user asks for
+  public repositories only, keep this condition in the rule.
 - `graphql_arg(Path, Name, JSON)` gives an explicit argument of this GraphQL field or
   an ancestor, after resolving variables. `graphql_string(Path, Name, Value)` gives
   the decoded value when it is a string. Argument numbers in the request are only
