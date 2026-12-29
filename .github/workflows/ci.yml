@@ -371,6 +371,13 @@ jobs:
             --cache-dir "${RUNNER_TEMP}/gw-oracle-archives" \
             --dest "${RUNNER_TEMP}/gw-oracle-tools"
 
+      - name: Check T3 delegation and message attribution
+        env:
+          BAXTER_TEST_T3: ${{ runner.temp }}/gw-oracle-tools/bin/t3
+        run: |
+          python3 -B -m unittest discover -s examples/t3
+          scripts/name-failures.sh go test -race -v -tags=e2e -run '^TestIntegrationRealT3$' ./e2e
+
       - name: Install pinned boto3 and botocore
         run: |
           python3 -m venv "${RUNNER_TEMP}/gw-aws-python"

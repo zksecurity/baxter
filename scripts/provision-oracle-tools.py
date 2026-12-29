@@ -417,6 +417,13 @@ def main() -> int:
             archive, source = ensure_verified_archive(tool, cache_dir)
             if archive_type == "tar.gz":
                 install_binary_from_targz(archive, tool["binary_path"], bin_dir / tool["name"])
+            elif archive_type == "t3-tar.gz":
+                # The T3 executable resolves its packaged modules relative to
+                # itself. A bare binary can print its version but cannot serve.
+                runtime = dest_root / "t3-runtime"
+                runtime.mkdir()
+                safe_extract_targz(archive, runtime)
+                (bin_dir / "t3").symlink_to(os.path.relpath(runtime / tool["binary_path"], bin_dir))
             elif archive_type == "zip":
                 install_binary_from_zip(archive, tool["binary_path"], bin_dir / tool["name"])
             elif archive_type == "awscli-zip":

@@ -45,6 +45,17 @@
       "binary_path": "terraform-provider-hcloud_v1.71.0"
     },
     {
+      "name": "t3",
+      "version": "0.1.18",
+      "platform": "linux/amd64",
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-x64.tar.gz",
+      "sha256": "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2",
+      "archive_type": "t3-tar.gz",
+      "binary_path": "t3-linux-x64/t3",
+      "version_args": ["--version"],
+      "version_regex": "^t3 v0\\.1\\.18$"
+    },
+    {
       "name": "gh",
       "version": "2.107.0",
       "platform": "linux/amd64",
