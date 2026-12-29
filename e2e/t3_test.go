@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -23,6 +25,48 @@ import (
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/t3mcp"
 )
+
+// Exercise the host launcher with the T3 CLI's thread metadata. Only these
+// two settings cross the sandbox boundary, never the T3 CLI's credentials.
+func t3Launcher(t *testing.T, root string) func(string) map[string]string {
+	t.Helper()
+	cli := filepath.Join(root, "t3")
+	if err := os.WriteFile(cli, []byte(`#!/usr/bin/python3 -I
+import json, os, sys
+assert sys.argv[1:4] == ["thread", "show", "--base-dir"]
+assert sys.argv[5:8] == ["--messages", "0", "--json"]
+assert "BX_CLIENT_TOKEN" not in os.environ
+current = sys.argv[8]
+parent = {"first-thread": None, "task": "first-thread", "command%3Achild": "task",
+          "sibling": "first-thread", "fork": "first-thread"}[current]
+relation = "fork" if current == "fork" else "subagent" if parent else None
+print(json.dumps({"thread": {"threadId": current, "parentThreadId": parent,
+                              "relationshipToParent": relation}, "messages": []}))
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return launchT3Thread(t, root, cli)
+}
+
+func launchT3Thread(t *testing.T, root, cli string) func(string) map[string]string {
+	t.Helper()
+	helper, err := filepath.Abs("../examples/t3/baxter_t3.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(id string) map[string]string {
+		t.Helper()
+		env := []string{"T3CODE_THREAD_ID=" + id, "BX_T3_ROOT_THREAD_ID=ignored", "BX_DIR=/ignored"}
+		result := runCommand(t, root, env, "/usr/bin/python3", "-I", helper, "--t3", cli,
+			"--base-dir", filepath.Join(root, ".t3"), "--storage", filepath.Join(root, "baxter"))
+		var selection map[string]string
+		if result.code != 0 || json.Unmarshal([]byte(result.out), &selection) != nil || len(selection) != 2 ||
+			selection[gwclient.EnvDir] == "" || selection[gwclient.EnvT3RootThreadID] == "" {
+			t.Fatalf("T3 launcher failed for %s: %s", id, result.err)
+		}
+		return selection
+	}
+}
 
 // Exercise the enrollment and policy protocols between separate bx and
 // Baxter processes. T3 and the policy model are local HTTPS fixtures.
@@ -52,7 +96,7 @@ func TestIntegrationT3Enrollment(t *testing.T) {
 			"thread": map[string]any{"threadId": thread, "updatedAt": at},
 			"items": []any{map[string]any{
 				"itemId": "u", "position": 0, "type": "user_message", "createdBy": "user",
-				"creationSource": "web", "text": instruction, "updatedAt": at,
+				"creationSource": "web", "sourceThreadId": thread, "text": instruction, "updatedAt": at,
 			}},
 			"hasMore": false,
 		}
@@ -104,26 +148,48 @@ policy-agent:
 		return proc
 	}
 	work := t.TempDir()
+	childWork := t.TempDir()
+	launch := t3Launcher(t, root)
+	const child = "command%3Achild"
+	parent, nested, sibling, fork := launch(thread), launch(child), launch("sibling"), launch("fork")
+	if parent[gwclient.EnvT3RootThreadID] != thread || nested[gwclient.EnvT3RootThreadID] != thread ||
+		parent[gwclient.EnvDir] != nested[gwclient.EnvDir] || parent[gwclient.EnvDir] != sibling[gwclient.EnvDir] ||
+		fork[gwclient.EnvDir] == parent[gwclient.EnvDir] || fork[gwclient.EnvT3RootThreadID] != "fork" {
+		t.Fatal("wrong T3 workspace selection")
+	}
 	env := func(dir, id string) []string {
 		return append(runTestEnv(dir, f), "BX_CLIENT_TOKEN="+enrolled.Token, "T3CODE_THREAD_ID="+id)
 	}
 	list := func(id string, want int) {
 		t.Helper()
-		result := runCommand(t, work, env(work, id), bx, "tokenize", "--list")
+		dir, selected := work, parent
+		switch id {
+		case child:
+			dir, selected = childWork, nested
+		case "sibling":
+			dir, selected = t.TempDir(), sibling
+		}
+		settings := env(dir, id)
+		for k, v := range selected {
+			settings = append(settings, k+"="+v)
+		}
+		result := runCommand(t, dir, settings, bx, "tokenize", "--list")
 		if result.code != want || want != 0 && !strings.Contains(result.err, "502 upstream_unavailable") {
 			t.Fatalf("list exited %d, want %d after %d reads and %d model calls: %s", result.code, want, reads.Load(), policies.Load(), result.err)
 		}
 	}
-	// A trusted chain alone cannot satisfy a leaf pin. Correcting the
-	// pin on the same endpoint must preserve the permanent enrollment.
+	// A nested subagent reaches bx first. A trusted chain alone cannot
+	// satisfy a leaf pin. Fixing the pin must preserve that enrollment.
 	proc := start(issuerPin)
-	list(thread, 1)
+	list(child, 1)
 	if reads.Load() != 0 || policies.Load() != 0 {
 		t.Fatal("a mismatched T3 key reached the conversation or the model")
 	}
 	proc.stop()
 	proc = start(issuerPin, leafPin)
+	list(child, 0)
 	list(thread, 0)
+	list("sibling", 0)
 	// A bootstrap credential and the right thread ID cannot stand in for
 	// the workspace certificate, even after the policy has granted access.
 	t.Run("bootstrap cannot use the policy", func(t *testing.T) {

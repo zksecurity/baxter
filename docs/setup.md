@@ -376,7 +376,9 @@ terminates HTTPS on the T3 host and
 
 #### Enroll a thread
 
-Give each thread a private, persistent Baxter workspace. Upgrade `bx`
+Give each independent thread a private, persistent Baxter workspace.
+[Share that workspace with its local subagents](#share-a-t3-enrollment-with-subagents)
+when they should act as the same agent. Upgrade `bx`
 before enabling the integration. An existing unbound identity for the
 selected client needs a fresh enrollment. The first command that needs
 Baxter, or an explicit `bx init`, uses `T3CODE_THREAD_ID` automatically
@@ -423,8 +425,11 @@ supply a version for the older prefix. A changed tail or a rewind causes
 a fresh read. Silent edits before the overlap can go undetected.
 For a multi-page read, a moving thread timestamp requires another
 matching sequence. Only direct web and mobile user messages supply
-instructions. If T3 combines a question with the user's answer in a single
-user message, Baxter treats both as user input.
+instructions. T3 can omit `sourceThreadId` or name the same thread.
+Messages with a sender, another source thread, a subagent marker or
+nonlocal visibility cannot authorize a request. If T3 combines a question
+with the user's answer in a single user message, Baxter treats both as
+user input.
 
 A failed, incomplete, closed or mismatched thread suspends conversation
 decisions even when approved messages are also configured. A first read
@@ -432,9 +437,76 @@ has up to a minute. Subsequent reads and individual RPCs have up to 20
 seconds. A read allows at most 512 thread calls and 8 MiB of text.
 The operational log's `auto_decision` events show the number of reads
 and pages and the time spent fetching, summarizing and writing policy.
+For a successful MCP read, `conversation_user_messages` counts all T3
+user-message entries and `conversation_direct_messages` counts those
+attributed to the user. A relay or delegated task can raise the first
+count alone. A nonzero `conversation_unknown_sources` produces a warning.
+Check the T3 version and run the [compatibility test](#check-t3-compatibility)
+before changing permissions. These counts describe the last complete
+snapshot and contain no message text or identifiers.
+
 A disconnected caller cannot obtain a grant. A model call already in
 progress can finish the policy update for a later request while the
 session and instructions remain valid.
+
+#### Share a T3 enrollment with subagents
+
+Run the [launcher helper](../examples/t3/baxter_t3.py) once per agent
+launch, **on the trusted T3 host before sandboxing**. Use Python 3.10+
+and the T3 CLI for the same local T3 installation. Supply the actual
+`T3CODE_THREAD_ID` from T3 and fixed paths controlled by the operator.
+For example, with the helper from the `bx` archive installed on the host,
+run this command from the launcher.
+
+```sh
+/usr/local/bin/baxter_t3.py --t3 /opt/t3/bin/t3 \
+  --base-dir /home/agent/.t3 --storage /home/agent/.baxter
+```
+
+The helper asks T3 for thread metadata with `t3 thread show --messages 0`.
+It follows only local `subagent` relationships, including nested delegations.
+A fork starts a separate tree. An invalid, closed, moved, remote or
+unresolvable thread stops setup. Do not fall back to a child enrollment.
+
+Parse the JSON result in the launcher. Replace any inherited values for
+both settings. Keep `T3CODE_THREAD_ID` unchanged for tools addressing the
+child.
+
+- `BX_T3_ROOT_THREAD_ID` selects the conversation for the initial claim.
+- `BX_DIR` is `<storage>/<SHA-256 of root ID>/state`. Expose only its
+  private parent directory to the sandbox, at the same absolute path.
+  Bind a checked directory descriptor to avoid symlink races. Keep the
+  other identities, T3 state and T3 credentials outside the sandbox.
+  Any inner tool wrapper must use this selection and skip a second lookup.
+
+Use the parent's existing directory layout when upgrading. If it differs,
+map the resolved root to the original workspace in the trusted launcher.
+Do not copy a key or move an existing claim. The first caller, including a
+child in a separate checkout, enrolls that workspace. A later caller can
+finish an interrupted claim with the saved key. All callers share approvals,
+credentials, audit identity and policy history. The policy agent reads the
+root conversation. A delegated prompt cannot authorize work on its own.
+
+Upgrade `bx` **before** enabling this launcher. A previous client ignores
+the root setting. Without the launcher, `bx` continues using the current
+thread. Sharing needs access to one private workspace on the same host.
+The [first-claim risk](#enroll-a-thread) still applies. Never let an agent
+choose which workspace to mount.
+
+#### Check T3 compatibility
+
+Run this from a Baxter checkout before upgrading T3. It starts an isolated
+loopback server with a temporary home and synthetic messages. It needs no
+live credentials, provider or access to existing conversations. CI runs
+the same check with the pinned T3 distribution.
+
+```sh
+BAXTER_TEST_T3=/opt/t3/bin/t3 go test -count=1 -tags=e2e \
+  -run '^TestIntegrationRealT3$' ./e2e
+```
+
+If T3 changes its storage schema, update the disposable SQL fixture.
+Production uses only the T3 CLI for launch and MCP for conversations.
 
 ### Long conversations
 

@@ -512,7 +512,7 @@ func enrollWithGateway(
 	// caller has durably saved the key. A challenge allocates nothing.
 	if resume == nil && claim == nil && externalID != "" && requiresClaim(err) {
 		if !agentpki.ValidExternalID(externalID) {
-			return nil, GenerationRecord{}, time.Time{}, errors.New("invalid T3CODE_THREAD_ID")
+			return nil, GenerationRecord{}, time.Time{}, errors.New("invalid T3 enrollment ID (T3CODE_THREAD_ID or BX_T3_ROOT_THREAD_ID)")
 		}
 		return keyPEM, GenerationRecord{}, time.Time{}, err
 	}
@@ -651,7 +651,10 @@ func initNewWorkspace(
 		warnLeftoverStageDirsAt(opts.Warnings, parentFD, parentDir, baseName)
 	}
 
-	thread := defaultGetenv(opts.Getenv)("T3CODE_THREAD_ID")
+	thread, err := enrollmentThread(opts.Getenv)
+	if err != nil {
+		return InitResult{}, err
+	}
 	keyPEM, rec, enrollmentExpiresAt, err := enrollWithGateway(ctx, endpoint, token, "", thread, nil, nil, nowFn)
 	var claim *pendingClaim
 	if requiresClaim(err) && keyPEM != nil {
@@ -1099,9 +1102,11 @@ func initExistingWorkspace(
 	if existing != nil && existing.Record.Bound && existing.Record.Origin == endpoint.Origin.Canonical {
 		resume = existing
 	}
-	thread := defaultGetenv(opts.Getenv)("T3CODE_THREAD_ID")
+	thread, err := enrollmentThread(opts.Getenv)
+	if err != nil {
+		return InitResult{}, err
+	}
 	var claim *pendingClaim
-	var err error
 	if resume == nil {
 		claim, err = ws.loadClaim()
 		if err != nil {

@@ -187,7 +187,9 @@ skills, for example in `~/.claude/skills/bx-github-ssh-cloud-access`.
 Each release from v0.5.0 on ships `bx` as `bx_<tag>_linux_<arch>.tar.gz`
 (`amd64` or `arm64`), which holds the `bx` binary,
 the default skill in `skill/` and the alternative intent-first skill in
-`skill-intent-first/`. The commands below verify the download and install
+`skill-intent-first/`. From v0.9.0-rc.6 it also includes the optional
+[`baxter_t3.py` host helper](setup.md#share-a-t3-enrollment-with-subagents).
+The commands below verify the download and install
 `bx` and the selected skill. Set `REPO`, `TAG` and `SIGNER` as above, choose
 `ARCH` for the target host, and set `SKILL_DIR` to the skill directory.
 
@@ -211,6 +213,9 @@ BIN_DIR="/usr/local/bin"
   (cd "$tmp" && sha256sum -c --strict --ignore-missing "$sums")
   tar -xzf "$tmp/$tgz" -C "$tmp" bx
   install -m 0755 "$tmp/bx" "$BIN_DIR/bx"
+  # Optional for a trusted T3 launcher sharing enrollments with subagents.
+  # tar -xzf "$tmp/$tgz" -C "$tmp" baxter_t3.py
+  # install -m 0755 "$tmp/baxter_t3.py" "$BIN_DIR/baxter_t3.py"
   "$BIN_DIR/bx" skill install "$SKILL_DIR"
   # Or for the alternative intent-first skill:
   # "$BIN_DIR/bx" skill install --intent-first "$SKILL_DIR"

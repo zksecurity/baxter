@@ -19,6 +19,22 @@ import (
 // or current generation for a first enrollment until the claim is verified.
 const claimFilename = "pending-claim.json"
 
+// The launcher resolves delegation before exposing just the root's workspace.
+// The ID is only a first-enrollment claim. Never use it to locate a key or
+// change the binding of an enrolled workspace. Keep T3CODE_THREAD_ID intact
+// for tools that need to address the current subagent.
+func enrollmentThread(getenv GetenvFunc) (string, error) {
+	getenv = defaultGetenv(getenv)
+	thread := getenv("T3CODE_THREAD_ID")
+	if root := getenv(EnvT3RootThreadID); root != "" && thread != "" {
+		if getenv(EnvDir) == "" {
+			return "", errors.New("BX_T3_ROOT_THREAD_ID requires the launcher's shared BX_DIR")
+		}
+		return root, nil
+	}
+	return thread, nil
+}
+
 type pendingClaim struct {
 	Scope string `json:"scope"`
 	Key   []byte `json:"key"`

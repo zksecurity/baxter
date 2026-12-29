@@ -30,6 +30,8 @@ const (
 	EnvServerCert = "BX_SERVER_CERT"
 	// EnvDir overrides automatic upward .bx discovery with an absolute path.
 	EnvDir = "BX_DIR"
+	// EnvT3RootThreadID accompanies a shared BX_DIR chosen by the T3 launcher.
+	EnvT3RootThreadID = "BX_T3_ROOT_THREAD_ID"
 	// EnvCeilingDirs is a colon-separated list of absolute directories that stop
 	// upward .bx discovery.
 	EnvCeilingDirs = "BX_CEILING_DIRECTORIES"

@@ -96,8 +96,8 @@ mkdir -p "$out_dir"
 # bx ships as bx_<tag>_linux_<arch>.tar.gz: the bx binary,
 # the default agent skill (skill/SKILL.md and
 # skill/references/), and the alternative intent-first skill
-# (skill-intent-first/SKILL.md and skill-intent-first/references/), staged here
-# first.
+# (skill-intent-first/SKILL.md and skill-intent-first/references/), and
+# the optional host-side T3 launcher helper.
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
@@ -134,10 +134,11 @@ fi
 CGO_ENABLED=0 GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go run ./cmd/bx skill install "${stage}/skill"
 CGO_ENABLED=0 GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go run ./cmd/bx skill install --intent-first "${stage}/skill-intent-first"
 chmod 0755 "${cli_bin}"
+install -m 0755 examples/t3/baxter_t3.py "${stage}/baxter_t3.py"
 find "${stage}/skill" "${stage}/skill-intent-first" -type d -exec chmod 0755 {} +
 find "${stage}/skill" "${stage}/skill-intent-first" -type f -exec chmod 0644 {} +
 
 # Reproducible: entries sorted by name, fixed mtime, owner and modes, and a
 # gzip header without name or timestamp.
 tar --sort=name --format=gnu --owner=0 --group=0 --numeric-owner --mtime=@0 \
-  -C "${stage}" -cf - bx skill skill-intent-first | gzip -n -9 > "${cli_tgz}"
+  -C "${stage}" -cf - bx baxter_t3.py skill skill-intent-first | gzip -n -9 > "${cli_tgz}"

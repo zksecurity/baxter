@@ -51,6 +51,10 @@ nothing; use a different `BX_DIR` for a second identity.
 For a client connected directly to T3, the first enrollment binds the thread
 permanently. `bx` uses `T3CODE_THREAD_ID` automatically. Run `bx init` at
 startup to claim the thread early, or let the first operation enroll.
+If the host shares an enrollment with local T3 subagents, the launcher
+sets `BX_DIR` and `BX_T3_ROOT_THREAD_ID` together. The first caller enrolls
+the root thread. All callers then use the same agent, policy and history,
+including callers in separate worktrees. Leave those settings unchanged.
 Before sending the thread ID, `bx` saves a private pending key. If interrupted,
 run `bx init` again in the same workspace and T3 session to finish enrollment.
 Keep the original workspace. Its key and the bootstrap credential can

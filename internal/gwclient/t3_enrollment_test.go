@@ -184,6 +184,64 @@ func (g *testGateway) t3Options(dir string) InitOptions {
 	}}
 }
 
+// Model two different T3 worktrees with only the root's state directory
+// mounted into each. The delegated task ID isn't a valid Baxter claim.
+func (g *testGateway) t3Worktree(cwd, state, current, root string) InitOptions {
+	env := g.env(state)
+	return InitOptions{Cwd: cwd, Now: g.Now, Getenv: func(k string) string {
+		switch k {
+		case "T3CODE_THREAD_ID":
+			return current
+		case EnvT3RootThreadID:
+			return root
+		}
+		return env(k)
+	}}
+}
+
+func TestT3SubagentEnrollment(t *testing.T) {
+	g := t3Gateway(t, 100)
+	const parent = "parent"
+	child := "thread:delegated-task:command%3A" + strings.Repeat("a", 120)
+	state := filepath.Join(t.TempDir(), "state")
+	// No thread ID on the challenge, only the parent's on the actual claim.
+	g.intercept(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if r.URL.Path == enrollproto.RouteEnroll {
+			var req enrollproto.EnrollRequest
+			body, err := io.ReadAll(r.Body)
+			if err != nil || json.Unmarshal(body, &req) != nil || req.ExternalID != "" && req.ExternalID != parent {
+				t.Error("unexpected T3 enrollment claim")
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		next.ServeHTTP(w, r)
+	})
+	initAt := func(state, current, root string) (InitResult, error) {
+		return Init(t.Context(), g.t3Worktree(t.TempDir(), state, current, root))
+	}
+	if _, err := initAt("", child, parent); err == nil || !strings.Contains(err.Error(), EnvDir) || g.enrollHits.Load() != 0 {
+		t.Fatal("attempted to enroll a parent in a private worktree", err)
+	}
+	first, err := initAt(state, child, parent)
+	if err != nil || first.Outcome != InitEnrolled || first.PrincipalID == "" {
+		t.Fatal("subagent could not claim the parent", err)
+	}
+	for _, current := range []string{parent, "sibling", child} {
+		next, err := initAt(state, current, parent)
+		if err != nil || next.Outcome != InitKept || next.PrincipalID != first.PrincipalID || next.Name != first.Name {
+			t.Fatal("different identity in another worktree", err)
+		}
+	}
+	if g.enrollHits.Load() != 2 {
+		t.Fatal("subagents started extra enrollments")
+	}
+	// Knowing the resolved root still grants no access to its identity.
+	var remote *RemoteAPIError
+	if _, err := initAt(filepath.Join(t.TempDir(), "state"), "unrelated", parent); !errors.As(err, &remote) || remote.Code != errcode.ExternalIDBound {
+		t.Fatal("a different key could take over the parent", err)
+	}
+}
+
 func TestT3DurabilityBeforeClaim(t *testing.T) {
 	g := t3Gateway(t, 100)
 	opts := g.t3Options(t.TempDir())
@@ -206,14 +264,19 @@ func TestT3DurabilityBeforeClaim(t *testing.T) {
 
 func TestT3ConcurrentFirstClaim(t *testing.T) {
 	g := t3Gateway(t, 100)
-	opts := g.t3Options(t.TempDir())
+	state := filepath.Join(t.TempDir(), "state")
 	type result struct {
 		InitResult
 		err error
 	}
 	const attempts = 8
 	out := make(chan result, attempts)
-	for range attempts {
+	for i := range attempts {
+		current := "parent"
+		if i > 0 {
+			current = "thread:delegated-task:command%3A" + strings.Repeat("a", i)
+		}
+		opts := g.t3Worktree(t.TempDir(), state, current, "parent")
 		go func() {
 			r, e := Init(t.Context(), opts)
 			out <- result{r, e}
@@ -303,8 +366,8 @@ func TestT3EnableOnExistingWorkspace(t *testing.T) {
 	}
 }
 
-// Kill an independent bx client after the gateway commits the claim but
-// before the response is sent. The next command only has the on-disk key.
+// Kill the first subagent after the gateway commits the claim but before
+// the response is sent. The parent only has the shared on-disk key.
 func TestT3ProcessInterrupted(t *testing.T) {
 	const child = "BAXTER_TEST_INTERRUPTED_CLAIM"
 	if os.Getenv(child) != "" {
@@ -316,8 +379,9 @@ func TestT3ProcessInterrupted(t *testing.T) {
 		t.Fatalf("client received a response before interruption: %v", err)
 	}
 	g := t3Gateway(t, 100)
-	dir := t.TempDir()
-	opts := g.t3Options(dir)
+	state := filepath.Join(t.TempDir(), "state")
+	opts := g.t3Worktree(t.TempDir(), state, "parent", "parent")
+	subagent := g.t3Worktree(t.TempDir(), state, "thread:delegated-task:command%3Achild", "parent")
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -325,11 +389,11 @@ func TestT3ProcessInterrupted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestT3ProcessInterrupted$")
-	cmd.Dir, cmd.Env = dir, []string{child + "=1"}
+	cmd.Dir, cmd.Env = subagent.Cwd, []string{child + "=1"}
 	// Pass only synthetic gateway settings through a private pipe.
 	settings := map[string]string{}
-	for _, k := range []string{EnvOrigin, EnvServerCert, EnvClientToken, "T3CODE_THREAD_ID"} {
-		settings[k] = opts.Getenv(k)
+	for _, k := range []string{EnvOrigin, EnvServerCert, EnvClientToken, EnvDir, EnvT3RootThreadID, "T3CODE_THREAD_ID"} {
+		settings[k] = subagent.Getenv(k)
 	}
 	input, _ := json.Marshal(settings)
 	cmd.Stdin = bytes.NewReader(input)
@@ -363,7 +427,7 @@ func TestT3ProcessInterrupted(t *testing.T) {
 		t.Fatal("did not interrupt the client at the intended point", err)
 	}
 	g.Advance(time.Second)
-	session, err := OpenGatewaySession(t.Context(), SessionOptions{Cwd: dir, Getenv: opts.Getenv, Now: g.Now, Mode: CallModeControl, Notices: io.Discard})
+	session, err := OpenGatewaySession(t.Context(), SessionOptions{Cwd: opts.Cwd, Getenv: opts.Getenv, Now: g.Now, Mode: CallModeControl, Notices: io.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,20 +443,15 @@ func TestUnconfiguredGatewayDoesNotReceiveT3Identifier(t *testing.T) {
 	g.intercept(func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		if r.URL.Path == enrollproto.RouteEnroll {
 			body, err := io.ReadAll(r.Body)
-			if err != nil || bytes.Contains(body, []byte("external_id")) || bytes.Contains(body, []byte("private-thread")) {
+			if err != nil || bytes.Contains(body, []byte("external_id")) || bytes.Contains(body, []byte("private-thread")) ||
+				bytes.Contains(body, []byte("private-root")) {
 				t.Error("thread data in ordinary enrollment")
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
 		}
 		next.ServeHTTP(w, r)
 	})
-	env := g.env("")
-	got, err := Init(t.Context(), InitOptions{Cwd: t.TempDir(), Now: g.Now, Getenv: func(k string) string {
-		if k == "T3CODE_THREAD_ID" {
-			return "private-thread"
-		}
-		return env(k)
-	}})
+	got, err := Init(t.Context(), g.t3Worktree(t.TempDir(), filepath.Join(t.TempDir(), "state"), "private-thread", "private-root"))
 	if err != nil || got.Outcome != InitEnrolled || g.enrollHits.Load() != 1 {
 		t.Fatalf("ordinary enrollment failed: %v", err)
 	}
