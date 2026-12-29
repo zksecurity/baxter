@@ -184,7 +184,31 @@ func serveFakeBoxConn(ctx context.Context, raw net.Conn, cfg *ssh.ServerConfig) 
 
 func startFakeGitHubAPI(t *testing.T, pki *e2ePKI, token, owner, repo string, repoID int64) string {
 	t.Helper()
+	return startGitRepoAPI(t, pki, token, owner, repo, repoID, func() bool { return false })
+}
+
+func startGitRepoAPI(t *testing.T, pki *e2ePKI, token, owner, repo string, repoID int64, public func() bool) string {
+	t.Helper()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v4/projects/"+owner+"/"+repo {
+			if r.Header.Get("Authorization") != "" || !public() {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": repoID, "path_with_namespace": owner + "/" + repo,
+				"visibility": "public",
+			})
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.RequestURI() == fmt.Sprintf("/api/v4/projects/%d/repository/branches?per_page=1", repoID) {
+			if r.Header.Get("Authorization") != "" || !public() {
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprint(w, `[{"name":"main","commit":{"id":"3a032238ef0bc1628516b18abbf34472d03c1a58"}}]`)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -195,10 +219,16 @@ func startFakeGitHubAPI(t *testing.T, pki *e2ePKI, token, owner, repo string, re
 			return
 		}
 		if r.Method == http.MethodGet && strings.EqualFold(r.URL.Path, "/repos/"+owner+"/"+repo) {
+			visibility := "private"
+			if public() {
+				visibility = "public"
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":             repoID,
 				"full_name":      owner + "/" + repo,
 				"default_branch": "main",
+				"visibility":     visibility,
+				"private":        visibility != "public",
 			})
 			return
 		}

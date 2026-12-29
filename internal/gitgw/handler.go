@@ -580,9 +580,9 @@ func (h *Handler) watchAuthorization(
 	current := initial
 	ticker := time.NewTicker(h.recheckInterval)
 	defer ticker.Stop()
-	// The operation already confirmed the repository. A check that asked GitHub
+	// The operation already confirmed the repository. A check that asked the provider
 	// again would keep this loop from noticing that the grant or session ended.
-	checkCtx := credservice.WithKnownRepo(credservice.WithoutGrantActivity(ctx), pair.Target.String(), initial.RepoID)
+	checkCtx := initial.WithKnownRepo(credservice.WithoutGrantActivity(ctx))
 
 	for {
 		var expC <-chan time.Time
@@ -621,7 +621,7 @@ func (h *Handler) watchAuthorization(
 		}
 		stopExpiry()
 		next, err := h.authorizeExec(checkCtx, sessionID, pair)
-		if err != nil || next.RepoID != initial.RepoID {
+		if err != nil || !initial.SameGitAccess(next) {
 			endOp()
 			return
 		}
@@ -653,7 +653,7 @@ func (h *Handler) verifyRepoIdentity(ctx context.Context, req sshgw.GitExecReque
 	}
 	pair := parsed.pair()
 	current, err := h.authorizeExec(ctx, req.SessionID, pair)
-	if err == nil && current.RepoID == auth.RepoID {
+	if err == nil && auth.SameGitAccess(current) {
 		return true
 	}
 	var reason auditlog.DenialCode
@@ -661,6 +661,8 @@ func (h *Handler) verifyRepoIdentity(ctx context.Context, req sshgw.GitExecReque
 	var missing *credservice.MissingGrantError
 	cause, repoFailed := credservice.RepositoryCauseOf(err)
 	switch {
+	case err == nil && (current == nil || current.RepoID == auth.RepoID):
+		reason, message = auditlog.DenialAccessCheckFailed, "Baxter: repository access changed, retry"
 	case err == nil:
 		// Access still holds, but the name now resolves to another
 		// repository ID: no grant pins the old one.
@@ -1345,6 +1347,8 @@ func authFailure(err error) (auditlog.DenialCode, string) {
 		return auditlog.DenialConfigChanged, "Baxter: Git configuration changed; retry"
 	case errors.Is(err, credservice.ErrPolicyUnavailable):
 		return auditlog.DenialAccessCheckFailed, credservice.PolicyUnavailableMessage
+	case errors.Is(err, gitpolicy.ErrGitLabLookup):
+		return auditlog.DenialRepoLookupFailed, "Baxter: could not check GitLab repository visibility"
 	case errors.Is(err, credservice.ErrInvalidSession), errors.Is(err, credservice.ErrClosed):
 		return auditlog.DenialSessionNotLive, "Baxter: session ended"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

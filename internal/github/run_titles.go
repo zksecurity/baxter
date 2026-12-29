@@ -96,12 +96,12 @@ func linkedRead(ctx context.Context, pair grants.Pair) context.Context {
 
 // relatedReads reports what else the caller of an operation on root may read.
 // It never triggers a grant.
-func (r *projectReader) relatedReads(root *credservice.AuthorizationResult, slug string) policy.RelatedAuthorizer {
+func (r *projectReader) relatedReads(root *credservice.AuthorizationResult) policy.RelatedAuthorizer {
 	type read struct {
 		pair grants.Pair
 		id   int64
 	}
-	ctx := credservice.WithoutAutoDecide(credservice.WithKnownRepo(r.ctx, slug, root.RepoID))
+	ctx := credservice.WithoutAutoDecide(root.WithKnownRepo(r.ctx))
 	checked := make(map[read]bool)
 	return func(pair grants.Pair, repoID int64) (bool, error) {
 		key := read{pair, repoID}

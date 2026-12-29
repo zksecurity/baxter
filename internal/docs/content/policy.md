@@ -49,6 +49,26 @@ GitHub API operations use `gh.` independently of the command that made
 the request. `gh_owner(Repo, Owner)` supplies the owner of the GitHub
 repository on a recognized repository request.
 
+To allow public repository reads without a prompt, put these rules in the
+client policy. Each rule is independent.
+
+```prolog
+allow() :- request("git.fetch", R), public_repo(R).
+allow() :- request("gh.read", R), public_repo(R).
+```
+
+For `git.fetch`, R includes the host. For `gh.read`, R is `owner/repo`.
+GitHub must confirm public visibility for that repository. A GitLab SSH
+host configured with `gitlab-api-url` can also supply `public_repo(R)`
+for a fetch when its project and repository are both public. Changes to
+visibility take effect on the next operation, even if a grant is still
+live. A missing fact means Baxter has no proof of public visibility.
+
+These are authenticated reads of public repositories. A `gh.read` can
+include information visible to the configured account, such as CI logs.
+The rules give no access to arbitrary REST or GraphQL requests, account
+listings, writes or signing.
+
 The built-in helpers are ordinary Datalog. You can use
 `gh_read_repo("acme/widgets").` for one repository, or
 `gh_read_owner("acme").` to list and read that owner's repositories.

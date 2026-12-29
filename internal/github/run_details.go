@@ -108,7 +108,7 @@ func (r *viewReader) runPullRequest(reader *projectReader, run ghWorkflowRun) in
 		return 0
 	}
 	slug := r.owner + "/" + r.repo
-	ctx := credservice.WithoutAutoDecide(credservice.WithKnownRepo(r.ctx, slug, r.auth.RepoID))
+	ctx := credservice.WithoutAutoDecide(r.auth.WithKnownRepo(r.ctx))
 	pr, err := r.service.authorizeRepositoryRead(ctx, reader.identity, githubpolicy.PermPullRequestsRead, r.tool, slug, 0)
 	if err != nil || pr.auth.RepoID != r.auth.RepoID || pr.auth.SessionID != r.auth.SessionID {
 		return 0

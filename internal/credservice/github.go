@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/agentpki"
+	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -175,20 +177,37 @@ func matchesRepoBinding(g *grantState, pair grants.Pair, repoID int64) bool {
 	return repoID == 0 || g.repoBindings[repoSlug(pair)].id == repoID
 }
 
-func (c *memoryCore) resolveRepo(ctx context.Context, slug string, resolver githubpolicy.RepoIdentityResolver) (githubpolicy.RepoIdentity, error) {
+func (c *memoryCore) resolveRepo(ctx context.Context, slug string, cfg *config.Config, resolver githubpolicy.RepoIdentityResolver, gitLabAPIURL string) (knownRepo, error) {
+	known, _ := ctx.Value(knownRepoKey{}).(knownRepo)
+	if known.source == cfg && strings.EqualFold(known.slug, slug) {
+		return known, nil
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(c.baseCtx, cancel)
 	defer stop()
 	defer cancel()
+	known = knownRepo{slug: slug, source: cfg}
+	if gitLabAPIURL != "" {
+		// Like other custom SSH remotes, GitLab is authorized by host/path.
+		// Its project ID is not a GitHub repository ID.
+		_, path, _ := strings.Cut(slug, "/")
+		public, err := gitpolicy.GitLabPublic(ctx, gitLabAPIURL, path)
+		if err != nil {
+			return knownRepo{}, err
+		}
+		known.public = public
+		return known, nil
+	}
 	resolved, err := resolver(ctx, slug)
 	c.usage.record("github_token", c.now())
 	if err != nil {
-		return githubpolicy.RepoIdentity{}, &RepositoryError{Repository: slug, Cause: lookupCause(err), Err: err}
+		return knownRepo{}, &RepositoryError{Repository: slug, Cause: lookupCause(err), Err: err}
 	}
 	if resolved.ID <= 0 {
-		return githubpolicy.RepoIdentity{}, &RepositoryError{Repository: slug, Cause: RepositoryLookupFailed, Err: githubpolicy.ErrInvalidRepoResponse}
+		return knownRepo{}, &RepositoryError{Repository: slug, Cause: RepositoryLookupFailed, Err: githubpolicy.ErrInvalidRepoResponse}
 	}
-	return resolved, nil
+	known.id, known.public = resolved.ID, resolved.Public
+	return known, nil
 }
 
 // lookupCause classifies a failed repository lookup. A rate limit comes
@@ -215,6 +234,10 @@ func lookupCause(err error) RepositoryCause {
 // kind and HTTP status (0 for none). The repository name is the caller's
 // and stays out.
 func (c *memoryCore) queueRepoCheckFailedLocked(principal agentpki.SealedPrincipal, err error) {
+	if errors.Is(err, gitpolicy.ErrGitLabLookup) {
+		c.queueWarnLocked("gitlab_repo_check_failed", "agent_id", principal.Name(), "client", principal.Client())
+		return
+	}
 	cause, _ := RepositoryCauseOf(err)
 	kind, status := githubpolicy.LookupFailure(err)
 	c.queueWarnLocked("github_repo_check_failed", "agent_id", principal.Name(), "principal_id", principal.ID(), "client", principal.Client(),
@@ -279,23 +302,45 @@ func (src authoritySource) slotLocked(now time.Time) (*sessionState, agentpki.Se
 type knownRepoKey struct{}
 
 type knownRepo struct {
-	slug string
-	id   int64
+	slug   string
+	id     int64
+	public bool
+	source *config.Config
 }
 
-// WithKnownRepo lets further authorizations of the same request on slug use
-// the repository ID its first one resolved, instead of asking GitHub again.
-func WithKnownRepo(ctx context.Context, slug string, id int64) context.Context {
-	return context.WithValue(ctx, knownRepoKey{}, knownRepo{slug, id})
+// WithKnownRepo shares the verified identity and visibility with related
+// checks in this operation. Callers cannot attach the result to another name.
+func (r *AuthorizationResult) WithKnownRepo(ctx context.Context) context.Context {
+	return context.WithValue(ctx, knownRepoKey{}, r.repo)
 }
 
-// The name index is just a prefilter. Do not query GitHub on behalf of
+// SameGitAccess guards the handoff from authorization to the SSH relay.
+// If the repository changed while the first grant was being obtained, a
+// second, independently valid grant must not keep the original one alive.
+func (r *AuthorizationResult) SameGitAccess(next *AuthorizationResult) bool {
+	return next != nil && r.RepoID == next.RepoID && r.repo.public == next.repo.public
+}
+
+func (c *memoryCore) usesPublicRepoLocked(s *sessionState, now time.Time) bool {
+	if convscope.UsesPublicRepo(c.cfg.ClientPolicy(s.client)) {
+		return true
+	}
+	for _, it := range s.intents {
+		if it.isLive(now) && convscope.UsesPublicRepo(it.policy) {
+			return true
+		}
+	}
+	return false
+}
+
+// The name index is just a prefilter. Do not query providers on behalf of
 // an unauthorized call, or hold the core lock during the query. Multiple
 // pairs are used only for one Git push and all name the same repository.
 // Each operation must pass the applicable client policy.
 func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair, src authoritySource, admitPush bool) (*AuthorizationResult, error) {
 	slug := repoSlug(pairs[0])
 	checkRepo := githubpolicy.IsPermission(pairs[0].Permission)
+	checkVisibility := githubpolicy.IsReadPermission(pairs[0].Permission)
 	remote := gitpolicy.IsPermission(pairs[0].Permission)
 	if checkRepo {
 		for i := range pairs {
@@ -308,6 +353,17 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 	}
 	if admitPush {
 		findGrant = c.findGitPushGrantLocked
+	}
+	// The name prefilter and the immutable-ID check must include both
+	// visibility states. Only the exact state can authorize the final use.
+	findByName := func(s *sessionState, pair grants.Pair, now time.Time) *grantState {
+		g := findGrant(s, pair, now, 0)
+		if g == nil && checkVisibility {
+			op := operationFrom(ctx)
+			op.publicRepo = !op.publicRepo
+			g = c.findOperationGrantLocked(s, pair, now, 0, op)
+		}
+		return g
 	}
 
 	c.mu.Lock()
@@ -326,18 +382,37 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		c.unlock()
 		return nil, slotErr
 	}
+	var gitLabAPIURL string
+	var skippedGitLab bool
 	if remote {
 		host, path := pairs[0].Target.Owner, pairs[0].Target.Repo
-		if _, ok := c.cfg.Git[host]; !ok || !byPolicy || !gitpolicy.RemoteHost(host) || !gitpolicy.ValidPath(path) || path != gitpolicy.Canonical(path) {
+		r, ok := c.cfg.Git[host]
+		if !ok || !byPolicy || !gitpolicy.RemoteHost(host) || !gitpolicy.ValidPath(path) || path != gitpolicy.Canonical(path) {
 			c.unlock()
 			return nil, ErrAccessDenied
+		}
+		if pairs[0].Permission == gitpolicy.PermFetch && r.GitLabAPIURL != "" {
+			gitLabAPIURL = r.GitLabAPIURL
+			checkVisibility = true
 		}
 	}
 	var missingPre []grants.Pair
 	for _, pair := range pairs {
 		var candidate *grantState
 		if s != nil {
-			candidate = findGrant(s, pair, now, 0)
+			candidate = findByName(s, pair, now)
+		}
+		// GitHub always needs the immutable ID. An existing grant can go
+		// straight to that check without reading the policy again.
+		var usesPublic bool
+		if checkVisibility && byPolicy && (candidate == nil || gitLabAPIURL != "") {
+			usesPublic = c.usesPublicRepoLocked(s, now)
+			// GitLab has a separate lookup just for visibility. An auto
+			// policy can introduce a visibility condition on this request.
+			if gitLabAPIURL != "" && !usesPublic && !convscope.NeedsModel(c.cfg.ClientPolicy(s.client)) {
+				gitLabAPIURL = ""
+				skippedGitLab = true
+			}
 		}
 		if !checkRepo && !remote {
 
@@ -371,14 +446,25 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		intentEligible := false
 		if candidate == nil && byPolicy {
 			var err error
+			if usesPublic {
+				// Check both possible visibility states before contacting the provider.
+				v, err := c.judgeRequestLocked(ctx, s, pair, "", true)
+				if err != nil {
+					c.unlock()
+					return nil, err
+				}
+				now = c.now().UTC()
+				if v.eligibleForLookup(ctx) {
+					continue
+				}
+			}
 			if admitPush {
 				admission, err = c.admitsPushLocked(ctx, s, pair)
 				intentEligible = admission.gives()
 			} else {
 				var v verdict
 				v, err = c.judgeLocked(ctx, s, pair, "")
-				intentEligible = v.allowed || v.by != nil || v.intent && countsAsUse(ctx) && allowsAutoDecide(ctx)
-				intentEligible = intentEligible && !v.denied
+				intentEligible = v.eligibleForLookup(ctx)
 			}
 			if err != nil {
 				c.unlock()
@@ -409,13 +495,10 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 	checking.judging++
 	c.unlock()
 
-	known, _ := ctx.Value(knownRepoKey{}).(knownRepo)
-	var id int64
-	if checkRepo {
-		id = known.id
-	}
-	if checkRepo && (id <= 0 || !strings.EqualFold(known.slug, slug)) {
-		resolved, err := c.resolveRepo(ctx, slug, resolver)
+	var known knownRepo
+	if checkRepo || gitLabAPIURL != "" {
+		var err error
+		known, err = c.resolveRepo(ctx, slug, cfg, resolver, gitLabAPIURL)
 		if err != nil {
 			c.mu.Lock()
 			checking.judging--
@@ -426,12 +509,17 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 			c.unlock()
 			return nil, err
 		}
-		id = resolved.ID
+	}
+	id := known.id
+	if checkVisibility {
+		op := operationFrom(ctx)
+		op.publicRepo = known.public
+		ctx = context.WithValue(ctx, toolOperationKey{}, op)
 	}
 	c.mu.Lock()
 	defer c.unlock()
 	defer func() { checking.judging-- }()
-	if cfg != c.cfg {
+	if cfg != c.cfg || skippedGitLab && revision != checking.revision {
 		return nil, ErrConfigChanged
 	}
 	now = c.now().UTC()
@@ -451,7 +539,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 	for _, pair := range pairs {
 		matched := findGrant(s, pair, now, id)
 		if matched == nil {
-			if findGrant(s, pair, now, 0) != nil {
+			if held := findByName(s, pair, now); held != nil && !matchesRepoBinding(held, pair, id) {
 				c.queueWarnLocked("github_repo_identity_mismatch", "agent_id", s.principal.Name(), "session", s.id, "client", s.client)
 				// A new grant for the same pair pins the repository as it is now.
 				return nil, fmt.Errorf("%w: %w", &RepositoryError{Repository: slug, Cause: RepositoryIdentityChanged}, c.missingGrantLocked(s, []grants.Pair{pair}))
@@ -462,7 +550,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 				if revision != s.revision {
 					return nil, ErrConfigChanged
 				}
-				result := &AuthorizationResult{core: c, AgentID: s.principal.Name(), SessionID: s.id, Client: s.client, BranchPrefix: s.principal.BranchPrefix(), RepoID: id,
+				result := &AuthorizationResult{core: c, AgentID: s.principal.Name(), SessionID: s.id, Client: s.client, BranchPrefix: s.principal.BranchPrefix(), RepoID: id, repo: known,
 					ExpiresAt: s.deadline, Ctx: s.ctx, Done: s.ctx.Done(), GrantDone: []<-chan struct{}{s.ctx.Done()}, grantCtxs: []context.Context{s.ctx}}
 				bind := func(it *intentState) {
 					result.GrantDone = append(result.GrantDone, it.ctx.Done())
@@ -512,6 +600,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		}
 		if first == nil {
 			first = res
+			first.repo = known
 		}
 		if _, dup := seenGrants[matched.id]; !dup {
 			seenGrants[matched.id] = struct{}{}

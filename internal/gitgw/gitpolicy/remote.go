@@ -5,6 +5,7 @@ import (
 	"net"
 	"regexp"
 	"slices"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 
@@ -15,6 +16,7 @@ import (
 // Remote connects one public Git host name to an operator-controlled SSH
 // destination. Only the name is advertised to clients.
 type Remote struct {
+	GitLabAPIURL    string        `yaml:"gitlab-api-url,omitempty"`
 	SSHKey          secret.String `yaml:"ssh-key"`
 	SSHUpstreamAddr string        `yaml:"ssh-upstream-addr,omitempty"`
 	SSHUser         string        `yaml:"ssh-user,omitempty"`
@@ -36,7 +38,8 @@ func (r Remote) User() string {
 }
 
 func (r Remote) Equal(other Remote) bool {
-	return r.SSHUpstreamAddr == other.SSHUpstreamAddr && r.User() == other.User() &&
+	return r.GitLabAPIURL == other.GitLabAPIURL &&
+		r.SSHUpstreamAddr == other.SSHUpstreamAddr && r.User() == other.User() &&
 		r.SSHKey.Equal(other.SSHKey) && slices.Equal(r.HostKeys, other.HostKeys)
 }
 
@@ -55,6 +58,14 @@ func (r Remote) Validate(host string) error {
 	}
 	if err := cfgval.ValidateHostPort("git.ssh-upstream-addr", r.Address(host)); err != nil {
 		return err
+	}
+	if r.GitLabAPIURL != "" {
+		if strings.ContainsAny(r.GitLabAPIURL, "?#") {
+			return errors.New("git: gitlab-api-url requires an HTTPS origin")
+		}
+		if err := cfgval.ValidateHTTPSOrigin("git.gitlab-api-url", r.GitLabAPIURL); err != nil {
+			return err
+		}
 	}
 	if _, err := ssh.ParsePrivateKey([]byte(r.SSHKey.Reveal())); err != nil {
 		return errors.New("git: invalid SSH private key")

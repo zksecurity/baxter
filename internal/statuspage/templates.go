@@ -161,7 +161,7 @@ func displayDate(t time.Time) string {
 }
 
 var auditAcronyms = map[string]string{
-	"ui": "UI", "ssh": "SSH", "github": "GitHub", "aws": "AWS",
+	"ui": "UI", "ssh": "SSH", "github": "GitHub", "gitlab": "GitLab", "aws": "AWS",
 	"sts": "STS", "id": "ID", "api": "API", "tls": "TLS",
 	"ip": "IP", "ca": "CA", "oidc": "OIDC", "pr": "PR",
 	"ci": "CI", "spki": "SPKI", "hcloud": "Hetzner", "cloudflare": "Cloudflare", "gateway": "Baxter",

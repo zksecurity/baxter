@@ -44,6 +44,7 @@ func TestNativeGitHubScopedCommands(t *testing.T) {
 // The same native commands must work when a Datalog policy alone supplies
 // the decision, including prerequisite reads and follow-up requests.
 func TestNativeGitHubDatalogCommands(t *testing.T) {
+	t.Run("public repositories", testNativeGitHubPublicReads)
 	nativeGitHubCommands(t, `
 gh_read_repo("acme/widgets").
 allow() :- request("gh.issue.create", "acme/widgets").

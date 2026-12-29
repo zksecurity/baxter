@@ -411,7 +411,9 @@ func pairReachChanged(pair grants.Pair, old, next *config.Config) bool {
 	if gitpolicy.IsPermission(pair.Permission) {
 		host := pair.Target.Owner
 		before, after := old.Git[host], next.Git[host]
-		return before.Address(host) != after.Address(host) || before.User() != after.User() || before.SSHKey.IsEmpty() != after.SSHKey.IsEmpty()
+		return before.Address(host) != after.Address(host) || before.User() != after.User() ||
+			before.GitLabAPIURL != after.GitLabAPIURL ||
+			before.SSHKey.IsEmpty() != after.SSHKey.IsEmpty()
 	}
 	if aws.IsPermission(pair.Permission) || pair.Permission == aws.PermAPI {
 		return old.AWS.RoleFor(pair.Permission) != next.AWS.RoleFor(pair.Permission) || old.AWS.Region != next.AWS.Region

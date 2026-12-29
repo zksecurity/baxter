@@ -90,7 +90,7 @@ func (s *Service) CIRuns(ctx context.Context, in CIRunsInput) (*api.CIRunsResult
 	seen := make(map[int64]bool)
 	headReadable := make(map[int64]bool)
 	reader := s.newProjectReader(ctx, in.Identity)
-	authorize := reader.relatedReads(auth, slug)
+	authorize := reader.relatedReads(auth)
 	for page := 1; page <= maxCollectionPages; page++ {
 		filters.Set("page", strconv.Itoa(page))
 		var raw ghWorkflowRunsResp

@@ -31,6 +31,11 @@ are lowercase on custom servers. Branch and tag names retain case.
 The operator can also enable GitHub with its own SSH and API credentials.
 A policy for the GitHub API does not authorize Git pushes or signing.
 
+For GitHub and GitLab hosts with visibility checks, a client policy can
+allow public clones and fetches with
+`allow() :- request("git.fetch", R), public_repo(R).`
+See `bx docs policy` for GitHub API reads.
+
 ## What `bx git` adds per invocation
 
 `bx git` never writes any Git config file. When `BX_ORIGIN` and a bootstrap

@@ -69,6 +69,10 @@ type toolOperationKey struct{}
 type toolOperation struct {
 	name, dispatch string
 	write          bool
+	// Part of the grant's operation key. A cached decision for a public
+	// repository cannot cover a later read once it becomes private, or
+	// vice versa (a policy can also deny public reads).
+	publicRepo bool
 	decider.GitHubTarget
 	call call
 }
@@ -1026,6 +1030,7 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 		Intent: it.text,
 		Request: decider.RequestInfo{
 			GitHubTarget:       ps.operation.GitHubTarget,
+			PublicRepo:         ps.operation.publicRepo,
 			Branch:             t.Branch,
 			AWSResource:        t.AWS.Resource,
 			AWSFunctionARN:     t.AWS.FunctionARN,

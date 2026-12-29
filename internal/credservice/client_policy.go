@@ -32,9 +32,21 @@ type verdict struct {
 // gives reports whether there is a way to a yes.
 func (v verdict) gives() bool { return !v.denied && (v.allowed || v.by != nil || v.intent) }
 
+// eligibleForLookup permits asking the provider for repository metadata.
+// Passive checks cannot initiate a policy agent decision.
+func (v verdict) eligibleForLookup(ctx context.Context) bool {
+	return !v.denied && (v.allowed || v.by != nil || v.intent && countsAsUse(ctx) && allowsAutoDecide(ctx))
+}
+
 // judgeLocked asks the policy of the client and the approved ones about a request. It releases and
 // takes c.mu, and fails if the agent or the configuration changed meanwhile.
 func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair grants.Pair, cloudflareResource string) (verdict, error) {
+	return c.judgeRequestLocked(ctx, s, pair, cloudflareResource, false)
+}
+
+// A public probe considers only whether we may look up this repository.
+// It must never give a grant, ask the model or record a decision.
+func (c *memoryCore) judgeRequestLocked(ctx context.Context, s *sessionState, pair grants.Pair, cloudflareResource string, publicProbe bool) (verdict, error) {
 	client := c.cfg.ClientPolicy(s.client)
 	now := c.now().UTC()
 	var policies []*intentState
@@ -49,13 +61,19 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	ps := pairWithSpec{operation: operationFrom(ctx), pair: pair, cloudflareResource: cloudflareResource,
 		branchPrefix: s.principal.BranchPrefix(), agentName: s.principal.Name(), client: s.client}
 	request := c.buildDeciderInputLocked(&intentState{}, ps, s.principal.Name()).Request
+	if publicProbe {
+		request.PublicRepo = true
+	}
 	facts := convscope.Facts{Agent: s.principal.Name()}
 	cfg, revision := c.cfg, s.revision
 	s.judging++ // keeps an authority that has nothing yet
 	c.unlock()
 
 	var own convscope.Decision
-	field, _ := ctx.Value(graphQLDecisionKey{}).(*GraphQLDecision)
+	var field *GraphQLDecision
+	if !publicProbe {
+		field, _ = ctx.Value(graphQLDecisionKey{}).(*GraphQLDecision)
+	}
 	var allowing []*intentState
 	var denying *intentState
 	if _, _, _, err := convscope.NameRequest(request); err != nil {
@@ -95,9 +113,13 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 	if err := c.checkStreamStartLocked(ctx, now); err != nil {
 		return verdict{}, err
 	}
-	s.rememberAsk(pair, own, now, cfg.HasIntentApprover(s.client))
+	if !publicProbe {
+		s.rememberAsk(pair, own, now, cfg.HasIntentApprover(s.client))
+	}
 	if own.Deny || denying != nil && denying.isLive(now) {
-		c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionDeny, decisionDetails{}, "")
+		if !publicProbe {
+			c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionDeny, decisionDetails{}, "")
+		}
 		return verdict{denied: true}, nil
 	}
 	v := verdict{allowed: own.Allow}
@@ -114,7 +136,9 @@ func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair gran
 			sources = append(sources, it.policy)
 		}
 	}
-	v.display = convscope.NewGrantDisplay(request, sources)
+	if !publicProbe {
+		v.display = convscope.NewGrantDisplay(request, sources)
+	}
 	v.intent = own.Auto && (cfg.HasConversation(s.client) || cfg.HasIntentApprover(s.client) && slices.ContainsFunc(s.intentOrder, func(id string) bool {
 		it := s.intents[id]
 		return it.isLive(now) && it.text != "" && cfg.IsOwner(it.approvedBy)

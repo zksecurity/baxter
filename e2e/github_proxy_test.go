@@ -966,6 +966,7 @@ func newProxyGateway(t *testing.T, fake *httptest.Server, standing bool) *bearer
 
 type proxyOptions struct {
 	policy   string
+	resolver githubpolicy.RepoIdentityResolver
 	standing bool
 	observe  func(*http.Request)
 	decider  *httptest.Server
@@ -1008,10 +1009,13 @@ func newConfiguredProxyGateway(t *testing.T, fake *httptest.Server, opts proxyOp
 			cfg.Clients[name] = client
 		}
 	}
-	options := []credservice.ManagerOption{credservice.WithGitHubRepoIdentityResolver(func(ctx context.Context, slug string) (githubpolicy.RepoIdentity, error) {
-		id, err := githubrepo.Resolve(ctx, slug)
-		return githubpolicy.RepoIdentity{ID: id, DefaultBranch: "main"}, err
-	})}
+	if opts.resolver == nil {
+		opts.resolver = func(ctx context.Context, slug string) (githubpolicy.RepoIdentity, error) {
+			id, err := githubrepo.Resolve(ctx, slug)
+			return githubpolicy.RepoIdentity{ID: id, DefaultBranch: "main"}, err
+		}
+	}
+	options := []credservice.ManagerOption{credservice.WithGitHubRepoIdentityResolver(opts.resolver)}
 	if d := opts.decider; d != nil {
 		cfg.PolicyAgent = &config.PolicyAgentConfig{Intents: true, APIKey: secret.New("fixture"), DeciderPolicy: config.DeciderPolicy{Endpoint: d.URL + "/v1/responses"}}
 		options = append(options, credservice.WithDeciderHTTPClient(d.Client()))

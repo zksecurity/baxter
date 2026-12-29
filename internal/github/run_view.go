@@ -84,7 +84,7 @@ func (s *Service) CIRunView(ctx context.Context, identity credservice.Identity, 
 	reader := s.newProjectReader(ctx, identity)
 	finish := func() (*api.CIRunViewResult, error) {
 		run := &out.Run
-		if err := hideRunTitle(&run.DisplayTitle, &run.Name, run.Event, true, in.Repo, r.auth.RepoID, reader.relatedReads(r.auth, in.Repo)); err != nil {
+		if err := hideRunTitle(&run.DisplayTitle, &run.Name, run.Event, true, in.Repo, r.auth.RepoID, reader.relatedReads(r.auth)); err != nil {
 			return nil, err
 		}
 		if nameFromRun {

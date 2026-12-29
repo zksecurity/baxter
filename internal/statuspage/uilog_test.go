@@ -1429,6 +1429,7 @@ func TestUILogBackendFieldAllowlists(t *testing.T) {
 	log := auditlog.New(io.Discard, 50)
 
 	log.Info("github_tool_call", "session", "sess-gh", "agent_id", "agent-gh", "grant", "gr-gh", "tool", "pr_view", "status", 200, "repo", "private-org/secret-repo")
+	log.Warn("gitlab_repo_check_failed", "agent_id", "agent-gl", "repo", "hidden/team/repo", "error", "private-gitlab-error")
 	log.Info("git_op", "session", "sess-git", "agent_id", "bright-fern", "grant", "gr-git", "repo", "private-org/secret-repo", "direction", "push", "refs", "refs/heads/agent/a/secret", "result", "ok", "exit_status", 0)
 	log.Warn("git_relay_failed", "session", "sess-git", "agent_id", "bright-fern", "grant", "gr-git", "repo", "private-org/failed-repo", "direction", "fetch", "exit_status", 255, "reason", "output_incomplete", "log_id", "private-log-id")
 	log.Info("ssh_box_channel", "session", "sess-ssh", "agent_id", "agent-ssh", "grant", "gr-ssh", "box", "secret-box", "account", "root", "operation", "exec", "command_bytes", 42, "exit_status", 0)
@@ -1448,6 +1449,7 @@ func TestUILogBackendFieldAllowlists(t *testing.T) {
 	expectPage(t, page, http.StatusOK,
 		[]string{
 			"GitHub Tool Call", "agent-gh", "gr-gh", "pr_view",
+			"GitLab Repo Check Failed", "agent-gl",
 			"Git Operation", "bright-fern", "gr-git", "push",
 			"Git Relay Failed", "fetch", "255", "output_incomplete",
 			"SSH Box Channel", "agent-ssh", "gr-ssh", "exec",
@@ -1465,6 +1467,7 @@ func TestUILogBackendFieldAllowlists(t *testing.T) {
 		[]string{
 			"private-org/secret-repo",
 			"private-org/failed-repo",
+			"hidden/team/repo", "private-gitlab-error",
 			"sess-git", "sess-gh", "sess-ssh", "sess-tok", "pid-aws", "sess-hc", "sess-cf", "pid-cf", "pid-br", "pid-rel",
 			"private-log-id",
 			"refs/heads/agent/a/secret",
@@ -1482,8 +1485,8 @@ func TestUILogBackendFieldAllowlists(t *testing.T) {
 	)
 
 	got := filterLogForUI(log.Tail())
-	if len(got) != 14 {
-		t.Fatalf("filtered count = %d, want 14", len(got))
+	if len(got) != 15 {
+		t.Fatalf("filtered count = %d, want 15", len(got))
 	}
 	for _, e := range got {
 		if slices.Equal(uiLogFields[e.Message], []string{}) {

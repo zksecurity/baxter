@@ -523,7 +523,7 @@ func (s *Service) readView(ctx context.Context, identity credservice.Identity, i
 	}
 	reader := s.newProjectReader(ctx, identity)
 	if pr {
-		err = out.keepReadableHead(owner+"/"+repo, auth.RepoID, reader.relatedReads(auth, owner+"/"+repo))
+		err = out.keepReadableHead(owner+"/"+repo, auth.RepoID, reader.relatedReads(auth))
 	} else {
 		err = reader.keepReadableLinks(owner, repo, out)
 	}

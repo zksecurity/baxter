@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ type repoGateway struct {
 	name   string
 	env    []string
 	upGit  *integrationUpstreamGit
+	public *atomic.Bool
 	gwLogs func() string
 	// rotateCA rotates Baxter's client CA to a new key, with the same
 	// subject name (the default) or, with newName, a new one, and reloads
@@ -83,7 +85,8 @@ func startConfiguredRepoGateway(t *testing.T, owner, repo string, configure func
 	gwBin := buildRunGW(t, root)
 	gatewayBin := buildGatewayBinary(t)
 	upGit := startIntegrationUpstreamGit(t, owner, repo)
-	ghAPI := startFakeGitHubAPI(t, pki, ghToken, owner, repo, 4242)
+	var public atomic.Bool
+	ghAPI := startGitRepoAPI(t, pki, ghToken, owner, repo, 4242, public.Load)
 
 	ca := enrolled.Namespace(t, time.Now())
 	identity := agekey.NewX25519(t)
@@ -136,7 +139,7 @@ owner: owner
 	env := append(runTestEnv(home, f), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0",
 		"GIT_AUTHOR_NAME=Fixture Owner", "GIT_AUTHOR_EMAIL=owner@example.com",
 		"GIT_COMMITTER_NAME=Fixture Owner", "GIT_COMMITTER_EMAIL=owner@example.com")
-	g := &repoGateway{f: f, ui: ui, gwBin: gwBin, work: work, env: env, upGit: upGit, gwLogs: proc.logs.String}
+	g := &repoGateway{f: f, ui: ui, gwBin: gwBin, work: work, env: env, upGit: upGit, public: &public, gwLogs: proc.logs.String}
 	g.rotateCA = func(t *testing.T, newName bool) {
 		t.Helper()
 		rotated, err := agentCAWithNewKey(t, ca)
@@ -499,32 +502,54 @@ func TestIntegrationGWInitGuards(t *testing.T) {
 	}
 }
 
+func TestIntegrationPublicGitHubFetch(t *testing.T) {
+	g := startRepoGateway(t, "acme", "widgets", `allow() :- request("git.fetch", R), public_repo(R).`)
+	g.public.Store(true)
+	if got := g.gw(t, "git", "clone", "-q", "git@github.com:acme/widgets.git", "widgets"); got.code != 0 {
+		t.Fatalf("public clone: %s", got.err)
+	}
+	g.public.Store(false)
+	if got := g.gwIn(t, filepath.Join(g.work, "widgets"), "git", "fetch", "origin"); got.code == 0 || !strings.Contains(got.err, "github:contents:read") {
+		t.Fatalf("expected a refusal for the private repository: %s", got.err)
+	}
+	g.public.Store(true)
+	if got := g.gw(t, "git", "ls-remote", "https://github.com/acme/widgets.git"); got.code != 0 || !strings.Contains(got.out, g.upGit.mainOID) {
+		t.Fatalf("public again: %s", got.err)
+	}
+}
+
 func TestIntegrationSelfHostedGit(t *testing.T) {
 	const remote = "git.example.test/team/nested/widgets"
-	g := startConfiguredRepoGateway(t, "team/nested", "widgets", func(base string, up *integrationUpstreamGit, _ string) string {
+	g := startConfiguredRepoGateway(t, "team/nested", "widgets", func(base string, up *integrationUpstreamGit, api string) string {
 		badPin := makeSSHKeyPair(t)
 		return base + fmt.Sprintf(`git:
   git.example.test:
-    ssh-key: %q
-    ssh-upstream-addr: %q
-    host-keys: [%q]
+    ssh-key: %[1]q
+    ssh-upstream-addr: %[2]q
+    host-keys: [%[3]q]
   other.example.test:
-    ssh-key: %q
-    ssh-upstream-addr: %q
-    host-keys: [%q]
+    ssh-key: %[1]q
+    ssh-upstream-addr: %[2]q
+    host-keys: [%[3]q]
+  gitlab.example.test:
+    ssh-key: %[1]q
+    ssh-upstream-addr: %[2]q
+    host-keys: [%[3]q]
+    gitlab-api-url: %[4]q
   wrong-pin.example.test:
-    ssh-key: %q
-    ssh-upstream-addr: %q
-    host-keys: [%q]
+    ssh-key: %[1]q
+    ssh-upstream-addr: %[2]q
+    host-keys: [%[5]q]
 clients:
   test-agent:
-    token-hash: %q
+    token-hash: %[6]q
     policy: |
-      allow() :- request("git.fetch", "%s").
+      allow() :- request("git.fetch", R), public_repo(R).
+      allow() :- request("git.fetch", "%[7]s").
       allow() :- request("git.fetch", "wrong-pin.example.test/team/nested/widgets").
-      allow() :- request("git.push", "%s", "feature").
-      allow() :- request("git.create_tag", "%s", "v1").
-`, up.owner.privPEM, up.addr, up.host.pubAuth, up.owner.privPEM, up.addr, up.host.pubAuth, up.owner.privPEM, up.addr, badPin.pubAuth, config.HashClientToken(enrolled.Token), remote, remote, remote)
+      allow() :- request("git.push", "%[7]s", "feature").
+      allow() :- request("git.create_tag", "%[7]s", "v1").
+`, up.owner.privPEM, up.addr, up.host.pubAuth, api, badPin.pubAuth, config.HashClientToken(enrolled.Token), remote)
 	})
 	run := func(dir string, ok bool, args ...string) string {
 		t.Helper()
@@ -539,7 +564,11 @@ clients:
 	run(repo, true, "fetch", "origin")
 	run(repo, true, "ls-remote", "https://"+remote+".git")
 	run(repo, true, "ls-remote", "ssh://git@"+remote)
+	g.public.Store(true)
+	run(g.work, true, "clone", "git@gitlab.example.test:team/nested/widgets.git", "gitlab")
 	run(repo, false, "ls-remote", "git@other.example.test:team/nested/widgets.git")
+	g.public.Store(false)
+	run(filepath.Join(g.work, "gitlab"), false, "fetch", "origin")
 	if msg := run(repo, false, "ls-remote", "git@wrong-pin.example.test:team/nested/widgets.git"); !strings.Contains(msg, "could not connect to wrong-pin.example.test") {
 		t.Fatalf("wrong host pin: %s", msg)
 	}

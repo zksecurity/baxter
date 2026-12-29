@@ -279,7 +279,7 @@ func (s *Service) serveScopedProxy(w http.ResponseWriter, r *http.Request, ident
 		id   int64
 	}
 	checked := make(map[relatedGrant]bool)
-	relatedCtx := credservice.WithoutAutoDecide(credservice.WithKnownRepo(ctx, read.Grant.Target.String(), root.RepoID))
+	relatedCtx := credservice.WithoutAutoDecide(root.WithKnownRepo(ctx))
 	authorizeRelated := func(pair grants.Pair, repoID int64) (bool, error) {
 		if ctx.Err() != nil {
 			return false, ctx.Err()

@@ -179,7 +179,7 @@ func (s *Service) readList(ctx context.Context, identity credservice.Identity, s
 		return nil, 0, err
 	}
 	reader := s.newProjectReader(ctx, identity)
-	authorize := reader.relatedReads(auth, slug)
+	authorize := reader.relatedReads(auth)
 	for _, row := range rows {
 		if row.ProjectItems, err = reader.keepReadableProjects(row.ProjectItems); err != nil {
 			return nil, 0, err
