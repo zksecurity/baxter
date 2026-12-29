@@ -7,10 +7,48 @@ import (
 	"testing"
 
 	"github.com/zksecurity/baxter/internal/credservice"
+	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/secret"
 )
+
+type gitUsageAuth struct {
+	*concAuth
+	uses []string
+}
+
+func (a *gitUsageAuth) RecordCredentialUse(name string) {
+	a.uses = append(a.uses, name)
+}
+
+func TestGitHostCredentialUsage(t *testing.T) {
+	const host = "gitlab.example.test"
+	auth := &gitUsageAuth{concAuth: newConcAuth(t, "alice")}
+	env := newConcEnvWithAuthorizer(t, auth, func(cfg *Config) {
+		cfg.Remotes = map[string]gitpolicy.Remote{host: {
+			SSHKey: secret.New(cfg.SSHKeyPEM), SSHUpstreamAddr: cfg.UpstreamAddr,
+			HostKeys: cfg.HostKeys, GitLabAPIURL: "https://" + host,
+		}}
+	})
+	for _, name := range []string{host, ""} {
+		op, err := env.h.forOperation(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client, _, _, err := op.dialUpstreamSSH(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = client.Close()
+		if name == host && len(auth.uses) != 0 {
+			t.Fatalf("GitLab handshake recorded usage of %v", auth.uses)
+		}
+	}
+	if len(auth.uses) != 1 || auth.uses[0] != "github_ssh_key" {
+		t.Fatalf("GitHub handshake recorded usage of %v", auth.uses)
+	}
+}
 
 type livePushAuthorizer struct {
 	*concAuth

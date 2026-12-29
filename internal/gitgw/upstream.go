@@ -140,7 +140,7 @@ func (h *Handler) dialUpstreamSSH(ctx context.Context) (*ssh.Client, net.Conn, s
 	}
 	_ = tcpConn.SetDeadline(time.Time{})
 
-	if recorder, ok := h.auth.(interface{ RecordCredentialUse(string) }); ok {
+	if recorder, ok := h.auth.(interface{ RecordCredentialUse(string) }); ok && h.remoteHost == "" {
 		recorder.RecordCredentialUse("github_ssh_key")
 	}
 	return ssh.NewClient(c, chans, reqs), tcpConn, "", nil
