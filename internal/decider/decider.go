@@ -121,6 +121,7 @@ type Known struct {
 type PolicyTiming struct {
 	Elapsed, Conversation, PageTime, Summary, Judge time.Duration
 	Reads, Pages, Summaries, Judgments              int
+	UserMessages, DirectMessages, UnknownSources    int
 	ConversationFailed, Detached                    bool
 }
 

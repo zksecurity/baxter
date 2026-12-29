@@ -166,14 +166,32 @@ func TestThreadActivityDuringPagination(t *testing.T) {
 }
 
 func TestMCPProvenance(t *testing.T) {
-	for _, extra := range []string{`"senderThreadId":"x"`, `"sourceThreadId":"x"`, `"subagentId":"s"`, `"visibility":"inherited"`, `"visibility":"synthetic"`} {
-		endpoint := t3mcp.New(t, func(a t3mcp.Arguments) any {
-			return json.RawMessage(`{"thread":` + thread + `,"hasMore":false,"items":[` + strings.TrimSuffix(two, "}") + "," + extra + `}]}`)
+	for _, tc := range []struct {
+		name, source, extra string
+		want                convscope.Author
+	}{
+		{"omitted", "web", `"visibility":"local"`, convscope.Parent},
+		{"web", "web", `"sourceThreadId":"alpha","visibility":"local"`, convscope.Parent},
+		{"mobile", "mobile", `"sourceThreadId":"alpha"`, convscope.Parent},
+		{"relayed", "mcp", `"sourceThreadId":"alpha"`, convscope.Other},
+		{"sender", "web", `"sourceThreadId":"alpha","senderThreadId":"x"`, convscope.Other},
+		{"same sender", "web", `"sourceThreadId":"alpha","senderThreadId":"alpha"`, convscope.Other},
+		{"other thread", "web", `"sourceThreadId":"x","visibility":"local"`, convscope.Other},
+		{"subagent", "web", `"sourceThreadId":"alpha","subagentId":"s"`, convscope.Other},
+		{"inherited", "web", `"sourceThreadId":"alpha","visibility":"inherited"`, convscope.Other},
+		{"synthetic", "web", `"sourceThreadId":"alpha","visibility":"synthetic"`, convscope.Other},
+		{"unrecognized visibility", "web", `"sourceThreadId":"alpha","visibility":"future"`, convscope.Other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := strings.Replace(two, `"web"`, `"`+tc.source+`"`, 1)
+			endpoint := t3mcp.New(t, func(a t3mcp.Arguments) any {
+				return json.RawMessage(`{"thread":` + thread + `,"hasMore":false,"items":[` + strings.TrimSuffix(item, "}") + "," + tc.extra + `}]}`)
+			})
+			turns, err := (MCPSource{Endpoint: endpoint, ThreadID: "alpha", Token: secret.New(t3mcp.Token)}).Turns(t.Context())
+			if err != nil || len(turns) != 1 || turns[0].Author != tc.want {
+				t.Fatalf("want %s, got %+v, %v", tc.want, turns, err)
+			}
 		})
-		turns, err := (MCPSource{Endpoint: endpoint, ThreadID: "alpha", Token: secret.New(t3mcp.Token)}).Turns(t.Context())
-		if err != nil || len(turns) != 1 || turns[0].Author != convscope.Other {
-			t.Fatal(extra, err)
-		}
 	}
 }
 

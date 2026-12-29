@@ -148,6 +148,11 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		input.Conversation = observedConversation{
 			Conversation: source, timing: &timing,
 			observe: func(turns []observedTurn, truncated bool) {
+				// Replace counts on a recheck. Both reads include the same
+				// conversation, often with an overlapping tail.
+				if t.Endpoint != "" {
+					timing.UserMessages, timing.DirectMessages, timing.UnknownSources = cursor.UserMessageCounts()
+				}
 				c.mu.Lock()
 				defer c.mu.Unlock()
 				if c.cfg == cfg && c.sessionsByID[s.id] == s && s.revision == revision {

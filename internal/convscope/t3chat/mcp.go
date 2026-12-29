@@ -160,7 +160,7 @@ func (s MCPSource) Turns(ctx context.Context) ([]convscope.Turn, error) {
 		}
 	}
 	budget := 20 * time.Second
-	if s.Cursor == nil || s.Cursor.ThreadID != s.ThreadID {
+	if !s.Cursor.current(s.ThreadID) {
 		budget = time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)

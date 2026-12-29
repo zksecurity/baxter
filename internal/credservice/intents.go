@@ -1093,6 +1093,10 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, agentID, permiss
 			"summary_calls", t.Summaries, "summary_ms", t.Summary.Milliseconds(),
 			"judge_calls", t.Judgments, "judge_ms", t.Judge.Milliseconds(),
 			"conversation_failed", t.ConversationFailed, "caller_gone", t.Detached)
+		if t.Pages > 0 && !t.ConversationFailed {
+			args = append(args, "conversation_user_messages", t.UserMessages,
+				"conversation_direct_messages", t.DirectMessages, "conversation_unknown_sources", t.UnknownSources)
+		}
 	}
 	if details.explanation == decider.ReasonPossibleInjection {
 		args = append(args, "injection_probability", details.injectionProbability)
@@ -1115,7 +1119,8 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, agentID, permiss
 	if fallback != "" {
 		args = append(args, "fallback", string(fallback))
 	}
-	if details.explanation == decider.ReasonPossibleInjection || details.explanation == decider.ReasonDeception {
+	if details.explanation == decider.ReasonPossibleInjection || details.explanation == decider.ReasonDeception ||
+		details.timing != nil && details.timing.UnknownSources > 0 {
 		c.queueWarnLocked("auto_decision", args...)
 		return
 	}

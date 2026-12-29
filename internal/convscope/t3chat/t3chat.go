@@ -43,9 +43,8 @@ func Turns(messages []Message) ([]convscope.Turn, error) {
 }
 
 // author trusts only what a person typed in a T3 app. The source "mcp" covers
-// other threads, outside agents and `t3 thread send`. Unknown values are not
-// trusted. In the thread of a subagent, the thread that started it is the
-// parent, which this does not support yet.
+// other threads, outside agents and `t3 thread send`. A delegated task is
+// agent input. Its launcher selects the root workspace before enrollment.
 func author(m Message) convscope.Author {
 	switch {
 	case m.Type == "user_message" && m.CreatedBy == "user" && (m.CreationSource == "web" || m.CreationSource == "mobile"):

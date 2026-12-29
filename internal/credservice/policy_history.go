@@ -73,7 +73,7 @@ func (h *policyTimeline) setSummary(cp convscope.SummaryCheckpoint) {
 }
 
 func (h *policyTimeline) setCursor(next t3chat.Cursor) {
-	if next.ThreadID == h.cursor.ThreadID && slices.Equal(next.Items, h.cursor.Items) {
+	if next.Format == h.cursor.Format && next.ThreadID == h.cursor.ThreadID && slices.Equal(next.Items, h.cursor.Items) {
 		return
 	}
 	h.cursor = next

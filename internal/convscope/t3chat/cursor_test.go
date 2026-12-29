@@ -144,6 +144,29 @@ func TestCursorDoesNotTrustFailedOrChangedReads(t *testing.T) {
 	}
 }
 
+func TestCursorRefreshesLegacyAuthorsOnce(t *testing.T) {
+	f := newCursorFixture(overlap + 2)
+	f.items[0].SourceThread = "alpha"
+	f.items[1].SourceThread = "other"
+	var c Cursor
+	if _, err := readThread(t.Context(), "alpha", f.page, &c); err != nil {
+		t.Fatal(err)
+	}
+	// Only the old prefix was misclassified. An unchanged overlap cannot detect this.
+	c.Format = 0
+	c.Items[0].Message.CreatedBy = "system"
+	f.calls = nil
+	got, err := readThread(t.Context(), "alpha", f.page, &c)
+	if err != nil || len(got) != len(f.items) || got[0].Author != convscope.Parent || got[1].Author != convscope.Other || !slices.Equal(f.calls, []int{-1}) {
+		t.Fatalf("expected one full refresh, got %v, %v", f.calls, err)
+	}
+	f.calls = nil
+	again, err := readThread(t.Context(), "alpha", f.page, &c)
+	if err != nil || !slices.Equal(got, again) || !slices.Equal(f.calls, []int{4}) {
+		t.Fatalf("expected only the overlap after refresh, got %v, %v", f.calls, err)
+	}
+}
+
 func BenchmarkCursorCheck(b *testing.B) {
 	f := newCursorFixture(2155)
 	var c Cursor

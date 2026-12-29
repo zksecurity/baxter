@@ -26,7 +26,7 @@ import (
 )
 
 func TestBoundT3Policy(t *testing.T) {
-	var crossed, offline, partial, forwarded, agentOnly atomic.Bool
+	var crossed, offline, partial, forwarded, agentOnly, unknown atomic.Bool
 	var modelCalls, reads atomic.Int64
 	at := time.Now().UTC().Add(-1 * time.Minute)
 	endpoint := t3mcp.New(t, func(a t3mcp.Arguments) any {
@@ -52,7 +52,13 @@ func TestBoundT3Policy(t *testing.T) {
 		if forwarded.Load() {
 			source = "mcp"
 		}
+		if unknown.Load() {
+			source = "future-private-source"
+		}
 		item := map[string]any{"itemId": "u", "position": 3, "type": "user_message", "createdBy": "user", "creationSource": source, "text": msg, "updatedAt": at}
+		if id == "beta" {
+			item["sourceThreadId"] = id
+		}
 		if agentOnly.Load() {
 			item["createdBy"] = "agent"
 			item["creationSource"] = "provider"
@@ -92,7 +98,8 @@ func TestBoundT3Policy(t *testing.T) {
 	cfg.PolicyAgent.Intents = false
 	testPolicy(cfg, `auto() :- request("git.push", "github.com/acme/widgets"). deny() :- request("git.push", "github.com/acme/widgets", "main").`)
 	cfg = enrolled.Config(t, cfg, time.Now())
-	m, err := NewUnlocked(cfg, nil, WithGitHubRepoResolver(githubrepo.Resolve), WithDeciderHTTPClient(judge.Client()))
+	buf := new(lockedAuditBuffer)
+	m, err := NewUnlocked(cfg, auditlog.New(buf, 200), WithGitHubRepoResolver(githubrepo.Resolve), WithDeciderHTTPClient(judge.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,18 +114,44 @@ func TestBoundT3Policy(t *testing.T) {
 	const dev = "acme/widgets@dev"
 	const stage = "acme/widgets@staging"
 	alpha, beta := tryAccess{t, m, a}, tryAccess{t, m, b}
+	checkCounts := func(total, direct, unfamiliar float64, level string) {
+		t.Helper()
+		if strings.Contains(buf.String(), "future-private-source") || strings.Contains(buf.String(), firstMessage) {
+			t.Fatal("logged T3 source or message text")
+		}
+		for _, line := range slices.Backward(logLines(t, []byte(buf.String()))) {
+			if line["msg"] == "auto_decision" && line["conversation_pages"] != nil {
+				if line["conversation_user_messages"] != total || line["conversation_direct_messages"] != direct ||
+					line["conversation_unknown_sources"] != unfamiliar || line["level"] != level {
+					t.Fatalf("unexpected T3 attribution metrics: %+v", line)
+				}
+				return
+			}
+		}
+		t.Fatal("missing T3 decision event")
+	}
 	alpha.want(false, write, "acme/widgets@main")
 	if reads.Load() != 0 {
 		t.Fatal("contacted T3 on explicit deny")
 	}
 	agentOnly.Store(true)
 	alpha.want(false, write, dev)
-	if modelCalls.Load() != 0 {
-		t.Fatal("agent-only chat reached the model")
-	}
+	checkCounts(0, 0, 0, "INFO")
 	agentOnly.Store(false)
+	forwarded.Store(true)
+	alpha.want(false, write, dev)
+	checkCounts(1, 0, 0, "INFO")
+	forwarded.Store(false)
+	unknown.Store(true)
+	alpha.want(false, write, dev)
+	checkCounts(1, 0, 1, "WARN")
+	unknown.Store(false)
+	if modelCalls.Load() != 0 {
+		t.Fatal("chat without direct user messages reached the model")
+	}
 	alpha.want(true, write, dev)
 	beta.want(true, write, stage)
+	checkCounts(1, 1, 0, "INFO")
 	if modelCalls.Load() != 2 {
 		t.Fatal("unexpected policy calls")
 	}

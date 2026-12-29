@@ -55,15 +55,49 @@ type pageReader func(context.Context, map[string]any) (threadPage, error)
 // Positions are T3 activity positions, not indexes into the message list.
 // Stored items are immutable. Never advance on a partial or failed read.
 type Cursor struct {
+	Format    int
 	ThreadID  string
 	Items     []cursorItem
 	ItemCount int
 }
 
+// Earlier cursors erased the author when T3 reported the local thread as
+// the source. Reload the full thread once, including messages before the overlap.
+const cursorFormat = 1
+
+func (c *Cursor) current(id string) bool {
+	return c != nil && c.Format == cursorFormat && c.ThreadID == id
+}
+
 type cursorItem struct {
-	ID       string
-	Position int
-	Message  Message
+	ID            string
+	Position      int
+	Message       Message
+	UnknownSource bool `json:",omitempty"`
+}
+
+// UserMessageCounts distinguishes an empty conversation from unexpected
+// attribution. Only aggregate counts go to the log. They never affect policy.
+func (c Cursor) UserMessageCounts() (total, direct, unknown int) {
+	for _, item := range c.Items {
+		if item.Message.Type != "user_message" {
+			continue
+		}
+		total++
+		if author(item.Message) == convscope.Parent {
+			direct++
+		}
+		if item.UnknownSource {
+			unknown++
+		}
+	}
+	return
+}
+
+func (i itemMetadata) unknownSource() bool {
+	return i.Type == "user_message" && (!slices.Contains([]string{"agent", "user", "system"}, i.CreatedBy) ||
+		!slices.Contains([]string{"web", "mobile", "server", "mcp", "provider"}, i.Source) ||
+		!slices.Contains([]string{"", "local", "inherited", "synthetic"}, i.Visibility))
 }
 
 // Keep a small overlap so a changed tail or a rewind forces a fresh read.
@@ -95,7 +129,7 @@ func readThread(ctx context.Context, id string, read pageReader, cursor *Cursor)
 	}
 
 	var prior Cursor
-	if cursor != nil && cursor.ThreadID == id && len(cursor.Items) > overlap {
+	if cursor.current(id) && len(cursor.Items) > overlap {
 		prior = *cursor
 	}
 	items, changed, err := readSnapshot(get, prior)
@@ -120,8 +154,8 @@ func readThread(ctx context.Context, id string, read pageReader, cursor *Cursor)
 		messages[i] = item.Message
 	}
 	turns, err := Turns(messages)
-	if err == nil && cursor != nil && (cursor.ThreadID != id || !slices.Equal(cursor.Items, items)) {
-		*cursor = Cursor{ThreadID: id, Items: items, ItemCount: itemCount}
+	if err == nil && cursor != nil && (!cursor.current(id) || !slices.Equal(cursor.Items, items)) {
+		*cursor = Cursor{Format: cursorFormat, ThreadID: id, Items: items, ItemCount: itemCount}
 	}
 	return turns, err
 }
@@ -225,10 +259,14 @@ func readSnapshot(get func(map[string]any) (threadPage, error), prior Cursor) ([
 				m.UpdatedAt = previous
 			}
 			previous = m.UpdatedAt
-			if item.Visibility != "" && item.Visibility != "local" || item.SenderThread != "" || item.SourceThread != "" || item.Subagent != "" {
+			// T3 can omit the source on local messages or name the thread
+			// we just verified. A sender, subagent or nonlocal visibility
+			// still marks a relayed message, even if the source matches.
+			foreign := item.SourceThread != "" && item.SourceThread != page.Thread.ID
+			if foreign || item.Visibility != "" && item.Visibility != "local" || item.SenderThread != "" || item.Subagent != "" {
 				m.CreatedBy = "system"
 			}
-			next := cursorItem{ID: item.ID, Position: position, Message: m}
+			next := cursorItem{ID: item.ID, Position: position, Message: m, UnknownSource: item.unknownSource()}
 			if len(messages) < len(prior.Items) && prior.Items[len(messages)] != next {
 				return nil, false, errRewind
 			}
