@@ -1127,6 +1127,141 @@ func TestPolicyReviewRejectReleaseAndWaitOverQUIC(t *testing.T) {
 	}
 }
 
+// A child or the foreground command can rotate the shared workspace's key
+// while an approval poll is still bound to the old mTLS connection.
+func TestPendingWaitAcrossCommandRotation(t *testing.T) {
+	t.Run("foreground", func(t *testing.T) { checkPendingWaitAcrossRotation(t, false) })
+	t.Run("shared workspace", func(t *testing.T) { checkPendingWaitAcrossRotation(t, true) })
+}
+
+func checkPendingWaitAcrossRotation(t *testing.T, shared bool) {
+	rt := startRealAPITestServer(t, time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC))
+	dir := t.TempDir()
+	state := filepath.Join(dir, ".bx")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := Init(ctx, InitOptions{Cwd: dir, Getenv: rt.env(state), Now: rt.Now}); err != nil {
+		t.Fatal(err)
+	}
+	advance := func(d time.Duration) {
+		rt.mu.Lock()
+		rt.now = rt.now.Add(d)
+		rt.mu.Unlock()
+	}
+	// Start the wait one minute before renewal. Advance the test clock
+	// and force rotation only once the gateway has received the poll.
+	advance(14 * time.Minute)
+	ctx, stop := WithCommandRotation(ctx)
+	defer stop()
+	opts := SessionOptions{Cwd: dir, Mode: CallModeControl, Getenv: rt.envNoToken(state), Now: rt.Now}
+	s, err := OpenGatewaySession(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.CreateIntent(ctx, CreateIntentInput{Policy: `allow() :- request("gh.read","example/manual-repo").`}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.ListRequests(ctx, 1, "")
+	if err != nil || len(page.Requests) != 1 {
+		t.Fatalf("list: %v", err)
+	}
+	pending := page.Requests[0]
+	prior := s.generation()
+	entered := make(chan struct{})
+	rt.onFirstWait("pending/"+pending.PendingID, func() { close(entered) })
+	type result struct {
+		view RequestView
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		view, err := s.WaitPendingStatus(ctx, pending.PendingID, pending.PendingGeneration, 3)
+		ch <- result{view, err}
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("no pending poll")
+	}
+	advance(time.Minute)
+	if shared {
+		// A separate command sharing this workspace renews and confirms the new key.
+		other, err := OpenGatewaySession(t.Context(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.Close()
+		if _, err := other.GetCapabilities(ctx); err != nil {
+			t.Fatal(err)
+		}
+	} else if !s.rotation.refresh(s.Workspace.Path, s.Endpoint, rt.Now, prior) {
+		t.Fatal("failed to rotate")
+	}
+	review, err := rt.mgr.ReviewRequest(ctx, pending.PendingID, rt.approver, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := credservice.WithRequestNonce(credservice.WithApprovalTerms(ctx, review.Terms), review.RequestNonce)
+	want := RequestStateApproved
+	if shared {
+		want = RequestStateDeclined
+		err = rt.mgr.DeclineRequest(bound, pending.PendingID, rt.approver, nil)
+	} else {
+		_, err = rt.mgr.ApproveRequest(bound, pending.PendingID, rt.approver, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := <-ch; got.err != nil || got.view.Status != want {
+		t.Fatalf("wait = %v, %v, want %v", got.view.Status, got.err, want)
+	}
+	current := s.generation()
+	if current.Record.LeafSPKI == prior.Record.LeafSPKI || current.Record.PrincipalID != prior.Record.PrincipalID {
+		t.Fatal("expected a new certificate for the same enrollment")
+	}
+}
+
+// An inactive identity by itself is not a reason to keep waiting. A new
+// workspace or principal cannot recover an old request.
+func TestWaitRetriesOnlyRenewedLeaf(t *testing.T) {
+	for _, tc := range []struct {
+		name, workspace, principal, leaf, code string
+		want                                   int
+	}{
+		{"unchanged", "ws", "agent", "old", "identity_inactive", 1},
+		{"workspace replaced", "different", "agent", "new", "identity_inactive", 1},
+		{"principal changed", "ws", "other", "new", "identity_inactive", 1},
+		{"policy denied", "ws", "agent", "new", "permission_denied", 1},
+		{"renewed but still inactive", "ws", "agent", "new", "identity_inactive", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := new(commandRotation)
+			r.current.Store(&LoadedGeneration{ID: "ws", Record: GenerationRecord{PrincipalID: "agent", LeafSPKI: "old"}})
+			calls := 0
+			client := &http.Client{Transport: httpRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if calls > tc.want || req.Method != http.MethodGet || req.URL.Path != RouteRequests+"/aaaaaaaa" {
+					t.Fatal("unexpected request")
+				}
+				r.current.Store(&LoadedGeneration{ID: tc.workspace, Record: GenerationRecord{PrincipalID: tc.principal, LeafSPKI: tc.leaf}})
+				return waitOutageResponse(http.StatusForbidden, `{"error":{"code":"`+tc.code+`","message":"denied"}}`), nil
+			})}
+			sess := &GatewaySession{
+				Endpoint:    EndpointConfig{Origin: tlsutil.CanonicalOrigin{Canonical: "https://gw.example"}},
+				HTTPClient:  client,
+				rotation:    r,
+				pollClients: map[time.Duration]*http.Client{time.Second: client},
+			}
+			_, err := sess.WaitRequestStatus(t.Context(), "aaaaaaaa", 1)
+			var denied *RemoteAPIError
+			if !errors.As(err, &denied) || denied.Status != http.StatusForbidden || calls != tc.want {
+				t.Fatalf("got %d polls and %v, want %d polls ending in 403", calls, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestInitTransportProbeErrorPreservesTypedCause(t *testing.T) {
 	baseNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	gw := startTestGateway(t, baseNow)

@@ -614,6 +614,7 @@ func (s *GatewaySession) waitStatusWithPolicy(ctx context.Context, baseRoute, id
 			pollCtx, cancelPoll = context.WithDeadline(ctx, outageDeadline)
 			wait = 0
 		}
+		before := s.generation()
 		view, err := s.getStatusPath(pollCtx, baseRoute, id, generation, wait)
 		pollCutOff := !outageDeadline.IsZero() && errors.Is(pollCtx.Err(), context.DeadlineExceeded)
 		cancelPoll()
@@ -694,6 +695,12 @@ func (s *GatewaySession) waitStatusWithPolicy(ctx context.Context, baseRoute, id
 
 		var apiErr *RemoteAPIError
 		if errors.As(err, &apiErr) {
+			// A status GET can outlive its mTLS key. Repeat only this
+			// read under a confirmed renewal, never the submission.
+			if apiErr.Status == http.StatusForbidden && apiErr.Code == errcode.IdentityInactive &&
+				s.followWaitRenewal(ctx, before) {
+				continue
+			}
 			// Pending requests live in Baxter's memory: one it no
 			// longer knows, while gw waits on it, was lost when the
 			// Baxter restarted.

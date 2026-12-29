@@ -175,3 +175,28 @@ func (t *rotatingTransport) CloseIdleConnections() {
 	defer t.mu.Unlock()
 	(&http.Client{Transport: t.base}).CloseIdleConnections()
 }
+
+// followWaitRenewal handles a key retired while waiting for approval.
+// Another command in the same workspace may have renewed the certificate
+// before our own timer fired. Never enroll or switch principals here.
+func (s *GatewaySession) followWaitRenewal(ctx context.Context, before *LoadedGeneration) bool {
+	if before == nil || s.rotation == nil {
+		return false
+	}
+	renewed := func(g *LoadedGeneration) bool {
+		return g != nil && g.ID == before.ID && g.Record.PrincipalID == before.Record.PrincipalID &&
+			g.Record.Origin == before.Record.Origin && g.Record.LeafSPKI != before.Record.LeafSPKI
+	}
+	if after := s.generation(); after != before || s.Workspace == nil {
+		return renewed(after)
+	}
+	fresh, err := s.Workspace.LoadGenerationContext(ctx, before.ID)
+	if err != nil || !renewed(fresh) || !fresh.NotBefore.After(before.NotBefore) {
+		return false
+	}
+	if now := s.now(); now.Before(fresh.NotBefore) || !now.Before(fresh.NotAfter) {
+		return false
+	}
+	s.rotation.current.CompareAndSwap(before, fresh)
+	return renewed(s.generation())
+}
