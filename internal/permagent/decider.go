@@ -240,7 +240,7 @@ func (d *Decider) policy(in decider.Input) *policy {
 
 func configured(known decider.Known) map[string][]string {
 	out := map[string][]string{}
-	for name, values := range map[string][]string{"secrets": known.Secrets, "hosts": known.Hosts, "accounts on this host": known.Accounts, "hetzner projects": known.Projects} {
+	for name, values := range map[string][]string{"secrets": known.Secrets, "hosts": known.Hosts, "accounts on this host": known.Accounts, "hetzner projects": known.Projects, "kubernetes clusters": known.Clusters} {
 		if len(values) > 0 {
 			out[name] = slices.Clone(values)
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/kube"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -40,6 +41,7 @@ const (
 	TargetAWS            = grantval.TargetAWS
 	TargetCloudflare     = grantval.TargetCloudflare
 	TargetHetznerProject = grantval.TargetHetznerProject
+	TargetKubeCluster    = grantval.TargetKubeCluster
 	TargetHCloudDNS      = grantval.TargetHCloudDNS
 	TargetProject        = grantval.TargetProject
 	TargetProjectOwner   = grantval.TargetProjectOwner
@@ -72,7 +74,7 @@ func ValidateScope(scope string, cat *Catalog) error {
 		return nil
 	}
 	switch scope {
-	case githubpolicy.PermAPI, sshpolicy.PermSignCommit, sshpolicy.PermSignTag, secretpolicy.PermTokenUse, secretpolicy.PermTokenRaw,
+	case kube.PermAPI, githubpolicy.PermAPI, sshpolicy.PermSignCommit, sshpolicy.PermSignTag, secretpolicy.PermTokenUse, secretpolicy.PermTokenRaw,
 		secretpolicy.PermTokenRedeem, secretpolicy.PermTokenDelete, logpolicy.PermLogs:
 		return nil
 	}
@@ -124,6 +126,13 @@ func ParsePair(permission, rawTarget string, cat *Catalog) (Pair, error) {
 			return Pair{}, fmt.Errorf("%s takes no target", permission)
 		}
 		return Pair{Permission: permission}, nil
+	}
+
+	if permission == kube.PermAPI {
+		if !kube.ValidCluster(rawTarget) {
+			return Pair{}, fmt.Errorf("invalid Kubernetes cluster name %q", rawTarget)
+		}
+		return Pair{Permission: permission, Target: Target{Kind: TargetKubeCluster, Cluster: rawTarget}}, nil
 	}
 
 	if permission == logpolicy.PermLogs {

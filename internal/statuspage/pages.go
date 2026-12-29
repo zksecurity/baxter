@@ -23,6 +23,7 @@ import (
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
+	"github.com/zksecurity/baxter/internal/kube"
 	"github.com/zksecurity/baxter/internal/logtext"
 	"github.com/zksecurity/baxter/internal/requestid"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
@@ -421,9 +422,30 @@ func (risk *grantRisk) withRating(r convscope.Rating) *grantRisk {
 	return &grantRisk{Level: r.Level, Reason: reason}
 }
 
+// kubernetesRisk reads the text of kube.Request.
+func kubernetesRisk(call string) *grantRisk {
+	verb, rest, _ := strings.Cut(call, " ")
+	resource, _, _ := strings.Cut(rest, " ")
+	switch {
+	case verb == "discover":
+		return nil
+	case kube.Reads(verb):
+		if resource == "secrets" {
+			return highRisk("The agent can read Kubernetes secrets directly and keep a copy.")
+		}
+		return nil
+	case strings.HasPrefix(verb, "delete"):
+		return highRisk("The agent can delete Kubernetes objects.")
+	}
+	return changeRisk("The agent can change this in the cluster. A workload can run any container.")
+}
+
 func (in permissionInput) risk(call string) *grantRisk {
 	row, perm := in.Row, in.PairView.Pair.Permission
 	method, target, _ := strings.Cut(call, " ")
+	if perm == kube.PermAPI {
+		return kubernetesRisk(call)
+	}
 	switch {
 	case row.Raw || row.StoredRedeem:
 		return highRisk("The agent can receive a secret directly and keep a copy.")
@@ -575,6 +597,7 @@ var permissionActions = map[string]string{
 	githubpolicy.PermAPI:               githubpolicy.TokenLabel,
 	githubpolicy.PermGraphQL:           "GitHub GraphQL",
 	aws.PermAPI:                        aws.APILabel,
+	kube.PermAPI:                       kube.APILabel,
 	githubpolicy.PermContentsRead:      "GitHub Contents:Read",
 	githubpolicy.PermContentsWrite:     "GitHub Contents:Write",
 	githubpolicy.PermPullRequestsRead:  "GitHub PR:Read",

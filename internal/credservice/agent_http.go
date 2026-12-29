@@ -23,6 +23,7 @@ import (
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/ghproxy/wire"
 	"github.com/zksecurity/baxter/internal/gwcompat"
+	"github.com/zksecurity/baxter/internal/kube"
 	"github.com/zksecurity/baxter/internal/requestid"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/strictjson"
@@ -116,6 +117,9 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 			// The AWS operation validates the method, query and resource as
 			// one unit. Never audit the raw object path or query here.
 			route, method = aws.ProxyRoute, r.Method
+		case strings.HasPrefix(path, kube.ProxyRoute) && providers[kube.ProxyRoute] != nil:
+			// As for AWS, the operation validates the request as one unit.
+			route, method = kube.ProxyRoute, r.Method
 		case path == sshpolicy.RouteSignCommit || path == sshpolicy.RouteSignTag:
 			route, method = path, http.MethodPost
 		case providers[path] != nil:
@@ -175,7 +179,7 @@ func (m *Manager) AgentHandler(operations ...map[string]AgentOperation) http.Han
 			case routeLogs, routeRawRedeem, routeTokenize, routeTokenize + "/{ref}", sshpolicy.RouteSignCommit, sshpolicy.RouteSignTag:
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(enrollproto.PolicyResponseTimeout))
 			}
-			if op := providers[route]; op != nil && (r.URL.RawQuery == "" || route == aws.ProxyRoute) {
+			if op := providers[route]; op != nil && (r.URL.RawQuery == "" || route == aws.ProxyRoute || route == kube.ProxyRoute) {
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(enrollproto.PolicyResponseTimeout))
 				status = op(w, r, identity)
 			} else if op != nil {

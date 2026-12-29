@@ -64,6 +64,7 @@ const (
 	// TargetProject is a GitHub Projects (v2) project: Owner and ProjectNumber.
 	TargetProject
 	TargetProjectOwner
+	TargetKubeCluster
 	// TargetKindCount is the number of canonical target kinds.
 	TargetKindCount
 )
@@ -88,6 +89,9 @@ type Target struct {
 	Box string
 
 	AWS aws.Target
+
+	// Cluster is the name of a configured Kubernetes cluster.
+	Cluster string
 
 	// Secret target fields (token:raw and token:use). For a stored
 	// secret (token:redeem, token:delete) Secret is the reference's id.
@@ -137,6 +141,8 @@ func (t Target) String() string {
 		return t.Box
 	case TargetAWS:
 		return t.AWS.String()
+	case TargetKubeCluster:
+		return t.Cluster
 	case TargetRawSecret:
 		return t.Secret
 	case TargetStoredSecret:

@@ -42,8 +42,7 @@ func (relay *ToolRelay) startAWS(ctx context.Context, opts SessionOptions, paren
 			if err != nil {
 				return nil, err
 			}
-			timer := time.AfterFunc(s.generation().NotAfter.Sub(s.now()), cancel)
-			context.AfterFunc(ctx, func() { timer.Stop(); _ = s.Close() })
+			s.closeWith(ctx, cancel)
 		}
 		proxy := toolReverseProxy(s)
 		proxy.ModifyResponse = func(resp *http.Response) error {
@@ -94,6 +93,12 @@ func (relay *ToolRelay) startAWS(ctx context.Context, opts SessionOptions, paren
 		}
 	}
 	return awsEnvironment(parent, cli, endpoint.Origin, local), nil
+}
+
+// closeWith ends the invocation with the certificate of s, and s with the invocation.
+func (s *GatewaySession) closeWith(ctx context.Context, cancel context.CancelFunc) {
+	timer := time.AfterFunc(s.generation().NotAfter.Sub(s.now()), cancel)
+	context.AfterFunc(ctx, func() { timer.Stop(); _ = s.Close() })
 }
 
 // The local client’s temporary session value authenticates to the loopback listener.

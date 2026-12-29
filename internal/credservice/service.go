@@ -36,6 +36,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/kube"
 	"github.com/zksecurity/baxter/internal/namestore"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -1356,6 +1357,7 @@ func PermissionCapabilities(awsConfigured bool, cf *cloudflare.Capability) []gra
 		secretpolicy.PermissionCapabilities(),
 		sshpolicy.BoxPermissionCapabilities(),
 		hetznerpolicy.PermissionCapabilities(),
+		kube.PermissionCapabilities(),
 	)
 	if awsConfigured {
 		perms = append(perms, grantval.PermissionCapability{
@@ -1466,6 +1468,9 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 	if len(c.cfg.Hetzner.Projects) > 0 {
 		res.Services = append(res.Services, "hetzner")
 	}
+	if len(c.cfg.Kubernetes.Clusters) > 0 {
+		res.Services = append(res.Services, "kubernetes")
+	}
 	if c.cf != nil {
 		res.Services = append(res.Services, "cloudflare")
 		res.Cloudflare = c.cf.Capability()
@@ -1476,6 +1481,7 @@ func (c *memoryCore) Capabilities(ctx context.Context, identity Identity) (*Capa
 		res.Boxes = sshpolicy.BoxCapabilities(c.cfg.Boxes)
 		res.Secrets = secretpolicy.Capabilities(c.cfg.Secrets)
 		res.HetznerProjects = hetznerpolicy.Capabilities(c.cfg.Hetzner.Projects)
+		res.KubernetesClusters = c.cfg.Kubernetes.Capabilities()
 		if c.cf != nil {
 			res.Cloudflare = c.cf.Capability()
 		}

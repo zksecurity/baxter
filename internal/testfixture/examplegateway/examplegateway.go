@@ -47,6 +47,7 @@ func Filled(t testing.TB, root string) []byte {
 		{"    REPLACE_ME_GITHUB_SSH_PRIVATE_KEY", Indent(sshPrivateKeyPEM(t), "    ")},
 		{"    REPLACE_ME_SIGNING_PRIVATE_KEY", Indent(sshPrivateKeyPEM(t), "    ")},
 		{"          REPLACE_ME_BOX1_AGENT_SSH_PRIVATE_KEY", Indent(sshPrivateKeyPEM(t), "          ")},
+		{"        REPLACE_ME_KUBERNETES_CA_CERT_PEM", Indent(selfSignedCAPEM(t), "        ")},
 		{"          REPLACE_ME_K8S_CA_CERT_PEM", Indent(selfSignedCAPEM(t), "          ")},
 	}
 	filled := string(raw)

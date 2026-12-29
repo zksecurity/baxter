@@ -1134,7 +1134,9 @@ func TestEveryEmittedAuditEventIsAllowlistedOrExcluded(t *testing.T) {
 	}
 
 	safeFieldSet := map[string]struct{}{
-		"actor":                 {},
+		"actor": {},
+		// Of a Kubernetes request. internal/kube limits their characters and length.
+		"namespace": {}, "verb": {}, "resource": {}, "name": {}, "discovery": {},
 		"alert":                 {},
 		"bearer_id":             {},
 		"capability":            {},

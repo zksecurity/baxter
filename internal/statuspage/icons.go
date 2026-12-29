@@ -8,6 +8,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
+	"github.com/zksecurity/baxter/internal/kube"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -20,6 +21,8 @@ func permissionIconKind(permission string) string {
 		return "aws"
 	case strings.HasPrefix(permission, "hcloud:"), strings.HasPrefix(permission, "hetzner:"):
 		return "hetzner"
+	case permission == kube.PermAPI:
+		return "kubernetes"
 	case cloudflare.IsPermission(permission):
 		return "cloudflare"
 	case permission == secretpolicy.PermTokenRaw, secretpolicy.IsStoredPermission(permission):

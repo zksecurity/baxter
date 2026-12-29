@@ -136,11 +136,14 @@ enabled by the operator. Stored values have their own `secret.redeem` and
 - `request("cloudflare", Zone, Method, Path)`: Send this request to the API of Cloudflare, such as POST /client/v4/zones/0a1b/dns_records. Zone is its name, or "account" for what belongs to the whole account. Without a method: every request.
 - `request("hcloud", Project, Method, Path)`: Send this request to the API of Hetzner Cloud, such as DELETE /v1/servers/7. Without a method: every request.
 - `request("storage", Project, Method, Path)`: Send this request to the API of Hetzner Storage, such as GET /v1/storage_boxes. Without a method: every request.
+- `request("k8s", Cluster, Namespace, KubeVerb, KubeResource, ObjectName)`: One request about the objects in a namespace, such as prod, web, patch, deployments.apps, api. The verbs are get, list, watch, create, update, patch, delete and deletecollection. A resource has its API group and subresource as in RBAC, such as pods, pods/log or deployments.apps/scale. create has no name, and list and watch only if they select one object. Writing a workload can run any container with any service account of the namespace. Reading secrets hands them to the agent.
+- `request("k8s.cluster", Cluster, KubeVerb, KubeResource, ObjectName)`: One read outside of a single namespace, such as prod, list, nodes, or a list of the pods in all namespaces as prod, list, pods. A namespace itself is read this way too. Rules for k8s do not cover it. Baxter supports no cluster-wide changes.
+- `request("k8s.discovery", Cluster)`: Read which API groups, resources, schemas and version the cluster has. kubectl needs it for nearly every command. It shows no objects.
 - `request("secret.use", Secret, Destination, Method, Path)`: Use the secret against the destination, a URL. The agent does not see it. Method and Path are of the request.
 - `request("secret.raw", Secret)`: Hand the value of the secret itself to the agent.
 - `request("secret.store")`: Store a secret and return its reference. Access to the value requires a separate rule.
 - `request("secret.list")`: List metadata for stored secrets the agent created or has accessed.
 - `request("secret.redeem", Reference)`: Hand the agent the value of a secret that an agent stored. That agent wrote its description.
 - `request("secret.delete", Reference)`: Delete a secret that an agent stored. That agent wrote its description.
-- `request("baxter.catalog")`: Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes and Hetzner projects in bx caps. This does not allow using them.
+- `request("baxter.catalog")`: Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes, Hetzner projects and Kubernetes clusters in bx caps. This does not allow using them.
 - `request("baxter.logs")`: Read Baxter's log, of all agents.

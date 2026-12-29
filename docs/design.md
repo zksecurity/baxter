@@ -222,6 +222,12 @@ identify a route while the policy denies the operation.
 - `hcloud`, `storage` and `cloudflare` describe project or zone, method
   and path. A path rule covers all request bodies at that endpoint.
   Baxter also validates supported operations before sending them.
+- `k8s` describes one Kubernetes request by cluster, namespace, verb,
+  resource and name, as Kubernetes RBAC does. `k8s.cluster` is for
+  requests outside of a single namespace and `k8s.discovery` for the
+  description of the API. Baxter derives them from the method, path and
+  query it forwards, and refuses paths, subresources and parameters it does
+  not know. [Kubernetes](kubernetes.md) has the limits no policy can lift.
 - `aws` describes a named IAM action, region and resources. A mapping
   can include a second resource ARN. For other services, `aws.api` covers
   the service, region, method, path with query and action if known.

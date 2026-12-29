@@ -24,6 +24,7 @@ import (
 type ToolRelay struct {
 	endpoint *localproxy.Endpoint
 	release  func()
+	files    []*os.File // for the child, after those of endpoint
 	mu       sync.RWMutex
 	routes   []toolRoute
 }
@@ -39,13 +40,16 @@ func (p *ToolRelay) ChildFiles() []*os.File {
 	if !p.Active() {
 		return nil
 	}
-	return p.endpoint.ChildFiles()
+	return append(p.endpoint.ChildFiles(), p.files...)
 }
 
 func (p *ToolRelay) Close() {
 	if p.Active() {
 		p.endpoint.Close()
 		p.release()
+		for _, file := range p.files {
+			_ = file.Close()
+		}
 	}
 }
 

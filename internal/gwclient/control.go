@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 	"unicode"
@@ -247,6 +248,12 @@ type HetznerProjectCapability struct {
 	AllowedGrants []string `json:"allowed_grants,omitempty"`
 }
 
+// KubernetesClusterCapability describes a configured cluster.
+type KubernetesClusterCapability struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
 // CommitIdentityCapability describes the author/committer identity used for Baxter commit signing.
 type CommitIdentityCapability struct {
 	Name  string `json:"name"`
@@ -295,30 +302,31 @@ type CapabilitiesResponse struct {
 	HistoryURL string   `json:"history_url,omitempty"`
 	Services   []string `json:"services,omitempty"`
 
-	GatewayVersion      string                     `json:"gateway_version"`
-	MinGWVersion        string                     `json:"min_gw_version"`
-	PrincipalID         string                     `json:"principal_id"`
-	Name                string                     `json:"name"`
-	Client              string                     `json:"client"`
-	EnrolledAt          time.Time                  `json:"enrolled_at"`
-	NotBefore           time.Time                  `json:"not_before"`
-	NotAfter            time.Time                  `json:"not_after"`
-	EnrollmentExpiresAt time.Time                  `json:"enrollment_expires_at"`
-	Permissions         []PermissionCapability     `json:"permissions,omitempty"`
-	GitHubScope         string                     `json:"github_scope"`
-	RepoPolicies        []RepoPolicyCapability     `json:"repo_policies"`
-	Boxes               []BoxCapability            `json:"boxes"`
-	Secrets             []SecretCapability         `json:"secrets"`
-	HetznerProjects     []HetznerProjectCapability `json:"hetzner_projects,omitempty"`
-	SigningPublicKey    string                     `json:"signing_public_key,omitempty"`
-	Intents             bool                       `json:"intents,omitempty"`
-	Policy              string                     `json:"policy,omitempty"`
-	CommitIdentity      *CommitIdentityCapability  `json:"commit_identity,omitzero"`
-	Lifetimes           LifetimesCapability        `json:"lifetimes"`
-	Agent               *AgentCapability           `json:"agent,omitzero"`
-	BranchPrefix        string                     `json:"branch_prefix,omitempty"`
-	LiveGrants          []RequestPairResult        `json:"live_grants"`
-	Cloudflare          *CloudflareCapability      `json:"cloudflare,omitzero"`
+	GatewayVersion      string                        `json:"gateway_version"`
+	MinGWVersion        string                        `json:"min_gw_version"`
+	PrincipalID         string                        `json:"principal_id"`
+	Name                string                        `json:"name"`
+	Client              string                        `json:"client"`
+	EnrolledAt          time.Time                     `json:"enrolled_at"`
+	NotBefore           time.Time                     `json:"not_before"`
+	NotAfter            time.Time                     `json:"not_after"`
+	EnrollmentExpiresAt time.Time                     `json:"enrollment_expires_at"`
+	Permissions         []PermissionCapability        `json:"permissions,omitempty"`
+	GitHubScope         string                        `json:"github_scope"`
+	RepoPolicies        []RepoPolicyCapability        `json:"repo_policies"`
+	Boxes               []BoxCapability               `json:"boxes"`
+	Secrets             []SecretCapability            `json:"secrets"`
+	HetznerProjects     []HetznerProjectCapability    `json:"hetzner_projects,omitempty"`
+	KubernetesClusters  []KubernetesClusterCapability `json:"kubernetes_clusters,omitempty"`
+	SigningPublicKey    string                        `json:"signing_public_key,omitempty"`
+	Intents             bool                          `json:"intents,omitempty"`
+	Policy              string                        `json:"policy,omitempty"`
+	CommitIdentity      *CommitIdentityCapability     `json:"commit_identity,omitzero"`
+	Lifetimes           LifetimesCapability           `json:"lifetimes"`
+	Agent               *AgentCapability              `json:"agent,omitzero"`
+	BranchPrefix        string                        `json:"branch_prefix,omitempty"`
+	LiveGrants          []RequestPairResult           `json:"live_grants"`
+	Cloudflare          *CloudflareCapability         `json:"cloudflare,omitzero"`
 }
 
 func getCapabilities(ctx context.Context, client *http.Client, origin string) (CapabilitiesResponse, error) {
@@ -969,6 +977,10 @@ func SanitizeCapabilities(caps CapabilitiesResponse) CapabilitiesResponse {
 			}
 		}
 		caps.HetznerProjects = hps
+	}
+	caps.KubernetesClusters = slices.Clone(caps.KubernetesClusters)
+	for i, cluster := range caps.KubernetesClusters {
+		caps.KubernetesClusters[i] = KubernetesClusterCapability{Name: SanitizeDisplayText(cluster.Name), Description: SanitizeDisplayText(cluster.Description)}
 	}
 	if caps.Cloudflare != nil {
 		cf := CloudflareCapability{

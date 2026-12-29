@@ -47,7 +47,7 @@ func credentialRows(snap *credservice.StatusSnapshot) (apps, baxter []credential
 				"github-access-token": "GitHub API", "ssh-private-key": "Git over SSH",
 				"ssh-signing-key": "Git signing", "cloudflare-api-token": "Cloudflare API",
 				"aws-access-key": "AWS API", "aws-credential-chain": "AWS STS",
-				"hetzner-project-token": "Hetzner API",
+				"hetzner-project-token": "Hetzner API", "kubernetes-token": "Kubernetes API",
 			}[row.Type], row.Type)
 			apps = append(apps, item)
 			continue

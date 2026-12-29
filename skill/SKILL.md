@@ -1,6 +1,6 @@
 ---
 name: bx-github-ssh-cloud-access
-description: "How to get credentials and remote access through Baxter's `bx` client for GitHub repositories, pull requests, issues and CI, git push and commit signing, SSH to configured boxes, AWS, Cloudflare, Hetzner and secrets. Use whenever a task needs any of these."
+description: "How to get credentials and remote access through Baxter's `bx` client for GitHub repositories, pull requests, issues and CI, git push and commit signing, SSH to configured boxes, AWS, Cloudflare, Hetzner, Kubernetes and secrets. Use whenever a task needs any of these."
 ---
 # Using `bx`
 
@@ -73,6 +73,7 @@ the user what was denied. Respect retry delays.
 - [AWS](references/aws.md) covers IAM actions and service requests.
 - [Cloudflare](references/cloudflare.md) covers scopes, zones and accounts.
 - [Hetzner](references/hetzner.md) covers projects, DNS, Storage Boxes and Terraform.
+- [Kubernetes](references/kubernetes.md) covers `kubectl`, clusters and namespaces.
 - [Requests and refusals](references/requests.md) covers review, lifetimes, exit codes and errors.
 
 `bx skill` prints the installed client’s instructions. `bx skill install <dir>`

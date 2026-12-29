@@ -69,6 +69,7 @@ from every child process it starts.
 | --- | --- | --- |
 | `BX_SSH_HOST` | host of `BX_ORIGIN` | Alias for explicit Baxter SSH destinations. Box names and hostnames come from the catalog. |
 | `BX_HCLOUD_PROJECT` | — | Select a Hetzner project when several are available. |
+| `BX_KUBE_CLUSTER` | — | Select the Kubernetes cluster for `bx kubectl`. |
 | `BX_CLOUDFLARE_GRANT` | — | Select a Cloudflare route for `bx cf` (`<scope>@<zone>` or `<scope>@account`). |
 | `BX_ALLOW_MISSING` | unset | `1`: `bx run` omits variables whose raw grants or stored secrets are unavailable. |
 | `BX_WRAP_DEPTH` | internal, managed by `bx` | Internal wrapper nesting counter (max 16). Do not set it yourself; omitted from `bx --help`. |
@@ -87,13 +88,13 @@ export PATH=/usr/local/lib/bx/bin:$PATH     # wrapper symlinks, see below
 ## 3. Wrapper symlinks
 
 When `bx` is invoked through a symlink whose basename is `aws`, `cf`, `gh`,
-`git`, `hcloud`, `scp` or `ssh`, it runs `bx <tool> <args...>`. Both `gh` and `bx gh` require native `gh` later on `PATH`, including for help. Use `bx help gh` for wrapper help. No other names are recognised. Put the links in a dedicated
+`git`, `hcloud`, `kubectl`, `scp` or `ssh`, it runs `bx <tool> <args...>`. Both `gh` and `bx gh` require native `gh` later on `PATH`, including for help. Use `bx help gh` for wrapper help. No other names are recognised. Put the links in a dedicated
 directory that comes before the native tools in `PATH`, and use plain `ln -s`
 (no `-f`) so native binaries are never overwritten:
 
 ```sh
 install -d -m 0755 /usr/local/lib/bx/bin
-for tool in aws cf gh git hcloud scp ssh; do
+for tool in aws cf gh git hcloud kubectl scp ssh; do
   ln -s /usr/local/bin/bx "/usr/local/lib/bx/bin/$tool"
 done
 export PATH="/usr/local/lib/bx/bin:$PATH"
@@ -496,6 +497,7 @@ child threads.
 | `bx gh ...` | Run native `gh` through the Baxter proxy. | `bx docs github` |
 | `bx aws ...` | Run the AWS CLI through Baxter's local relay. | `bx docs aws` |
 | `bx hcloud ...` | Run the Hetzner CLI through Baxter's local relay. | `bx docs hcloud` |
+| `bx kubectl ...` | Run `kubectl` through Baxter's local relay. See [Kubernetes](kubernetes.md). | `bx docs kubectl` |
 | `bx cf ...` | Native Cloudflare `cf` with its API requests sent through Baxter. | `bx docs cloudflare` |
 | `bx ssh <account>@<box> [cmd]` | Open a shell or run a command by box name or hostname. Other hosts use native `ssh`. | `bx docs ssh` |
 | `bx scp file <account>@<box>:/path` | Copy files over SFTP. Legacy `-O` requires command access. | `bx docs ssh` |

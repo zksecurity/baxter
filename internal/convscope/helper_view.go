@@ -113,6 +113,7 @@ type Group struct {
 var defaultGroups = map[string]Group{
 	"gh": {"GitHub", "gh"}, "git": {"Git", "git"}, "hetzner": {"Hetzner", "hetzner"},
 	"cloudflare": {"Cloudflare", "cloudflare"}, "aws": {"AWS", "aws"}, "ssh": {"SSH", "ssh"},
+	"kubernetes": {"Kubernetes", "kubernetes"},
 	"secret-api": {"Secret", "secret-api"}, "secret-raw": {"Stored Secret", "secret-raw"},
 	"sign": {"Signing", "sign"}, "custom": {"Custom Rules", "generic"},
 	"baxter": {"Baxter", "generic"}, "everywhere": {"Everywhere", "generic"},

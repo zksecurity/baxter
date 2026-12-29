@@ -115,6 +115,8 @@ type Known struct {
 	Hosts []string `json:"hosts,omitempty"`
 	// Projects are the configured Hetzner Cloud projects.
 	Projects []string `json:"projects,omitempty"`
+	// Clusters are the configured Kubernetes clusters.
+	Clusters []string `json:"clusters,omitempty"`
 }
 
 // PolicyTiming contains only counts and timings. It is not model input.

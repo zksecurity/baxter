@@ -21,6 +21,7 @@ The library itself grants nothing. An explicit denial still wins.
 | `gh_read_owner("acme").` | List and read repositories owned by one account or organization, including private and future repositories. |
 | `gh_list_repos("acme").` | Repository metadata for `gh repo list acme`. |
 | `gh_list_my_repos().` | Repository metadata for `gh repo list`, limited to the signed-in account's own repositories. |
+| `k8s_read_namespace("prod", "web").` | Reads, watches and pod logs in one namespace of a Kubernetes cluster, with the discovery that kubectl needs. It leaves out secrets. |
 | `gh_list_accessible_repos().` | The account listing and `gh api --paginate user/repos`, which also covers collaborations and organization memberships visible to the configured credential. |
 
 Use `gh_full().` only for an explicitly unrestricted GitHub task. It is an
@@ -81,7 +82,7 @@ gh_read_repo(Repo) :- inspect(Repo).
 - Optional `@risk` sets a **display rating** of `low`, `medium` or `high`.
   Baxter omits it from the policy agent's instructions and the expanded
   Datalog. Editing only this line leaves grants and approvals in force.
-- A group is a display heading. The built-in groups are `gh`, `git`, `aws`, `cloudflare`, `hetzner`, `ssh`, `sign`,
+- A group is a display heading. The built-in groups are `gh`, `git`, `aws`, `cloudflare`, `hetzner`, `kubernetes`, `ssh`, `sign`,
   `secret-api`, `secret-raw`, `baxter`, `everywhere`, and `custom`.
   Helpers without a group use `custom`. Use a service icon such as `gh`
   or `aws`, the generic shield, or a single emoji. Groups can share a

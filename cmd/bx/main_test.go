@@ -108,7 +108,7 @@ func TestUsageListsInstalledTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFakeRealTool(t, links, "git")
-	for _, name := range []string{"aws", "cf", "gh", "hcloud", "ssh", "scp"} {
+	for _, name := range []string{"aws", "cf", "gh", "hcloud", "kubectl", "ssh", "scp"} {
 		writeFakeRealTool(t, bin, name)
 	}
 
@@ -119,7 +119,7 @@ func TestUsageListsInstalledTools(t *testing.T) {
 		for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}, nil} {
 			var usage bytes.Buffer
 			run(t.Context(), args, bin, getenv, &usage, &usage, time.Now)
-			for _, name := range []string{"aws", "cf", "gh", "hcloud", "git", "ssh", "scp"} {
+			for _, name := range []string{"aws", "cf", "gh", "hcloud", "kubectl", "git", "ssh", "scp"} {
 				want := path != links || name == "git"
 				if got := strings.Contains(usage.String(), "\n  "+name+" ["); got != want {
 					t.Errorf("bx %v lists %s = %t, want %t (PATH=%s)", args, name, got, want, path)

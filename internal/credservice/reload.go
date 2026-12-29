@@ -394,6 +394,10 @@ func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
 		return before.AccountID != after.AccountID || !before.APIToken.Equal(after.APIToken) ||
 			!slices.Equal(before.EgressIPs, after.EgressIPs) ||
 			!slices.Equal(before.Scopes[scope].PermissionGroups, after.Scopes[scope].PermissionGroups)
+	case grants.TargetKubeCluster:
+		before, had := old.Kubernetes.Clusters[pair.Target.Cluster]
+		after, has := next.Kubernetes.Clusters[pair.Target.Cluster]
+		return !had || !has || !before.SameBacking(after)
 	case grants.TargetHetznerProject, grants.TargetHCloudDNS:
 		before := old.Hetzner.Projects[pair.Target.Project]
 		after := next.Hetzner.Projects[pair.Target.Project]
@@ -429,6 +433,10 @@ func pairReachChanged(pair grants.Pair, old, next *config.Config) bool {
 	switch pair.Target.Kind {
 	case grants.TargetDestination, grants.TargetRawSecret:
 		return pairBackingChanged(pair, old, next)
+	case grants.TargetKubeCluster:
+		before, had := old.Kubernetes.Clusters[pair.Target.Cluster]
+		after, has := next.Kubernetes.Clusters[pair.Target.Cluster]
+		return !had || !has || !before.SameReach(after)
 	case grants.TargetBox:
 		box, _, _, err := sshpolicy.ParsePermission(pair.Permission, nil)
 		before, after := old.Boxes[box], next.Boxes[box]
@@ -449,6 +457,7 @@ func reviewScopeChanged(old, next *config.Config) bool {
 	if !reflect.DeepEqual(old.AWS, next.AWS) || !reflect.DeepEqual(old.GitHub, next.GitHub) ||
 		!reflect.DeepEqual(old.Git, next.Git) || !reflect.DeepEqual(old.Signing, next.Signing) ||
 		!reflect.DeepEqual(old.Boxes, next.Boxes) || !reflect.DeepEqual(old.Hetzner, next.Hetzner) ||
+		!reflect.DeepEqual(old.Kubernetes, next.Kubernetes) ||
 		!reflect.DeepEqual(old.Cloudflare, next.Cloudflare) || len(old.Secrets) != len(next.Secrets) {
 		return true
 	}

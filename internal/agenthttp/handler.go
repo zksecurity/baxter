@@ -14,6 +14,7 @@ import (
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/github"
 	"github.com/zksecurity/baxter/internal/hcloudproxy"
+	"github.com/zksecurity/baxter/internal/kube"
 	"github.com/zksecurity/baxter/internal/tokenproxy"
 )
 
@@ -25,6 +26,7 @@ type Handler struct {
 	forward *tokenproxy.Handler
 	hetzner *hcloudproxy.Handler
 	aws     *http.Transport
+	kube    *kube.Transports
 }
 
 type agentProxyAuth struct {
@@ -46,11 +48,18 @@ func NewWithGitHubOptions(svc *credservice.Manager, log *auditlog.Logger, ghOpts
 	proxyAuth := agentProxyAuth{Manager: svc}
 	awsTransport, _ := tokenproxy.NewOutboundTransport("", nil) // no custom CA to parse
 	awsTransport.ResponseHeaderTimeout = 90 * time.Second
+	kubeTransports := &kube.Transports{New: func(caPEM string) (*http.Transport, error) {
+		return tokenproxy.NewOutboundTransport(caPEM, nil)
+	}}
 	h := &Handler{
-		svc:     svc,
-		log:     log,
-		control: svc.AgentHandler(gh.AgentOperations(), map[string]credservice.AgentOperation{aws.ProxyRoute: svc.AWSOperation(awsTransport)}),
+		svc: svc,
+		log: log,
+		control: svc.AgentHandler(gh.AgentOperations(), map[string]credservice.AgentOperation{
+			aws.ProxyRoute:  svc.AWSOperation(awsTransport),
+			kube.ProxyRoute: svc.KubernetesOperation(kubeTransports),
+		}),
 		aws:     awsTransport,
+		kube:    kubeTransports,
 		github:  gh,
 		forward: tokenproxy.NewHandler(proxyAuth, log),
 		hetzner: hcloudproxy.NewHandler(proxyAuth, log, hetznerOptions...),
@@ -143,6 +152,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) CloseIdleConnections() {
 	h.aws.CloseIdleConnections()
+	h.kube.Reset()
 	h.github.CloseIdleConnections()
 	h.forward.CloseIdleConnections()
 	h.hetzner.CloseIdleConnections()
@@ -152,6 +162,7 @@ func (h *Handler) CloseIdleConnections() {
 // do not accumulate across config reloads.
 func (h *Handler) ResetTransports() {
 	h.aws.CloseIdleConnections()
+	h.kube.Reset()
 	h.forward.ResetTransports()
 	h.hetzner.ResetTransports()
 }

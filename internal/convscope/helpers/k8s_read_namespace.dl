@@ -1,0 +1,18 @@
+# k8s_read_namespace(Cluster, Namespace)
+# @group: kubernetes
+# @title: Read Kubernetes Namespace
+# @description: Read objects and logs in the namespace {Namespace} of the cluster {Cluster}, except for its secrets.
+# Read and watch one Kubernetes namespace with kubectl. This includes pod logs and
+# the discovery that kubectl needs. It covers no secrets, no other namespace, nothing
+# cluster-wide such as nodes, and no changes.
+# Example: k8s_read_namespace("prod", "web").
+
+allow() :-
+    k8s_read_namespace(Cluster, Namespace),
+    request("k8s", Cluster, Namespace, Verb, Resource),
+    matches(Verb, "get|list|watch"),
+    Resource != "secrets".
+
+allow() :-
+    k8s_read_namespace(Cluster, _),
+    request("k8s.discovery", Cluster).

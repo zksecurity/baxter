@@ -17,7 +17,7 @@ import (
 )
 
 func TestArgv0DispatchUnit(t *testing.T) {
-	wrapped := []string{"aws", "cf", "gh", "git", "hcloud", "ssh"}
+	wrapped := []string{"aws", "cf", "gh", "git", "hcloud", "kubectl", "ssh"}
 	for _, name := range wrapped {
 		if !isWrappedToolName(name) {
 			t.Fatalf("isWrappedToolName(%q) = false, want true", name)
@@ -97,7 +97,7 @@ func TestArgv0SymlinkDispatch(t *testing.T) {
 		}
 	}
 
-	for _, tool := range []string{"aws", "cf", "gh", "git", "hcloud", "ssh", "gw-alias"} {
+	for _, tool := range []string{"aws", "cf", "gh", "git", "hcloud", "kubectl", "ssh", "gw-alias"} {
 		if err := os.Symlink(gwBin, filepath.Join(linkDir, tool)); err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +105,7 @@ func TestArgv0SymlinkDispatch(t *testing.T) {
 	if err := os.Symlink(filepath.Join(linkDir, "aws"), filepath.Join(chainDir, "aws")); err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"aws", "cf", "gh", "git", "hcloud", "ssh"} {
+	for _, tool := range []string{"aws", "cf", "gh", "git", "hcloud", "kubectl", "ssh"} {
 		writeFakeRealTool(t, realDir, tool)
 	}
 
@@ -130,6 +130,8 @@ func TestArgv0SymlinkDispatch(t *testing.T) {
 			{tool: "git", args: []string{}},
 			{tool: "hcloud", args: []string{"version"}},
 			{tool: "hcloud", args: []string{"--help"}},
+			{tool: "kubectl", args: []string{"version", "--client"}},
+			{tool: "kubectl", args: []string{"get", "pods", "-n", "web", "-l", "", "--", "--server"}},
 			{tool: "cf", args: []string{"--version"}},
 			{tool: "cf", args: []string{"dns", "records", "list", "--help", "", "two words"}},
 			{tool: "ssh", args: []string{"-V"}},
@@ -204,6 +206,7 @@ func TestArgv0SymlinkDispatch(t *testing.T) {
 			{"gh", []string{"--help"}},
 			{"git", []string{"--version"}},
 			{"hcloud", []string{"version"}},
+			{"kubectl", []string{"version"}},
 			{"cf", []string{"--version"}},
 			{"ssh", []string{"-V"}},
 		} {
@@ -236,6 +239,7 @@ func TestArgv0SymlinkDispatch(t *testing.T) {
 		}{
 			{"aws", []string{"--version"}},
 			{"hcloud", []string{"version"}},
+			{"kubectl", []string{"version"}},
 		} {
 			code, out, errOut := runSubprocess(t, workDir, baseEnv, nil, gwBin, append([]string{"run", tc.tool}, tc.args...)...)
 			if code != 0 || !strings.HasPrefix(string(out), "REAL:"+tc.tool+":1\n") {

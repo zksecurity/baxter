@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"codeberg.org/TauCeti/mangle-go/ast"
+
+	"github.com/zksecurity/baxter/internal/kube"
 )
 
 // A rule for part of one operation must not be bypassed by asking for all of it.
@@ -202,6 +204,60 @@ func (c call) graphParent(typed, path string) call {
 	return parent
 }
 
+// kubeParts returns the reads or writes included in a Kubernetes request.
+// Only denials carry over between these operations.
+func (c call) kubeParts() []call {
+	at := slices.Index(operationByName[c.op].Args, "KubeVerb")
+	verb, resource, name := c.arg(at), c.arg(at+1), c.arg(at+2)
+	// A list has the whole objects, a watch follows a list, and each of the ways to write
+	// an object can do what the others do. Some can also create it.
+	verbs := map[string][]string{
+		"list": {"get"}, "watch": {"get", "list"}, "deletecollection": {"delete"},
+		"update": {"patch", "create"}, "patch": {"update"},
+	}[verb]
+	var parts []call
+	across := c.op == "k8s.cluster" && kube.MayHaveNamespace(verb, resource)
+	if across {
+		parts = append(parts, newCall("k8s", c.arg(0), "", verb, resource, name))
+	}
+	add := func(v, r string) {
+		parts = append(parts, newCall(c.op, append(slices.Clone(c.args[:at]), v, r, name)...))
+		if across {
+			parts = append(parts, newCall("k8s", c.arg(0), "", v, r, name))
+		}
+	}
+	for _, v := range verbs {
+		add(v, resource)
+	}
+	parent, sub, _ := strings.Cut(resource, "/")
+	if kube.Reads(verb) {
+		// GET /status can return the full object. GET /scale reads a
+		// subset. Pod logs have their own content and stay separate.
+		switch sub {
+		case "":
+			add("get", parent+"/status")
+			add("get", parent+"/scale")
+		case "status":
+			add("get", parent)
+			add("get", parent+"/scale")
+		case "scale":
+			add("get", parent)
+		}
+	}
+	if verb == "update" || verb == "patch" {
+		// Both routes can change the replica count.
+		for _, v := range []string{"update", "patch"} {
+			switch sub {
+			case "":
+				add(v, parent+"/scale")
+			case "scale":
+				add(v, parent)
+			}
+		}
+	}
+	return parts
+}
+
 // parts returns the calls of other operations that c includes.
 func (c call) parts() []call {
 	switch c.op {
@@ -243,6 +299,8 @@ func (c call) parts() []call {
 			return append(parts, newCall("gh.read"), newCall("gh.project.read"))
 		}
 		return append(parts, apiParts("POST", "api.github.com/graphql")...)
+	case "k8s", "k8s.cluster":
+		return c.kubeParts()
 	case "ssh.exec":
 		if c.arg(2) == "" {
 			return []call{newCall("ssh.sftp", c.arg(0), c.arg(1))}

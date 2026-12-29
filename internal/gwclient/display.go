@@ -263,6 +263,7 @@ var safeClientSentinels = []error{
 	ErrPathRejected,
 	ErrRunUsage,
 	ErrHCloudUsage,
+	ErrKubeUsage,
 	ErrHCloudGrant,
 	ErrHCloudOffline,
 	ErrCloudflareUsage,

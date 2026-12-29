@@ -24,6 +24,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
+	"github.com/zksecurity/baxter/internal/kube"
 	"github.com/zksecurity/baxter/internal/logtext"
 	"github.com/zksecurity/baxter/internal/permagent"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
@@ -81,6 +82,7 @@ type call struct {
 	service, region, action string
 	// github records one GitHub API request as "METHOD host/path".
 	github  string
+	kube    kube.Request
 	graphql string // canonical, validated selection and argument facts
 	// opens marks a grant that allows nothing itself. It only lets an agent have a bearer, and
 	// each request with that bearer is decided, see openedGrant.
@@ -92,6 +94,11 @@ func WithAWSRequest(ctx context.Context, r aws.APIRequest) context.Context {
 	op := operationFrom(ctx)
 	op.call = call{method: r.Method, path: r.Path, service: r.Service, region: r.Region, action: r.Action}
 	return context.WithValue(ctx, toolOperationKey{}, op)
+}
+
+// WithKubernetesRequest records one request to the API of a cluster.
+func WithKubernetesRequest(ctx context.Context, r kube.Request) context.Context {
+	return context.WithValue(ctx, toolOperationKey{}, toolOperation{call: call{kube: r}})
 }
 
 // String is for people. It is empty if a grant is for all calls.
@@ -107,6 +114,8 @@ func (c call) String() string {
 			return "gh.graphql"
 		}
 		return doc.Summary()
+	case c.kube != kube.Request{}:
+		return c.kube.String()
 	case c.service != "":
 		return strings.Join(strings.Fields(c.service+" "+c.region+" "+c.action+" "+c.method+" "+c.path), " ")
 	case c.method != "":
@@ -192,6 +201,8 @@ func (c *memoryCore) credentialDescriptionLocked(ps pairWithSpec) string {
 		resDesc = c.cfg.Boxes[ps.pair.Target.Box].Description
 	case grants.TargetHetznerProject, grants.TargetHCloudDNS:
 		resDesc = c.cfg.Hetzner.Projects[ps.pair.Target.Project].Description
+	case grants.TargetKubeCluster:
+		resDesc = c.cfg.Kubernetes.Clusters[ps.pair.Target.Cluster].Description
 	case grants.TargetCloudflare:
 		if c.cfg.Cloudflare != nil {
 			if scope, ok := strings.CutPrefix(ps.pair.Permission, cloudflare.PermissionPrefix); ok {
@@ -1048,6 +1059,7 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			Path:               ps.operation.call.path,
 			AWSService:         ps.operation.call.service,
 			AWSAction:          ps.operation.call.action,
+			Kubernetes:         ps.operation.call.kube,
 		},
 		Known: c.knownNamesLocked(ps),
 	}
@@ -1062,6 +1074,7 @@ func (c *memoryCore) knownNamesLocked(ps pairWithSpec) decider.Known {
 		Secrets:  slices.Sorted(maps.Keys(c.cfg.Secrets)),
 		Hosts:    slices.Sorted(maps.Keys(c.cfg.Boxes)),
 		Projects: slices.Sorted(maps.Keys(c.cfg.Hetzner.Projects)),
+		Clusters: slices.Sorted(maps.Keys(c.cfg.Kubernetes.Clusters)),
 	}
 	if t.Kind == grants.TargetBox {
 		known.Accounts = slices.Sorted(maps.Keys(c.cfg.Boxes[t.Box].Accounts))

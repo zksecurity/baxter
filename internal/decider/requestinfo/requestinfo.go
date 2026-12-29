@@ -1,7 +1,10 @@
 // Package requestinfo describes a request of an agent for whoever decides it.
 package requestinfo
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // RequestInfo is the minimal structured permission request being evaluated.
 // For a secret that an agent stored, Target is its reference and Description
@@ -28,6 +31,8 @@ type RequestInfo struct {
 	// AWSService and AWSAction are of a request under aws:api, see aws.APIRequest.
 	AWSService string `json:"aws_service,omitempty"`
 	AWSAction  string `json:"aws_action,omitempty"`
+	// Kubernetes is of a request to the cluster in Target, see internal/kube.
+	Kubernetes Kubernetes `json:"kubernetes,omitzero"`
 	// Method and Path are of the HTTP request that Baxter forwards to an API, and
 	// Command is what an SSH client runs. Only internal/convscope uses them.
 	Method  string `json:"method,omitempty"`
@@ -49,4 +54,35 @@ type Workflow struct {
 	ID     string            `json:"id"`
 	Ref    string            `json:"ref"`
 	Inputs map[string]string `json:"inputs"`
+}
+
+// Kubernetes describes one API request as Kubernetes itself authorizes it. It is
+// comparable. Baxter derives it from the method, path and query it forwards.
+type Kubernetes struct {
+	// Discovery is set for a description of the API itself, without the other fields.
+	Discovery bool `json:"discovery,omitempty"`
+	// Namespace is empty for a cluster-wide request: an object outside of all
+	// namespaces, or a list across them.
+	Namespace string `json:"namespace,omitempty"`
+	Verb      string `json:"verb,omitempty"`
+	// Resource is written as in an RBAC rule, with its API group, such as pods,
+	// pods/log, deployments.apps or deployments.apps/scale.
+	Resource string `json:"resource,omitempty"`
+	// Name is empty if the request is for all objects, or creates one.
+	Name string `json:"name,omitempty"`
+}
+
+// String is for people.
+func (k Kubernetes) String() string {
+	if k.Discovery {
+		return "discover the API"
+	}
+	parts := []string{k.Verb, k.Resource}
+	if k.Name != "" {
+		parts = append(parts, k.Name)
+	}
+	if k.Namespace == "" {
+		return strings.Join(append(parts, "cluster-wide"), " ")
+	}
+	return strings.Join(append(parts, "in namespace", k.Namespace), " ")
 }

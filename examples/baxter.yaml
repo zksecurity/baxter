@@ -285,6 +285,21 @@ hetzner:
       # Existing reserved labels are protected even for project-wide grants.
       # scope-label-keys: [env]
 
+# Kubernetes clusters for bx kubectl. See docs/kubernetes.md.
+kubernetes:
+  clusters:
+    staging:
+      # Exact https://host[:port] of the API server. Baxter sends the token only there.
+      origin: https://k8s-staging.example.internal:6443
+      # CA certificate that the API server must verify against, from certificate-authority-data.
+      # Without it, Baxter uses the system roots and requires a public address.
+      ca: |
+        REPLACE_ME_KUBERNETES_CA_CERT_PEM
+      # Token of a service account made for Baxter. Its RBAC roles limit every agent.
+      token: REPLACE_ME_K8S_SERVICE_ACCOUNT_TOKEN
+      # Shown to agents in capabilities and to the policy agent.
+      description: Staging cluster.
+
 # Optional Cloudflare support: Baxter mints a short-lived, narrowly scoped
 # account API token per granted "cloudflare:<scope> <zone|account>" pair and deletes it when the grant ends.
 cloudflare:

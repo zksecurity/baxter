@@ -18,6 +18,7 @@ func TestTopicsGWFirstAndNoRemovedCommands(t *testing.T) {
 		"git",
 		"aws",
 		"hcloud",
+		"kubectl",
 		"cloudflare",
 		"raw",
 		"tokenize",
@@ -162,6 +163,7 @@ func TestProviderDocsSeparateRoutingFromPolicy(t *testing.T) {
 		topic, skill, selector, operation string
 	}{
 		{"hcloud", "hetzner", "BX_HCLOUD_PROJECT", `request("hcloud",`},
+		{"kubectl", "kubernetes", "BX_KUBE_CLUSTER", `request("k8s",`},
 		{"cloudflare", "cloudflare", "BX_CLOUDFLARE_GRANT", `request("cloudflare",`},
 	} {
 		topic, ok := docs.Topic(p.topic)

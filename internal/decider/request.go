@@ -8,11 +8,21 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf16"
+
+	"github.com/zksecurity/baxter/internal/decider/requestinfo"
 )
 
 // wholeAccount stands in for a zone when a Cloudflare scope is asked on the
 // account.
 const wholeAccount = "whole account"
+
+// kubernetesText is the API request to a cluster, in words.
+func kubernetesText(r RequestInfo) string {
+	if r.Kubernetes == (requestinfo.Kubernetes{}) {
+		return ""
+	}
+	return r.Kubernetes.String()
+}
 
 // requestText renders in as the text both checks read. The approved task
 // comes first so that requests under one intent share a prefix.
@@ -122,6 +132,7 @@ func details(r RequestInfo) string {
 	b.value("agent_id", r.AgentID)
 	b.text("hetzner_scope", r.HetznerScope)
 	b.text("cloudflare_resource", r.CloudflareResource)
+	b.text("kubernetes_request", kubernetesText(r))
 	b.text("aws_region", r.AWSRegion)
 	b.text("aws_resource", r.AWSResource)
 	b.text("aws_function_arn", r.AWSFunctionARN)

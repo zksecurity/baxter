@@ -11,6 +11,7 @@ import (
 	"codeberg.org/TauCeti/mangle-go/ast"
 
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/kube"
 )
 
 // checkRule refuses a rule with something that no request can have. found is what the
@@ -344,6 +345,18 @@ func checkConstant(term ast.BaseTerm, k kinds) error {
 		if !slices.ContainsFunc(aws.Permissions(), func(p string) bool { return actionOf(p) == value }) {
 			return fmt.Errorf("there is no AWS action %q", value)
 		}
+	case "KubeVerb":
+		if !slices.Contains(kube.Verbs, strings.ToLower(value)) {
+			return fmt.Errorf("there is no Kubernetes verb %q: they are %s", value, strings.Join(kube.Verbs, ", "))
+		}
+	case "KubeResource":
+		whole, _, _ := strings.Cut(strings.ToLower(value), "/")
+		if !strings.Contains(whole, ".") && !slices.Contains(kube.CoreResources, whole) {
+			return fmt.Errorf("%q is not a core resource of Kubernetes: write the plural with its API group, such as deployments.apps", value)
+		}
+		if what := kube.Unsupported(strings.ToLower(value)); what != "" {
+			return fmt.Errorf("the Kubernetes proxy does not support %s", what)
+		}
 	case "Branch", "Tag", "Head", "Base":
 		if strings.HasPrefix(value, "refs/") {
 			return fmt.Errorf("write the name of the %s without refs/: %q", strings.ToLower(kind), value)
@@ -379,6 +392,8 @@ func checkPattern(atom ast.Atom, vars map[ast.Variable]kinds, is bindings, asked
 			return fmt.Errorf("a method is in upper case, so %q or a part of it matches none", pattern)
 		}
 		values = methods
+	case "KubeVerb":
+		values = kube.Verbs
 	case "Service":
 		for _, p := range aws.Permissions() {
 			values = append(values, strings.Split(p, ":")[1])
@@ -398,7 +413,11 @@ func checkPattern(atom ast.Atom, vars map[ast.Variable]kinds, is bindings, asked
 	default:
 		return nil
 	}
-	re, err := regexp.Compile(`\A(?s:` + pattern + `)\z`)
+	flags := "s"
+	if kind == "KubeVerb" { // see anyCase
+		flags = "is"
+	}
+	re, err := regexp.Compile(`\A(?` + flags + `:` + pattern + `)\z`)
 	if err == nil && !slices.ContainsFunc(values, re.MatchString) {
 		return fmt.Errorf("no %s matches %q", strings.ToLower(kind), pattern)
 	}

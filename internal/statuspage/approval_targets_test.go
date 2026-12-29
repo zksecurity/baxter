@@ -119,6 +119,7 @@ func TestApprovePageRendersEveryTargetKind(t *testing.T) {
 			{"hcloud:read", grants.Target{Project: "staging"}, []string{"staging"}},
 			{"hcloud:write", grants.Target{Project: "production", HasLabel: true, LabelKey: "owner", LabelValue: "worker"}, []string{"production[owner=worker]"}},
 		},
+		grants.TargetKubeCluster: {{"k8s:api", grants.Target{Cluster: "staging"}, []string{"staging", "Kubernetes API"}}},
 		grants.TargetHCloudDNS: {
 			{"hcloud:dns", grants.Target{Project: "production", Zone: "example.com"}, []string{"production/example.com"}},
 			{"hcloud:dns", grants.Target{Project: "production", Zone: "example.com", RecordName: "api"}, []string{"production/example.com/api"}},

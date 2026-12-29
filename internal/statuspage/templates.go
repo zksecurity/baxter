@@ -164,7 +164,7 @@ var auditAcronyms = map[string]string{
 	"ui": "UI", "ssh": "SSH", "github": "GitHub", "aws": "AWS",
 	"sts": "STS", "id": "ID", "api": "API", "tls": "TLS",
 	"ip": "IP", "ca": "CA", "oidc": "OIDC", "pr": "PR",
-	"ci": "CI", "spki": "SPKI", "hcloud": "Hetzner", "cloudflare": "Cloudflare", "gateway": "Baxter",
+	"ci": "CI", "spki": "SPKI", "hcloud": "Hetzner", "kubernetes": "Kubernetes", "cloudflare": "Cloudflare", "gateway": "Baxter",
 }
 
 func eventLabel(event string) string {

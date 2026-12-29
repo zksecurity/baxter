@@ -17,6 +17,7 @@ import (
 	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/kube"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -71,13 +72,16 @@ var operations = []Operation{
 	{"cloudflare", []string{"Zone", "Method", "Path"}, "Cloudflare", "API", `Send this request to the API of Cloudflare, such as POST /client/v4/zones/0a1b/dns_records. Zone is its name, or "account" for what belongs to the whole account. Without a method: every request.`, true},
 	{"hcloud", []string{"Project", "Method", "Path"}, "Hetzner Cloud", "API", "Send this request to the API of Hetzner Cloud, such as DELETE /v1/servers/7. Without a method: every request.", true},
 	{"storage", []string{"Project", "Method", "Path"}, "Hetzner Storage", "API", "Send this request to the API of Hetzner Storage, such as GET /v1/storage_boxes. Without a method: every request.", true},
+	{"k8s", []string{"Cluster", "Namespace", "KubeVerb", "KubeResource", "ObjectName"}, "Kubernetes", "Namespace", `One request about the objects in a namespace, such as prod, web, patch, deployments.apps, api. The verbs are get, list, watch, create, update, patch, delete and deletecollection. A resource has its API group and subresource as in RBAC, such as pods, pods/log or deployments.apps/scale. create has no name, and list and watch only if they select one object. Writing a workload can run any container with any service account of the namespace. Reading secrets hands them to the agent.`, true},
+	{"k8s.cluster", []string{"Cluster", "KubeVerb", "KubeResource", "ObjectName"}, "Kubernetes", "Cluster-Wide", `One read outside of a single namespace, such as prod, list, nodes, or a list of the pods in all namespaces as prod, list, pods. A namespace itself is read this way too. Rules for k8s do not cover it. Baxter supports no cluster-wide changes.`, true},
+	{"k8s.discovery", []string{"Cluster"}, "Kubernetes", "Discover", "Read which API groups, resources, schemas and version the cluster has. kubectl needs it for nearly every command. It shows no objects.", false},
 	{"secret.use", []string{"Secret", "Destination", "Method", "Path"}, "Secret", "Use", "Use the secret against the destination, a URL. The agent does not see it. Method and Path are of the request.", true},
 	{"secret.raw", []string{"Secret"}, "Secret", "Get Value", "Hand the value of the secret itself to the agent.", true},
 	{"secret.store", nil, "Stored Secret", "Store", "Store a secret and return its reference. Access to the value requires a separate rule.", false},
 	{"secret.list", nil, "Stored Secret", "List", "List metadata for stored secrets the agent created or has accessed.", false},
 	{"secret.redeem", []string{"Reference"}, "Stored Secret", "Get Value", "Hand the agent the value of a secret that an agent stored. That agent wrote its description.", true},
 	{"secret.delete", []string{"Reference"}, "Stored Secret", "Delete", "Delete a secret that an agent stored. That agent wrote its description.", true},
-	{"baxter.catalog", nil, "Baxter", "List Configured Resources", "Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes and Hetzner projects in bx caps. This does not allow using them.", false},
+	{"baxter.catalog", nil, "Baxter", "List Configured Resources", "Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes, Hetzner projects and Kubernetes clusters in bx caps. This does not allow using them.", false},
 	{"baxter.logs", nil, "Baxter", "Read Logs", "Read Baxter's log, of all agents.", false},
 }
 
@@ -328,6 +332,19 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 			return call{}, errOneThing
 		}
 		return c("aws.api", req.AWSService, req.AWSRegion, req.Method, req.Path, req.AWSAction)
+	case kube.PermAPI:
+		k := req.Kubernetes
+		switch {
+		case target == "" || strings.Contains(k.Namespace+k.Resource+k.Name, "*"):
+			return call{}, errOneThing
+		case k == requestinfo.Kubernetes{Discovery: true}:
+			return c("k8s.discovery", target)
+		case k.Discovery || !slices.Contains(kube.Verbs, k.Verb) || k.Resource == "":
+			return call{}, errOneThing
+		case k.Namespace == "":
+			return c("k8s.cluster", target, k.Verb, k.Resource, k.Name)
+		}
+		return c("k8s", target, k.Namespace, k.Verb, k.Resource, k.Name)
 	case secretpolicy.PermTokenUse:
 		if name, destination, ok := strings.Cut(target, "@"); ok {
 			return c("secret.use", name, destination, req.Method, req.Path)

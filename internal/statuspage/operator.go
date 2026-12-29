@@ -222,7 +222,7 @@ func (v logEntryView) ServiceIcon() string {
 	}
 	service, _, _ := strings.Cut(v.Message, "_")
 	switch service {
-	case "github", "aws", "cloudflare", "ssh":
+	case "github", "aws", "cloudflare", "ssh", "kubernetes":
 		return service
 	case "hcloud":
 		return "hetzner"

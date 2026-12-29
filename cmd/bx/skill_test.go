@@ -463,7 +463,7 @@ func checkSkillCommandsAndFlags(t *testing.T, pages []skillPage, errorf func(for
 			switch name {
 			case "ssh":
 				checkSkillSSHInvocation(errorf, inv[1:], u)
-			case "gh", "run", "aws", "cf", "hcloud", "git":
+			case "gh", "run", "aws", "cf", "hcloud", "kubectl", "git":
 				// Native tool flags.
 			default:
 				for _, f := range longFlags(inv[1:]) {

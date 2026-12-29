@@ -26,6 +26,7 @@ Run `bx docs <topic>` to read any topic below:
 - `ssh` ([/gw/v1/docs/ssh](/gw/v1/docs/ssh)) — use `bx ssh` and inspect Git/SSH routing details and protocol.
 - `aws` ([/gw/v1/docs/aws](/gw/v1/docs/aws)) — run the AWS CLI and SDK consumers with `bx aws` and `bx run`.
 - `hcloud` ([/gw/v1/docs/hcloud](/gw/v1/docs/hcloud)) — run `hcloud` and Terraform with `bx hcloud` and `bx run`.
+- `kubectl` ([/gw/v1/docs/kubectl](/gw/v1/docs/kubectl)) — run `kubectl` against a configured Kubernetes cluster with `bx kubectl`.
 - `cloudflare` ([/gw/v1/docs/cloudflare](/gw/v1/docs/cloudflare)) — run Cloudflare's `cf` CLI with `bx cf`, and other Cloudflare clients with `bx run`.
 - `bearers` ([/gw/v1/docs/bearers](/gw/v1/docs/bearers)) — use forwarding and project bearers via `bx run` or the bearer HTTP routes.
 - `raw` ([/gw/v1/docs/raw](/gw/v1/docs/raw)) — request and redeem raw secrets into child environments with `bx run`.
@@ -34,10 +35,10 @@ Run `bx docs <topic>` to read any topic below:
 - `policy` ([/gw/v1/docs/policy](/gw/v1/docs/policy)) — ask for access with a policy in Datalog (`bx request --policy`): the language and all operations.
 
 When `bx` is invoked through a symlink named `aws`, `cf`, `gh`, `git`, `hcloud`,
-`scp` or `ssh`, it behaves the same as `bx <tool> <args...>`. Global installations create
+`kubectl`, `scp` or `ssh`, it behaves the same as `bx <tool> <args...>`. Global installations create
 these links in a dedicated directory placed earlier in `PATH` than native tools
 (for example `install -d /usr/local/lib/bx/bin` and plain `ln -s /usr/local/bin/bx`
-for `aws`, `cf`, `gh`, `git`, `hcloud`, `scp` and `ssh`), leaving native tool locations intact;
+for `aws`, `cf`, `gh`, `git`, `hcloud`, `kubectl`, `scp` and `ssh`), leaving native tool locations intact;
 `bx` never creates these links at runtime. To run a native tool with your own
 credentials, call its native path or omit the wrapper directory from `PATH` (a
 native `git` started inside a wrapped `bx git` process still inherits transient

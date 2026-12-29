@@ -60,6 +60,9 @@ func TestEveryPermission(t *testing.T) {
 	for _, permission := range []string{secretpolicy.PermTokenStore, secretpolicy.PermTokenList, convscope.PermCatalog} {
 		check(requestinfo.RequestInfo{Permission: permission})
 	}
+	for _, r := range []requestinfo.Kubernetes{{Discovery: true}, {Verb: "list", Resource: "nodes"}, {Namespace: "web", Verb: "get", Resource: "pods", Name: "api"}} {
+		check(requestinfo.RequestInfo{Permission: "k8s:api", Target: "prod", Kubernetes: r})
+	}
 	check(requestinfo.RequestInfo{Permission: "aws:s3:ListAllMyBuckets", AWSRegion: "us-east-1"})
 	check(requestinfo.RequestInfo{Permission: "aws:api", AWSService: "iam", AWSRegion: "us-east-1", Method: "POST", Path: "/"})
 	// These come from flags of a push, or a mode of SSH.

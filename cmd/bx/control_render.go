@@ -248,6 +248,9 @@ func printCapabilities(w io.Writer, caps gwclient.CapabilitiesResponse) {
 	for _, project := range caps.HetznerProjects {
 		fmt.Fprintf(w, "hetzner_project: %s\n", gwclient.SanitizeDisplayText(project.Name))
 	}
+	for _, cluster := range caps.KubernetesClusters {
+		fmt.Fprintf(w, "kubernetes_cluster: %s\n", gwclient.SanitizeDisplayText(cluster.Name))
+	}
 	for _, repo := range caps.RepoPolicies {
 		fmt.Fprintf(w, "github_repo: %s\n", gwclient.SanitizeDisplayText(repo.Repo))
 	}

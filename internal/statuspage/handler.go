@@ -31,6 +31,7 @@ import (
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
 	"github.com/zksecurity/baxter/internal/idp"
+	"github.com/zksecurity/baxter/internal/kube"
 	"github.com/zksecurity/baxter/internal/requestid"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
@@ -1487,6 +1488,7 @@ var uiLogFields = mergeUILogFields(
 	secretpolicy.UILogFields,
 	aws.UILogFields,
 	hetznerpolicy.UILogFields,
+	kube.UILogFields,
 	cloudflare.UILogFields,
 )
 

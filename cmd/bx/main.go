@@ -72,7 +72,7 @@ func main() {
 // bx, so invoking bx through a symlink with that basename runs `bx <name> ...`.
 func isWrappedToolName(name string) bool {
 	switch name {
-	case "aws", "cf", "gh", "git", "hcloud", "ssh", "scp":
+	case "aws", "cf", "gh", "git", "hcloud", "kubectl", "ssh", "scp":
 		return true
 	default:
 		return false
@@ -262,6 +262,9 @@ var gwCommands = map[string]gwCommand{
 	"hcloud": {run: func(ctx context.Context, args []string, opts cliOptions) exitCode {
 		return runHCloud(ctx, args, opts.sessionOptions(), opts.stderr)
 	}},
+	"kubectl": {run: func(ctx context.Context, args []string, opts cliOptions) exitCode {
+		return runKubectl(ctx, args, opts.sessionOptions(), opts.stderr)
+	}},
 	"cf": {run: func(ctx context.Context, args []string, opts cliOptions) exitCode {
 		return runCF(ctx, args, opts.sessionOptions(), opts.stderr)
 	}},
@@ -339,6 +342,13 @@ func printTopicHelp(w io.Writer, cmd string) bool {
 		fmt.Fprintln(w, "Usage: bx hcloud [<hcloud args>]")
 		fmt.Fprintln(w, "Run the native hcloud CLI through Baxter’s proxy with isolated config.")
 		return true
+	case "kubectl":
+		fmt.Fprintln(w, "Usage: BX_KUBE_CLUSTER=<cluster> bx kubectl [<kubectl args>]")
+		fmt.Fprintln(w, "Run the native kubectl through Baxter’s local HTTPS proxy, without your kubeconfig.")
+		fmt.Fprintln(w, "To use plain kubectl, put a kubectl symlink to bx before the native one on PATH.")
+		fmt.Fprintln(w, "exec, attach, cp, port-forward, proxy, debug and changes to access are unavailable.")
+		fmt.Fprintln(w, "See bx docs kubectl for supported operations.")
+		return true
 	case "cf":
 		fmt.Fprintln(w, "Usage: bx cf [<cf args>]")
 		fmt.Fprintln(w, "Run the Cloudflare cf CLI with its API requests sent through Baxter.")
@@ -386,6 +396,7 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 	printNative("ssh", "Run OpenSSH through Baxter for configured boxes")
 	printNative("scp", "Copy files with OpenSSH scp")
 	printNative("hcloud", "Run the Hetzner CLI through Baxter’s proxy")
+	printNative("kubectl", "Run kubectl through Baxter’s proxy")
 	printNative("cf", "Run the Cloudflare cf CLI with Baxter credentials")
 	printNative("git", "Run git with Baxter routing for GitHub remotes")
 	printNative("gh", "Run GitHub CLI commands through Baxter’s HTTPS proxy")
@@ -411,6 +422,7 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 	fmt.Fprintln(w, "  BX_DIR                  Absolute path of the state directory (used exactly; no .bx search)")
 	fmt.Fprintln(w, "  BX_CEILING_DIRECTORIES  Colon-separated absolute paths that stop upward .bx search")
 	fmt.Fprintln(w, "  BX_HCLOUD_PROJECT       Select a Hetzner project")
+	fmt.Fprintln(w, "  BX_KUBE_CLUSTER         Select a Kubernetes cluster for bx kubectl")
 	fmt.Fprintln(w, "  BX_CLOUDFLARE_GRANT     Select a Cloudflare grant (<scope>@<zone> or <scope>@account)")
 	fmt.Fprintln(w, "  BX_CA_FILE              Optional extra CA bundle for locally relayed tools")
 	fmt.Fprintln(w, "  BX_ALLOW_MISSING        Set to 1 to omit variables with unavailable raw grants or stored secrets (bx run)")
