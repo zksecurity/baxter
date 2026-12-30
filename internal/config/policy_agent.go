@@ -36,7 +36,7 @@ type T3Config struct {
 }
 
 // CLIConfig selects the bridge of bx-session, which carries what operators type to
-// Claude Code or Codex in a terminal. Only the named client can use it.
+// Claude Code, Codex or ACP agents in a terminal. Only the named client can use it.
 type CLIConfig struct {
 	Client string `yaml:"client"`
 	Socket string `yaml:"socket"`

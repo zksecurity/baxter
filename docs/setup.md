@@ -291,7 +291,7 @@ Choose one source or several.
   With only intents enabled, Baxter never reads a conversation.
 - `t3` reads a conversation through T3's MCP service or a local Unix bridge.
   A conversation-only installation can omit `intents`.
-- `cli` reads what an operator types to Claude Code or Codex in
+- `cli` reads what an operator types to Claude Code, Codex or an ACP agent in
   [`bx-session`](cli-sessions.md), for its own client. It works beside `t3`.
 
 ```yaml

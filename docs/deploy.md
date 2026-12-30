@@ -218,7 +218,7 @@ BIN_DIR="/usr/local/bin"
   # Optional for a trusted T3 launcher sharing enrollments with subagents.
   # tar -xzf "$tmp/$tgz" -C "$tmp" baxter_t3.py
   # install -m 0755 "$tmp/baxter_t3.py" "$BIN_DIR/baxter_t3.py"
-  # Optional for operators who use Claude Code or Codex in a terminal.
+  # Optional for operators who use Claude Code, Codex or ACP in a terminal.
   # tar -xzf "$tmp/$tgz" -C "$tmp" bx-session
   # install -m 0755 "$tmp/bx-session" "$BIN_DIR/bx-session"
   "$BIN_DIR/bx" skill install "$SKILL_DIR"

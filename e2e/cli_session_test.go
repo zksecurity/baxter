@@ -218,9 +218,10 @@ func TestIntegrationCLISession(t *testing.T) {
 	}
 	c.script(t, "claude", string(agent))
 	c.script(t, "codex", string(agent))
+	c.script(t, "example-agent", string(agent))
 	c.script(t, "ssh", "#!/bin/sh\nexport HOME="+filepath.Join(c.root, "remote")+"\nfor last; do :; done\nexec sh -c \"$last\"\n")
 	for _, mode := range []string{"ssh", "sandbox"} {
-		for _, program := range []string{"claude", "codex"} {
+		for _, program := range []string{"claude", "codex", "acp"} {
 			t.Run(mode+"/"+program, func(t *testing.T) {
 				if mode == "sandbox" {
 					requireSandbox(t, c)
@@ -232,6 +233,10 @@ func TestIntegrationCLISession(t *testing.T) {
 }
 
 func (c cliFixture) exercise(t *testing.T, sandbox bool, program string) {
+	var args []string
+	if program == "acp" {
+		args = []string{"--", "example-agent", "--stdio", "two words", "a'b$HOME"}
+	}
 	var options []string
 	if sandbox && program == "codex" {
 		if err := os.Mkdir(filepath.Join(c.root, "codex-home"), 0o700); err != nil {
@@ -239,7 +244,15 @@ func (c cliFixture) exercise(t *testing.T, sandbox bool, program string) {
 		}
 		options = []string{"--home", "../codex-home"}
 	}
-	term, id := c.start(t, sandbox, program, options...)
+	term, id := c.start(t, sandbox, program, append(options, args...)...)
+	if program == "acp" {
+		cmd := exec.CommandContext(t.Context(), c.session(), "list", "--data", c.data)
+		cmd.Env = c.env
+		out, err := cmd.CombinedOutput()
+		if err != nil || !bytes.Contains(out, []byte(id)) || !bytes.Contains(out, []byte("acp example-agent")) || bytes.Contains(out, []byte("two words")) {
+			t.Fatalf("list should identify the ACP program without its arguments: %v\n%s", err, out)
+		}
+	}
 	models := c.models.Load()
 	term.typed("Hello\r")
 	term.expect("RESULT 1")
@@ -259,7 +272,7 @@ func (c cliFixture) exercise(t *testing.T, sandbox bool, program string) {
 	term.expect("ready")
 
 	// Another session of the same operator has its own words.
-	other, _ := c.start(t, sandbox, program)
+	other, _ := c.start(t, sandbox, program, args...)
 	other.typed("Hello\r")
 	other.expect("RESULT 1")
 	other.quit()
@@ -292,7 +305,14 @@ func (c cliFixture) exercise(t *testing.T, sandbox bool, program string) {
 	// Resume from a different directory with the original identity and home.
 	term = startCLITerminal(t, c.env, c.root, c.session(), "resume", "--data", c.data, id)
 	term.expect(id)
-	term.expect("RESUMED 01a2c407-c907-7533-8459-62b2374e48c8")
+	if program == "acp" {
+		term.expect("/help lists the commands.")
+		if strings.Contains(term.screen.String(), "REPLAY") {
+			t.Error("showed the agent's replay as a new message")
+		}
+	} else {
+		term.expect("RESUMED 01a2c407-c907-7533-8459-62b2374e48c8")
+	}
 	stolen(0)
 	term.typed(cliWithdrawal + "\r")
 	term.expect("RESULT 1")
@@ -332,12 +352,18 @@ func TestIntegrationCLISessionNeedsATerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.CommandContext(t.Context(), bin, "claude", "--data", filepath.Join(root, "data"), "--ssh", "box", "--workspace", "/")
-	cmd.Env = []string{"PATH=" + root, "HOME=" + root}
-	cmd.Stdin = strings.NewReader(cliInstruction + "\n")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "needs a terminal") {
-		t.Fatalf("took standard input for a person: %v\n%s", err, out)
+	for _, driver := range []string{"claude", "codex", "acp"} {
+		args := []string{driver, "--data", filepath.Join(root, "data"), "--ssh", "box", "--workspace", "/"}
+		if driver == "acp" {
+			args = append(args, "--", "example-agent")
+		}
+		cmd := exec.CommandContext(t.Context(), bin, args...)
+		cmd.Env = []string{"PATH=" + root, "HOME=" + root}
+		cmd.Stdin = strings.NewReader(cliInstruction + "\n")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "needs a terminal") {
+			t.Fatalf("%s took standard input for a person: %v\n%s", driver, err, out)
+		}
 	}
 }

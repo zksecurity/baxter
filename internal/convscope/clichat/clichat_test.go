@@ -68,6 +68,7 @@ func TestOnlyOpenConversationsAreServed(t *testing.T) {
 	socket := listen(t, Bridge(sessions))
 	a, dirA := newSession(t, sessions, Claude)
 	b, dirB := newSession(t, sessions, Codex)
+	c, dirC := newSession(t, sessions, ACP)
 	turns := func(id string) ([]convscope.Turn, string, error) {
 		s := &Source{Socket: socket, ID: id}
 		got, err := s.Turns(t.Context())
@@ -93,6 +94,12 @@ func TestOnlyOpenConversationsAreServed(t *testing.T) {
 	}
 	if got, origin, err = turns(b.ID); err != nil || len(got) != 1 || got[0].Text != "only read" || origin != "Codex via bx-session" {
 		t.Fatalf("mixed two sessions: %q %+v %v", origin, got, err)
+	}
+	if err := open(t, dirC).Append(said("from the terminal")); err != nil {
+		t.Fatal(err)
+	}
+	if got, origin, err = turns(c.ID); err != nil || len(got) != 1 || got[0].Text != "from the terminal" || origin != "ACP via bx-session" {
+		t.Fatalf("ACP session: %q %+v %v", origin, got, err)
 	}
 	if _, err := OpenJournal(dirA); err == nil {
 		t.Fatal("two launchers for one session")

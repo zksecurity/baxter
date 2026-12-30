@@ -1,5 +1,5 @@
 // Package clichat carries what an operator typed into bx-session to the policy
-// agent. bx-session runs Claude Code or Codex outside of Baxter's control, and
+// agent. bx-session runs coding agents outside of Baxter's control, and
 // records the operator's words itself. Nothing here reads a transcript, a hook or
 // any other output of those programs as the words of a person.
 package clichat
@@ -25,6 +25,7 @@ import (
 const (
 	Claude = "claude"
 	Codex  = "codex"
+	ACP    = "acp"
 
 	maxBytes = 8 << 20
 
@@ -248,6 +249,10 @@ type Session struct {
 
 const sessionName = "session.json"
 
+func validAgent(agent string) bool {
+	return agent == Claude || agent == Codex || agent == ACP
+}
+
 func (s Session) Save(dir string) error {
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -269,7 +274,7 @@ func LoadSession(sessions, id string) (Session, error) {
 	if err != nil {
 		return s, err
 	}
-	if err := json.Unmarshal(data, &s); err != nil || s.ID != id || s.Agent != Claude && s.Agent != Codex {
+	if err := json.Unmarshal(data, &s); err != nil || s.ID != id || !validAgent(s.Agent) {
 		return s, errors.New("the session file is damaged")
 	}
 	return s, nil

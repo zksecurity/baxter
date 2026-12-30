@@ -187,6 +187,22 @@ func TestSandboxLimits(t *testing.T) {
 	t.Setenv("BX_CLIENT_TOKEN_FILE", "")
 	t.Setenv("ANTHROPIC_API_KEY", "key")
 	good := options{Workspace: work, Home: agentHome, ReadOnly: []string{bin}}
+	t.Run("ACP passes only requested provider keys", func(t *testing.T) {
+		o := good
+		o.Program = "claude"
+		for _, pass := range []bool{false, true} {
+			if pass {
+				o.Env = []string{"ANTHROPIC_API_KEY"}
+			}
+			l, err := newLocal(o, data, "cli-acp", o.Program)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(l.agent(t.Context()).Env, "ANTHROPIC_API_KEY=key") != pass {
+				t.Fatalf("provider environment differs from --env %v", o.Env)
+			}
+		}
+	})
 	link := filepath.Join(work, "link")
 	if err := os.Symlink(data, link); err != nil {
 		t.Fatal(err)

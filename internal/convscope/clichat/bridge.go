@@ -82,7 +82,7 @@ func (s *Source) Turns(ctx context.Context) ([]convscope.Turn, error) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	var got reply
 	if resp.StatusCode != http.StatusOK || err != nil || len(data) > limit || strictjson.Unmarshal(data, &got) != nil ||
-		got.ID != s.ID || got.Agent != Claude && got.Agent != Codex || got.Turns == nil || check(got.Turns) != nil {
+		got.ID != s.ID || !validAgent(got.Agent) || got.Turns == nil || check(got.Turns) != nil {
 		return nil, errUnavailable
 	}
 	s.agent = got.Agent
@@ -100,6 +100,8 @@ func (s *Source) Origin() string {
 		return "Claude Code via bx-session"
 	case Codex:
 		return "Codex via bx-session"
+	case ACP:
+		return "ACP via bx-session"
 	}
 	return "bx-session"
 }

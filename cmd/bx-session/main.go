@@ -1,7 +1,7 @@
 //go:build linux
 
-// Command bx-session lets Baxter's policy agent use what an operator types to Claude
-// Code or Codex. It reads the terminal, records each message where the agent
+// Command bx-session lets Baxter's policy agent use what an operator types to a
+// coding agent. It reads the terminal, records each message where the agent
 // cannot write, and only then passes it on to the program in a sandbox.
 package main
 
@@ -28,12 +28,13 @@ import (
 
 const usage = `Usage:
   bx-session claude|codex [flags] [-- arguments for the program]
+  bx-session acp [flags] -- PROGRAM [arguments...]
   bx-session resume [--data DIR] SESSION
   bx-session list [--data DIR]
   bx-session bridge [--data DIR] [--socket PATH]
   bx-session --version
 
-Run "bx-session claude -h" for the flags. See docs/cli-sessions.md.
+Run "bx-session <mode> -h" for the flags. See docs/cli-sessions.md.
 `
 
 func main() {
@@ -78,8 +79,8 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Println("bx-session", buildinfo.Version)
 		return nil
-	case "claude", "codex":
-		o, err := startOptions(fs, args[1:])
+	case clichat.Claude, clichat.Codex, clichat.ACP:
+		o, err := startOptions(fs, args[0], args[1:])
 		if err != nil {
 			return err
 		}
@@ -121,22 +122,52 @@ func defaultData() string {
 	return filepath.Join(os.Getenv("HOME"), ".local/share/bx-session")
 }
 
-func startOptions(fs *flag.FlagSet, args []string) (options, error) {
+func startOptions(fs *flag.FlagSet, agent string, args []string) (options, error) {
 	var o options
 	fs.StringVar(&o.Workspace, "workspace", "", "directory the agent works in (default: the current one; required with --ssh and --container)")
-	fs.StringVar(&o.Home, "home", "", "home directory of the agent in the sandbox (default DATA/home)")
+	home := "DATA/home"
+	if agent == clichat.ACP {
+		home = "DATA/home-PROGRAM"
+	}
+	fs.StringVar(&o.Home, "home", "", "home directory of the agent in the sandbox (default "+home+")")
 	fs.Var((*list)(&o.ReadOnly), "ro", "show a directory in the sandbox (repeatable)")
 	fs.Var((*list)(&o.Writable), "rw", "let the agent change a directory (repeatable)")
 	fs.Var((*list)(&o.Env), "env", "pass an environment variable by name (repeatable)")
 	fs.StringVar(&o.SSH, "ssh", "", "run the agent in this SSH account instead of the sandbox")
 	fs.StringVar(&o.Container, "container", "", "run the agent in this running container instead of the sandbox")
 	fs.StringVar(&o.Engine, "engine", "podman", "container engine")
-	fs.StringVar(&o.CodexSandbox, "codex-sandbox", "", "sandbox mode that Codex itself uses, such as danger-full-access")
+	if agent == clichat.Codex {
+		fs.StringVar(&o.CodexSandbox, "codex-sandbox", "", "sandbox mode that Codex itself uses, such as danger-full-access")
+	}
+	if agent == clichat.ACP {
+		fs.Usage = func() {
+			fmt.Fprintln(fs.Output(), "Usage: bx-session acp [flags] -- PROGRAM [arguments...]")
+			fmt.Fprintln(fs.Output(), "Run an ACP v1 agent over stdio, for example bx-session acp -- opencode acp")
+			fs.PrintDefaults()
+		}
+	}
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
 	o.Args = fs.Args()
 	far := o.SSH != "" || o.Container != ""
+	if agent == clichat.ACP {
+		if len(o.Args) == 0 {
+			return o, errors.New("specify an ACP program, for example bx-session acp -- opencode acp")
+		}
+		o.Program, o.Args = o.Args[0], o.Args[1:]
+		if err := validateProgram(o.Program); err != nil {
+			return o, err
+		}
+		// Keep an explicit local path stable when resuming from another directory.
+		if !far && strings.ContainsRune(o.Program, '/') {
+			p, err := filepath.Abs(o.Program)
+			if err != nil {
+				return o, err
+			}
+			o.Program = p
+		}
+	}
 	switch {
 	case o.SSH != "" && o.Container != "":
 		return o, errors.New("use one of --ssh and --container")
@@ -159,6 +190,15 @@ func startOptions(fs *flag.FlagSet, args []string) (options, error) {
 		}
 	}
 	return o, nil
+}
+
+// Remote launch uses env, which would interpret an option or an assignment
+// in the program position before running the rest of the arguments.
+func validateProgram(program string) error {
+	if strings.TrimSpace(program) == "" || strings.HasPrefix(program, "-") || strings.ContainsAny(program, "=\x00\r\n") {
+		return errors.New("specify an executable name or path for the ACP program")
+	}
+	return nil
 }
 
 // private makes a directory that only this user can enter.
@@ -187,7 +227,13 @@ func newSession(ctx context.Context, data, agent string, o options) error {
 	}
 	if o.SSH == "" && o.Container == "" {
 		if o.Home == "" {
-			o.Home = filepath.Join(data, "home")
+			name := "home"
+			if agent == clichat.ACP {
+				// Don't hand a new program Claude's, Codex's or another
+				// program's saved logins. Use --home to select a profile.
+				name += "-" + filepath.Base(o.Program)
+			}
+			o.Home = filepath.Join(data, name)
 			if err := private(o.Home); err != nil {
 				return err
 			}
@@ -224,6 +270,14 @@ func resumeSession(ctx context.Context, data, id string) error {
 	if err := json.Unmarshal(s.Options, &o); err != nil {
 		return err
 	}
+	if s.Agent == clichat.ACP {
+		if err := validateProgram(o.Program); err != nil {
+			return err
+		}
+		if s.Native == "" {
+			return errors.New("the ACP agent never opened this session. Start a new session")
+		}
+	}
 	return converse(ctx, data, s, o)
 }
 
@@ -239,7 +293,11 @@ func listSessions(data string) error {
 		}
 		var o options
 		_ = json.Unmarshal(s.Options, &o)
-		fmt.Printf("%s  %s  %-6s  %s\n", s.ID, s.StartedAt.Local().Format(time.DateTime), s.Agent, clean(o.SSH+o.Container+" "+o.Workspace))
+		name := s.Agent
+		if name == clichat.ACP {
+			name += " " + filepath.Base(o.Program)
+		}
+		fmt.Printf("%s  %s  %-6s  %s\n", s.ID, s.StartedAt.Local().Format(time.DateTime), clean(name), clean(o.SSH+o.Container+" "+o.Workspace))
 	}
 	return nil
 }

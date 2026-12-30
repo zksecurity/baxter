@@ -1,15 +1,16 @@
-# Claude Code and Codex in a terminal
+# Claude Code, Codex and ACP agents in a terminal
 
 With `bx-session`, the [policy agent](setup.md#policy-agent) can decide `auto()`
-requests from what you type to Claude Code or Codex. T3 is not needed.
+requests from what you type to Claude Code, Codex or an
+[Agent Client Protocol (ACP)](https://agentclientprotocol.com/protocol/v1/overview)
+agent. T3 is optional.
 
-`bx-session` is a small terminal front end for the unmodified `claude` or
-`codex` on Linux. It reads your keys, records each message where the agent
+`bx-session` is a Linux terminal client. It reads your keys, records each message where the agent
 cannot write, and only then passes the message on. The program and its tools run
 in a sandbox, or behind an SSH or container boundary that you have.
 
 ```
- your terminal ── bx-session ──pipes──▶ claude -p / codex app-server, tools, bx
+ your terminal ── bx-session ──pipes──▶ Claude Code / Codex / ACP agent, tools, bx
                       │                  (sandbox, SSH account or container)
                       ▼
                    journal ◀── bx-session bridge ◀──Unix socket── Baxter
@@ -24,7 +25,8 @@ that you started it in. These never count, whatever they say about their author:
 | --- | --- |
 | Transcripts in `~/.claude` and `~/.codex` | The agent can write them. |
 | Claude Code hooks such as `UserPromptSubmit` | Claude Code [also runs it](https://code.claude.com/docs/en/hooks#userpromptsubmit) for scheduled tasks, reports of background subagents and messages of other sessions, and the input does not say which. The agent can also run the hook's command. |
-| `user` lines in the output of either program | They hold tool results and prompts that the program wrote. `codex queue` lets the agent add one. |
+| `user` lines in program output, including ACP `user_message_chunk` | The program can create them. `codex queue` lets the agent add one. |
+| ACP history replayed by `session/load` | The agent controls that history. Baxter already has the journal of the session. |
 | Standard input, arguments, files and environment variables | A script can fill them. Without a terminal `bx-session` stops. |
 | `/allow` for a tool | It is about the program's own permission. The command in it is the agent's. |
 
@@ -54,7 +56,7 @@ a short answer does not count for it: say what you mean in words.
 - **Images, the programs' own full-screen interface and `/login` are not available.**
   Text and commands such as `/compact` go to the program.
 
-Where these conditions do not hold, keep using `claude` and `codex` with an ordinary
+Where these conditions do not hold, keep using your coding agent with an ordinary
 client. [Messages you approve](setup.md#policy-agent) (`intents`) and
 [Datalog approvals](policy-helpers.md) work there as before.
 
@@ -119,6 +121,8 @@ Set `BX_ORIGIN`, `BX_SERVER_CERT` and the bootstrap token
 ```sh
 bx-session claude
 bx-session codex -- -c model_reasoning_effort=high   # after --: for the program
+bx-session acp -- opencode acp
+bx-session acp -- copilot --acp --stdio
 bx-session claude --rw ../shared --ro ~/go --env GOFLAGS
 bx-session list
 bx-session resume cli-0f3c…
@@ -145,14 +149,45 @@ instructions hold again, as do your later limits on them. Start a new session fo
 work that should not have them. If a message cannot be recorded, the session ends.
 A conversation can have 8 MiB.
 
-**Subagents** use the identity of the session. What an agent tells a subagent, or
-starts with `claude` or `codex` itself, is not an instruction of yours.
+**Subagents** use the identity of the session. Only your terminal input can
+give them an instruction that Baxter trusts.
 
 **Two sessions never share** an identity, a conversation or a permission. The permanent
 binding is made with `bx init` before the agent starts, and is the same as
 [for a T3 thread](setup.md#enroll-a-thread). It ends with the identity
 (`max-identity-age`). History in the web interface shows such messages with
-“Claude Code via bx-session” or “Codex via bx-session”.
+“Claude Code via bx-session”, “Codex via bx-session” or “ACP via bx-session”.
+
+## Run an ACP agent
+
+Use `bx-session acp [flags] -- PROGRAM [arguments...]` with an installed
+agent that speaks ACP v1 over standard input and output. The command after
+`--` runs inside the selected boundary. For example, an agent installed
+on an SSH host can use the same local terminal and Baxter bridge.
+
+```sh
+bx-session acp --ssh agent@devbox --workspace /home/agent/widgets -- opencode acp
+```
+
+`bx-session` is the ACP client. You type directly in its terminal. It sends
+text prompts, displays replies and tool requests, and handles cancellation.
+It offers no access to the operator's files or terminal through ACP. The agent
+needs its own tools and must already be able to authenticate where it runs.
+Editor connections, HTTP transports and interactive ACP login are unsupported.
+
+- If you type during a turn, Baxter records the message immediately. The agent
+  receives it when the turn ends. `/stop` cancels the turn and drops queued
+  prompts. Everything you typed stays in the journal.
+- `/allow` selects `allow_once`. `/deny` selects `reject_once` or cancels
+  the request. Ambiguous requests and those offering only a permanent grant
+  are declined. These choices never grant Baxter access.
+- `bx-session resume` uses [`session/resume` or `session/load`](https://agentclientprotocol.com/protocol/v1/session-setup)
+  when the agent supports one. The bridge only serves the original journal
+  after the agent confirms the session is open. If neither is supported, start
+  a new session.
+- The launcher saves the command and arguments for resume. Keep credentials
+  out of them. Use the agent's own login or explicitly pass a variable by
+  name, for example `bx-session acp --env OPENAI_API_KEY -- opencode acp`.
 
 ## Where the agent runs
 
@@ -165,8 +200,11 @@ The agent has its own processes and `/tmp`. It cannot reach your terminal, the S
 the desktop, `tmux`, abstract Unix sockets, the journal, the bridge or the bootstrap token.
 It can change the project directory, what you add with `--rw`, and its home.
 
-That home is `~/.local/share/bx-session/home`, for all sessions unless you
-set `--home`. Your own `~/.claude`, `~/.codex`, `.gitconfig` and `.ssh` are not in it.
+Claude Code and Codex share `~/.local/share/bx-session/home` by default.
+ACP programs get `home-PROGRAM` in the same directory, for example
+`home-opencode`. Programs with the same executable name share that home.
+Use `--home` for separate profiles, including different agents launched by
+the same runner. Your own `~/.claude`, `~/.codex`, `.gitconfig` and `.ssh` are not in it.
 Log in there once, before the first session:
 
 ```sh
@@ -175,10 +213,11 @@ HOME=~/.local/share/bx-session/home claude auth login
 HOME=~/.local/share/bx-session/home codex login
 ```
 
-Do not start `claude` or `codex` with that home later: it may hold hooks that an agent
-wrote, and they would run outside the sandbox. To log in again, use a new directory with
-`--home`, or `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, which are
-passed on.
+After the agent has run, avoid using that home outside the sandbox. It may
+hold hooks that an agent wrote. To log in again, use a new directory with
+`--home`. The Claude Code and Codex modes also pass on provider variables
+such as `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`.
+For ACP, select provider variables individually with `--env`.
 
 If the program is installed in your home, show its directory, for example
 `--ro ~/.local/share/claude`. The programs in it must not be writable to the agent.
@@ -208,15 +247,16 @@ that matters.
 
 ## Check the programs
 
-The interfaces used are
-[`claude -p` with `stream-json`](https://code.claude.com/docs/en/headless) and
-[`codex app-server`](https://developers.openai.com/codex/app-server/), which Codex calls
-experimental. This was tested with Claude Code 2.1.358 and codex-cli 0.180.0. Before you
-upgrade them, run the real programs against a local model. This needs no login.
+The interfaces used are [`claude -p` with `stream-json`](https://code.claude.com/docs/en/headless),
+[`codex app-server`](https://developers.openai.com/codex/app-server/) and ACP v1.
+The real program tests exercise Claude Code 2.1.358, codex-cli 0.180.0,
+OpenCode 2.7.0 and GitHub Copilot CLI 1.0.129. They use a local model fixture
+and need no login. Set the variables for the programs you want to test.
 
 ```sh
 BAXTER_TEST_CLAUDE=$(command -v claude) BAXTER_TEST_CODEX=$(command -v codex) \
-  go test -count=1 -tags=e2e -run '^TestIntegrationRealC(laude|odex)$' ./e2e
+  BAXTER_TEST_OPENCODE=$(command -v opencode) BAXTER_TEST_COPILOT=$(command -v copilot) \
+  go test -count=1 -tags=e2e -run '^TestIntegrationReal(Claude|Codex|ACP)$' ./e2e
 ```
 
 A program that sends something `bx-session` does not know can lose a feature or end the

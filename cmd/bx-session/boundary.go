@@ -30,6 +30,7 @@ type options struct {
 	SSH          string   `json:"ssh,omitempty"`
 	Container    string   `json:"container,omitempty"`
 	Engine       string   `json:"engine,omitempty"`
+	Program      string   `json:"program,omitempty"` // executable chosen by the operator for ACP
 	CodexSandbox string   `json:"codex_sandbox,omitempty"`
 	Args         []string `json:"args,omitempty"`
 }
@@ -75,8 +76,11 @@ type local struct {
 // multiplexer would let it act as the operator.
 var passed = []string{"PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "USER", "LOGNAME", "SHELL",
 	gwclient.EnvOrigin, gwclient.EnvServerCert, gwclient.EnvSSHHost, "BX_CA_FILE",
-	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE",
-	"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE"}
+
+// The built-in front ends have known providers. An arbitrary ACP program
+// gets provider credentials only when the operator chooses them with --env.
+var providerEnv = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
 	"OPENAI_API_KEY", "CODEX_API_KEY"}
 
 var refused = []string{gwclient.EnvClientToken, gwclient.EnvClientTokenFile, "SSH_AUTH_SOCK", "DISPLAY", "WAYLAND_DISPLAY",
@@ -218,7 +222,11 @@ func (l *local) command(ctx context.Context, extra, env, argv []string) *exec.Cm
 	cmd := exec.CommandContext(ctx, l.self, args...)
 	cmd.Dir = "/"
 	cmd.Env = []string{"HOME=" + l.home, "TERM=dumb", "TMPDIR=/tmp", gwclient.EnvDir + "=" + filepath.Join(l.identity, "state")}
-	for _, name := range append(slices.Clone(passed), l.opts.Env...) {
+	names := slices.Clone(passed)
+	if l.opts.Program == "" {
+		names = append(names, providerEnv...)
+	}
+	for _, name := range append(names, l.opts.Env...) {
 		if v, ok := os.LookupEnv(name); ok {
 			cmd.Env = append(cmd.Env, name+"="+v)
 		}

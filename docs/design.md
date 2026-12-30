@@ -148,7 +148,7 @@ requests use the enrollment binding.
 
 The [local bridge](setup.md#t3-conversation-bridge) can instead supply
 an ordered conversation for a principal over a trusted Unix socket.
-[`bx-session`](cli-sessions.md) supplies one for Claude Code and Codex in a
+[`bx-session`](cli-sessions.md) supplies one for Claude Code, Codex and ACP agents in a
 terminal. It owns the terminal and records the operator's messages outside
 the agent's sandbox, and never takes them from a transcript or hook. A
 configuration with only intents does not access a conversation. Both

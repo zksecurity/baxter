@@ -54,11 +54,24 @@ type session struct {
 
 func converse(ctx context.Context, data string, saved clichat.Session, o options) error {
 	s := &session{Session: saved, dir: filepath.Join(data, "sessions", saved.ID), requests: map[int]*request{}}
+	p := &process{queue: make(chan []byte, 1024), events: make(chan event, 64), done: make(chan struct{})}
+	program := saved.Agent
+	switch saved.Agent {
+	case clichat.Claude:
+		s.driver = &claude{p: p}
+	case clichat.Codex:
+		s.driver = &codex{p: p}
+	case clichat.ACP:
+		program = o.Program
+		s.driver = &acp{p: p}
+	default:
+		return errors.New("unknown session agent")
+	}
 	var err error
 	if o.SSH != "" || o.Container != "" {
-		s.border, err = newRemote(o, s.ID, s.Agent)
+		s.border, err = newRemote(o, s.ID, program)
 	} else {
-		s.border, err = newLocal(o, data, s.ID, s.Agent)
+		s.border, err = newLocal(o, data, s.ID, program)
 	}
 	if err != nil {
 		return err
@@ -75,17 +88,6 @@ func converse(ctx context.Context, data string, saved clichat.Session, o options
 	if err := s.enroll(ctx); err != nil {
 		return err
 	}
-	if s.term, err = newTerminal(tty); err != nil {
-		return err
-	}
-	defer s.term.restore()
-
-	p := &process{queue: make(chan []byte, 1024), events: make(chan event, 64), done: make(chan struct{})}
-	if s.Agent == clichat.Claude {
-		s.driver = &claude{p: p}
-	} else {
-		s.driver = &codex{p: p}
-	}
 	logs, err := newCappedLog(filepath.Join(s.dir, "agent.log"))
 	if err != nil {
 		return err
@@ -96,6 +98,27 @@ func converse(ctx context.Context, data string, saved clichat.Session, o options
 		return err
 	}
 	defer p.stop()
+	// A failed ACP resume must never publish the old instructions. The
+	// driver's first event confirms that the saved session is open.
+	if s.Agent == clichat.ACP {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Minute):
+			return errors.New("timed out opening the ACP session")
+		case e := <-p.events:
+			if e.kind != native {
+				return errors.Join(fmt.Errorf("could not open the ACP session (see %s)", logs.file.Name()), e.err)
+			}
+			if err := s.event(e); err != nil {
+				return err
+			}
+		}
+	}
+	if s.term, err = newTerminal(tty); err != nil {
+		return err
+	}
+	defer s.term.restore()
 	if err := s.journal.Activate(); err != nil {
 		return err
 	}
