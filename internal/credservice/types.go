@@ -17,6 +17,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/mcpproxy/mcppolicy"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -204,6 +205,7 @@ type CapabilitiesResult struct {
 	Boxes               []sshpolicy.BoxCapability                `json:"boxes"`
 	Secrets             []secretpolicy.SecretCapability          `json:"secrets"`
 	HetznerProjects     []hetznerpolicy.HetznerProjectCapability `json:"hetzner_projects,omitempty"`
+	MCPServers          []mcppolicy.Capability                   `json:"mcp_servers,omitempty"`
 	SigningPublicKey    string                                   `json:"signing_public_key,omitempty"`
 	// Intents reports whether this client can submit a message for review.
 	Intents bool `json:"intents,omitempty"`

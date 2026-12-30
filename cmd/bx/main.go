@@ -255,6 +255,7 @@ var gwCommands = map[string]gwCommand{
 	"logs":     {run: runLogs},
 	"tokenize": {run: runTokenize, flags: tokenizeFlagNames},
 	"run":      {run: runProgram},
+	"mcp":      {run: runMCP},
 	"skill":    {run: runSkill, flags: flagSpecNames(skillFlagSpecs)},
 	"aws": {run: func(ctx context.Context, args []string, opts cliOptions) exitCode {
 		return runAWS(ctx, args, opts.sessionOptions(), opts.stderr)
@@ -305,6 +306,9 @@ func printTopicHelp(w io.Writer, cmd string) bool {
 		return true
 	case "tokenize":
 		printTokenizeUsage(w)
+		return true
+	case "mcp":
+		printMCPUsage(w)
 		return true
 	case "skill":
 		printSkillUsage(w)
@@ -376,6 +380,7 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 	fmt.Fprintln(w, "  tokenize --list                        List stored secrets you stored or hold a grant on")
 	fmt.Fprintln(w, "  tokenize --delete <ref>... | --all     Delete stored secrets (needs secret.delete)")
 	fmt.Fprintln(w, "  run PROG [ARGS...]                     Run a program with Baxter access")
+	fmt.Fprintln(w, "  mcp <server>                           Serve a configured MCP server on stdio, for an MCP client")
 	fmt.Fprintln(w, "  skill [install <dir>]                  Print the bx agent skill, or install it as <dir>")
 	printNative := func(name, description string) {
 		if _, code := findNativeExecutable(name, getenv); code == exitOK {

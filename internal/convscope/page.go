@@ -43,6 +43,7 @@ var serviceGroups = map[string]struct{ group, kind string }{
 	"Git": {"git", ""}, "GitHub": {"gh", ""}, "GitHub API": {"gh", "API"}, "GitHub GraphQL": {"gh", "GraphQL"}, "GitHub Project": {"gh", "Project"},
 	"Hetzner Cloud": {"hetzner", "Cloud"}, "Hetzner Storage": {"hetzner", "Storage"},
 	"Cloudflare": {"cloudflare", ""}, "SSH": {"ssh", ""}, "AWS": {"aws", ""},
+	"MCP":    {"mcp", ""},
 	"Secret": {"secret-api", ""}, "Stored Secret": {"secret-raw", ""}, "Signing": {"sign", ""},
 }
 

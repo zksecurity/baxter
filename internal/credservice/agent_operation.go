@@ -158,6 +158,11 @@ func (f *agentOperationFence) check() error {
 	c := f.identity.core
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return f.checkLocked()
+}
+
+func (f *agentOperationFence) checkLocked() error {
+	c := f.identity.core
 	now := c.now().UTC()
 	if err := c.checkIdentityLocked(f.identity, now); err != nil {
 		return err

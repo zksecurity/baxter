@@ -156,11 +156,13 @@ enabled by the operator. Stored values have their own `secret.redeem` and
 - `request("cloudflare", Zone, Method, Path)`: Send this request to the API of Cloudflare, such as POST /client/v4/zones/0a1b/dns_records. Zone is its name, or "account" for what belongs to the whole account. Without a method: every request.
 - `request("hcloud", Project, Method, Path)`: Send this request to the API of Hetzner Cloud, such as DELETE /v1/servers/7. Without a method: every request.
 - `request("storage", Project, Method, Path)`: Send this request to the API of Hetzner Storage, such as GET /v1/storage_boxes. Without a method: every request.
+- `request("mcp.list", MCPServer)`: List the tools of a configured MCP server that the operator enabled. This does not call any.
+- `request("mcp.call", MCPServer, MCPTool)`: Call this tool of a configured MCP server, such as tracker, create_issue. The arguments are not part of it: name those that matter with mcp_string, mcp_int and mcp_arg. A rule without them allows every argument.
 - `request("secret.use", Secret, Destination, Method, Path)`: Use the secret against the destination, a URL. The agent does not see it. Method and Path are of the request.
 - `request("secret.raw", Secret)`: Hand the value of the secret itself to the agent.
 - `request("secret.store")`: Store a secret and return its reference. Access to the value requires a separate rule.
 - `request("secret.list")`: List metadata for stored secrets the agent created or has accessed.
 - `request("secret.redeem", Reference)`: Hand the agent the value of a secret that an agent stored. That agent wrote its description.
 - `request("secret.delete", Reference)`: Delete a secret that an agent stored. That agent wrote its description.
-- `request("baxter.catalog")`: Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes and Hetzner projects in bx caps. This does not allow using them.
+- `request("baxter.catalog")`: Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes, Hetzner projects and MCP servers in bx caps. This does not allow using them.
 - `request("baxter.logs")`: Read Baxter's log, of all agents.

@@ -171,6 +171,15 @@ func (c call) requestFacts() string {
 		return out.String()
 	}
 	out.WriteString("request(" + quoted(append([]string{c.op}, c.args...)...) + ")\n")
+	for _, arg := range c.mcp {
+		out.WriteString("mcp_arg(" + quoted(arg.Path, arg.JSON) + ")\n")
+		switch value := arg.Value.(type) {
+		case string:
+			out.WriteString("mcp_string(" + quoted(arg.Path, value) + ")\n")
+		case int64:
+			fmt.Fprintf(&out, "mcp_int(%s, %d)\n", quoted(arg.Path), value)
+		}
+	}
 	if repo, owner, ok := c.ghOwner(); ok {
 		out.WriteString("gh_owner(" + quoted(repo, owner) + ")\n")
 	}

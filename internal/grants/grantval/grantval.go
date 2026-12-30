@@ -64,6 +64,8 @@ const (
 	// TargetProject is a GitHub Projects (v2) project: Owner and ProjectNumber.
 	TargetProject
 	TargetProjectOwner
+	// TargetMCP is a configured MCP server, or one of its tools.
+	TargetMCP
 	// TargetKindCount is the number of canonical target kinds.
 	TargetKindCount
 )
@@ -105,6 +107,10 @@ type Target struct {
 	// Hetzner DNS target fields (hcloud:dns).
 	Zone       string
 	RecordName string
+
+	// MCP target fields (mcp:list and mcp:call). Only a call has a tool.
+	MCPServer string
+	MCPTool   string
 }
 
 // String returns the canonical string form of Target.
@@ -158,6 +164,11 @@ func (t Target) String() string {
 			return t.Project + "/" + t.Zone + "/" + t.RecordName
 		}
 		return t.Project + "/" + t.Zone
+	case TargetMCP:
+		if t.MCPTool != "" {
+			return t.MCPServer + "/" + t.MCPTool
+		}
+		return t.MCPServer
 	default:
 		return ""
 	}

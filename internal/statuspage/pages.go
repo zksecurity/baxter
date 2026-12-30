@@ -24,6 +24,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/logtext"
+	"github.com/zksecurity/baxter/internal/mcpproxy/mcppolicy"
 	"github.com/zksecurity/baxter/internal/requestid"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -468,7 +469,7 @@ func (in permissionInput) risk(call string) *grantRisk {
 	case githubpolicy.PermContentsWrite:
 		return changeRisk("The agent can push changes to this target.")
 	case githubpolicy.PermPullRequestsWrite, githubpolicy.PermIssuesWrite, githubpolicy.PermProjectsWrite, githubpolicy.PermActionsWrite,
-		"hcloud:write", "hcloud:dns", "hetzner:storage:write":
+		"hcloud:write", "hcloud:dns", "hetzner:storage:write", mcppolicy.PermCall:
 		return changeRisk("The agent can change this resource.")
 	}
 	return nil
@@ -594,6 +595,8 @@ var permissionActions = map[string]string{
 	"hetzner:storage:read":             "Hetzner Storage:Read",
 	"hetzner:storage:write":            "Hetzner Storage:Write",
 	"hetzner:storage:dangerous":        "Hetzner Storage:Dangerous",
+	mcppolicy.PermList:                 "MCP:List Tools",
+	mcppolicy.PermCall:                 "MCP:Call Tool",
 	secretpolicy.PermTokenUse:          "Secret:Use",
 	secretpolicy.PermTokenRaw:          "Secret:Raw",
 	secretpolicy.PermTokenRedeem:       "Secret:Redeem",

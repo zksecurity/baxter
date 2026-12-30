@@ -60,6 +60,7 @@ func NewGrantDisplay(req requestinfo.RequestInfo, policies []string) *GrantDispl
 	}
 	req.Workflow = slices.Clone(req.Workflow)
 	req.GraphQL = slices.Clone(req.GraphQL)
+	req.MCPArguments = slices.Clone(req.MCPArguments)
 	return &GrantDisplay{policies: slices.Clone(policies), request: req}
 }
 

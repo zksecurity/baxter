@@ -73,6 +73,7 @@ the user what was denied. Respect retry delays.
 - [AWS](references/aws.md) covers IAM actions and service requests.
 - [Cloudflare](references/cloudflare.md) covers scopes, zones and accounts.
 - [Hetzner](references/hetzner.md) covers projects, DNS, Storage Boxes and Terraform.
+- [MCP servers](references/mcp.md) covers tools of configured MCP servers in an MCP client.
 - [Requests and refusals](references/requests.md) covers review, lifetimes, exit codes and errors.
 
 `bx skill` prints the installed client’s instructions. `bx skill install <dir>`

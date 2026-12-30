@@ -200,6 +200,8 @@ GitHub operation errors below describe the direct API. Native `gh` prints its ow
 | `run_in_progress`, `job_in_progress` | Logs come when the run or job finishes. Use `bx gh run watch`. |
 | `upstream_gone` | GitHub no longer has the CI logs, e.g. they are past their retention period. Retrying will not help. |
 | `too_many_job_logs` | More than 25 jobs' logs are missing from the run's log archive. Select one job with `--job`. |
+| `invalid_tool_call` | The MCP server or tool is not configured, or its arguments are wrong. Correct the call. See `bx docs mcp`. |
+| `mcp_server_failed` | The MCP server refused the request, failed or did something unsupported. If the message says that the tool may have run, check before you retry. |
 | `result_too_large` | Result exceeds Baxter limit. Narrow it (`--limit`, `--json` fields, `--job` for run logs). |
 | `not_found` | Route or GitHub target not found. Check `OWNER/REPO` and the number. |
 | `github_proxy_host` | Use a supported GitHub HTTPS host. |

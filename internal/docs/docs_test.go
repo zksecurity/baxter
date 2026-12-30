@@ -24,6 +24,7 @@ func TestTopicsGWFirstAndNoRemovedCommands(t *testing.T) {
 		"ssh",
 		"bearers",
 		"run",
+		"mcp",
 		"logs",
 	}
 	forbidden := []string{
@@ -39,7 +40,6 @@ func TestTopicsGWFirstAndNoRemovedCommands(t *testing.T) {
 		"bx sign",
 		"bx whoami",
 		"bx release",
-		"mcp",
 		"```yaml",
 		"credential-groups:",
 	}

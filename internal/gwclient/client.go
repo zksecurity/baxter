@@ -314,6 +314,8 @@ var remoteErrors = []remoteErrorInfo{
 	{http.StatusBadRequest, errcode.InvalidPolicy, "Baxter does not take this policy; check it against bx docs policy, or use the bx of the same version", false},
 	{http.StatusBadRequest, errcode.InvalidQuery, "invalid request query parameters", false},
 	{http.StatusBadRequest, errcode.InvalidRequest, "invalid request parameters", false},
+	{http.StatusBadRequest, errcode.InvalidToolCall, "Baxter refused the MCP request", false},
+	{http.StatusBadGateway, errcode.MCPServerFailed, "the MCP server failed", false},
 	{http.StatusBadRequest, errcode.InvalidPairs, "one or more pairs in the request are invalid", false},
 	{http.StatusBadRequest, errcode.TooManyPairs, "too many pairs in batch (maximum 128)", false},
 	{http.StatusNotFound, errcode.NotFound, "Baxter route not found", false},
@@ -384,6 +386,8 @@ var gatewayReasonCodes = []errcode.Code{
 	errcode.UpstreamGone,
 	errcode.ResultTooLarge,
 	errcode.TokenizeCapacity,
+	errcode.InvalidToolCall,
+	errcode.MCPServerFailed,
 }
 
 // inlineRemoteErrorCodes lists codes handled directly at their call sites

@@ -69,6 +69,11 @@ Baxter gives these facts:
   an ancestor, after resolving variables. `graphql_string(Path, Name, Value)` gives
   the decoded value when it is a string. Argument numbers in the request are only
   labels. Each field sees just the arguments listed next to it.
+- `mcp_arg(Path, JSON)` gives each value in the arguments of an `mcp.call`, at any depth.
+  Path is a JSON pointer such as `/repo` or `/labels/0`. `mcp_string(Path, Value)` and
+  `mcp_int(Path, Number)` give the decoded value of a string or an integer. The agent chose
+  the arguments, and a tool can do what its name does not say. If the user names a
+  project, a limit or a recipient, keep that condition in the rule.
 - `gh.graphql` checks each returned field and each top-level mutation independently.
   Allow only the full paths and arguments required. A query cannot authorize a
   mutation. Paths omit aliases and include fragment types such as `node.<Repository>.name`.

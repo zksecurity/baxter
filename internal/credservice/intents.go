@@ -25,6 +25,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/logtext"
+	"github.com/zksecurity/baxter/internal/mcpproxy/mcppolicy"
 	"github.com/zksecurity/baxter/internal/permagent"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -86,6 +87,7 @@ type call struct {
 	// github records one GitHub API request as "METHOD host/path".
 	github  string
 	graphql string // canonical, validated selection and argument facts
+	mcp     string // canonical arguments of an MCP tool, never empty for one
 	// opens marks a grant that allows nothing itself. It only lets an agent have a bearer, and
 	// each request with that bearer is decided, see openedGrant.
 	opens bool
@@ -111,6 +113,12 @@ func (c call) String() string {
 			return "gh.graphql"
 		}
 		return doc.Summary()
+	case c.mcp != "":
+		// The grant shows the tool. The values can be private, and belong in no list.
+		if names := mcppolicy.Names(c.mcp); len(names) > 0 {
+			return "one call with " + strings.Join(names, ", ")
+		}
+		return "one call without arguments"
 	case c.service != "":
 		return strings.Join(strings.Fields(c.service+" "+c.region+" "+c.action+" "+c.method+" "+c.path), " ")
 	case c.method != "":
@@ -196,6 +204,8 @@ func (c *memoryCore) credentialDescriptionLocked(ps pairWithSpec) string {
 		resDesc = c.cfg.Boxes[ps.pair.Target.Box].Description
 	case grants.TargetHetznerProject, grants.TargetHCloudDNS:
 		resDesc = c.cfg.Hetzner.Projects[ps.pair.Target.Project].Description
+	case grants.TargetMCP:
+		resDesc = c.cfg.MCP[ps.pair.Target.MCPServer].Description
 	case grants.TargetCloudflare:
 		if c.cfg.Cloudflare != nil {
 			if scope, ok := strings.CutPrefix(ps.pair.Permission, cloudflare.PermissionPrefix); ok {
@@ -1049,6 +1059,7 @@ func (c *memoryCore) buildDeciderInputLocked(it *intentState, ps pairWithSpec, a
 			HetznerScope:       formatScopeList(ps.scope),
 			CloudflareResource: ps.cloudflareResource,
 			Command:            ps.operation.call.command,
+			MCPArguments:       json.RawMessage(ps.operation.call.mcp),
 			Method:             ps.operation.call.method,
 			Path:               ps.operation.call.path,
 			AWSService:         ps.operation.call.service,
@@ -1140,6 +1151,10 @@ func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, agentID, decis
 	if secretpolicy.IsStoredPermission(request.Permission) && request.Description != "" {
 		request.Description = ""
 		omitted = append(omitted, "description")
+	}
+	if len(request.MCPArguments) != 0 {
+		request.MCPArguments = nil
+		omitted = append(omitted, "tool arguments")
 	}
 	if len(request.Workflow) != 0 {
 		var metadata struct {

@@ -62,6 +62,7 @@ func TestEveryPermission(t *testing.T) {
 	}
 	check(requestinfo.RequestInfo{Permission: "aws:s3:ListAllMyBuckets", AWSRegion: "us-east-1"})
 	check(requestinfo.RequestInfo{Permission: "aws:api", AWSService: "iam", AWSRegion: "us-east-1", Method: "POST", Path: "/"})
+	check(requestinfo.RequestInfo{Permission: "mcp:call", Target: "tracker/create_issue", MCPArguments: []byte(`{}`)})
 	// These come from flags of a push, or a mode of SSH.
 	for _, op := range []string{"gh.graphql", "git.fetch", "git.delete_branch", "git.create_tag", "git.move_tag", "git.delete_tag", "git.push", "ssh.exec", "ssh.sftp", "gh.api", "cloudflare"} {
 		seen[op] = true

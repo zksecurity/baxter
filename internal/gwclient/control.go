@@ -247,6 +247,13 @@ type HetznerProjectCapability struct {
 	AllowedGrants []string `json:"allowed_grants,omitempty"`
 }
 
+// MCPServerCapability describes a configured MCP server and the tools enabled on it.
+type MCPServerCapability struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Tools       []string `json:"tools"`
+}
+
 // CommitIdentityCapability describes the author/committer identity used for Baxter commit signing.
 type CommitIdentityCapability struct {
 	Name  string `json:"name"`
@@ -310,6 +317,7 @@ type CapabilitiesResponse struct {
 	Boxes               []BoxCapability            `json:"boxes"`
 	Secrets             []SecretCapability         `json:"secrets"`
 	HetznerProjects     []HetznerProjectCapability `json:"hetzner_projects,omitempty"`
+	MCPServers          []MCPServerCapability      `json:"mcp_servers,omitempty"`
 	SigningPublicKey    string                     `json:"signing_public_key,omitempty"`
 	Intents             bool                       `json:"intents,omitempty"`
 	Policy              string                     `json:"policy,omitempty"`
@@ -976,6 +984,17 @@ func SanitizeCapabilities(caps CapabilitiesResponse) CapabilitiesResponse {
 			}
 		}
 		caps.HetznerProjects = hps
+	}
+	if caps.MCPServers != nil {
+		servers := make([]MCPServerCapability, len(caps.MCPServers))
+		for i, s := range caps.MCPServers {
+			servers[i] = MCPServerCapability{
+				Name:        SanitizeDisplayText(s.Name),
+				Description: SanitizeDisplayText(s.Description),
+				Tools:       sanitizeStringSlice(s.Tools),
+			}
+		}
+		caps.MCPServers = servers
 	}
 	if caps.Cloudflare != nil {
 		cf := CloudflareCapability{

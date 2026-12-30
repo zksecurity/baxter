@@ -46,6 +46,9 @@ var inputs = sync.OnceValues(func() (map[ast.PredicateSym]ast.Decl, error) {
 		Decl operation(Name) bound [/string].
 		Decl graphql_arg(Path, Name, Value) bound [/string, /string, /string].
 		Decl graphql_string(Path, Name, Value) bound [/string, /string, /string].
+		Decl mcp_arg(Path, Value) bound [/string, /string].
+		Decl mcp_string(Path, Value) bound [/string, /string].
+		Decl mcp_int(Path, Value) bound [/string, /number].
 		Decl gh_owner(Repo, Owner) bound [/string, /string].
 		Decl public_repo(Repo) bound [/string].
 		Decl workspace(Repo) bound [/string].
@@ -176,8 +179,8 @@ func evalDatalog(ctx context.Context, yes ast.Atom, info *analysis.ProgramInfo, 
 			switch arg := arg.(type) {
 			case string:
 				terms[i] = ast.String(arg)
-			case int:
-				terms[i] = ast.Number(int64(arg))
+			case int64:
+				terms[i] = ast.Number(arg)
 			}
 		}
 		store.Add(ast.NewAtom(predicate, terms...))
@@ -193,6 +196,15 @@ func evalDatalog(ctx context.Context, yes ast.Atom, info *analysis.ProgramInfo, 
 		add("graphql_arg", arg.Path, arg.Name, arg.Value)
 		if value, ok := arg.StringValue(); ok {
 			add("graphql_string", arg.Path, arg.Name, value)
+		}
+	}
+	for _, arg := range asked.mcp {
+		add("mcp_arg", arg.Path, arg.JSON)
+		switch value := arg.Value.(type) {
+		case string:
+			add("mcp_string", arg.Path, value)
+		case int64:
+			add("mcp_int", arg.Path, value)
 		}
 	}
 	if repo, owner, ok := asked.ghOwner(); ok {
@@ -268,7 +280,7 @@ func prepare(clauses []ast.Clause, decls map[ast.PredicateSym]ast.Decl, agent st
 			return fmt.Errorf("%s: rules with a time are not supported", clause)
 		case head.Symbol == "block": // it would do nothing
 			return errors.New("write deny() instead of block()")
-		case head.Symbol == "matches" || head.Symbol == "public_repo":
+		case slices.Contains([]string{"matches", "public_repo", "mcp_arg", "mcp_string", "mcp_int"}, head.Symbol):
 			return fmt.Errorf("%s is given by Baxter and cannot be defined", head.Symbol)
 		case (head.Symbol == "allow" || head.Symbol == "deny" || head.Symbol == "auto" || head.Symbol == "approval") && head.Arity != 0:
 			return fmt.Errorf("%s takes no arguments", head.Symbol)

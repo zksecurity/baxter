@@ -27,6 +27,7 @@ Run `bx docs <topic>` to read any topic below:
 - `aws` ([/gw/v1/docs/aws](/gw/v1/docs/aws)) — run the AWS CLI and SDK consumers with `bx aws` and `bx run`.
 - `hcloud` ([/gw/v1/docs/hcloud](/gw/v1/docs/hcloud)) — run `hcloud` and Terraform with `bx hcloud` and `bx run`.
 - `cloudflare` ([/gw/v1/docs/cloudflare](/gw/v1/docs/cloudflare)) — run Cloudflare's `cf` CLI with `bx cf`, and other Cloudflare clients with `bx run`.
+- `mcp` ([/gw/v1/docs/mcp](/gw/v1/docs/mcp)) — let an MCP client use the tools of configured MCP servers with `bx mcp`.
 - `bearers` ([/gw/v1/docs/bearers](/gw/v1/docs/bearers)) — use forwarding and project bearers via `bx run` or the bearer HTTP routes.
 - `raw` ([/gw/v1/docs/raw](/gw/v1/docs/raw)) — request and redeem raw secrets into child environments with `bx run`.
 - `tokenize` ([/gw/v1/docs/tokenize](/gw/v1/docs/tokenize)) — store encrypted agent-supplied secrets on Baxter with `bx tokenize`, share them by approval with `secret.redeem` and `secret.delete`, and redeem them with `bx run`.

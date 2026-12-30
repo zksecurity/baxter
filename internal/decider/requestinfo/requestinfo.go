@@ -36,6 +36,8 @@ type RequestInfo struct {
 	Method  string `json:"method,omitempty"`
 	Path    string `json:"path,omitempty"`
 	Command string `json:"command,omitempty"`
+	// MCPArguments are those of a tool under mcp:call, see mcppolicy.Canonical.
+	MCPArguments json.RawMessage `json:"mcp_arguments,omitempty"`
 }
 
 // GitHubTarget qualifies a write with the validated branches of a new PR,

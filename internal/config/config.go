@@ -23,6 +23,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/mcpproxy/mcppolicy"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
@@ -63,6 +64,7 @@ type Config struct {
 	Secrets       map[string]secretpolicy.SecretConfig `yaml:"secrets"`
 	Cloudflare    *cloudflare.Config                   `yaml:"cloudflare,omitempty"`
 	Hetzner       hetznerpolicy.HetznerConfig          `yaml:"hetzner,omitempty"`
+	MCP           map[string]mcppolicy.ServerConfig    `yaml:"mcp,omitempty"`
 	LoadedAt      time.Time                            `yaml:"-"`
 	Generation    uint64                               `yaml:"-"`
 	catalog       *grants.Catalog                      `yaml:"-"`
@@ -416,6 +418,10 @@ func (c *Config) Validate() error {
 		return cfgval.Check("invalid hetzner configuration", err)
 	}
 
+	if err := mcppolicy.Validate(c.MCP); err != nil {
+		return err
+	}
+
 	c.catalog = c.buildCatalog()
 
 	return nil
@@ -455,6 +461,7 @@ func (c *Config) CredentialSummaries() []cfgval.CredentialSummary {
 	out = append(out, cloudflare.CredentialSummaries(c.Cloudflare, c.LoadedAt)...)
 	out = append(out, secretpolicy.CredentialSummaries(c.Secrets, c.LoadedAt)...)
 	out = append(out, hetznerpolicy.CredentialSummaries(c.Hetzner, c.LoadedAt)...)
+	out = append(out, mcppolicy.CredentialSummaries(c.MCP, c.LoadedAt)...)
 	if c.PolicyAgent != nil {
 		out = append(out, cfgval.CredentialSummary{
 			Name:     DeciderCredentialName,

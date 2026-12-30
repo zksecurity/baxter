@@ -17,6 +17,7 @@ import (
 	"github.com/zksecurity/baxter/internal/gitgw/gitpolicy"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/mcpproxy/mcppolicy"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -71,13 +72,15 @@ var operations = []Operation{
 	{"cloudflare", []string{"Zone", "Method", "Path"}, "Cloudflare", "API", `Send this request to the API of Cloudflare, such as POST /client/v4/zones/0a1b/dns_records. Zone is its name, or "account" for what belongs to the whole account. Without a method: every request.`, true},
 	{"hcloud", []string{"Project", "Method", "Path"}, "Hetzner Cloud", "API", "Send this request to the API of Hetzner Cloud, such as DELETE /v1/servers/7. Without a method: every request.", true},
 	{"storage", []string{"Project", "Method", "Path"}, "Hetzner Storage", "API", "Send this request to the API of Hetzner Storage, such as GET /v1/storage_boxes. Without a method: every request.", true},
+	{"mcp.list", []string{"MCPServer"}, "MCP", "List Tools", "List the tools of a configured MCP server that the operator enabled. This does not call any.", false},
+	{"mcp.call", []string{"MCPServer", "MCPTool"}, "MCP", "Call Tool", "Call this tool of a configured MCP server, such as tracker, create_issue. The arguments are not part of it: name those that matter with mcp_string, mcp_int and mcp_arg. A rule without them allows every argument.", true},
 	{"secret.use", []string{"Secret", "Destination", "Method", "Path"}, "Secret", "Use", "Use the secret against the destination, a URL. The agent does not see it. Method and Path are of the request.", true},
 	{"secret.raw", []string{"Secret"}, "Secret", "Get Value", "Hand the value of the secret itself to the agent.", true},
 	{"secret.store", nil, "Stored Secret", "Store", "Store a secret and return its reference. Access to the value requires a separate rule.", false},
 	{"secret.list", nil, "Stored Secret", "List", "List metadata for stored secrets the agent created or has accessed.", false},
 	{"secret.redeem", []string{"Reference"}, "Stored Secret", "Get Value", "Hand the agent the value of a secret that an agent stored. That agent wrote its description.", true},
 	{"secret.delete", []string{"Reference"}, "Stored Secret", "Delete", "Delete a secret that an agent stored. That agent wrote its description.", true},
-	{"baxter.catalog", nil, "Baxter", "List Configured Resources", "Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes and Hetzner projects in bx caps. This does not allow using them.", false},
+	{"baxter.catalog", nil, "Baxter", "List Configured Resources", "Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes, Hetzner projects and MCP servers in bx caps. This does not allow using them.", false},
 	{"baxter.logs", nil, "Baxter", "Read Logs", "Read Baxter's log, of all agents.", false},
 }
 
@@ -120,6 +123,7 @@ type call struct {
 	publicRepo bool                    // the provider confirmed public visibility for this read
 	selections []requestinfo.Selection // checked independently for a GraphQL document
 	arguments  []requestinfo.Argument  // document table, or this selection’s arguments
+	mcp        []mcppolicy.Fact        // the arguments of a tool
 }
 
 // callOf reads a request of any service. A permission that it does not know is an
@@ -304,6 +308,20 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 		return c(op, target, req.Number)
 	}
 	switch perm {
+	case mcppolicy.PermList, mcppolicy.PermCall:
+		pair, err := mcppolicy.ParsePair(perm, target)
+		if err != nil {
+			return call{}, errOneThing
+		}
+		if perm == mcppolicy.PermList {
+			return c("mcp.list", pair.Target.MCPServer)
+		}
+		// Without them, a rule about the arguments could not match, and so not deny.
+		if len(req.MCPArguments) == 0 {
+			return call{}, errOneThing
+		}
+		facts, err := mcppolicy.Facts(string(req.MCPArguments))
+		return call{op: "mcp.call", args: []string{pair.Target.MCPServer, pair.Target.MCPTool}, mcp: facts}, err
 	case githubpolicy.PermContentsRead, githubpolicy.PermPullRequestsRead, githubpolicy.PermIssuesRead, githubpolicy.PermActionsRead:
 		return c("gh.read", target)
 	case githubpolicy.PermPullRequestsWrite, githubpolicy.PermIssuesWrite, githubpolicy.PermActionsWrite:

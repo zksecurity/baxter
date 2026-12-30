@@ -30,7 +30,7 @@ const (
 
 // lowerCase are the names that Baxter has in lower case.
 var lowerCase = kinds{"Owner": true, "GitRepository": true, "Repository": true, "Project": true, "Zone": true, "Record": true, "Host": true, "Account": true,
-	"Secret": true, "Scope": true, "Service": true, "AWSService": true, "Region": true}
+	"Secret": true, "Scope": true, "MCPServer": true, "Service": true, "AWSService": true, "Region": true}
 
 // has reports whether one of k is in other.
 func (k kinds) has(other kinds) bool {

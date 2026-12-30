@@ -228,6 +228,10 @@ identify a route while the policy denies the operation.
   Restrict the separate API role in IAM because a resource in a body
   can be invisible to the policy. Named services never fall through to
   the API role after a refusal.
+- `mcp.list` and `mcp.call` describe a configured MCP server and a tool.
+  Facts describe the arguments. Baxter writes them in a canonical form
+  first. The policy, the grant and the server all use that form. No MCP
+  message of the agent is forwarded. See [MCP servers](mcp.md).
 - `ssh.exec` and `ssh.sftp` are separate. A single executable can provide
   a shell, so limit the privileges of the account itself.
 - `sign.commit` and `sign.tag` are independent from each other and from

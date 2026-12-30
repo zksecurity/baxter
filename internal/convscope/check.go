@@ -11,6 +11,7 @@ import (
 	"codeberg.org/TauCeti/mangle-go/ast"
 
 	"github.com/zksecurity/baxter/internal/aws"
+	"github.com/zksecurity/baxter/internal/mcpproxy/mcppolicy"
 )
 
 // checkRule refuses a rule with something that no request can have. found is what the
@@ -343,6 +344,14 @@ func checkConstant(term ast.BaseTerm, k kinds) error {
 	case "Action":
 		if !slices.ContainsFunc(aws.Permissions(), func(p string) bool { return actionOf(p) == value }) {
 			return fmt.Errorf("there is no AWS action %q", value)
+		}
+	case "MCPServer":
+		if !mcppolicy.ValidServerName(value) {
+			return fmt.Errorf("%q cannot be the name of an MCP server", value)
+		}
+	case "MCPTool":
+		if !mcppolicy.ValidToolName(value) {
+			return fmt.Errorf("%q cannot be the name of an MCP tool", value)
 		}
 	case "Branch", "Tag", "Head", "Base":
 		if strings.HasPrefix(value, "refs/") {

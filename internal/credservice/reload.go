@@ -3,6 +3,7 @@ package credservice
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
+	"github.com/zksecurity/baxter/internal/mcpproxy/mcppolicy"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -350,6 +352,9 @@ func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
 			before.AccessKeyID != after.AccessKeyID || !before.SecretAccessKey.Equal(after.SecretAccessKey)
 	}
 	switch pair.Target.Kind {
+	case grants.TargetMCP:
+		before, after := old.MCP[pair.Target.MCPServer], next.MCP[pair.Target.MCPServer]
+		return !before.Same(after)
 	case grants.TargetRepo, grants.TargetRepoBranch, grants.TargetRepoTag:
 		before, after := old.GitHub, next.GitHub
 		if githubBackingChanged(old, next) {
@@ -429,6 +434,8 @@ func pairReachChanged(pair grants.Pair, old, next *config.Config) bool {
 		return !slices.Equal(old.GitHub.Repos[repo].AllowedBases, next.GitHub.Repos[repo].AllowedBases)
 	}
 	switch pair.Target.Kind {
+	case grants.TargetMCP:
+		return old.MCP[pair.Target.MCPServer].ReachChanged(next.MCP[pair.Target.MCPServer])
 	case grants.TargetDestination, grants.TargetRawSecret:
 		return pairBackingChanged(pair, old, next)
 	case grants.TargetBox:
@@ -451,7 +458,7 @@ func reviewScopeChanged(old, next *config.Config) bool {
 	if !reflect.DeepEqual(old.AWS, next.AWS) || !reflect.DeepEqual(old.GitHub, next.GitHub) ||
 		!reflect.DeepEqual(old.Git, next.Git) || !reflect.DeepEqual(old.Signing, next.Signing) ||
 		!reflect.DeepEqual(old.Boxes, next.Boxes) || !reflect.DeepEqual(old.Hetzner, next.Hetzner) ||
-		!reflect.DeepEqual(old.Cloudflare, next.Cloudflare) || len(old.Secrets) != len(next.Secrets) {
+		!reflect.DeepEqual(old.Cloudflare, next.Cloudflare) || !maps.EqualFunc(old.MCP, next.MCP, mcppolicy.ServerConfig.Same) || len(old.Secrets) != len(next.Secrets) {
 		return true
 	}
 	for name, before := range old.Secrets {

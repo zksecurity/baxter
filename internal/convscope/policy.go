@@ -56,6 +56,7 @@ func evaluate(ctx context.Context, yes ast.Atom, source string, facts Facts, req
 	facts.Repos, facts.Created = slices.Clone(facts.Repos), maps.Clone(facts.Created)
 	req.Workflow = slices.Clone(req.Workflow)
 	req.GraphQL = slices.Clone(req.GraphQL)
+	req.MCPArguments = slices.Clone(req.MCPArguments)
 	run := Run{Policy: source, Request: req, Facts: facts}
 	if len(source) > MaxPolicyBytes {
 		run.Error = "the policy is too long"

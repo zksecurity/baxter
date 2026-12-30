@@ -1,0 +1,20 @@
+# mcp_create_issue(Server, Project)
+# @group: mcp
+# @title: Create Issues
+# @description: Create issues with a title and a body on {Server} in the project {Project}.
+# @risk: medium
+# Use for a tracker whose create_issue tool has the arguments project, title and body.
+# Any other argument is refused. This does not list the tools.
+# Example: mcp_create_issue("tracker", "web").
+
+allow() :-
+    mcp_create_issue(Server, Project),
+    request("mcp.call", Server, "create_issue"),
+    mcp_string("/project", Project),
+    !mcp_create_issue_other().
+
+mcp_create_issue_other() :-
+    mcp_arg(Path, _),
+    Path != "/project",
+    Path != "/title",
+    Path != "/body".

@@ -119,6 +119,10 @@ func TestApprovePageRendersEveryTargetKind(t *testing.T) {
 			{"hcloud:read", grants.Target{Project: "staging"}, []string{"staging"}},
 			{"hcloud:write", grants.Target{Project: "production", HasLabel: true, LabelKey: "owner", LabelValue: "worker"}, []string{"production[owner=worker]"}},
 		},
+		grants.TargetMCP: {
+			{"mcp:list", grants.Target{MCPServer: "tracker"}, []string{"tracker", "MCP:List Tools"}},
+			{"mcp:call", grants.Target{MCPServer: "tracker", MCPTool: "create_issue"}, []string{"tracker/create_issue", "MCP:Call Tool"}},
+		},
 		grants.TargetHCloudDNS: {
 			{"hcloud:dns", grants.Target{Project: "production", Zone: "example.com"}, []string{"production/example.com"}},
 			{"hcloud:dns", grants.Target{Project: "production", Zone: "example.com", RecordName: "api"}, []string{"production/example.com/api"}},

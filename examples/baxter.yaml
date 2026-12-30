@@ -285,6 +285,22 @@ hetzner:
       # Existing reserved labels are protected even for project-wide grants.
       # scope-label-keys: [env]
 
+# Remote MCP servers that agents reach with "bx mcp <name>". This alone gives no access:
+# the policy needs mcp.list and mcp.call rules. See docs/mcp.md.
+mcp:
+  tracker:
+    # Endpoint of the Streamable HTTP transport, without a query.
+    url: https://mcp.example.com/mcp
+    # Shown to agents, approvers and the policy agent.
+    description: Issue tracker of the web team.
+    # Sent as "Authorization: Bearer <token>". Every agent uses the same one.
+    token: REPLACE_ME_TRACKER_MCP_TOKEN
+    # Optional other header for the token.
+    # inject:
+    #   header: "x-api-key: {}"
+    # The only tools that agents can see or call, whatever a policy allows.
+    tools: [search_issues, create_issue]
+
 # Optional Cloudflare support: Baxter mints a short-lived, narrowly scoped
 # account API token per granted "cloudflare:<scope> <zone|account>" pair and deletes it when the grant ends.
 cloudflare:

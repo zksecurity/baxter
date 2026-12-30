@@ -173,7 +173,7 @@ func configFieldMap(path []yamlPathSegment) bool {
 	switch len(path) {
 	case 1:
 		switch root {
-		case "boxes", "clients", "secrets", "git":
+		case "boxes", "clients", "secrets", "git", "mcp":
 			return false
 		}
 	case 2:

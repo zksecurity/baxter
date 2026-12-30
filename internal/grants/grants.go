@@ -13,6 +13,7 @@ import (
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
+	"github.com/zksecurity/baxter/internal/mcpproxy/mcppolicy"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -43,6 +44,7 @@ const (
 	TargetHCloudDNS      = grantval.TargetHCloudDNS
 	TargetProject        = grantval.TargetProject
 	TargetProjectOwner   = grantval.TargetProjectOwner
+	TargetMCP            = grantval.TargetMCP
 )
 
 // ErrUnknownPermission reports a permission name Baxter does not know.
@@ -76,7 +78,7 @@ func ValidateScope(scope string, cat *Catalog) error {
 		secretpolicy.PermTokenRedeem, secretpolicy.PermTokenDelete, logpolicy.PermLogs:
 		return nil
 	}
-	if hetznerpolicy.IsPermission(scope) {
+	if hetznerpolicy.IsPermission(scope) || mcppolicy.IsPermission(scope) {
 		return nil
 	}
 	if strings.HasPrefix(scope, sshpolicy.PermissionPrefix) {
@@ -164,6 +166,10 @@ func ParsePair(permission, rawTarget string, cat *Catalog) (Pair, error) {
 
 	if hetznerpolicy.IsPermission(permission) {
 		return hetznerpolicy.ParsePair(permission, rawTarget, cat)
+	}
+
+	if mcppolicy.IsPermission(permission) {
+		return mcppolicy.ParsePair(permission, rawTarget)
 	}
 
 	if strings.HasPrefix(permission, sshpolicy.PermissionPrefix) {

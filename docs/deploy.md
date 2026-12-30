@@ -383,7 +383,8 @@ clients:
 
 Replace the example token hash. Each tag operation, branch deletion
 and signature has a separate rule. Use [Git hosts](git-hosts.md) to
-route other SSH remotes. See [policy helpers](policy-helpers.md) for
+route other SSH remotes. See [MCP servers](mcp.md) for remote MCP
+servers. See [policy helpers](policy-helpers.md) for
 reusable rules and [policy agent setup](setup.md#policy-agent) for
 approved messages, direct T3 connections and the optional Unix bridge. Agent input
 cannot change the configured client policy.
