@@ -410,7 +410,14 @@ func (c *memoryCore) scheduleSlotExpiryLocked(s *sessionState, now time.Time) {
 	if s.expiryTimer != nil {
 		s.expiryTimer.Stop()
 	}
-	s.expiryTimer = time.AfterFunc(max(0, s.deadline.Sub(now)), func() {
+	// One alarm covers the session and all its automatic decisions. A use
+	// only moves PauseAt forward. On waking we check the current deadline
+	// and rearm if necessary, even if no further requests arrive.
+	end := s.deadline
+	if a := s.history.activity; !a.Paused {
+		end = earliestDeadline(end, a.PauseAt)
+	}
+	s.expiryTimer = time.AfterFunc(max(0, end.Sub(now)), func() {
 		c.mu.Lock()
 		defer c.unlock()
 		if c.closed {

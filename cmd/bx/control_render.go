@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zksecurity/baxter/internal/gitident"
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 	"github.com/zksecurity/baxter/internal/gwclient"
 )
 
@@ -132,7 +133,9 @@ func appendGrantTerms(parts []string, grant gwclient.RequestPairResult) []string
 	if grant.AccessDuration != "" && grant.AccessDuration != grant.Lifetime {
 		parts = append(parts, "duration="+gwclient.SanitizeDisplayText(grant.AccessDuration))
 	}
-	parts = append(parts, fmt.Sprintf("refresh=%t", grant.Refresh))
+	if grant.Lifetime != grantval.PolicyLifetime {
+		parts = append(parts, fmt.Sprintf("refresh=%t", grant.Refresh))
+	}
 	if grant.MaxLifetime != "" {
 		parts = append(parts, "max_lifetime="+gwclient.SanitizeDisplayText(grant.MaxLifetime))
 	}
@@ -202,6 +205,9 @@ func printCapabilities(w io.Writer, caps gwclient.CapabilitiesResponse) {
 	fmt.Fprintf(w, "client: %s\n", gwclient.SanitizeDisplayText(caps.Client))
 	printHistoryURL(w, caps.HistoryURL)
 	printClientPolicy(w, caps.Policy)
+	if caps.Lifetimes.PolicyIdle != "" {
+		fmt.Fprintf(w, "policy_idle: %s\n", gwclient.SanitizeDisplayText(caps.Lifetimes.PolicyIdle))
+	}
 	fmt.Fprintf(w, "principal_id: %s\n", gwclient.SanitizeDisplayText(caps.PrincipalID))
 	if caps.BranchPrefix != "" {
 		fmt.Fprintf(w, "branch_prefix: %s\n", gwclient.SanitizeDisplayText(caps.BranchPrefix))

@@ -165,7 +165,7 @@ func (c *memoryCore) policyWithdrawals(ctx context.Context, s *sessionState, it 
 	agent, now := s.principal.Name(), c.now().UTC()
 	held := make(map[*grantState]decider.RequestInfo)
 	for _, g := range s.grants {
-		if g.autoIntentID != "" && !g.byManualPolicy && !g.opens() && c.isGrantLiveLocked(g, now) {
+		if g.activity != nil && c.isGrantLiveLocked(g, now) {
 			prior := pairWithSpec{pair: g.pairs[0], operation: g.operation, cloudflareResource: g.cloudflareResource}
 			held[g] = c.buildDeciderInputLocked(it, prior, agent).Request
 		}

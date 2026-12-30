@@ -361,18 +361,6 @@ func (it *intentState) expiry() time.Time {
 	return earliestDeadline(base.Add(it.accessDuration), it.hardDeadline())
 }
 
-// expiryOnUse returns the intent's expiry once a use at now is recorded,
-// without mutating it.
-func (it *intentState) expiryOnUse(now time.Time) time.Time {
-	end := it.expiry()
-	if it.refreshable && !end.IsZero() {
-		if next := now.Add(it.accessDuration); next.After(end) {
-			end = earliestDeadline(next, it.hardDeadline())
-		}
-	}
-	return end
-}
-
 // use extends a refreshing manual policy or a legacy timed message up to
 // its hard deadline. New messages have no timer.
 func (it *intentState) use(s *sessionState, now time.Time) {
@@ -901,7 +889,7 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 	s.history.activeManual = maps.Clone(before.activeManual)
 	if it.text != "" {
 		s.history.selectPolicy(0)
-		s.policyUserMessage(now, now)
+		c.policyUserMessageLocked(s, now, now)
 	}
 	s.history.approved(it)
 	if err := c.writeStateLocked(true); err != nil {
@@ -1356,11 +1344,13 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 	}
 	if !meta.manual && !g.opens() {
 		g.activity = &s.history.activity
+		g.lifetime = grantval.PolicyLifetime
+	} else {
+		c.scheduleGrantExpiryLocked(g, now)
 	}
 	s.grants[grantID] = g
 	s.grantOrder = append(s.grantOrder, grantID)
 	c.indexGrantLocked(s, g)
-	c.scheduleGrantExpiryLocked(g, now)
 	s.lastUsedAt.record(now)
 
 	args := []any{

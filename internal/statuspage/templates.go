@@ -734,6 +734,7 @@ const sessionsPageHTML = `
       {{end}}
     </summary>
     <div class="agent-body">
+      {{if and .HasLivePolicy (not .PolicyPauseAt.IsZero)}}<div class="shared-lifetime"><span class="term">Policy pauses {{date .PolicyPauseAt}} if unused</span></div>{{end}}
       {{if or .Permissions.Entries .Permissions.GitHub}}
       {{with .Permissions.SharedTerm}}<div class="shared-lifetime">{{template "lifetime" .Lifetime}}{{if .ExpiresAt}}<span class="term">Expires {{.ExpiresAt}}{{if .EndsBy}}, no later than {{.EndsBy}}{{end}}</span>{{end}}</div>{{end}}
       {{with .Permissions.SharedApprover}}{{if .IntentAnchor}}{{template "approver" .}}{{end}}{{end}}

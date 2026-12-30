@@ -12,8 +12,8 @@ import (
 
 var errPolicyPaused = errors.New("policy paused until a new user message")
 
-// All automatic grants of an enrollment share this clock. Save it with the
-// encrypted conversation, independently of short-lived grants and sessions.
+// All decisions by the policy agent share this clock. Save it with the
+// encrypted conversation, independently of sessions and issued credentials.
 // The original message timestamp prevents rereads from counting as new input.
 type policyActivity struct {
 	LastUser, LastActive, PauseAt time.Time
@@ -38,7 +38,7 @@ func (s *sessionState) setPolicyIdle(idle time.Duration, now time.Time) {
 
 // Only an authenticated user message can resume a paused policy. Use its
 // source time, even when the first request arrives much later.
-func (s *sessionState) policyUserMessage(at, now time.Time) {
+func (c *memoryCore) policyUserMessageLocked(s *sessionState, at, now time.Time) {
 	a := &s.history.activity
 	if !at.After(a.LastUser) {
 		return
@@ -49,8 +49,12 @@ func (s *sessionState) policyUserMessage(at, now time.Time) {
 		at = now
 	}
 	if at.After(a.LastActive) {
+		start := !a.active(now)
 		a.Paused = false
 		s.policyUsed(at)
+		if start && a.active(now) {
+			c.scheduleSlotExpiryLocked(s, now)
+		}
 	}
 }
 

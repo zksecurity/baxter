@@ -266,7 +266,7 @@ func (c *memoryCore) restoreIntentLocked(s *sessionState, v savedIntent, now tim
 		return
 	}
 	if it.text != "" {
-		s.policyUserMessage(it.approvedAt, now)
+		c.policyUserMessageLocked(s, it.approvedAt, now)
 	}
 	if s.intents == nil {
 		s.intents = map[string]*intentState{}

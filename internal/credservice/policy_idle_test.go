@@ -3,10 +3,12 @@ package credservice
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/config"
@@ -30,9 +32,9 @@ func TestPolicyIdleAfterUse(t *testing.T) {
 		return 200, policyResponse(task, rule)
 	})
 	cfg := enrolled.Config(t, intentTestConfig(t, model.URL), now())
-	// A grant can last longer than the policy remains active.
-	cfg.Lifetimes.Idle = new(config.Lifetime(72 * time.Hour))
-	cfg.Lifetimes.Max = nil
+	// Both grant limits are shorter than the automatic policy's idle period.
+	cfg.Lifetimes.Idle = new(config.Lifetime(12 * time.Hour))
+	cfg.Lifetimes.Max = new(config.Lifetime(18 * time.Hour))
 	open := func() *Manager {
 		m, err := NewUnlocked(cfg, nil, WithClock(now), WithDeciderHTTPClient(model.Client()), WithGitHubRepoResolver(githubrepo.Resolve))
 		if err != nil {
@@ -307,7 +309,7 @@ func TestPolicyIdlePushNegotiation(t *testing.T) {
 	}
 }
 
-func TestConversationPolicyOutlivesGrants(t *testing.T) {
+func TestConversationDecisionsFollowPolicy(t *testing.T) {
 	now, advance := reviewTestClock()
 	start := now()
 	chat := testConversation(t, func(w http.ResponseWriter, r *http.Request) {
@@ -319,21 +321,160 @@ func TestConversationPolicyOutlivesGrants(t *testing.T) {
 		calls.Add(1)
 		return firstPolicy
 	})
-	try := tryAccess{t, m, id}
 	const write, dev = "github:contents:write", "acme/widgets@dev"
-	try.want(true, write, dev)
+	first, err := authorizeTool(t, m, id, write, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
-		advance(13 * time.Hour) // past the individual grant's 12-hour lifetime
+		advance(13 * time.Hour) // past the 12-hour grant setting
 		snap, err := m.StatusSnapshot(t.Context())
-		if err != nil || len(snap.Sessions) != 1 || len(snap.Sessions[0].Grants) != 0 || !snap.Sessions[0].HasLivePolicy {
-			t.Fatal("expected an active conversation policy without grants")
+		if err != nil || len(snap.Sessions) != 1 || len(snap.Sessions[0].Grants) != 1 || !snap.Sessions[0].HasLivePolicy {
+			t.Fatal("an active policy lost its decision")
 		}
-		try.want(true, write, dev)
+		again, err := authorizeTool(t, m, id, write, dev)
+		if err != nil || again.GrantID != first.GrantID || isClosed(first.Done) {
+			t.Fatal("rereading an unchanged conversation lost the cached decision")
+		}
 	}
 	advance(24 * time.Hour)
-	try.want(false, write, dev)
-	if calls.Load() != 1 {
-		t.Fatal("grant expiry or policy pause caused another policy write")
+	tryAccess{t, m, id}.want(false, write, dev)
+	if calls.Load() != 1 || !isClosed(first.Done) {
+		t.Fatal("pause should end the decision without calling the model")
+	}
+}
+
+func TestAutomaticDecisionsShareOneDeadline(t *testing.T) {
+	now, advance := reviewTestClock()
+	var calls atomic.Int32
+	m, id := messageFixture(t, now, func([]string) string {
+		calls.Add(1)
+		return firstPolicy + "\n" + `allow() :- request("git.push", "github.com/acme/widgets", "test").`
+	})
+	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
+	push := func(branch string) *AuthorizationResult {
+		t.Helper()
+		res, err := authorizeTool(t, m, id, "github:contents:write", "acme/widgets@"+branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	dev := push("dev")
+	advance(13 * time.Hour)
+	test := push("test")
+	advance(13 * time.Hour)
+	if again := push("dev"); again.GrantID != dev.GrantID || isClosed(dev.Done) || isClosed(test.Done) {
+		t.Fatal("a use on one branch did not keep both decisions active")
+	}
+	snap, err := m.StatusSnapshot(t.Context())
+	if err != nil || len(snap.Sessions) != 1 || len(snap.Sessions[0].Grants) != 2 {
+		t.Fatal("missing automatic decisions")
+	}
+	for _, g := range snap.Sessions[0].Grants {
+		if g.Lifetime != grantval.PolicyLifetime || !g.ExpiresAt.Equal(now().Add(24*time.Hour)) || g.AccessDuration != 0 || g.MaxLifetime != 0 || !g.Deadline.IsZero() {
+			t.Fatal("expected only the shared policy deadline")
+		}
+	}
+	caps, err := m.Capabilities(t.Context(), id)
+	if err != nil || len(caps.LiveGrantTerms) != 2 || caps.Lifetimes.PolicyIdle != "1d" {
+		t.Fatal("missing policy decisions in bx caps", err)
+	}
+	for _, term := range caps.LiveGrantTerms {
+		if term.Lifetime != "policy" || term.AccessDuration != "" || term.MaxLifetime != "" || term.Deadline != nil ||
+			term.ExpiresAt == nil || !term.ExpiresAt.Equal(snap.Sessions[0].PolicyPauseAt) {
+			t.Fatal("bx caps does not reflect the shared policy deadline")
+		}
+	}
+	advance(24 * time.Hour)
+	tryAccess{t, m, id}.want(false, "github:contents:write", "acme/widgets@test")
+	if !isClosed(dev.Done) || !isClosed(test.Done) || calls.Load() != 1 {
+		t.Fatal("the pause must cancel both decisions without another model call")
+	}
+}
+
+// Keep model I/O inside the synctest clock.
+type policyTestResponse string
+
+func (body policyTestResponse) RoundTrip(r *http.Request) (*http.Response, error) {
+	_ = r.Body.Close()
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+}
+
+func TestPolicyPauseCancelsOpenOperations(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const task = "Sign the requested changes."
+		cfg := intentTestConfig(t, "https://policy.example")
+		client := &http.Client{Transport: policyTestResponse(policyResponse(task, signPolicy))}
+		m := newTimingManager(t, cfg, WithDeciderHTTPClient(client))
+		defer m.Close()
+		id := newTestIdentity(t, m)
+		askPolicy(t, m, id, CreateIntentInput{Text: task})
+		sign := func() *AuthorizationResult {
+			t.Helper()
+			got, err := authorizeTool(t, m, id, "sign:commit", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		first := sign()
+		m.core.mu.Lock()
+		g := m.core.sessionsByID[first.SessionID].grants[first.GrantID]
+		ownTimer := g.expiryTimer != nil
+		m.core.mu.Unlock()
+		if ownTimer {
+			t.Fatal("a cached decision scheduled its own timer")
+		}
+		ctx, cancel := first.BindContext(t.Context())
+		defer cancel()
+		sleepUntil(t, first.ExpiresAt.Add(-tick))
+		again := sign()
+		sleepUntil(t, first.ExpiresAt)
+		synctest.Wait()
+		if again.GrantID != first.GrantID || ctx.Err() != nil {
+			t.Fatal("old alarm canceled a policy that was just used")
+		}
+		// No request, status read or periodic sweep to notice the pause.
+		sleepUntil(t, again.ExpiresAt)
+		synctest.Wait()
+		if !isClosed(first.Done) || ctx.Err() == nil {
+			t.Fatal("an open operation survived the policy pause")
+		}
+		askPolicy(t, m, id, CreateIntentInput{Text: task})
+		restarted := sign()
+		sleepUntil(t, restarted.ExpiresAt)
+		synctest.Wait()
+		if !isClosed(restarted.Done) {
+			t.Fatal("resuming the policy did not rearm the alarm")
+		}
+	})
+}
+
+func TestPolicyAmendmentWithdrawsCachedDecision(t *testing.T) {
+	now, advance := reviewTestClock()
+	var calls atomic.Int32
+	m, id := messageFixture(t, now, func([]string) string {
+		if calls.Add(1) == 1 {
+			return firstPolicy
+		}
+		return strings.Replace(firstPolicy, `"dev"`, `"test"`, 1) + "\n" +
+			`deny() :- request("git.push", "github.com/acme/widgets", "dev").`
+	})
+	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
+	dev, err := authorizeTool(t, m, id, "github:contents:write", "acme/widgets@dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	advance(13 * time.Hour)
+	try := tryAccess{t, m, id}
+	try.want(true, "github:contents:write", "acme/widgets@test")
+	if !isClosed(dev.Done) {
+		t.Fatal("amending the active policy kept a withdrawn operation open")
+	}
+	try.want(false, "github:contents:write", "acme/widgets@dev")
+	if calls.Load() != 2 {
+		t.Fatal("an explicit denial should not trigger another amendment")
 	}
 }
 

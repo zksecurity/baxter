@@ -38,7 +38,7 @@ func (c *memoryCore) clearAutoPolicyLocked(s *sessionState) {
 	s.history.selectPolicy(0)
 	s.autoPolicy = ""
 	for _, g := range s.grants {
-		if g.autoIntentID != "" && !g.byManualPolicy && !g.opens() {
+		if g.activity != nil {
 			c.revokeGrantLocked(g)
 		}
 	}
@@ -90,7 +90,7 @@ func (p policyCheck) conversationLocked(timing *decider.PolicyTiming) (convscope
 				s.history.observe(turns, truncated)
 				now := c.now().UTC()
 				c.pausePolicyLocked(s, now)
-				s.policyUserMessage(user, now)
+				c.policyUserMessageLocked(s, user, now)
 				c.pausePolicyLocked(s, now)
 				return !s.history.activity.Paused
 			}
@@ -306,22 +306,14 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		g.display = convscope.NewGrantDisplay(input.Request, []string{res.Policy})
 		return g, nil
 	}
-	end := s.deadline
+	var timedMessages []*intentState
 	for _, msg := range history {
 		if !msg.isLive(now) {
 			return nil, nil
 		}
 		if !msg.persistentMessage {
-			end = earliestDeadline(end, msg.expiryOnUse(now))
+			timedMessages = append(timedMessages, msg)
 		}
-	}
-	spec, err := parseGrantSpec("default", nil, cfg.GatewayLifetime())
-	if err != nil {
-		return nil, nil
-	}
-	var ok bool
-	if ps.spec, ok = clampAutoGrantSpec(spec, end, now); !ok {
-		return nil, nil
 	}
 	c.makeRoomForPolicyGrantLocked(s)
 	if s.grantCount()+1 > maxLiveGrantsPerIdentity {
@@ -331,13 +323,9 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	if err != nil {
 		return nil, err
 	}
-	for _, msg := range history {
-		if !msg.persistentMessage {
-			msg.use(s, now)
-		}
-	}
 	meta := autoDecisionGrantMeta{byPolicy: true, decisionID: decisionID, intentID: it.id, intentApprover: it.approvedBy, approverIssuer: it.approverIssuer, approverSub: it.approverSub, model: res.Model}
 	g := c.installAutoIntentGrantLocked(s, ps, binding, id, meta, now)
+	g.timedMessages = timedMessages
 	g.display = convscope.NewGrantDisplay(input.Request, []string{res.Policy})
 	return g, nil
 }

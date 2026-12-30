@@ -65,9 +65,14 @@ a message stays with the enrollment until withdrawn. A follow-up can
 change the instructions.
 
 By default, the automatic policy pauses after 24 hours of inactivity.
-Each successful use or new user message restarts that clock. Once paused,
-only a new user message can resume it. The user can write in the connected
-conversation or approve a new `bx intent`. Retrying a command cannot wake it.
+In `bx caps --full --json`, decisions with `"lifetime": "policy"` share
+the clock shown as `lifetimes.policy_idle`.
+Using any of them successfully or receiving a new user message moves the
+deadline for all of them. An issued credential keeps its own expiry.
+
+Only a new user message can resume a paused policy. The user can write in
+the connected conversation or approve a new `bx intent`. Retrying a command
+cannot wake it.
 
 A manual policy has its own lifetime. Use `bx request --policy` with
 `--lifetime` and `--refresh=false` for a fixed period within the configured

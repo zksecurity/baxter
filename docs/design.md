@@ -241,12 +241,18 @@ identify a route while the policy denies the operation.
 
 ### Lifetimes and revocation
 
-An automatic policy pauses after `policy-agent.idle` (default `24h`) since
-the latest user message or successful use. The enrollment keeps the last
-user timestamp and pause deadline across restarts. On pause Baxter ends
-the automatic grants and keeps the instructions and summary. Only a new
-user message can resume it. Rereading old messages, agent activity and
-denied requests cannot move the deadline.
+Datalog decides which operations an automatic policy allows. All cached
+decisions for that policy share the enrollment's `policy-agent.idle`
+deadline (default `24h`). A successful use of any decision moves the
+deadline for all of them. A policy amendment rechecks existing operations
+and ends any it no longer allows. Issued credentials retain their own
+lifetimes and remain subject to revocation.
+
+The enrollment keeps the last user timestamp and pause deadline across
+restarts. On pause Baxter cancels automatic decisions and open operations
+that depend on them, keeping the instructions and summary. Only a new
+user message can resume the policy. Rereading old messages, agent replies
+and denied requests cannot move the deadline.
 
 A manually approved policy can have an idle timeout and an absolute
 maximum. Activity can extend a refreshing approval only up to the

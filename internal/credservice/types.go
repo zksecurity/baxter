@@ -154,15 +154,13 @@ type Service interface {
 	Close() error
 }
 
-// LifetimesCapability describes Baxter's grant lifetimes: the
-// Baxter-wide idle timeout and maximum lifetime, and the rules whose
-// access entries set their own. Idle is empty when grants are fixed to the
-// maximum lifetime. When several rules cover a pair, the smallest maximum
-// applies with its rule's idle timeout.
+// LifetimesCapability separates the shared automatic policy timeout from
+// the idle and maximum lifetimes of independently timed grants.
 type LifetimesCapability struct {
-	Idle  string             `json:"idle,omitempty"`
-	Max   string             `json:"max"`
-	Rules []RuleLifetimeTerm `json:"rules,omitempty"`
+	PolicyIdle string             `json:"policy_idle,omitempty"`
+	Idle       string             `json:"idle,omitempty"`
+	Max        string             `json:"max"`
+	Rules      []RuleLifetimeTerm `json:"rules,omitempty"`
 }
 
 // RuleLifetimeTerm is the idle timeout and maximum lifetime of grants under
@@ -590,10 +588,11 @@ type StatusSnapshot struct {
 
 // SessionView is a non-secret view of one live session.
 type SessionView struct {
-	HistoryID        string // Owner's timeline. Never a live authority ID.
-	HasLivePolicy    bool   // A generated policy is in effect for this session.
-	PolicyPaused     bool   // The next user message resumes automatic decisions.
-	Parent           string // Parent enrollment name within the client, if any.
+	HistoryID        string    // Owner's timeline. Never a live authority ID.
+	HasLivePolicy    bool      // A generated policy is in effect for this session.
+	PolicyPaused     bool      // The next user message resumes automatic decisions.
+	PolicyPauseAt    time.Time // Shared pause time if the policy goes unused.
+	Parent           string    // Parent enrollment name within the client, if any.
 	PendingRequests  int
 	StoredSecrets    int // stored with gw tokenize and not yet deleted
 	ActiveStreams    int

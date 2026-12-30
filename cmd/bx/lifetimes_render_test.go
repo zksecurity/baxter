@@ -30,3 +30,23 @@ func TestGrantLineShowsMaximumLifetime(t *testing.T) {
 		t.Fatalf("live line repeats terms: %q", got)
 	}
 }
+
+func TestGrantLineFollowsPolicy(t *testing.T) {
+	var caps strings.Builder
+	printCapabilities(&caps, gwclient.CapabilitiesResponse{Lifetimes: gwclient.LifetimesCapability{Idle: "12h", PolicyIdle: "1d"}})
+	if !strings.Contains(caps.String(), "policy_idle: 1d\n") || strings.Contains(caps.String(), "12h") {
+		t.Fatal(caps.String())
+	}
+	pause := time.Date(2026, 5, 1, 12, 30, 0, 0, time.UTC)
+	live := gwclient.RequestPairResult{GrantID: "gr_1", Permission: "sign:commit", Lifetime: "policy", ExpiresAt: &pause}
+	if got, want := formatLiveGrantLine(live), "gr_1 sign:commit lifetime=policy expires_at=2026-05-01T12:30:00Z"; got != want {
+		t.Fatalf("live line = %q, want %q", got, want)
+	}
+	var list strings.Builder
+	printStoredSecrets(&list, []gwclient.StoredSecret{{Grants: []gwclient.StoredGrant{{
+		Agent: "great-prism", Permission: "token:raw", Lifetime: "policy", ExpiresAt: pause,
+	}}}})
+	if !strings.Contains(list.String(), "token:raw lifetime=policy expires_at=2026-05-01T12:30:00Z") || strings.Contains(list.String(), "refresh=") {
+		t.Fatal(list.String())
+	}
+}

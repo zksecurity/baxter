@@ -92,6 +92,7 @@ type StoredGrantView struct {
 	GrantID     string    `json:"grant_id,omitempty"`
 	Permission  string    `json:"permission"`
 	Creator     bool      `json:"creator,omitzero"` // given by bx tokenize
+	Lifetime    string    `json:"lifetime,omitempty"`
 	Refresh     bool      `json:"refresh,omitzero"`
 	ExpiresAt   time.Time `json:"expires_at,omitzero"`
 	Deadline    time.Time `json:"deadline,omitzero"`
@@ -484,7 +485,7 @@ func (c *memoryCore) storedGrantViewsLocked(now time.Time) map[string][]StoredGr
 			}
 			out[p.Target.Secret] = append(out[p.Target.Secret], StoredGrantView{
 				Agent: s.principal.Name(), PrincipalID: s.principal.ID(), SessionID: s.id, GrantID: g.id,
-				Permission: p.Permission, Creator: sec.creatorID == s.principal.ID(), Refresh: g.refreshable,
+				Permission: p.Permission, Creator: sec.creatorID == s.principal.ID(), Lifetime: g.lifetime, Refresh: g.refreshable,
 				ExpiresAt: earliestDeadline(g.expiry(), s.deadline), Deadline: g.hardDeadline(),
 			})
 		}

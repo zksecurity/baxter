@@ -328,9 +328,10 @@ messages by source, requests and resulting policies for the live session.
 ### Pausing an idle policy
 
 By default, an automatic policy pauses after 24 hours without a new user
-message or a successful use of that policy. Each use restarts the clock,
-including use of a cached grant. If a grant expires first, Baxter can
-still apply the active policy to the next request.
+message or a successful use of that policy. Every decision under the same
+policy shares this clock. For example, if the policy allows both reading
+issues and signing commits, reading an issue also keeps the signing
+decision active. The Agents page shows when the policy will pause if unused.
 
 Set `policy-agent.idle` to a positive Go duration or a number of days
 (for example `2d`), up to `365d`.
@@ -343,8 +344,10 @@ next request. Agent replies, retries and gateway restarts cannot resume the
 policy. Pausing keeps the conversation and its summaries.
 
 `requests.expiry` limits how long a draft waits for review. Approved
-messages have no timer. `lifetimes` controls individual grants and manually
-approved policies, including a policy submitted alongside a message.
+messages have no timer. `lifetimes.idle` and `lifetimes.max` apply to
+manually approved Datalog and grants from direct client rules. They do
+not shorten or extend the automatic policy. Issued credentials retain
+their own expiry even when the policy stays active.
 
 ### Policy agent guidance
 

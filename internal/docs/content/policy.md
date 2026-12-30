@@ -43,7 +43,8 @@ request can cause the policy agent to update its policy. Use
 `bx request --intent <file> --policy <file>` to submit both together.
 Only the manual policy has a timer. Messages stay with the enrollment
 until withdrawn. Automatic policies pause after 24 hours of inactivity
-by default. Each successful use postpones the pause. Only a new message
+by default. Each successful use postpones the pause for all decisions
+under that policy, including those already cached. Only a new message
 from the user, including a newly approved message, can resume the policy.
 
 ## Git and GitHub

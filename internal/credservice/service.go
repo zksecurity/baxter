@@ -243,10 +243,10 @@ func (g *grantState) allowsCall(operation toolOperation) bool {
 }
 
 type grantState struct {
-	display *convscope.GrantDisplay
-	// A decision may be reused until its own deadline or the end of the reviewed policy.
-	policy         *intentState
-	activity       *policyActivity // shared only by grants from the policy agent
+	display        *convscope.GrantDisplay
+	policy         *intentState    // manually approved Datalog
+	activity       *policyActivity // shared only by decisions from the policy agent
+	timedMessages  []*intentState  // pre-upgrade approvals retain their original terms
 	operation      toolOperation
 	repoBindings   map[string]repoBinding
 	branchPrefix   agentpki.BranchPrefix
@@ -1025,6 +1025,13 @@ func (a *activityTime) at() time.Time {
 }
 
 func (g *grantState) expiry() time.Time {
+	if g.activity != nil {
+		end := g.activity.PauseAt
+		for _, msg := range g.timedMessages {
+			end = earliestDeadline(end, msg.expiry())
+		}
+		return end
+	}
 	base := g.approvedAt
 	if g.refreshable {
 		if last := g.lastUsedAt.at(); last.After(base) {
@@ -1034,9 +1041,6 @@ func (g *grantState) expiry() time.Time {
 	end := earliestDeadline((pairGrantSpec{accessDur: g.accessDuration}).expiry(base), g.hardDeadline())
 	if g.policy != nil {
 		end = earliestDeadline(end, g.policy.expiry())
-	}
-	if g.activity != nil {
-		end = earliestDeadline(end, g.activity.PauseAt)
 	}
 	return end
 }
@@ -1067,13 +1071,19 @@ func (g *grantState) use(s *sessionState, now time.Time) {
 	g.lastUsedAt.record(now)
 	if g.activity != nil && g.activity.active(now) {
 		s.policyUsed(now)
+		for _, msg := range g.timedMessages {
+			msg.use(s, now)
+		}
 	}
-	if it := s.intents[g.autoIntentID]; it != nil && (g.byManualPolicy || !it.persistentMessage) {
-		it.use(s, now)
+	if g.policy != nil {
+		g.policy.use(s, now)
 	}
 }
 
 func (c *memoryCore) isGrantLiveLocked(g *grantState, now time.Time) bool {
+	if g.activity != nil && !g.activity.active(now) {
+		return false
+	}
 	end := g.expiry()
 	return !g.revoked && g.ctx.Err() == nil && (end.IsZero() || now.Before(end))
 }
@@ -1258,7 +1268,8 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 		}
 		return false
 	}
-	// Prune grants whose expiry has passed.
+	c.pausePolicyLocked(s, now)
+	// Prune grants with individual deadlines.
 	keptGrants := s.grantOrder[:0]
 	for _, gid := range s.grantOrder {
 		g, ok := s.grants[gid]
@@ -1280,7 +1291,6 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 	}
 	s.grantOrder = keptGrants
 
-	c.pausePolicyLocked(s, now)
 	c.pruneIntentsLocked(s, now)
 	c.expireSlotRequestsLocked(s, now)
 	if len(s.grants) != 0 || len(s.pending) != 0 || len(s.intents) != 0 || s.streams > 0 || s.judging > 0 || s.deciding != nil {
@@ -1765,6 +1775,7 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 			HistoryID:        s.history.id,
 			HasLivePolicy:    s.history.Current != 0,
 			PolicyPaused:     s.history.activity.Paused,
+			PolicyPauseAt:    s.history.activity.PauseAt,
 			ShortID:          shortID(s.id),
 			Client:           s.client,
 			CreatedAt:        s.createdAt,

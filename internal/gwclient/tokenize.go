@@ -37,6 +37,7 @@ type StoredGrant struct {
 	GrantID    string    `json:"grant_id,omitempty"`
 	Permission string    `json:"permission"`
 	Creator    bool      `json:"creator,omitzero"`
+	Lifetime   string    `json:"lifetime,omitempty"`
 	Refresh    bool      `json:"refresh,omitzero"`
 	ExpiresAt  time.Time `json:"expires_at,omitzero"`
 	Deadline   time.Time `json:"deadline,omitzero"`

@@ -214,7 +214,7 @@ func TestMessageDuringDecision(t *testing.T) {
 	tryAccess{t, m, id}.want(false, "github:contents:write", "acme/widgets@dev")
 }
 
-func TestMessageReviewSurvivesGrantLifetime(t *testing.T) {
+func TestMessageReviewSurvivesPolicyPause(t *testing.T) {
 	now, advance := reviewTestClock()
 	m, id := messageFixture(t, now, func([]string) string { return firstPolicy })
 	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
@@ -222,6 +222,9 @@ func TestMessageReviewSurvivesGrantLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Open the review shortly before the policy pauses so the review's own
+	// 24-hour window is still open when we approve it.
+	advance(grant.ExpiresAt.Sub(now()) - time.Hour)
 	pending, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: followUp})
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +233,7 @@ func TestMessageReviewSurvivesGrantLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	advance(grant.ExpiresAt.Sub(now()))
+	advance(time.Hour)
 	if _, err := m.StatusSnapshot(t.Context()); err != nil || !isClosed(grant.Done) {
 		t.Fatal("expected the grant to have ended during review")
 	}
