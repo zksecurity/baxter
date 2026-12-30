@@ -445,7 +445,12 @@ func buildPolicyDecider(cfg *config.Config, httpClient *http.Client) decider.Dec
 		httpClient.Timeout = p.EffectiveTimeout()
 		name := cmp.Or(p.Model, config.DefaultDeciderSlowCheckModel)
 		return &permagent.Decider{Model: name, Agent: &permagent.Model{
-			Endpoint: cmp.Or(p.Endpoint, config.DefaultOpenAISlowCheckEndpoint), Name: name, Effort: cmp.Or(p.Effort, config.DefaultDeciderPolicyEffort), Key: p.APIKey, HTTP: httpClient,
+			Endpoint: cmp.Or(p.Endpoint, config.DefaultOpenAISlowCheckEndpoint),
+			Name:     name,
+			Effort:   cmp.Or(p.Effort, config.DefaultDeciderPolicyEffort),
+			Guidance: p.Guidance,
+			Key:      p.APIKey,
+			HTTP:     httpClient,
 		}}
 	}
 

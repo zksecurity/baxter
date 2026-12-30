@@ -75,6 +75,10 @@ func TestPolicyAgentSources(t *testing.T) {
 		problem       string
 	}{
 		{"  intents: true\n", true, false, ""},
+		{"  guidance: Require signed commits.\n", false, false, "enable intents"},
+		{"  intents: true\n  guidance: |\n    Require signed commits.\n    Sign tags separately.\n", true, false, ""},
+		{"  intents: true\n  guidance: \"text\\u0000more\"\n", false, false, "guidance"},
+		{"  intents: true\n  guidance: " + strings.Repeat("x", maxDeciderPromptBytes+1) + "\n", false, false, "guidance"},
 		{"  t3: {socket: /run/t3.sock}\n", false, true, ""},
 		{"  t3: {client: claude, endpoint: 'https://t3.internal/mcp', token: sample}\n", false, true, ""},
 		{"  t3: {client: claude, endpoint: 'http://127.0.0.1:3737/mcp', token: sample}\n  intents: true\n", true, true, ""},

@@ -324,6 +324,35 @@ operation remains refused unless a later evaluation permits it. The model
 cannot change the client policy. The owner's History page records
 messages by source, requests and resulting policies for the live session.
 
+### Policy agent guidance
+
+Use `policy-agent.guidance` to explain local conventions that users
+shouldn't have to repeat in every task. For example, this installation
+requires signed commits.
+
+```yaml
+policy-agent:
+  api-key: REPLACE_ME
+  intents: true
+  guidance: |
+    All commits must be signed. When the user requests implementation,
+    signing the resulting commits is part of that work.
+    Signing a tag, pushing and releasing each need a separate request.
+```
+
+Baxter sends this text to the model alongside its built-in instructions
+whenever it writes a policy, across all enabled sources. Keep credentials
+out of it. The limit is 16 KiB of plain text. When you change the guidance
+and reload, Baxter clears the generated policy and uses the new guidance
+on the next evaluation.
+
+Guidance helps the model interpret a request. It cannot serve as a user
+quote or change the client's Datalog rules. The example client above
+still requires manual approval for commit signing. To let the policy
+agent decide, replace that rule with `auto() :- request("sign.commit").`
+The signing request identifies neither the repository nor the branch.
+Use Git's own settings to require signatures.
+
 ### Direct T3 connections
 
 Configure `client`, `endpoint` and `token` together. Use a dedicated

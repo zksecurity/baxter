@@ -119,7 +119,26 @@ func TestModel(t *testing.T) {
 		t.Fatalf("%+v %v", v, err)
 	}
 	if sent.Model != "some-model" || sent.Store == nil || *sent.Store || len(sent.Input) != 2 || len(sent.Input[1].Content) != 3 {
-		t.Errorf("sent %+v", sent)
+		t.Fatalf("sent %+v", sent)
+	}
+	if strings.Contains(sent.Input[0].Content[0].Text, "# Operator guidance") {
+		t.Error("added guidance when none was configured")
+	}
+	m.Guidance = "Every commit must be signed.\nTags require a separate request."
+	for _, chat := range []bool{false, true} {
+		e := convscope.Explorer{Key: "k", Chat: chat, Turns: []convscope.Turn{{Author: convscope.Parent, Text: "Push it"}}}
+		if _, err := m.Judge(t.Context(), e, "", "", push("dev")); err != nil {
+			t.Fatal(err)
+		}
+		developer := sent.Input[0].Content[0].Text
+		if sent.Input[0].Role != "developer" || !strings.Contains(developer, "# Operations") || strings.Count(developer, m.Guidance) != 1 {
+			t.Errorf("chat=%v: missing or repeated guidance in policy instructions", chat)
+		}
+		for _, part := range sent.Input[1].Content {
+			if strings.Contains(part.Text, m.Guidance) {
+				t.Errorf("chat=%v: operator guidance in user input", chat)
+			}
+		}
 	}
 	trace := &decider.Trace{}
 	sum, err := m.Summarize(decider.WithTrace(t.Context(), trace), "previous context", []convscope.Turn{{Author: convscope.Parent, Text: "Keep it private"}})

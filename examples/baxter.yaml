@@ -124,7 +124,7 @@ age-identity: |
   REPLACE_ME_PASSPHRASE_ENCRYPTED_AGE_IDENTITY
   -----END AGE ENCRYPTED FILE-----
 
-# Configure one or both sources. A client opts in with auto() rules.
+# Configure one or more sources. A client opts in with auto() rules.
 # An intent is an agent-drafted message that the owner must review.
 # An intents-only installation never requests a conversation.
 # A direct T3 connection permanently binds each thread to its first
@@ -132,6 +132,10 @@ age-identity: |
 # policy-agent:
 #   api-key: REPLACE_ME
 #   intents: true
+#   # Optional conventions for every source. Client rules still apply.
+#   guidance: |
+#     All commits must be signed. Signing the commits for a requested
+#     change is part of that work. Signing tags needs a separate request.
 #   t3:
 #     client: claude
 #     endpoint: https://t3.example.net/mcp
