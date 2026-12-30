@@ -363,6 +363,7 @@ func (c *memoryCore) createIntent(ctx context.Context, identity Identity, in Cre
 		c.scheduleSlotExpiryLocked(s, now)
 		c.queueInfoLocked("request_created", append([]any{"agent_id", s.principal.Name(), "session", s.id, "request", recID, "client", s.client}, submittedIntentLogArgs(pr.intent)...)...)
 		c.auditRequestDetailLocked(s, pr)
+		c.queueAlertLocked(pr, now)
 	}
 	c.cleanupEvictedIDLocked(recID, now)
 	c.recordSubmissionLocked(identity, recID, pr, now)

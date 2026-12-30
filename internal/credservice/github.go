@@ -570,7 +570,7 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 							bind(it)
 						}
 					}
-					if len(result.grantCtxs) == 1 && !cfg.HasConversation(s.client) {
+					if len(result.grantCtxs) == 1 && !cfg.AgentHasConversation(s.client, s.principal.Name()) {
 						return nil, ErrAccessDenied
 					}
 				}

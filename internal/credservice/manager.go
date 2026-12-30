@@ -33,6 +33,7 @@ type managerOpts struct {
 	cloudflareOpts    []cloudflare.Option
 	repoResolver      githubpolicy.RepoIdentityResolver
 	deciderHTTPClient *http.Client
+	slackHTTPClient   *http.Client
 	awsProxyTransport http.RoundTripper
 	validateReload    func([]byte, *config.Config, bool) error
 }
@@ -41,6 +42,11 @@ type managerOpts struct {
 // (primarily for tests pointing at a fake TLS server).
 func WithDeciderHTTPClient(client *http.Client) ManagerOption {
 	return func(o *managerOpts) { o.deciderHTTPClient = client }
+}
+
+// WithSlackHTTPClient lets tests answer for Slack locally.
+func WithSlackHTTPClient(client *http.Client) ManagerOption {
+	return func(o *managerOpts) { o.slackHTTPClient = client }
 }
 
 // WithAWSProxyTransport lets tests receive signed native requests locally.
@@ -287,6 +293,8 @@ func (m *Manager) activate(cfg *config.Config, ids config.ReloadIdentities, emit
 	}
 	core := newMemoryCore(cfg, m.log, m.audit, m.opts.now, m.opts.sweeperInterval, m.opts.terminalGrace, m.opts.cloudflareOpts, m.opts.repoResolver, m.opts.deciderHTTPClient)
 	core.closing = &m.closing
+	core.slackHTTPClient = m.opts.slackHTTPClient
+	core.connectSlackLocked(core.cfg) // no one else has it yet
 	publishedCfg := core.cfg
 
 	m.mu.Lock()

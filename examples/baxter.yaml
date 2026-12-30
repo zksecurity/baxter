@@ -142,8 +142,29 @@ age-identity: |
 # For an operator-managed Unix bridge, replace all t3 fields
 # with the single setting `socket: /run/baxter/t3.sock`.
 #
+# A Slack thread can give instructions to one agent, by its enrolled name.
+# No agent may be able to post as the owner, for example with a Slack user
+# token or connector. See "Slack threads" in docs/setup.md.
+#   slack:
+#     token: xoxb-REPLACE_ME
+#     workspace: T0123ABCD
+#     owner: U0123ABCD
+#     threads:
+#       - agent: brisk-otter
+#         channel: C0123ABCD
+#         thread: "1767225600.000100"
+#
 # The helper definitions in docs/policy-helpers.md can be extended with
 # operator-managed files relative to this configuration.
+
+# Post a link to each pending review in Slack. The owner still signs in to
+# decide. Use a separate app that can only post.
+# notifications:
+#   slack:
+#     token: xoxb-REPLACE_ME
+#     workspace: T0123ABCD
+#     channel: C0123ABCD
+#     mention: U0123ABCD
 
 # These defaults apply to approvals and decisions across clients.
 lifetimes:

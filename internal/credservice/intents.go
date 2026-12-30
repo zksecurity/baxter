@@ -1093,6 +1093,9 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, agentID, permiss
 			"summary_calls", t.Summaries, "summary_ms", t.Summary.Milliseconds(),
 			"judge_calls", t.Judgments, "judge_ms", t.Judge.Milliseconds(),
 			"conversation_failed", t.ConversationFailed, "caller_gone", t.Detached)
+		if t.ConversationProblem != "" {
+			args = append(args, "conversation_problem", t.ConversationProblem)
+		}
 		if t.Pages > 0 && !t.ConversationFailed {
 			args = append(args, "conversation_user_messages", t.UserMessages,
 				"conversation_direct_messages", t.DirectMessages, "conversation_unknown_sources", t.UnknownSources)
@@ -1288,7 +1291,7 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		approverSub:        meta.approverSub,
 		autoIntentID:       meta.intentID,
 		byManualPolicy:     meta.manual,
-		fromChat:           !meta.manual && c.cfg.HasConversation(s.client),
+		fromChat:           !meta.manual && c.cfg.AgentHasConversation(s.client, s.principal.Name()),
 		operation:          ps.operation,
 		autoModel:          meta.model,
 		byPolicy:           meta.byPolicy,
@@ -1386,6 +1389,7 @@ func (c *memoryCore) findImplicitLiveGrantLocked(operation toolOperation, s *ses
 func (c *memoryCore) reconcileIntentsLocked(old, next *config.Config, now time.Time) {
 
 	c.intentPolicies = buildPolicyDecider(next, c.deciderHTTPClient)
+	c.connectSlackLocked(next)
 	for _, s := range c.sessionsByID {
 		if s.autoPolicy != "" {
 			c.clearAutoPolicyLocked(s)

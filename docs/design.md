@@ -154,6 +154,14 @@ roles. Agent text may explain a request but cannot grant authority.
 For long threads the model summarizes older exchanges, with the original
 user instructions preserved. The summary cannot supply evidence for a rule.
 
+The operator can also bind a [Slack thread](setup.md#slack-threads) to
+one permanent agent ID. Baxter reads it with a bot token and trusts Slack
+to identify the owner. It discards messages marked as app posts and the
+text of other participants. A bot could change its question after the
+owner answers. An unrecognized owner message stops the decision because
+it could withdraw permission. Anyone who can post as the owner could give
+instructions within the client's `auto()` rules.
+
 For a new request the policy agent can amend its policy using the
 approved instructions. Baxter checks that the inputs are still current
 before applying a model result. It evaluates the resulting program on
@@ -166,6 +174,13 @@ trusted files relative to the configuration. Baxter expands the referenced
 definitions and their dependencies before review and evaluation. The
 policy agent receives the available helpers and their documentation.
 Changes to the library participate in configuration reload.
+
+### Alerts
+
+[Slack alerts](setup.md#slack-alerts-for-pending-reviews) link to the
+review page and omit agent-written text. The owner signs in to Baxter to
+see the full proposal and its warnings before deciding. There is no Slack
+callback that grants access. Delivery failures leave the request pending.
 
 ### History and review
 

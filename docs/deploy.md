@@ -529,6 +529,7 @@ Baxter never deletes a file, so watch the disk; you can delete or compress the f
 | Baxter | Configured `policy-agent.endpoint` (default `api.openai.com`) | TCP `443` (HTTPS) | Generate policies for `auto()` requests |
 | Baxter | Optional `policy-agent.t3.endpoint` | HTTPS, or loopback HTTP | Read the bound conversation with a read-only T3 MCP session |
 | Baxter | Optional `policy-agent.t3.socket` | Local Unix socket | Read a complete conversation through the operator's bridge |
+| Baxter | Slack (`slack.com`), with `policy-agent.slack` or `notifications.slack` | TCP `443` (HTTPS) | Read the threads bound to agents, post links to pending reviews |
 | Baxter | Configured Git upstreams | TCP `22` or configured SSH port | Git fetch and push with pinned host keys |
 | Baxter | Configured `secrets.*.destinations` | TCP `443` (HTTPS) | Forwarded secret requests (`/fwd/`) |
 | Baxter | Configured `boxes.*.host` | TCP `22` (or configured `port`, SSH) | SSH commands, shells and SFTP |

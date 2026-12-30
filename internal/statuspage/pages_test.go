@@ -1747,6 +1747,7 @@ func TestCredentialsGroupUsageByPurpose(t *testing.T) {
 			{Name: "github_token", Type: "github-access-token"},
 			{Name: "secret:internal-build"}, {Name: "box:build:remote"},
 			{Name: "agent_identity_ca"}, {Name: config.DeciderCredentialName}, {Name: "idp_client_secret"},
+			{Name: config.SlackThreadsCredentialName}, {Name: config.SlackAlertsCredentialName},
 		},
 		Secrets:         []secretpolicy.SecretSummary{{Name: "internal-build", Raw: true}},
 		DatabaseKeyID:   "0123456789abcdef",
@@ -1757,7 +1758,9 @@ func TestCredentialsGroupUsageByPurpose(t *testing.T) {
 	expectPage(t, rec, 200, []string{"<caption>Credentials</caption>", "<caption>Baxter</caption>", "GitHub API", "Direct to agent", "2026-12-08 07:48 UTC", "Not used yet", "<h2>Tokenized</h2>"}, []string{"Tokenized by Agents", "Not recorded", "Configured Secrets", "box:build:remote", "secret:internal-build"})
 	_, inventory, _ := strings.Cut(rec.Body.String(), "<caption>Credentials</caption>")
 	apps, system, _ := strings.Cut(inventory, "<caption>Baxter</caption>")
-	for _, text := range []string{"agent_identity_ca", "Agent certificates", config.DeciderCredentialName, "Policy agent", "Dashboard login", "database.encryption-key", "SHA-256", "0123456789abcdef"} {
+	for _, text := range []string{"agent_identity_ca", "Agent certificates", config.DeciderCredentialName, "Policy agent", "Dashboard login",
+		config.SlackThreadsCredentialName, "Slack threads", config.SlackAlertsCredentialName, "Slack alerts",
+		"database.encryption-key", "SHA-256", "0123456789abcdef"} {
 		if strings.Contains(apps, text) || !strings.Contains(system, text) {
 			t.Errorf("%q must appear only under Baxter", text)
 		}

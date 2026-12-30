@@ -18,6 +18,7 @@ import (
 type PolicyAgentConfig struct {
 	Intents           bool          `yaml:"intents,omitempty"`
 	T3                *T3Config     `yaml:"t3,omitempty"`
+	Slack             *SlackConfig  `yaml:"slack,omitempty"`
 	APIKey            secret.String `yaml:"api-key"`
 	DeciderPolicy     `yaml:",inline"`
 	Timeout           *Duration `yaml:"timeout,omitempty"`
@@ -50,6 +51,26 @@ func (c *Config) ExternalSource(client string) string {
 	return c.PolicyAgent.T3.Source()
 }
 
+// SlackThread returns the thread that the operator chose for an agent.
+func (c *Config) SlackThread(agent string) (SlackThread, bool) {
+	if c == nil || c.PolicyAgent == nil || c.PolicyAgent.Slack == nil || agent == "" {
+		return SlackThread{}, false
+	}
+	for _, t := range c.PolicyAgent.Slack.Threads {
+		if t.Agent == agent {
+			return t, true
+		}
+	}
+	return SlackThread{}, false
+}
+
+// AgentHasConversation is HasConversation for one agent, as a Slack thread
+// belongs to an agent and not to all agents of a client.
+func (c *Config) AgentHasConversation(client, agent string) bool {
+	_, slack := c.SlackThread(agent)
+	return slack || c.HasConversation(client)
+}
+
 func (p PolicyAgentConfig) EffectiveTimeout() time.Duration {
 	if p.Timeout != nil {
 		return p.Timeout.Std()
@@ -64,6 +85,7 @@ func (p PolicyAgentConfig) EffectiveMaxCallsPerMinute() int {
 	return DefaultDeciderMaxCallsPerMinute
 }
 
+// HasConversation reports whether T3 has a conversation for each agent of the client.
 func (c *Config) HasConversation(client string) bool {
 	if c == nil || c.PolicyAgent == nil || c.PolicyAgent.T3 == nil {
 		return false
@@ -80,8 +102,12 @@ func (c *Config) validatePolicyAgent() error {
 	var problem string
 	t := p.T3
 	switch {
-	case !p.Intents && p.T3 == nil:
-		problem = "enable intents or configure t3, or both"
+	case !p.Intents && p.T3 == nil && p.Slack == nil:
+		problem = "enable intents or configure t3 or slack"
+	case p.Slack != nil && t != nil && t.Socket != "":
+		problem = "t3.socket covers every agent, so slack cannot be used with it"
+	case p.Slack != nil && p.Slack.problem() != "":
+		problem = p.Slack.problem()
 	case t != nil && !t3chat.ValidSPKIPins(t.Endpoint, t.SPKIPins):
 		problem = "t3.spki-pins requires HTTPS and one or two distinct sha256:<64 lowercase hex> digests"
 	case t != nil && t.Socket != "" && (t.Client != "" || t.Endpoint != "" || t.Token.Reveal() != ""):

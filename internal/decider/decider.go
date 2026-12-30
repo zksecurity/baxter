@@ -123,6 +123,7 @@ type PolicyTiming struct {
 	Reads, Pages, Summaries, Judgments              int
 	UserMessages, DirectMessages, UnknownSources    int
 	ConversationFailed, Detached                    bool
+	ConversationProblem                             string // a fixed code, only of Slack
 }
 
 // Options carries per-rule decision options.

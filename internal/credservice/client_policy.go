@@ -139,7 +139,7 @@ func (c *memoryCore) judgeRequestLocked(ctx context.Context, s *sessionState, pa
 	if !publicProbe {
 		v.display = convscope.NewGrantDisplay(request, sources)
 	}
-	v.intent = own.Auto && (cfg.HasConversation(s.client) || cfg.HasIntentApprover(s.client) && slices.ContainsFunc(s.intentOrder, func(id string) bool {
+	v.intent = own.Auto && (cfg.AgentHasConversation(s.client, s.principal.Name()) || cfg.HasIntentApprover(s.client) && slices.ContainsFunc(s.intentOrder, func(id string) bool {
 		it := s.intents[id]
 		return it.isLive(now) && it.text != "" && cfg.IsOwner(it.approvedBy)
 	}))

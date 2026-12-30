@@ -14,6 +14,8 @@ to discover. Use `bx docs policy` for the operation names and argument order.
 - `auto()` asks the policy agent. It uses approved messages, a configured
   conversation integration or both. An approved message remains an input
   when a later request needs a policy update. Only the owner can approve it.
+  In a Slack thread, Baxter omits what you wrote. Ask the owner to name
+  the task and target in their reply so the policy agent has that context.
 
 An intent is a proposed user instruction. State the task and the smallest
 access needed to finish it. Include the repository, branch and any commit

@@ -283,7 +283,7 @@ from allowing another call.
 
 For operations covered by `auto()`, Baxter uses a policy agent. Configure
 the sources of user instructions in the same `policy-agent` section.
-Choose either source or both.
+Choose one source or several.
 
 - `intents: true` lets the agent propose a message with `bx intent`. The
   owner must approve its exact text. Approved messages accumulate and
@@ -291,6 +291,7 @@ Choose either source or both.
   With only intents enabled, Baxter never reads a conversation.
 - `t3` reads a conversation through T3's MCP service or a local Unix bridge.
   A conversation-only installation can omit `intents`.
+- `slack` reads what the owner types in one [Slack thread per agent](#slack-threads).
 
 ```yaml
 owner: alice
@@ -560,6 +561,121 @@ access. Supply complete text and ordered timestamps. Baxter rejects
 redirects, incomplete or mismatched responses and responses over 8 MiB.
 The request timeout is five seconds. This integration does not traverse
 child threads.
+
+### Slack threads
+
+Use `policy-agent.slack` to give the policy agent instructions in Slack.
+Only the operator can bind a thread to an enrolled agent. You can enable
+[review alerts](#slack-alerts-for-pending-reviews) independently.
+
+> **An agent must have no way to post as the owner.** Slack shows a message
+> sent with a [user token](https://docs.slack.dev/authentication/tokens) as
+> if the person wrote it. Before you enable this, check that no agent can
+> reach a Slack user token (`xoxp-`) of the owner, a Slack connector or MCP
+> server that the owner signed in to, a workflow that posts for the owner,
+> or a browser or desktop session of the owner. This includes other
+> integrations and other machines. Whoever can post, edit or delete as the
+> owner can instruct the policy agent. Baxter ignores posts that Slack marks
+> as sent by an app, but Slack does not promise to mark all of them.
+
+1. Create an [internal Slack app](https://api.slack.com/apps) in your own
+   workspace for Baxter. Give the bot `channels:history` for a public
+   channel or `groups:history` for a private channel. An internal app gets
+   [at least 50 reads per minute](https://docs.slack.dev/reference/methods/conversations.replies).
+   Some externally distributed apps get only one, which can prevent Baxter
+   from verifying a policy before it takes effect.
+2. Install it, keep the bot token (`xoxb-`) on the Baxter server and
+   encrypt it with SOPS. It can read all channels the bot is in, so invite
+   the bot only to the channel for this. Token rotation is not supported.
+3. Enroll the agent. Use the permanent agent ID shown by `bx caps` or the
+   Agents page. Changing the display name has no effect on the binding.
+4. Start a thread and choose **Copy link** on its first message. For
+   `https://acme.slack.com/archives/C0123ABCD/p1767225600000100`, the
+   channel is `C0123ABCD`. Drop the `p` and put a dot before the last six
+   digits to get the thread timestamp `1767225600.000100`.
+5. Find the workspace ID (`T...`) in the URL of the Slack web app and use
+   **Copy member ID** in your profile for the owner ID (`U...`). Add the
+   binding and reload Baxter. The client's policy must use `auto()` for the
+   operations the policy agent can decide.
+
+```yaml
+policy-agent:
+  api-key: REPLACE_ME
+  slack:
+    token: xoxb-REPLACE_ME
+    workspace: T0123ABCD
+    owner: U0123ABCD
+    threads:
+      - agent: brisk-otter
+        channel: C0123ABCD
+        thread: "1767225600.000100"
+```
+
+An agent has at most one thread, and a thread has one agent. An agent
+without a thread does not get instructions from Slack. `intents` can be on
+too. `t3.socket` cannot be combined with `slack`. If an agent has both a T3
+conversation and a Slack thread, Baxter refuses its `auto()` requests.
+Changing a binding ends what the old one gave.
+
+**Write complete instructions.** For example, “Push the relay fix to dev
+in acme/widgets.” A bot can edit a question after you answer it. Baxter
+therefore withholds other participants' text from the policy agent.
+A reply like “yes, do that” gives it no task or target to authorize.
+
+| In the owner's message | What Baxter does |
+| --- | --- |
+| Text, lists, links, inline code | Uses it as the instruction. |
+| Quotes and code blocks | Shows them to the policy agent as pasted text, which cannot give permission. |
+| Files, previews, forwarded messages | Tells the policy agent they were present and omits the contents. |
+| Struck out text | Replaces it with a marker. |
+| An edit before the owner's next message | Uses the new text. |
+| An edit at or after the owner's next message | Refuses the thread because the order is ambiguous. |
+| A deleted message | Removes its effect, including any restrictions. Workspace admins may be able to delete the owner's messages. |
+| Anything it does not recognize | Refuses the thread. Some file uploads can be such messages. |
+
+If Baxter refuses the thread, delete the message in question and write it
+again. Deleting the first message closes the thread for good.
+
+Baxter reads the whole thread for each `auto()` decision and checks again
+before applying a new policy. It refuses the request if a read fails,
+takes more than 30 seconds, exceeds 25 pages (about 5,000 messages), or
+returns incomplete or inconsistent pages. All agents using the app share
+its read limit.
+
+The History page labels messages from the thread as **Slack**. If a read
+fails, look for `conversation_problem` in the `auto_decision` event.
+Examples include `not_in_channel`, `missing_scope` and
+`owner_message_edited_after_later_one`. If `conversation_unknown_sources`
+is nonzero, check which app posted as the owner.
+
+### Slack alerts for pending reviews
+
+Baxter can post a link in Slack when an agent asks for a review. The
+owner follows the link, signs in to Baxter and approves or declines there.
+This works with and without a policy agent.
+
+Create a separate internal app with only the `chat:write` scope and invite
+it to the channel. For a direct message, use your member ID as `channel`.
+
+```yaml
+notifications:
+  slack:
+    token: xoxb-REPLACE_ME
+    workspace: T0123ABCD
+    channel: C0123ABCD
+    mention: U0123ABCD # optional
+```
+
+The alert includes the Baxter instance, agent ID, review type, link and
+expiration time. It omits all agent-written text. The owner's device needs
+network access to the review page.
+
+Each pending review gets at most one alert, even on repeat submissions.
+Baxter skips reviews that have already closed and limits each agent to
+five alerts in ten minutes. It retries only when Slack returns a rate
+limit. If delivery fails, the link printed by `bx` still works. Alerts
+stay unchanged after a decision. See `review_alert_sent`,
+`review_alert_failed` and `review_alert_skipped` in the log.
 
 ## 7. Other tools
 

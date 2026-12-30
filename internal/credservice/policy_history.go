@@ -171,7 +171,7 @@ func (h *policyTimeline) finish(at time.Time, status string) {
 	}
 }
 
-// A T3 read contains the entire conversation. Keep just a bounded tail
+// A read contains the entire conversation. Keep just a bounded tail
 // for display and deduplicate consecutive reads, including a recheck made
 // after waiting for the model. Never render tool output as a user message.
 type observedTurn struct {
@@ -179,7 +179,7 @@ type observedTurn struct {
 	event  PolicyEvent
 }
 
-func conversationEvents(turns []convscope.Turn) []observedTurn {
+func conversationEvents(turns []convscope.Turn, origin string) []observedTurn {
 	var events []observedTurn
 	start := max(0, len(turns)-maxHistoryEvents)
 	for i, t := range turns[start:] {
@@ -191,12 +191,17 @@ func conversationEvents(turns []convscope.Turn) []observedTurn {
 		default:
 			continue
 		}
-		event := PolicyEvent{At: t.At, Origin: "T3", Source: source, Text: t.Text}
+		event := PolicyEvent{At: t.At, Origin: origin, Source: source, Text: t.Text}
 		if len(event.Text) > MaxIntentBytes {
 			event.Text = strings.ToValidUTF8(event.Text[:MaxIntentBytes], "") + "…"
 		}
-		// The position disambiguates repeated messages at an identical time.
-		digest := sha256.Sum256([]byte(strconv.Itoa(start+i) + "\x00" + t.At.UTC().Format(time.RFC3339Nano) + "\x00" + source + "\x00" + t.Text))
+		// Keep existing T3 digests readable across upgrades. The position
+		// disambiguates repeated messages at an identical time.
+		key := strconv.Itoa(start+i) + "\x00" + t.At.UTC().Format(time.RFC3339Nano) + "\x00" + source + "\x00" + t.Text
+		if origin != originT3 {
+			key = origin + "\x00" + key
+		}
+		digest := sha256.Sum256([]byte(key))
 		events = append(events, observedTurn{digest, event})
 	}
 	return events
@@ -223,6 +228,7 @@ func (h *policyTimeline) observe(turns []observedTurn, truncated bool) {
 
 type observedConversation struct {
 	convscope.Conversation
+	origin  string // the label in the history
 	timing  *decider.PolicyTiming
 	observe func([]observedTurn, bool)
 }
@@ -238,7 +244,7 @@ func (o observedConversation) Turns(ctx context.Context) ([]convscope.Turn, erro
 		}
 	}
 	if err == nil {
-		o.observe(conversationEvents(turns), len(turns) > maxHistoryEvents)
+		o.observe(conversationEvents(turns, o.origin), len(turns) > maxHistoryEvents)
 	}
 	return turns, err
 }

@@ -42,7 +42,7 @@ func (c *Config) validatePolicies() error {
 		if c.PolicyAgent == nil {
 			return fmt.Errorf("config: clients.%s.policy: auto() needs a model configured under policy-agent", name)
 		}
-		if !c.PolicyAgent.Intents && !c.HasConversation(name) {
+		if !c.PolicyAgent.Intents && !c.HasConversation(name) && c.PolicyAgent.Slack == nil {
 			return fmt.Errorf("config: clients.%s.policy: auto() needs a source of user instructions for this client", name)
 		}
 	}
@@ -89,7 +89,7 @@ func (c *Config) policyCeiling(client string, enabled bool, username string) []R
 	return []RuleSummary{{Permission: "what the policy of " + client + " allows"}}
 }
 
-// Direct messages and T3 conversations are independent inputs to one policy agent.
+// Direct messages and conversations are independent inputs to one policy agent.
 func (c *Config) HasIntentApprover(client string) bool {
 	return c != nil && c.Owner != "" && c.PolicyAgent != nil && c.PolicyAgent.Intents && convscope.NeedsModel(c.ClientPolicy(client))
 }

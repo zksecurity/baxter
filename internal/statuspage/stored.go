@@ -42,6 +42,10 @@ func credentialRows(snap *credservice.StatusSnapshot) (apps, baxter []credential
 			item.Use = "Agent certificates"
 		case config.DeciderCredentialName:
 			item.Use = "Policy agent"
+		case config.SlackThreadsCredentialName:
+			item.Use = "Slack threads"
+		case config.SlackAlertsCredentialName:
+			item.Use = "Slack alerts"
 		default:
 			item.Use = cmp.Or(map[string]string{
 				"github-access-token": "GitHub API", "ssh-private-key": "Git over SSH",

@@ -1156,6 +1156,7 @@ func TestEveryEmittedAuditEventIsAllowlistedOrExcluded(t *testing.T) {
 		"judge_calls":                  {},
 		"judge_ms":                     {},
 		"conversation_failed":          {},
+		"conversation_problem":         {}, // a fixed code
 		"caller_gone":                  {},
 
 		"deadline":         {},

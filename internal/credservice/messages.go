@@ -9,6 +9,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/convscope"
+	"github.com/zksecurity/baxter/internal/convscope/slackchat"
 	"github.com/zksecurity/baxter/internal/convscope/t3chat"
 	"github.com/zksecurity/baxter/internal/decider"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -44,13 +45,61 @@ func (c *memoryCore) clearAutoPolicyLocked(s *sessionState) {
 	}
 }
 
+// Labels in the owner's history.
+const (
+	originT3    = "T3"
+	originSlack = "Slack"
+)
+
+// conversationLocked returns the conversation of an agent. The configuration or
+// the enrollment binds it. A request has no way to name another one.
+func (c *memoryCore) conversationLocked(cfg *config.Config, s *sessionState, cursor *t3chat.Cursor, timing *decider.PolicyTiming) (convscope.Conversation, string, error) {
+	onPage := func(elapsed time.Duration) { timing.Pages++; timing.PageTime += elapsed }
+	if thread, ok := cfg.SlackThread(s.principal.Name()); ok {
+		onRead := func(n slackchat.Counts, err error) {
+			timing.ConversationProblem = ""
+			if err != nil {
+				timing.ConversationProblem = slackchat.Code(err)
+				return
+			}
+			timing.UserMessages, timing.DirectMessages, timing.UnknownSources = n.Owner+n.Relayed, n.Owner, n.Relayed
+		}
+		// Reading only one of two could miss a restriction in the other.
+		if cfg.HasConversation(s.client) {
+			return slackchat.Unusable{Problem: slackchat.TwoSources, OnRead: onRead}, originSlack, nil
+		}
+		c.usage.record(config.SlackThreadsCredentialName, c.now().UTC())
+		return slackchat.Source{
+			Client: c.slackThreads, Workspace: cfg.PolicyAgent.Slack.Workspace, Owner: cfg.PolicyAgent.Slack.Owner,
+			Channel: thread.Channel, Thread: thread.Thread, OnPage: onPage, OnRead: onRead,
+		}, originSlack, nil
+	}
+	t := cfg.PolicyAgent.T3
+	if t.Endpoint == "" {
+		return t3chat.Source{Socket: t.Socket, PrincipalID: s.principal.ID()}, originT3, nil
+	}
+	if s.principal.ExternalSource() != t.Source() || s.principal.ExternalID() == "" {
+		return nil, "", ErrInvalidSession
+	}
+	if s.t3 == nil {
+		s.t3 = new(t3chat.MCPSession)
+	}
+	return t3chat.MCPSource{
+		Endpoint: t.Endpoint, Token: t.Token, SPKIPins: t.SPKIPins,
+		ThreadID: s.principal.ExternalID(),
+		OnPage:   onPage,
+		Session:  s.t3,
+		Cursor:   cursor,
+	}, originT3, nil
+}
+
 // decideFromMessagesLocked runs after the client's policy derived auto().
 // Serialize a session's policy amendments, never other agents or UI actions.
 // c.mu is held on entry and return, never while talking to a model.
 func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, resource string) (*grantState, error) {
 	cfg, revision := c.cfg, s.revision
 	agent := c.intentPolicies
-	chat := cfg.HasConversation(s.client)
+	chat := cfg.AgentHasConversation(s.client, s.principal.Name())
 	if agent == nil || !cfg.HasIntentApprover(s.client) && !chat {
 		return nil, nil
 	}
@@ -127,30 +176,17 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	input.Messages = messages
 	var timing decider.PolicyTiming
 	if chat {
-		t := cfg.PolicyAgent.T3
 		cursor := s.history.cursor
-		var source convscope.Conversation = t3chat.Source{Socket: t.Socket, PrincipalID: s.principal.ID()}
-		if t.Endpoint != "" {
-			if s.principal.ExternalSource() != t.Source() || s.principal.ExternalID() == "" {
-				return nil, ErrInvalidSession
-			}
-			if s.t3 == nil {
-				s.t3 = new(t3chat.MCPSession)
-			}
-			source = t3chat.MCPSource{
-				Endpoint: t.Endpoint, Token: t.Token, SPKIPins: t.SPKIPins,
-				ThreadID: s.principal.ExternalID(),
-				OnPage:   func(elapsed time.Duration) { timing.Pages++; timing.PageTime += elapsed },
-				Session:  s.t3,
-				Cursor:   &cursor,
-			}
+		source, origin, err := c.conversationLocked(cfg, s, &cursor, &timing)
+		if err != nil {
+			return nil, err
 		}
 		input.Conversation = observedConversation{
-			Conversation: source, timing: &timing,
+			Conversation: source, origin: origin, timing: &timing,
 			observe: func(turns []observedTurn, truncated bool) {
 				// Replace counts on a recheck. Both reads include the same
 				// conversation, often with an overlapping tail.
-				if t.Endpoint != "" {
+				if origin == originT3 && cfg.PolicyAgent.T3.Endpoint != "" {
 					timing.UserMessages, timing.DirectMessages, timing.UnknownSources = cursor.UserMessageCounts()
 				}
 				c.mu.Lock()

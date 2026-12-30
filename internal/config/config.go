@@ -52,6 +52,7 @@ type Config struct {
 	Clients       map[string]ClientConfig              `yaml:"clients,omitempty"`
 	AgeIdentity   string                               `yaml:"age-identity,omitempty"`
 	PolicyAgent   *PolicyAgentConfig                   `yaml:"policy-agent,omitempty"`
+	Notifications *NotificationsConfig                 `yaml:"notifications,omitempty"`
 	Lifetimes     LifetimesConfig                      `yaml:"lifetimes"`
 	Requests      RequestsConfig                       `yaml:"requests,omitempty"`
 	Tokenize      TokenizeConfig                       `yaml:"tokenize,omitempty"`
@@ -355,6 +356,9 @@ func (c *Config) Validate() error {
 	if err := c.validatePolicyAgent(); err != nil {
 		return err
 	}
+	if err := c.validateNotifications(); err != nil {
+		return err
+	}
 	if err := c.validatePolicies(); err != nil {
 		return cfgval.Check(err.Error(), err)
 	}
@@ -462,6 +466,7 @@ func (c *Config) CredentialSummaries() []cfgval.CredentialSummary {
 			LoadedAt: c.LoadedAt,
 		})
 	}
+	out = append(out, c.slackCredentials()...)
 	slices.SortFunc(out, func(a, b cfgval.CredentialSummary) int {
 		return cmp.Compare(a.Name, b.Name)
 	})

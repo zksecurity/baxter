@@ -37,6 +37,7 @@ import (
 	"github.com/zksecurity/baxter/internal/gwcompat"
 	"github.com/zksecurity/baxter/internal/hcloudproxy/hetznerpolicy"
 	"github.com/zksecurity/baxter/internal/namestore"
+	"github.com/zksecurity/baxter/internal/slack"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
 	"github.com/zksecurity/baxter/internal/tokenproxy/secretpolicy"
 )
@@ -96,6 +97,10 @@ type memoryCore struct {
 	deciderHTTPClient *http.Client
 
 	intentPolicies decider.Decider // for decider-method: auto
+
+	slackHTTPClient *http.Client // nil except in tests
+	slackThreads    *slack.Client
+	alerts          alertQueue
 
 	baseCtx    context.Context
 	cancelBase context.CancelFunc
@@ -1273,7 +1278,7 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 
 	c.pruneIntentsLocked(s, now)
 	c.expireSlotRequestsLocked(s, now)
-	if len(s.grants) != 0 || len(s.pending) != 0 || len(s.intents) != 0 || s.streams > 0 || s.judging > 0 || s.deciding != nil || c.cfg.HasConversation(s.client) && len(s.modelCalls) > 0 && now.Sub(s.modelCalls[len(s.modelCalls)-1]) < time.Minute {
+	if len(s.grants) != 0 || len(s.pending) != 0 || len(s.intents) != 0 || s.streams > 0 || s.judging > 0 || s.deciding != nil || c.cfg.AgentHasConversation(s.client, s.principal.Name()) && len(s.modelCalls) > 0 && now.Sub(s.modelCalls[len(s.modelCalls)-1]) < time.Minute {
 		return true
 	}
 	c.endSlotLocked(s, reasonNoActiveAuthority, now)
