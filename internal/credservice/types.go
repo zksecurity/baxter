@@ -592,6 +592,7 @@ type StatusSnapshot struct {
 type SessionView struct {
 	HistoryID        string // Owner's timeline. Never a live authority ID.
 	HasLivePolicy    bool   // A generated policy is in effect for this session.
+	PolicyPaused     bool   // The next user message resumes automatic decisions.
 	Parent           string // Parent enrollment name within the client, if any.
 	PendingRequests  int
 	StoredSecrets    int // stored with gw tokenize and not yet deleted
@@ -618,17 +619,17 @@ type IntentView struct {
 	Status         RequestState         `json:"status"`
 	Text           string               `json:"text"`
 	Policy         string               `json:"policy,omitempty"`
-	Lifetime       string               `json:"lifetime"`
+	Lifetime       string               `json:"lifetime,omitempty"`
 	AccessDuration time.Duration        `json:"-"`
 	MaxLifetime    string               `json:"max_lifetime,omitempty"`
 	MaxDuration    time.Duration        `json:"-"`
-	Refreshable    bool                 `json:"refresh"`
+	Refreshable    bool                 `json:"refresh,omitempty"`
 	Deadline       time.Time            `json:"deadline,omitzero"`
 	LastUsedAt     time.Time            `json:"last_used_at,omitzero"`
 	ApprovedBy     string               `json:"approved_by,omitempty"`
 	CreatedAt      time.Time            `json:"created_at"`
 	ApprovedAt     time.Time            `json:"approved_at,omitzero"`
-	ExpiresAt      time.Time            `json:"expires_at"`
+	ExpiresAt      time.Time            `json:"expires_at,omitzero"`
 	Ceiling        []config.RuleSummary `json:"-"`
 	OwnedByActor   bool                 `json:"-"`
 }

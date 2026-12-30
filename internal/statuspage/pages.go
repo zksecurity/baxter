@@ -747,8 +747,9 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		if view.Intent.IntentID == "" || strings.TrimSpace(view.Intent.Text+view.Intent.Policy) == "" {
 			return data, approvalDetailsMissing
 		}
-		term := grantTerm{
-			Lifetime: grantLifetime("", view.Intent.Lifetime, view.Intent.Refresh, view.Intent.MaxLifetime),
+		var term grantTerm
+		if view.Intent.Policy != "" {
+			term.Lifetime = grantLifetime("", view.Intent.Lifetime, view.Intent.Refresh, view.Intent.MaxLifetime)
 		}
 		data.Intent = &intentApproveView{
 			Text:   view.Intent.Text,
@@ -1534,9 +1535,10 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 		summary := agentSummary(identity)
 		approvals := make([]activeApprovalView, 0, len(identity.Intents))
 		for intentIdx, it := range identity.Intents {
-			term := grantTerm{
-				Lifetime:  grantLifetime(it.Lifetime, it.AccessDuration, it.Refreshable, it.MaxDuration),
-				ExpiresAt: displayDate(it.ExpiresAt),
+			var term grantTerm
+			if !it.ExpiresAt.IsZero() {
+				term.Lifetime = grantLifetime(it.Lifetime, it.AccessDuration, it.Refreshable, it.MaxDuration)
+				term.ExpiresAt = displayDate(it.ExpiresAt)
 			}
 			if it.Refreshable && it.Deadline.After(it.ExpiresAt) {
 				term.EndsBy = displayDate(it.Deadline)
@@ -1555,7 +1557,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				Lifetime:      it.Lifetime,
 				Term:          term,
 				ApprovedBy:    it.ApprovedBy,
-				ExpiresAt:     displayDate(it.ExpiresAt),
+				ExpiresAt:     term.ExpiresAt,
 				CanManage:     data.CanRevokeAll || it.OwnedByActor,
 			})
 		}

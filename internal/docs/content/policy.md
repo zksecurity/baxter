@@ -32,7 +32,7 @@ imports before presenting the policy for approval. Use `bx intent list`
 to see existing approvals. `bx intent rm <intent_id>` withdraws that
 policy. For a message it also withdraws earlier messages, so an agent
 cannot undo a later instruction and resume an older one.
-Each approval has a lifetime. Baxter shows the terms before approval.
+Each manual policy has a lifetime. Baxter shows the terms before approval.
 When refresh is enabled, use extends the idle deadline up to the maximum
 lifetime. Revoking the approval ends the access it provided immediately.
 
@@ -41,6 +41,10 @@ a message. If the owner approves, it becomes a user instruction to the
 policy agent. An approved follow-up adds to earlier messages. A later
 request can cause the policy agent to update its policy. Use
 `bx request --intent <file> --policy <file>` to submit both together.
+Only the manual policy has a timer. Messages stay with the enrollment
+until withdrawn. Automatic policies pause after 24 hours of inactivity
+by default. Each successful use postpones the pause. Only a new message
+from the user, including a newly approved message, can resume the policy.
 
 ## Git and GitHub
 

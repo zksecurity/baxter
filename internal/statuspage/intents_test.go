@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,7 +45,10 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	cfg.Clients[enrolled.Client] = clientCfg
 
 	log := auditlog.New(&bytes.Buffer{}, 100)
-	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, time.Now()), log,
+	start := time.Now().UTC()
+	var elapsed atomic.Int64
+	svc, err := credservice.NewUnlocked(enrolled.Config(t, cfg, start), log,
+		credservice.WithClock(func() time.Time { return start.Add(time.Duration(elapsed.Load())) }),
 		credservice.WithGitHubRepoResolver(githubrepo.Resolve),
 		credservice.WithDeciderHTTPClient(decSrv.Client()),
 	)
@@ -61,14 +65,13 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	id := newUIIdentity(t, svc)
 	intentText := "Fix tests in acme/app\n<script>alert('xss')</script> & review PR"
 	created, err := svc.CreateIntent(t.Context(), id, credservice.CreateIntentInput{
-		Text:     intentText,
-		Lifetime: "3h",
+		Text: intentText,
 	})
 	if err != nil {
 		t.Fatalf("CreateIntent: %v", err)
 	}
 
-	// 1. GET /approve/<id> renders intent text escaped, agent ID, and lifetime (without Scope or rule ceiling).
+	// 1. GET /approve/<id> renders intent text escaped and agent ID (without Scope or rule ceiling).
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/approve/"+created.RequestID, nil)
 	req.AddCookie(cookie)
 	resp, err := client.Do(req)
@@ -87,13 +90,12 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	for _, want := range []string{
 		"Review Message",
 		"&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;",
-		`<span class="pill">3h Idle</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("approval page missing %q\nbody:\n%s", want, body)
 		}
 	}
-	for _, forbid := range []string{created.IntentID, id.Client(), "<dt>Scope</dt>", "Automatic Rule Ceiling", "ceiling-list", "github:contents:read acme/*"} {
+	for _, forbid := range []string{"Lifetime Unavailable", "3h Idle", "Fixed</span>", created.IntentID, id.Client(), "<dt>Scope</dt>", "Automatic Rule Ceiling", "ceiling-list", "github:contents:read acme/*"} {
 		if strings.Contains(body, forbid) {
 			t.Errorf("approval page must not render %q\nbody:\n%s", forbid, body)
 		}
@@ -136,7 +138,6 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	for _, want := range []string{
 		"<summary>Approvals</summary>",
 		created.IntentID,
-		`<span class="pill">3h Idle</span>`,
 		"Revoke Approval",
 		`href="/approve/` + created.RequestID + `"`,
 	} {
@@ -144,13 +145,21 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 			t.Errorf("agents page missing %q\nbody:\n%s", want, agentsBody)
 		}
 	}
-	for _, unwanted := range []string{"Active Intents", "1 intent", "Revoke Intent", "auto:" + created.IntentID, "gpt-6-luna", "confidence 0.93"} {
+	for _, unwanted := range []string{"Lifetime Unavailable", "3h Idle", "Expires —", "Active Intents", "1 intent", "Revoke Intent", "auto:" + created.IntentID, "gpt-6-luna", "confidence 0.93"} {
 		if strings.Contains(agentsBody, unwanted) {
 			t.Errorf("unexpected grant metadata %q", unwanted)
 		}
 	}
 	if strings.Contains(agentsBody, "Scope:") {
 		t.Errorf("agents page must not render intent Scope row\nbody:\n%s", agentsBody)
+	}
+	if strings.Contains(agentsBody, "Policy Paused") {
+		t.Fatal("the policy appeared paused immediately after approval")
+	}
+	elapsed.Store(int64(24 * time.Hour))
+	agentsBody = getAgents()
+	if !strings.Contains(agentsBody, "Policy Paused") || !strings.Contains(agentsBody, created.IntentID) || strings.Contains(agentsBody, `/current">Policy`) {
+		t.Fatal("paused policy should keep its approval without a live policy link")
 	}
 
 	snap, err := svc.StatusSnapshot(t.Context())
@@ -382,7 +391,7 @@ func TestIntentR2PaddingRejectedAndFullTextRendered(t *testing.T) {
 	}
 }
 
-func TestIntentApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T) {
+func TestManualPolicyApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T) {
 	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, decisionsApproveJSON("gpt-6-luna-2026-12-14", 0.95))
@@ -429,9 +438,9 @@ func TestIntentApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T) {
 		return string(b)
 	}
 
-	// 1. Default idle intent with max shows "8h Idle" and max-lifetime note on approval page,
+	// 1. Manual policy with idle and max shows "8h Idle" and max-lifetime note on approval page,
 	//    and shows "8h Idle" + "no later than" on Active Agents page after approval.
-	idleCreated, err := svc.CreateIntent(t.Context(), id, credservice.CreateIntentInput{Text: "Run staging checks"})
+	idleCreated, err := svc.CreateIntent(t.Context(), id, credservice.CreateIntentInput{Policy: `allow() :- request("git.push","github.com/acme/app","dev").`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,8 +471,8 @@ func TestIntentApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T) {
 		}
 	}
 
-	// 2. Fixed intent (Refresh=false) shows "8h Fixed" without "Extends on use".
-	fixedCreated, err := svc.CreateIntent(t.Context(), id, credservice.CreateIntentInput{Text: "Fixed window release", Lifetime: "8h", Refresh: new(false)})
+	// 2. Fixed manual policy (Refresh=false) shows "8h Fixed" without "Extends on use".
+	fixedCreated, err := svc.CreateIntent(t.Context(), id, credservice.CreateIntentInput{Policy: `allow() :- request("git.push","github.com/acme/app","test").`, Lifetime: "8h", Refresh: new(false)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -265,9 +265,14 @@ func (c *memoryCore) createIntent(ctx context.Context, identity Identity, in Cre
 
 		return nil, &intentValidationError{code: errcode.PermissionDenied, status: http.StatusForbidden, message: "Approved messages are disabled for this client. See bx caps for its policy."}
 	}
-	intentSpec, err := parseIntentSpec(in.Lifetime, in.Refresh, cfg.GatewayLifetime())
-	if err != nil {
-		return nil, &intentValidationError{code: errcode.InvalidLifetime, status: http.StatusBadRequest, message: err.Error()}
+	var intentSpec pairGrantSpec
+	if in.Policy != "" {
+		intentSpec, err = parseIntentSpec(in.Lifetime, in.Refresh, cfg.GatewayLifetime())
+		if err != nil {
+			return nil, &intentValidationError{code: errcode.InvalidLifetime, status: http.StatusBadRequest, message: err.Error()}
+		}
+	} else if in.Lifetime != "" || in.Refresh != nil {
+		return nil, &intentValidationError{code: errcode.InvalidLifetime, status: http.StatusBadRequest, message: "Lifetime and refresh apply only to a manual policy. Approved messages do not expire."}
 	}
 
 	c.mu.Lock()
@@ -296,8 +301,8 @@ func (c *memoryCore) createIntent(ctx context.Context, identity Identity, in Cre
 			}
 		}
 	}
-	if s != nil && normalizedIntentText != "" && len(approvedMessages(s, &pendingIntent{text: normalizedIntentText}, now)) >= MaxActiveIntentsPerIdentity {
-		return nil, &intentValidationError{code: errcode.LimitReached, status: http.StatusTooManyRequests, message: "This agent has 16 active messages. End the exchange with bx intent rm before starting another."}
+	if s != nil && normalizedIntentText != "" && !s.hasRoomForMessage(normalizedIntentText, now) {
+		return nil, &intentValidationError{code: errcode.LimitReached, status: http.StatusTooManyRequests, message: "The approved message history is full. Ask the owner to review it before adding another message."}
 	}
 	if in.Policy != "" && s != nil && c.policyCountLocked(s, now) >= maxPoliciesPerIdentity {
 		return nil, &intentValidationError{code: errcode.LimitReached, status: http.StatusTooManyRequests, message: "This identity has 16 policies. End one with bx intent rm, or ask for one policy that has all of it."}
@@ -353,7 +358,7 @@ func (c *memoryCore) createIntent(ctx context.Context, identity Identity, in Cre
 			identity: enrollmentView(principal, principal.NotAfter(), c.identityDeadlineLocked(principal, now)),
 			id:       recID, generation: pendingGeneration, nonce: reqNonce, principalID: id, sessionID: s.id,
 			intent:   &pendingIntent{intentID: newIntentID, text: normalizedIntentText, policy: in.Policy, spec: intentSpec},
-			lifetime: grantval.FormatLifetime(intentSpec.accessDur), refresh: intentSpec.refresh,
+			lifetime: approvalLifetime(intentSpec.accessDur), refresh: intentSpec.refresh,
 			state: RequestPending, createdAt: now, expiresAt: earliestDeadline(now.Add(c.cfg.Requests.EffectiveExpiry()), s.deadline),
 			done: make(chan struct{}),
 		}

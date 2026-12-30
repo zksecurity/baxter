@@ -35,6 +35,7 @@ var ErrInvalidDerivedTTL = errors.New("config: lifetimes.derived-ttl (how long a
 // Config is the decrypted Baxter instance configuration (§12a).
 type Config struct {
 	sourceDigest     [32]byte
+	policyDigest     [32]byte
 	legacyDigest     [32]byte
 	helperDigest     [32]byte
 	expandedPolicies map[string]string
@@ -219,6 +220,10 @@ func parseStrict(plaintext []byte, configDir string) (*Config, error) {
 	h.Write(plaintext)
 	copy(cfg.sourceDigest[:], h.Sum(nil))
 	cfg.legacyDigest = beforeDatabase(plaintext, doc.Content[0], digest, cfg.sourceDigest)
+	cfg.policyDigest = cfg.sourceDigest
+	if cfg.PolicyAgent != nil {
+		cfg.policyDigest = policyConfigDigest(doc.Content[0], digest)
+	}
 	cfg.LoadedAt = time.Now().UTC()
 	return &cfg, nil
 }
@@ -479,5 +484,33 @@ func (t TokenizeConfig) StorageKey() secret.String {
 	return secret.New(strings.TrimSpace(t.EncryptionKey.Reveal()))
 }
 
-// SourceDigest binds durable approvals to the configuration that issued them.
+// SourceDigest authenticates older records bound to the exact decrypted YAML.
 func (c *Config) SourceDigest() [32]byte { return c.sourceDigest }
+
+// PolicyDigest binds approvals and conversation checkpoints to the operator's
+// configuration. The automatic pause interval is applied separately on load.
+func (c *Config) PolicyDigest() [32]byte { return c.policyDigest }
+
+// Hash the original, validated YAML nodes, including secret values and the
+// helper library. Only the idle setting directly below policy-agent is omitted.
+// Never marshal Config itself, which would redact credentials.
+func policyConfigDigest(root *yaml.Node, library [32]byte) [32]byte {
+	agent := findMappingValue(root, "policy-agent")
+	h := sha256.New()
+	h.Write([]byte("baxter/policy-config/v1\x00"))
+	h.Write(library[:])
+	var write func(*yaml.Node)
+	write = func(n *yaml.Node) {
+		fmt.Fprintf(h, "(%d %q %q", n.Kind, n.Tag, n.Value)
+		for i := 0; i < len(n.Content); i++ {
+			if n == agent && i%2 == 0 && n.Content[i].Value == "idle" {
+				i++ // skip both the setting and its value
+				continue
+			}
+			write(n.Content[i])
+		}
+		h.Write([]byte(")"))
+	}
+	write(root)
+	return [32]byte(h.Sum(nil))
+}

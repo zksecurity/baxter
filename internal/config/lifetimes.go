@@ -139,7 +139,7 @@ func (g GrantLifetime) Default() (d time.Duration, refresh bool) {
 	return g.Max, false
 }
 
-// GatewayLifetime resolves a single lifetime for approved policies and messages.
+// GatewayLifetime resolves the lifetime of reviewed policies and grants.
 func (c *Config) GatewayLifetime() GrantLifetime {
 	lt := GrantLifetime{Idle: c.Lifetimes.Idle.Std(), Max: c.Lifetimes.Max.Std()}
 	if lt.HasMax() && lt.Idle >= lt.Max {

@@ -271,9 +271,11 @@ func TestT3PolicyAndCursorAcrossRestart(t *testing.T) {
 	const n = 2155
 	const summary = "private summary from the earlier exchanges"
 	const report = "a private status message from the agent"
+	const approved = "Proceed with the staging push."
 	var pages, fullReads, judgments, summaries atomic.Int32
-	var amend, offline atomic.Bool
-	at := time.Now().UTC().Add(-time.Minute)
+	var amend, offline, withApproval atomic.Bool
+	now, advance := reviewTestClock()
+	at := now().Add(-time.Minute)
 	endpoint := t3mcp.New(t, func(a t3mcp.Arguments) any {
 		pages.Add(1)
 		if a.ThreadID != "alpha" || offline.Load() {
@@ -316,6 +318,9 @@ func TestT3PolicyAndCursorAcrossRestart(t *testing.T) {
 		if !bytes.Contains(body, []byte(summary)) || !bytes.Contains(body, []byte(firstMessage)) {
 			t.Error("policy writer missing compacted history or latest instruction")
 		}
+		if bytes.Contains(body, []byte(approved)) != withApproval.Load() {
+			t.Error("policy writer received the wrong approved messages")
+		}
 		if bytes.Contains(body, []byte(followUp)) {
 			return 200, policyResponse("", nextPolicy)
 		}
@@ -323,11 +328,10 @@ func TestT3PolicyAndCursorAcrossRestart(t *testing.T) {
 	})
 	cfg := intentTestConfig(t, judge.URL+"/v1/responses")
 	cfg.PolicyAgent.T3 = &config.T3Config{Endpoint: endpoint, Client: enrolled.Client, Token: secret.New(t3mcp.Token)}
-	cfg.PolicyAgent.Intents = false
 	testPolicy(cfg, `auto() :- request("git.push","github.com/acme/widgets").`)
-	cfg = enrolled.Config(t, cfg, time.Now())
+	cfg = enrolled.Config(t, cfg, now())
 	open := func() *Manager {
-		m, err := NewUnlocked(cfg, nil, WithGitHubRepoResolver(githubrepo.Resolve), WithDeciderHTTPClient(judge.Client()))
+		m, err := NewUnlocked(cfg, nil, WithClock(now), WithGitHubRepoResolver(githubrepo.Resolve), WithDeciderHTTPClient(judge.Client()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -412,6 +416,24 @@ func TestT3PolicyAndCursorAcrossRestart(t *testing.T) {
 	check(true, staging, 1)
 	if fullReads.Load() != 1 || judgments.Load() != 3 {
 		t.Error("a new instruction did not amend the policy incrementally")
+	}
+	advance(24 * time.Hour)
+	check(false, staging, 1)
+	if judgments.Load() != 3 || summaries.Load() != count {
+		t.Fatal("a paused policy called the model")
+	}
+	// No new T3 input. A reviewed message can resume, and later withdrawing
+	// just that tail must not cause another summary of the unaffected prefix.
+	message := askPolicy(t, m, id, CreateIntentInput{Text: approved})
+	withApproval.Store(true)
+	check(true, staging, 2)
+	if _, err := m.DeleteIntent(t.Context(), id, message); err != nil {
+		t.Fatal(err)
+	}
+	withApproval.Store(false)
+	check(true, staging, 2)
+	if fullReads.Load() != 1 || summaries.Load() != count || judgments.Load() != 5 {
+		t.Fatal("reread or resummarized the unchanged prefix")
 	}
 	offline.Store(true)
 	check(false, staging, 1)

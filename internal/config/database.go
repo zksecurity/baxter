@@ -33,7 +33,7 @@ func (d DatabaseConfig) Key() ([]byte, error) {
 }
 
 // LegacySourceDigest is used only to authenticate approvals.v1 during import.
-// Current approvals always bind to SourceDigest, including the database block.
+// Current approvals bind to PolicyDigest, including the database block.
 func (c *Config) LegacySourceDigest() [32]byte { return c.legacyDigest }
 
 // rc.3 authenticated the exact decrypted bytes, including whitespace. Allow

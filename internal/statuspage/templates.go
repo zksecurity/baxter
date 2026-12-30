@@ -616,7 +616,7 @@ const approvePageHTML = `
   <section class="card panel intent-panel" aria-labelledby="intent-heading">
     <div class="repo-heading">
       <h2 id="intent-heading" class="repo-title"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>{{if .Text}}Policy Update{{else}}Policy{{end}}</h2>
-      <div class="shared-lifetime">{{template "lifetime" .Term.Lifetime}}{{with .Term.Lifetime.Note}}<span class="term-inline">{{.}}</span>{{end}}</div>
+      {{if .Policy}}<div class="shared-lifetime">{{if .Text}}Manual Policy {{end}}{{template "lifetime" .Term.Lifetime}}{{with .Term.Lifetime.Note}}<span class="term-inline">{{.}}</span>{{end}}</div>{{end}}
     </div>
     {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
     {{with .Display}}<div class="policy">{{template "policyViews" .}}</div>{{end}}
@@ -727,6 +727,7 @@ const sessionsPageHTML = `
     <details class="agent">
     <summary class="agent-summary-line muted">
       <span>{{.Summary}}</span>
+      {{if .PolicyPaused}}<span class="muted">Policy Paused</span>{{end}}
       {{with or .HistoryID .ID}}
       {{if $agent.HasLivePolicy}}<a class="policy-link" href="/policy/{{.}}/current">Policy</a>{{end}}
       <a class="history-link" href="/policy/{{.}}">History</a>
@@ -748,6 +749,7 @@ const sessionsPageHTML = `
           <li class="intent-item" id="{{.Anchor}}">
             <div class="intent-item-head">
               {{if .RequestID}}<a href="/approve/{{.RequestID}}">{{end}}{{if .Text}}Message{{else}}Manual{{end}}{{if .RequestID}}</a>{{end}}
+              {{if and .Text .PolicyVersion}}<span>Manual Policy</span>{{end}}
               {{template "lifetime" .Term.Lifetime}}
               {{if .Term.ExpiresAt}}<span class="term">Expires {{.Term.ExpiresAt}}{{if .Term.EndsBy}}, no later than {{.Term.EndsBy}}{{end}}</span>{{end}}
               {{if .CanManage}}

@@ -244,7 +244,7 @@ type gwCommand struct {
 var gwCommands = map[string]gwCommand{
 	"init": {run: runInitCommand, flags: initFlagNames()},
 
-	"intent":   {run: runIntent, flags: flagSpecNames(intentFlagSpecs)},
+	"intent":   {run: runIntent},
 	"request":  {run: runRequest, flags: flagSpecNames(requestFlagSpecs)},
 	"wait":     {run: runWait},
 	"clear":    {run: runClear},

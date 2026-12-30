@@ -2,7 +2,7 @@ package credservice
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -60,6 +60,37 @@ allow() :- request("git.push", "github.com/acme/widgets", "dev").`
 const nextPolicy = `# @goal: Push to staging
 # @quote user: Now only push to staging
 allow() :- request("git.push", "github.com/acme/widgets", "staging").`
+
+func TestApprovedMessageBudget(t *testing.T) {
+	now, advance := reviewTestClock()
+	m, id := messageFixture(t, now, func(texts []string) string {
+		if len(texts) != 17 || texts[0] != firstMessage || texts[16] != followUp {
+			t.Error("follow-up dropped earlier instructions")
+		}
+		return nextPolicy
+	})
+	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
+	for i := range 15 {
+		askPolicy(t, m, id, CreateIntentInput{Text: fmt.Sprintf("Review change %d.", i)})
+	}
+	advance(25 * time.Hour)
+	askPolicy(t, m, id, CreateIntentInput{Text: followUp})
+	tryAccess{t, m, id}.want(true, "github:contents:write", "acme/widgets@staging")
+
+	for _, length := range []int{1, MaxIntentBytes} {
+		s := &sessionState{intents: make(map[string]*intentState)}
+		text := strings.Repeat("x", length)
+		for i := range min(maxApprovedMessages, maxApprovedTextBytes/length) {
+			if !s.hasRoomForMessage(text, now()) {
+				t.Fatalf("refused message %d of size %d", i+1, length)
+			}
+			s.intents[fmt.Sprint(i)] = &intentState{persistentMessage: true, text: text}
+		}
+		if s.hasRoomForMessage("x", now()) {
+			t.Fatalf("exceeded the budget after %d messages", len(s.intents))
+		}
+	}
+}
 
 func TestApprovedMessagesAmendPolicy(t *testing.T) {
 	var calls atomic.Int64
@@ -183,10 +214,14 @@ func TestMessageDuringDecision(t *testing.T) {
 	tryAccess{t, m, id}.want(false, "github:contents:write", "acme/widgets@dev")
 }
 
-func TestMessageReviewStaleAfterExpiry(t *testing.T) {
+func TestMessageReviewSurvivesGrantLifetime(t *testing.T) {
 	now, advance := reviewTestClock()
 	m, id := messageFixture(t, now, func([]string) string { return firstPolicy })
-	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage, Lifetime: "30s"})
+	askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
+	grant, err := authorizeTool(t, m, id, "github:contents:write", "acme/widgets@dev")
+	if err != nil {
+		t.Fatal(err)
+	}
 	pending, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: followUp})
 	if err != nil {
 		t.Fatal(err)
@@ -195,10 +230,13 @@ func TestMessageReviewStaleAfterExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	advance(time.Minute)
+	advance(grant.ExpiresAt.Sub(now()))
+	if _, err := m.StatusSnapshot(t.Context()); err != nil || !isClosed(grant.Done) {
+		t.Fatal("expected the grant to have ended during review")
+	}
 	ctx := WithActorIdentity(viewApproveCtx(t.Context(), view), "https://idp.example.com", "alice")
-	if _, err := m.ApproveRequest(ctx, pending.RequestID, "alice", nil); !errors.Is(err, ErrApprovalTermsChanged) {
-		t.Fatalf("stale review: %v", err)
+	if _, err := m.ApproveRequest(ctx, pending.RequestID, "alice", nil); err != nil {
+		t.Fatalf("a message disappeared between review and approval: %v", err)
 	}
 }
 

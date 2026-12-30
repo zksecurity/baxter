@@ -30,8 +30,8 @@ func printRequestUsage(w io.Writer) {
 	fmt.Fprintln(w, "                          It adds to what you have")
 	fmt.Fprintln(w, "  --intent <file>         Add a message to the policy agent after user approval")
 	fmt.Fprintln(w, "                          One of the files can be - for standard input")
-	fmt.Fprintln(w, "  --lifetime <duration>   Request a specific lifetime within the configured maximum")
-	fmt.Fprintln(w, "  --refresh[=<bool>]      Restart the idle lifetime on use, up to the maximum")
+	fmt.Fprintln(w, "  --lifetime <duration>   Set the lifetime of the manual policy only")
+	fmt.Fprintln(w, "  --refresh[=<bool>]      Extend that policy on use, up to the configured maximum")
 }
 
 func runRequest(ctx context.Context, args []string, opts cliOptions) exitCode {
@@ -50,6 +50,8 @@ func runRequest(ctx context.Context, args []string, opts cliOptions) exitCode {
 		return usage("unexpected argument")
 	case pf.strings["policy"] == "" && pf.strings["intent"] == "":
 		return usage("pass --policy <file>, --intent <file> or both")
+	case pf.strings["policy"] == "" && (pf.stringSet["lifetime"] || pf.boolSet["refresh"]):
+		return usage("--lifetime and --refresh require --policy. Approved messages do not expire")
 	case pf.strings["policy"] == "-" && pf.strings["intent"] == "-":
 		return usage("only one file can be standard input")
 	}

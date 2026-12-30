@@ -89,7 +89,7 @@ func (c *memoryCore) writeStateLocked(dirty bool) error {
 			if _, ok := c.names.LookupEnrollment(h.Agent); !ok {
 				continue
 			}
-			if err := h.save(tx, c.cfg.SourceDigest()); err != nil {
+			if err := h.save(tx, c.cfg.PolicyDigest()); err != nil {
 				return err
 			}
 		}

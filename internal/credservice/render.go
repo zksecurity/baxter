@@ -45,6 +45,7 @@ var UILogFields = map[string][]string{
 	"identity_authority_started":     {"agent_id", "client"},
 	"intent_approved":                {"agent_id", "intent", "actor", "lifetime", "expires_at"},
 	"intent_expired":                 {"agent_id", "intent"},
+	"policy_expired":                 {"agent_id", "intent"},
 	"intent_released":                {"agent_id", "intent"},
 	"intent_revoke_denied":           {"agent_id", "intent", "actor"},
 	"intent_revoked":                 {"agent_id", "intent", "actor"},

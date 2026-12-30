@@ -53,6 +53,7 @@ const (
 	ReasonLowConfidence Reason = "low_confidence"
 	// ReasonDenied is set when a check chose "deny".
 	ReasonDenied                  Reason = "denied"
+	ReasonPolicyPaused            Reason = "policy_paused"
 	ReasonSuperseded              Reason = "instructions_changed"
 	ReasonConversationUnavailable Reason = "conversation_unavailable"
 	// ReasonPossibleInjection is set when the request appears to steer the

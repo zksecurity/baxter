@@ -120,6 +120,11 @@ func (m *Manager) admitTLS(ctx context.Context, state *tls.ConnectionState, fenc
 		i.enrollmentExpiresAt = c.identityDeadlineLocked(p, now)
 		if gwcompat.Check(ctx) == nil {
 			c.observeLeafLocked(p, p.NotBefore(), p.NotAfter(), now)
+			if _, ok := c.dormantMessages[p.ID()]; ok && c.active[p.ID()] == nil {
+				if _, err := c.startSlotLocked(i, now, slotForGrant); err != nil {
+					return err
+				}
+			}
 		}
 		identity = i
 		if fenced {
@@ -383,6 +388,16 @@ func (c *memoryCore) startSlotLocked(i Identity, now time.Time, purpose slotPurp
 		cancel()
 		return nil, err
 	}
+	s.setPolicyIdle(c.cfg.PolicyAgent.EffectiveIdle(), now)
+	if row, ok := c.dormantMessages[p.ID()]; ok {
+		delete(c.dormantMessages, p.ID())
+		c.approvalsDirty.Store(true)
+		if row.Agent == p.Name() && now.Before(row.Deadline) {
+			for _, v := range row.Intents {
+				c.restoreIntentLocked(s, v, now)
+			}
+		}
+	}
 	s.lastUsedAt.record(now)
 	c.active[p.ID()] = s
 	c.sessionsByID[generation] = s
@@ -424,6 +439,9 @@ func (c *memoryCore) endSlotLocked(s *sessionState, reason terminalReason, now t
 		s.expiryTimer.Stop()
 	}
 	c.cancelSessionPendingLocked(s, reason, now)
+	if reason == reasonIdentityAuthorityExpired && s.principal.ExternalID() != "" && now.Before(c.identityDeadlineLocked(s.principal, now)) {
+		c.keepMessagesLocked(c.savedSessionLocked(s), now)
+	}
 	c.revokeAllSessionIntentsLocked(s)
 	for _, g := range s.grants {
 		c.revokeGrantLocked(g)
@@ -462,6 +480,10 @@ func (c *memoryCore) principalPeerLocked(id string) (enroll.Peer, bool) {
 // bx tokenize remain available to the owner.
 func (c *memoryCore) revokePrincipalLocked(id string, peer enroll.Peer, reason terminalReason, now time.Time) {
 	c.resetPrincipalAdmissionsLocked(id, peer)
+	if _, ok := c.dormantMessages[id]; ok {
+		delete(c.dormantMessages, id)
+		c.approvalsDirty.Store(true)
+	}
 	if s := c.active[id]; s != nil {
 		c.endSlotLocked(s, reason, now)
 	}
@@ -483,6 +505,10 @@ func (c *memoryCore) resetAdmissionsLocked() {
 // agents stored with gw tokenize stays stored.
 func (c *memoryCore) revokeEveryoneLocked(reason terminalReason, now time.Time) {
 	c.resetAdmissionsLocked()
+	if len(c.dormantMessages) != 0 {
+		clear(c.dormantMessages)
+		c.approvalsDirty.Store(true)
+	}
 	for _, s := range c.active {
 		c.endSlotLocked(s, reason, now)
 	}
@@ -517,6 +543,12 @@ func (c *memoryCore) expireSlotRequestsLocked(s *sessionState, now time.Time) {
 }
 
 func (c *memoryCore) pruneAllLocked(now time.Time) {
+	for id, row := range c.dormantMessages {
+		if !now.Before(row.Deadline) {
+			delete(c.dormantMessages, id)
+			c.approvalsDirty.Store(true)
+		}
+	}
 	for id, reset := range c.identityResets {
 		if !reset.peer.CurrentEnrollment() {
 			delete(c.identityResets, id)

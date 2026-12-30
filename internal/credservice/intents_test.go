@@ -223,15 +223,8 @@ func TestServeCreateIntentRejectsScopeField(t *testing.T) {
 	}
 }
 
-func TestIntentIdleExtensionHardMaxAndClamping(t *testing.T) {
-	decSrv, decState := newFakeDeciderServer(t, func(r *http.Request, body []byte) (int, string) {
-		for _, text := range []string{"Work on acme/app release", "Fixed intent test", "Revoke after extension"} {
-			if bytes.Contains(body, []byte(text)) {
-				return http.StatusOK, policyResponse(text, `allow() :- request("gh.read","acme/app").`)
-			}
-		}
-		return http.StatusBadRequest, ""
-	})
+func TestManualPolicyIdleExtensionHardMaxAndClamping(t *testing.T) {
+	const policy = `allow() :- request("gh.read","acme/app").`
 	baseTime := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	var clockMu sync.Mutex
 	curTime := baseTime
@@ -246,25 +239,25 @@ func TestIntentIdleExtensionHardMaxAndClamping(t *testing.T) {
 		clockMu.Unlock()
 	}
 
-	cfg := intentTestConfig(t, decSrv.URL+"/v1/responses")
+	cfg := intentTestConfig(t, "https://example.com/v1/responses")
 	cfg.Lifetimes.Idle = new(config.Lifetime(time.Hour))
 	cfg.Lifetimes.Max = new(config.Lifetime(3 * time.Hour))
-	mgr, auditBuf, id := newIntentTestManager(t, cfg, decSrv.Client(), nowFn)
+	mgr, auditBuf, id := newIntentTestManager(t, cfg, nil, nowFn)
 	core, err := mgr.getCore()
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Validation: never and > max (3h) are rejected.
-	if _, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "ok", Lifetime: "never"}); err == nil {
+	if _, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Policy: policy, Lifetime: "never"}); err == nil {
 		t.Fatalf("expected error for lifetime=never")
 	}
-	if _, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "ok", Lifetime: "4h"}); err == nil {
+	if _, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Policy: policy, Lifetime: "4h"}); err == nil {
 		t.Fatalf("expected error for lifetime=4h exceeding max 3h")
 	}
 
-	// 1. Default idle intent: 1h idle, 3h hard max, refresh=true.
-	created, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Work on acme/app release"})
+	// 1. Default idle policy: 1h idle, 3h hard max, refresh=true.
+	created, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Policy: policy})
 	if err != nil {
 		t.Fatalf("CreateIntent: %v", err)
 	}
@@ -273,7 +266,7 @@ func TestIntentIdleExtensionHardMaxAndClamping(t *testing.T) {
 	}
 	approved := approveIntentForTest(t, mgr, created.RequestID, "alice")
 	if !approved.ExpiresAt.Equal(baseTime.Add(time.Hour)) {
-		t.Fatalf("initial intent expiry = %v, want %v", approved.ExpiresAt, baseTime.Add(time.Hour))
+		t.Fatalf("initial policy expiry = %v, want %v", approved.ExpiresAt, baseTime.Add(time.Hour))
 	}
 
 	listOne := func() IntentView {
@@ -289,17 +282,16 @@ func TestIntentIdleExtensionHardMaxAndClamping(t *testing.T) {
 		t.Fatalf("initial IntentView = %+v", iv0)
 	}
 
-	// 2. Idle extension on fresh automatic decision at T0+40m + grant clamping follows extension!
+	// A use extends the manual policy and its grant.
 	advance(40 * time.Minute)
 	res1, err := authorizeTool(t, mgr, id, "github:contents:read", "acme/app")
-	if err != nil || res1 == nil || decState.callCount() != 1 {
-		t.Fatalf("Read at +40m: res=%+v err=%v calls=%d", res1, err, decState.callCount())
+	if err != nil || res1 == nil {
+		t.Fatalf("Read at +40m: res=%+v err=%v", res1, err)
 	}
-	// Intent extended to T0+1h40m, so the 50m grant got its full 50m (not clamped to old 20m remaining).
 
 	iv1 := listOne()
 	if !iv1.ExpiresAt.Equal(baseTime.Add(100 * time.Minute)) {
-		t.Fatalf("extended intent expiry = %v, want %v", iv1.ExpiresAt, baseTime.Add(100*time.Minute))
+		t.Fatalf("extended policy expiry = %v, want %v", iv1.ExpiresAt, baseTime.Add(100*time.Minute))
 	}
 	// Extending is not logged per use.
 	mgr.core.audit.wait()
@@ -307,14 +299,14 @@ func TestIntentIdleExtensionHardMaxAndClamping(t *testing.T) {
 		t.Fatalf("unexpected per-use extension audit entry:\n%s", auditBuf.String())
 	}
 
-	// 3. Cache hit at T0+1h20m (past original T0+1h expiry) extends intent to T0+2h20m!
+	// A second use after the original deadline extends it again.
 	if _, err := core.release(t.Context(), id, releaseInput{GrantIDs: []string{res1.GrantID}}); err != nil {
 		t.Fatalf("release: %v", err)
 	}
 	advance(40 * time.Minute) // now T0+1h20m
 	res2, err := authorizeTool(t, mgr, id, "github:contents:read", "acme/app")
-	if err != nil || res2 == nil || decState.callCount() != 1 {
-		t.Fatalf("cache-hit Read at +1h20m: res=%+v err=%v calls=%d", res2, err, decState.callCount())
+	if err != nil || res2 == nil {
+		t.Fatalf("cache-hit Read at +1h20m: res=%+v err=%v", res2, err)
 	}
 	iv2 := listOne()
 	if !iv2.ExpiresAt.Equal(baseTime.Add(140 * time.Minute)) {
@@ -335,7 +327,7 @@ func TestIntentIdleExtensionHardMaxAndClamping(t *testing.T) {
 	if got := listOne().ExpiresAt; !got.Equal(baseTime.Add(3 * time.Hour)) {
 		t.Fatalf("expected hard maximum, got %v", got)
 	}
-	// 5. Hard max cap: at T0+2h40m (res2 already expired at T0+1h50m), cache hit CANNOT extend past T0+3h, and a 45m grant is clamped to 20m!
+	// At 2h40m the hard maximum leaves only 20 minutes.
 
 	advance(40 * time.Minute) // now T0+2h40m
 	res3, err := authorizeTool(t, mgr, id, "github:contents:read", "acme/app")
@@ -363,48 +355,48 @@ func TestIntentIdleExtensionHardMaxAndClamping(t *testing.T) {
 
 	// 7. Expiry when idle (before hard max): approve at T1, do not use, advance 1h -> expires.
 	t1 := nowFn()
-	cIdle, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Idle expiry test"})
+	cIdle, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Policy: policy})
 	if err != nil {
 		t.Fatal(err)
 	}
 	approveIntentForTest(t, mgr, cIdle.RequestID, "alice")
 	advance(59 * time.Minute)
 	if l, _ := mgr.ListIntents(t.Context(), id); len(l.Intents) != 1 || !l.Intents[0].ExpiresAt.Equal(t1.Add(time.Hour)) {
-		t.Fatalf("idle intent should still be live at +59m: %+v", l)
+		t.Fatalf("idle policy should still be live at +59m: %+v", l)
 	}
 	advance(time.Minute) // T1+1h
 	if l, _ := mgr.ListIntents(t.Context(), id); len(l.Intents) != 0 {
-		t.Fatalf("idle intent should have expired at +1h (before 3h max): %+v", l)
+		t.Fatalf("idle policy should have expired at +1h (before 3h max): %+v", l)
 	}
 
 	// 8. Fixed intent (Refresh=false) does NOT extend on use; grant clamped to fixed remaining time.
 	t2 := nowFn()
-	cFixed, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Fixed intent test", Lifetime: "1h", Refresh: new(false)})
+	cFixed, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Policy: policy, Lifetime: "1h", Refresh: new(false)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cFixed.Refresh {
-		t.Fatalf("expected Refresh=false on fixed intent, got %+v", cFixed)
+		t.Fatalf("expected Refresh=false on fixed policy, got %+v", cFixed)
 	}
 	approveIntentForTest(t, mgr, cFixed.RequestID, "alice")
 	advance(40 * time.Minute)
 	resFixed, err := authorizeTool(t, mgr, id, "github:contents:read", "acme/app")
 	if err != nil || resFixed == nil {
-		t.Fatalf("fixed intent RequestAccess: res=%+v err=%v", resFixed, err)
+		t.Fatalf("fixed policy RequestAccess: res=%+v err=%v", resFixed, err)
 	}
 	if !resFixed.ExpiresAt.Equal(t2.Add(time.Hour)) {
 		t.Fatal(resFixed.ExpiresAt)
 	}
 	if l, _ := mgr.ListIntents(t.Context(), id); len(l.Intents) != 1 || !l.Intents[0].ExpiresAt.Equal(t2.Add(time.Hour)) || l.Intents[0].Refreshable {
-		t.Fatalf("fixed intent unexpectedly extended: %+v", l)
+		t.Fatalf("fixed policy unexpectedly extended: %+v", l)
 	}
 	if _, err := core.release(t.Context(), id, releaseInput{GrantIDs: []string{resFixed.GrantID}}); err != nil {
 		t.Fatal(err)
 	}
 
-	// 9. Revoke is still immediate even after an idle intent has been extended.
-	advance(30 * time.Minute) // expire fixed intent
-	cRev, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Revoke after extension"})
+	// 9. Revoke is still immediate even after an idle policy has been extended.
+	advance(30 * time.Minute) // expire fixed policy
+	cRev, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Policy: policy})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,6 +424,7 @@ func TestIntentIdleExtensionHardMaxAndClamping(t *testing.T) {
 		t.Fatalf("expected escalation after immediate intent revoke, got res=%+v err=%v", resAfterRev, err)
 	}
 }
+
 func TestApprovedMessageLifecycle(t *testing.T) {
 	var decCalls atomic.Int32
 	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -468,7 +461,7 @@ func TestApprovedMessageLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Approve intent 1 at T=0 (idle 1h, max 3h -> hard deadline T+3h).
+	// Approve the first message. Grant terms do not apply to the message.
 	it1, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: "Step 1: read acme/app"})
 	if err != nil {
 		t.Fatal(err)
@@ -505,13 +498,13 @@ func TestApprovedMessageLifecycle(t *testing.T) {
 
 	// 3. Submit message 2 at T+30m and APPROVE it.
 	it2Text := "Step 1: read acme/app\nStep 2: push fix to agent branch"
-	it2, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: it2Text, Lifetime: "2h"})
+	it2, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: it2Text})
 	if err != nil {
 		t.Fatal(err)
 	}
 	approveIntentForTest(t, mgr, it2.RequestID, "alice")
 
-	// Both messages are active, each with its own lifetime.
+	// Both messages are available for the next update.
 	listAfterRep, err := mgr.ListIntents(t.Context(), id)
 	if err != nil || len(listAfterRep.Intents) != 2 || listAfterRep.Intents[0].ID != it1.IntentID {
 		t.Fatalf("expected both messages, got %+v err=%v", listAfterRep, err)
@@ -520,8 +513,8 @@ func TestApprovedMessageLifecycle(t *testing.T) {
 	if gotIt2.ID != it2.IntentID || gotIt2.Text != it2Text {
 		t.Fatalf("new message state = %+v", gotIt2)
 	}
-	if !gotIt2.ApprovedAt.Equal(now) || !gotIt2.ExpiresAt.Equal(now.Add(2*time.Hour)) {
-		t.Fatalf("new message lifetime did not start fresh: approved=%v expires=%v now=%v", gotIt2.ApprovedAt, gotIt2.ExpiresAt, now)
+	if !gotIt2.ApprovedAt.Equal(now) || !gotIt2.ExpiresAt.IsZero() || gotIt2.Lifetime != "" || gotIt2.Refreshable {
+		t.Fatalf("unexpected message terms: approved=%v expires=%v now=%v", gotIt2.ApprovedAt, gotIt2.ExpiresAt, now)
 	}
 
 	// Each message has its own approval in the audit log.

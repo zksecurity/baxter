@@ -476,8 +476,12 @@ func grantStillAllowed(next *config.Config, g *grantState) bool {
 }
 func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
 	scopeChanged := reviewScopeChanged(old, next)
+	if old.PolicyDigest() != next.PolicyDigest() || old.Owner != next.Owner || scopeChanged {
+		clear(c.dormantMessages)
+	}
 	for _, s := range c.sessionsByID {
-		if old.SourceDigest() != next.SourceDigest() {
+		s.setPolicyIdle(next.PolicyAgent.EffectiveIdle(), now)
+		if old.PolicyDigest() != next.PolicyDigest() {
 			s.history.resetConversation()
 		}
 		deadline := c.identityDeadlineLocked(s.principal, now)
@@ -501,13 +505,13 @@ func (c *memoryCore) reconcileLocked(old, next *config.Config, now time.Time) {
 			lt := next.GatewayLifetime()
 			if pr.intent == nil || scopeChanged || old.ClientPolicy(s.client) != next.ClientPolicy(s.client) || old.Owner != next.Owner ||
 				len(ceilingOf(next, pr.intent.text, pr.intent.policy, s.client, "", nil)) == 0 ||
-				pr.intent.spec.lifetimeLabel != "default" && lt.HasMax() && !lt.Admits(pr.intent.spec.accessDur) {
+				pr.intent.policy != "" && pr.intent.spec.lifetimeLabel != "default" && lt.HasMax() && !lt.Admits(pr.intent.spec.accessDur) {
 				c.markPendingTerminalLocked(pr, RequestExpired, reasonConfigChanged, now)
 				c.queueInfoLocked("request_cancelled", "agent_id", s.principal.Name(), "session", s.id, "request", pr.id, "reason", reasonConfigChanged.String())
 				continue
 			}
 
-			if lt.Idle > 0 || lt.Max > 0 {
+			if pr.intent.policy != "" && (lt.Idle > 0 || lt.Max > 0) {
 				pr.intent.spec.resolve(lt)
 				pr.lifetime = grantval.FormatLifetime(pr.intent.spec.accessDur)
 				pr.refresh = pr.intent.spec.refresh

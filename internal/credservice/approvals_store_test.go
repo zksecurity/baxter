@@ -32,7 +32,7 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 			}
 			m := open()
 			req, id := enrollTestPeer(t, m)
-			pending, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text, Lifetime: "1h", Refresh: new(false)})
+			pending, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -63,6 +63,16 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 				if err := m.RevokeIntent(ctx, automatic.SessionID, approved.IntentID, "alice", nil); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if mode == "expired" {
+				// Build an old, explicitly time-limited approval in the persisted format.
+				c := m.core
+				c.mu.Lock()
+				old := c.active[id.ID()].intents[approved.IntentID]
+				old.persistentMessage = false
+				old.lifetimeLabel, old.accessDuration = "1h", time.Hour
+				c.approvalsDirty.Store(true)
+				c.unlock()
 			}
 			if mode == "damaged" {
 				dbExec(t, m.core.db, "UPDATE approvals SET payload=zeroblob(length(payload))")

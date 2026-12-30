@@ -17,12 +17,22 @@ import (
 // No source is implicit. Only a client rule deriving auto() consults it.
 type PolicyAgentConfig struct {
 	Intents           bool          `yaml:"intents,omitempty"`
+	Idle              *Lifetime     `yaml:"idle,omitempty"`
 	T3                *T3Config     `yaml:"t3,omitempty"`
 	CLI               *CLIConfig    `yaml:"cli,omitempty"`
 	APIKey            secret.String `yaml:"api-key"`
 	DeciderPolicy     `yaml:",inline"`
 	Timeout           *Duration `yaml:"timeout,omitempty"`
 	MaxCallsPerMinute *int      `yaml:"max-calls-per-minute,omitempty"`
+}
+
+// EffectiveIdle is independent of the lifetime of a single grant. A paused
+// policy needs a new user message before it can authorize work again.
+func (p *PolicyAgentConfig) EffectiveIdle() time.Duration {
+	if p != nil && p.Idle != nil {
+		return p.Idle.Std()
+	}
+	return 24 * time.Hour
 }
 
 // T3Config selects either a principal-aware Unix bridge or T3's MCP
@@ -110,6 +120,8 @@ func (c *Config) validatePolicyAgent() error {
 	switch {
 	case !p.Intents && t == nil && cli == nil:
 		problem = "enable intents, or configure t3 or cli"
+	case p.EffectiveIdle() <= 0 || p.EffectiveIdle() > 365*24*time.Hour:
+		problem = "idle must be positive and at most 365d"
 	case cli != nil && (cli.Client == "" || c.Clients[cli.Client].TokenHash == ""):
 		problem = "cli.client must name a configured client"
 	case cli != nil && (!filepath.IsAbs(cli.Socket) || grantval.ContainsDisallowedRune(cli.Socket)):

@@ -784,7 +784,7 @@ approval() :- request(_).`}},
 				pairs = append(pairs, [2]string{githubpolicy.PermProjectsRead, "acme/1"}, [2]string{githubpolicy.PermProjectsRead, "acme/3"})
 			}
 			id := grantLive(t, mgr, credservice.Identity{}, pairs...).identity
-			created, err := mgr.CreateIntent(t.Context(), id, credservice.CreateIntentInput{Text: "Update the projects of acme.", Lifetime: "1h"})
+			created, err := mgr.CreateIntent(t.Context(), id, credservice.CreateIntentInput{Text: "Update the projects of acme."})
 			if err != nil {
 				t.Fatal(err)
 			}

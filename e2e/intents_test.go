@@ -392,7 +392,7 @@ clients:
 	}
 
 	// Approve a message, then let a later tag request update the policy.
-	intentRes := runGW(wsDir, nil, "intent", "--lifetime", "2h", "Sign release commit and tag")
+	intentRes := runGW(wsDir, nil, "intent", "Sign release commit and tag")
 	if intentRes.code != 10 {
 		t.Fatalf("bx intent: %+v", intentRes)
 	}

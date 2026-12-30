@@ -26,11 +26,10 @@ func (c *memoryCore) messagesChangedLocked(s *sessionState, it *intentState, rem
 	if it.text == "" {
 		return
 	}
-	// Never pass a withdrawn message back to the model through the old
-	// policy, the goal, or a remembered refusal.
+	// Forget the old policy, goal and refusals. The summarizer checks the
+	// exact prefix before reuse. A withdrawal after that prefix is cheap.
 	if removed {
 		s.policyEpoch++
-		s.history.setSummary(convscope.SummaryCheckpoint{})
 	}
 	c.clearAutoPolicyLocked(s)
 }
@@ -45,11 +44,67 @@ func (c *memoryCore) clearAutoPolicyLocked(s *sessionState) {
 	}
 }
 
+// Only one reader at a time may use this enrollment's cursor and MCP session.
+// Both policy updates and Git negotiation serialize via runPolicyUpdateLocked.
+func (p policyCheck) conversationLocked(timing *decider.PolicyTiming) (convscope.Conversation, error) {
+	c, s, cfg := p.core, p.session, p.cfg
+	cursor := s.history.cursor
+	var source convscope.Conversation
+	origin, direct := func() string { return "T3" }, false
+	if cli := cfg.CLIConversation(s.client); cli != nil {
+		if s.principal.ExternalSource() != cli.Source() || s.principal.ExternalID() == "" {
+			return nil, ErrInvalidSession
+		}
+		bridge := &clichat.Source{Socket: cli.Socket, ID: s.principal.ExternalID()}
+		source, origin = bridge, bridge.Origin
+	} else if t := cfg.PolicyAgent.T3; t.Endpoint == "" {
+		source = t3chat.Source{Socket: t.Socket, PrincipalID: s.principal.ID()}
+	} else {
+		direct = true
+		if s.principal.ExternalSource() != t.Source() || s.principal.ExternalID() == "" {
+			return nil, ErrInvalidSession
+		}
+		if s.t3 == nil {
+			s.t3 = new(t3chat.MCPSession)
+		}
+		source = t3chat.MCPSource{
+			Endpoint: t.Endpoint, Token: t.Token, SPKIPins: t.SPKIPins,
+			ThreadID: s.principal.ExternalID(),
+			OnPage:   func(elapsed time.Duration) { timing.Pages++; timing.PageTime += elapsed },
+			Session:  s.t3,
+			Cursor:   &cursor,
+		}
+	}
+	return observedConversation{
+		Conversation: source, timing: timing, origin: origin,
+		observe: func(turns []observedTurn, truncated bool, user time.Time) bool {
+			// Replace counts on a recheck. Both reads include the same
+			// conversation, often with an overlapping tail.
+			if direct {
+				timing.UserMessages, timing.DirectMessages, timing.UnknownSources = cursor.UserMessageCounts()
+			}
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if c.cfg == cfg && c.sessionsByID[s.id] == s && s.revision == p.revision {
+				s.history.setCursor(cursor)
+				s.history.observe(turns, truncated)
+				now := c.now().UTC()
+				c.pausePolicyLocked(s, now)
+				s.policyUserMessage(user, now)
+				c.pausePolicyLocked(s, now)
+				return !s.history.activity.Paused
+			}
+			return false
+		},
+	}, nil
+}
+
 // decideFromMessagesLocked runs after the client's policy derived auto().
 // Serialize a session's policy amendments, never other agents or UI actions.
 // c.mu is held on entry and return, never while talking to a model.
 func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, resource string) (*grantState, error) {
-	cfg, revision := c.cfg, s.revision
+	check := c.policyCheckLocked(s)
+	cfg := check.cfg
 	agent := c.policyAgents[s.client]
 	chat := cfg.HasConversation(s.client)
 	if agent == nil || !cfg.HasIntentApprover(s.client) && !chat {
@@ -59,47 +114,18 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	s.judging++
 	defer func() { s.judging-- }()
 	op := operationFrom(ctx)
-	valid := func(now time.Time) error {
-		switch {
-		case c.isClosedLocked():
-			return ErrClosed
-		case c.cfg != cfg:
-			return ErrConfigChanged
-		case c.sessionsByID[s.id] != s || !c.pruneSessionLocked(s, now):
-			return ErrInvalidSession
-		case s.revision != revision:
-			return ErrConfigChanged
-		}
-		return nil
-	}
-	current := func(now time.Time) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := valid(now); err != nil {
-			return err
-		}
-		return c.checkStreamStartLocked(ctx, now)
-	}
-	for s.deciding != nil {
-		wait := s.deciding
-		c.unlock()
-		select {
-		case <-ctx.Done():
-		case <-wait:
-		}
-		c.mu.Lock()
-		now := c.now().UTC()
-		if err := current(now); err != nil {
-			return nil, err
-		}
-		if g := c.findImplicitLiveGrantLocked(op, s, pair, binding.id, resource, now); g != nil && !chat {
-			return g, nil
-		}
+	waited := s.deciding != nil
+	if err := check.waitLocked(ctx); err != nil {
+		return nil, err
 	}
 	now := c.now().UTC()
-	if err := current(now); err != nil {
+	if err := check.currentLocked(ctx, now); err != nil {
 		return nil, err
+	}
+	if waited && !chat {
+		if g := c.findImplicitLiveGrantLocked(op, s, pair, binding.id, resource, now); g != nil {
+			return g, nil
+		}
 	}
 	var history []*intentState
 	var messages []convscope.Intent
@@ -117,6 +143,10 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	if len(history) == 0 && !chat {
 		return nil, nil
 	}
+	if !chat && !s.history.activity.active(now) {
+		c.reportPausedLocked(s, pair, decisionDetails{})
+		return nil, nil
+	}
 	it := &intentState{id: "conversation:" + s.id, approvedBy: cfg.Owner}
 	if len(history) > 0 {
 		it = history[len(history)-1]
@@ -128,48 +158,10 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	input.Messages = messages
 	var timing decider.PolicyTiming
 	if chat {
-		cursor := s.history.cursor
-		var source convscope.Conversation
-		origin, direct := func() string { return "T3" }, false
-		if cli := cfg.CLIConversation(s.client); cli != nil {
-			if s.principal.ExternalSource() != cli.Source() || s.principal.ExternalID() == "" {
-				return nil, ErrInvalidSession
-			}
-			bridge := &clichat.Source{Socket: cli.Socket, ID: s.principal.ExternalID()}
-			source, origin = bridge, bridge.Origin
-		} else if t := cfg.PolicyAgent.T3; t.Endpoint == "" {
-			source = t3chat.Source{Socket: t.Socket, PrincipalID: s.principal.ID()}
-		} else {
-			direct = true
-			if s.principal.ExternalSource() != t.Source() || s.principal.ExternalID() == "" {
-				return nil, ErrInvalidSession
-			}
-			if s.t3 == nil {
-				s.t3 = new(t3chat.MCPSession)
-			}
-			source = t3chat.MCPSource{
-				Endpoint: t.Endpoint, Token: t.Token, SPKIPins: t.SPKIPins,
-				ThreadID: s.principal.ExternalID(),
-				OnPage:   func(elapsed time.Duration) { timing.Pages++; timing.PageTime += elapsed },
-				Session:  s.t3,
-				Cursor:   &cursor,
-			}
-		}
-		input.Conversation = observedConversation{
-			Conversation: source, timing: &timing, origin: origin,
-			observe: func(turns []observedTurn, truncated bool) {
-				// Replace counts on a recheck. Both reads include the same
-				// conversation, often with an overlapping tail.
-				if direct {
-					timing.UserMessages, timing.DirectMessages, timing.UnknownSources = cursor.UserMessageCounts()
-				}
-				c.mu.Lock()
-				defer c.mu.Unlock()
-				if c.cfg == cfg && c.sessionsByID[s.id] == s && s.revision == revision {
-					s.history.setCursor(cursor)
-					s.history.observe(turns, truncated)
-				}
-			},
+		var err error
+		input.Conversation, err = check.conversationLocked(&timing)
+		if err != nil {
+			return nil, err
 		}
 	}
 	stored := c.availableStoredLocked(pair.Target.Secret)
@@ -182,7 +174,7 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		now := c.now().UTC()
-		if c.cfg != cfg || s.revision != revision || len(history) > 0 && !it.isLive(now) || c.sessionsByID[s.id] != s {
+		if c.cfg != cfg || s.revision != check.revision || !s.history.activity.active(now) || len(history) > 0 && !it.isLive(now) || c.sessionsByID[s.id] != s {
 			return 0, false
 		}
 		limit := config.DefaultDeciderMaxCallsPerMinute
@@ -226,7 +218,7 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	}
 	publish := func(update policyUpdate, detached bool) error {
 		now := c.now().UTC()
-		if err := valid(now); err != nil {
+		if err := check.validLocked(now); err != nil {
 			return err
 		}
 		res, callErr := update.result, update.err
@@ -245,6 +237,10 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		timing.Elapsed = update.elapsed
 		timing.Detached = detached
 		s.history.setSummary(summary)
+		if s.history.activity.Paused && callErr == nil {
+			c.reportPausedLocked(s, pair, decisionDetails{id: decisionID, timing: &timing})
+			return nil
+		}
 		for _, g := range update.withdraw {
 			c.revokeGrantLocked(g)
 		}
@@ -300,10 +296,10 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		return nil, err
 	}
 	now = c.now().UTC()
-	if err := current(now); err != nil {
+	if err := check.currentLocked(ctx, now); err != nil {
 		return nil, err
 	}
-	if !res.Approved || pair.Target.Kind == grants.TargetStoredSecret && (stored == nil || c.availableStoredLocked(pair.Target.Secret) != stored) {
+	if !s.history.activity.active(now) || !res.Approved || pair.Target.Kind == grants.TargetStoredSecret && (stored == nil || c.availableStoredLocked(pair.Target.Secret) != stored) {
 		return nil, nil
 	}
 	if g := c.findImplicitLiveGrantLocked(op, s, pair, binding.id, resource, now); g != nil {
@@ -315,7 +311,9 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		if !msg.isLive(now) {
 			return nil, nil
 		}
-		end = earliestDeadline(end, msg.expiryOnUse(now))
+		if !msg.persistentMessage {
+			end = earliestDeadline(end, msg.expiryOnUse(now))
+		}
 	}
 	spec, err := parseGrantSpec("default", nil, cfg.GatewayLifetime())
 	if err != nil {
@@ -334,7 +332,9 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		return nil, err
 	}
 	for _, msg := range history {
-		msg.use(s, now)
+		if !msg.persistentMessage {
+			msg.use(s, now)
+		}
 	}
 	meta := autoDecisionGrantMeta{byPolicy: true, decisionID: decisionID, intentID: it.id, intentApprover: it.approvedBy, approverIssuer: it.approverIssuer, approverSub: it.approverSub, model: res.Model}
 	g := c.installAutoIntentGrantLocked(s, ps, binding, id, meta, now)

@@ -10,6 +10,7 @@ const (
 	AskPolicy    Ask = "policy"     // a person can approve a policy for it
 	AskIntent    Ask = "intent"     // an approved intent could cover it
 	AskNewIntent Ask = "new_intent" // the approved intent does not cover it
+	AskPaused    Ask = "paused"     // only a new user message can resume the policy
 	AskNobody    Ask = "nobody"
 )
 
@@ -22,6 +23,8 @@ func (a Ask) Text() string {
 		return IntentHint
 	case AskNewIntent:
 		return "the approved messages do not cover it. If the task has changed, send a follow-up with bx intent and wait for approval with bx wait"
+	case AskPaused:
+		return "the automatic policy is paused after inactivity. A new user message in the linked conversation or a newly approved message can resume it"
 	}
 	return "Baxter policy denies this request. Tell the user"
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/decider"
 	"github.com/zksecurity/baxter/internal/enrollproto"
@@ -16,6 +17,61 @@ type policyUpdate struct {
 	err      error
 	withdraw []*grantState
 	elapsed  time.Duration
+}
+
+// A policy read, including a read for Git negotiation, must still belong to
+// the same enrollment and instructions after every wait outside the lock.
+type policyCheck struct {
+	core     *memoryCore
+	session  *sessionState
+	cfg      *config.Config
+	revision uint64
+}
+
+func (c *memoryCore) policyCheckLocked(s *sessionState) policyCheck {
+	return policyCheck{c, s, c.cfg, s.revision}
+}
+
+func (p policyCheck) validLocked(now time.Time) error {
+	c, s := p.core, p.session
+	switch {
+	case c.isClosedLocked():
+		return ErrClosed
+	case c.cfg != p.cfg:
+		return ErrConfigChanged
+	case c.sessionsByID[s.id] != s || !c.pruneSessionLocked(s, now):
+		return ErrInvalidSession
+	case s.revision != p.revision:
+		return ErrConfigChanged
+	}
+	return nil
+}
+
+func (p policyCheck) currentLocked(ctx context.Context, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := p.validLocked(now); err != nil {
+		return err
+	}
+	return p.core.checkStreamStartLocked(ctx, now)
+}
+
+func (p policyCheck) waitLocked(ctx context.Context) error {
+	c, s := p.core, p.session
+	for s.deciding != nil {
+		wait := s.deciding
+		c.unlock()
+		select {
+		case <-ctx.Done():
+		case <-wait:
+		}
+		c.mu.Lock()
+		if err := p.currentLocked(ctx, c.now().UTC()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // runPolicyUpdateLocked keeps at most one update in flight for this

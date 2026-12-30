@@ -165,8 +165,14 @@ func TestBXIntentCLIWorkflow(t *testing.T) {
 		t.Fatalf("bx intent --scope: code=%d err=%q, want exitUsage", code, errOut)
 	}
 
-	// 1. Submit intent with positional text and --lifetime.
-	code, out, errOut := execBX(nil, "intent", "--lifetime", "2h", "Read acme/app files to fix bug")
+	// Timed approvals require a Datalog policy.
+	for _, args := range [][]string{{"intent", "--lifetime", "2h", "Read acme/app"}, {"intent", "--refresh=false", "Read acme/app"}, {"request", "--intent", "-", "--lifetime", "30m"}} {
+		if code, _, _ := execBX(nil, args...); code != exitUsage {
+			t.Fatalf("accepted timed message %q: %d", args, code)
+		}
+	}
+	// Submit a message with positional text.
+	code, out, errOut := execBX(nil, "intent", "Read acme/app files to fix bug")
 	if code != exitPending || errOut != "" {
 		t.Fatalf("bx intent: code=%d out=%q err=%q", code, out, errOut)
 	}
@@ -179,7 +185,7 @@ func TestBXIntentCLIWorkflow(t *testing.T) {
 			reqID = strings.TrimSpace(v)
 		}
 	}
-	if !strings.HasPrefix(intentID, "int_") || reqID == "" || !strings.Contains(out, "approval_url: https://ui.example.internal/approve/"+reqID) || !strings.Contains(out, "refresh: true") {
+	if !strings.HasPrefix(intentID, "int_") || reqID == "" || !strings.Contains(out, "approval_url: https://ui.example.internal/approve/"+reqID) || strings.Contains(out, "refresh:") || strings.Contains(out, "lifetime:") || !strings.Contains(out, "approval_expires_at:") {
 		t.Fatalf("unexpected bx intent output:\n%s", out)
 	}
 
@@ -215,7 +221,7 @@ func TestBXIntentCLIWorkflow(t *testing.T) {
 
 	// 3. bx intent list shows the active intent (without scope).
 	code, listOut, errOut := execBX(nil, "intent", "list")
-	if code != exitOK || errOut != "" || !strings.Contains(listOut, intentID) || !strings.Contains(listOut, "lifetime=2h") || !strings.Contains(listOut, "refresh=true") || strings.Contains(listOut, "scope=") {
+	if code != exitOK || errOut != "" || !strings.Contains(listOut, intentID) || strings.Contains(listOut, "lifetime=") || strings.Contains(listOut, "refresh=") || strings.Contains(listOut, "expires_at=") || strings.Contains(listOut, "scope=") {
 		t.Fatalf("bx intent list: code=%d out=%q err=%q", code, listOut, errOut)
 	}
 
@@ -227,11 +233,10 @@ func TestBXIntentCLIWorkflow(t *testing.T) {
 	if c, _, e := execBX(nil, "clear"); c != exitOK {
 		t.Fatal(e)
 	}
-	// 5. Submit a second intent from stdin with --refresh=false (fixed lifetime),
-	//    verify refresh: false, and then cancel it with bx intent rm.
+	// Submit another message from stdin and cancel it before approval.
 	mdPlan := "Plan:\n\n| Step | Command                       |\n| ---- | ----------------------------- |\n| 1    | go test ./...                 |\n\n"
-	code, stdinOut, errOut := execBX(strings.NewReader(mdPlan), "intent", "--lifetime", "1h", "--refresh=false")
-	if code != exitPending || errOut != "" || !strings.Contains(stdinOut, "refresh: false") {
+	code, stdinOut, errOut := execBX(strings.NewReader(mdPlan), "intent")
+	if code != exitPending || errOut != "" || strings.Contains(stdinOut, "refresh:") {
 		t.Fatalf("bx intent stdin markdown: code=%d out=%q err=%q", code, stdinOut, errOut)
 	}
 	var intentID2 string
