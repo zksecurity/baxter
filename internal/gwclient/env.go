@@ -32,6 +32,9 @@ const (
 	EnvDir = "BX_DIR"
 	// EnvT3RootThreadID accompanies a shared BX_DIR chosen by the T3 launcher.
 	EnvT3RootThreadID = "BX_T3_ROOT_THREAD_ID"
+	// EnvConversationID names the conversation that bx-session claims for its
+	// agent, along with the BX_DIR it chose for it.
+	EnvConversationID = "BX_CONVERSATION_ID"
 	// EnvCeilingDirs is a colon-separated list of absolute directories that stop
 	// upward .bx discovery.
 	EnvCeilingDirs = "BX_CEILING_DIRECTORIES"

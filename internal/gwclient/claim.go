@@ -25,6 +25,12 @@ const claimFilename = "pending-claim.json"
 // for tools that need to address the current subagent.
 func enrollmentThread(getenv GetenvFunc) (string, error) {
 	getenv = defaultGetenv(getenv)
+	if id := getenv(EnvConversationID); id != "" {
+		if getenv(EnvDir) == "" {
+			return "", errors.New("BX_CONVERSATION_ID requires the launcher's BX_DIR")
+		}
+		return id, nil
+	}
 	thread := getenv("T3CODE_THREAD_ID")
 	if root := getenv(EnvT3RootThreadID); root != "" && thread != "" {
 		if getenv(EnvDir) == "" {

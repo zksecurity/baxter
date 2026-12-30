@@ -97,7 +97,7 @@ mkdir -p "$out_dir"
 # the default agent skill (skill/SKILL.md and
 # skill/references/), and the alternative intent-first skill
 # (skill-intent-first/SKILL.md and skill-intent-first/references/), and
-# the optional host-side T3 launcher helper.
+# the optional host-side programs: the T3 launcher helper and bx-session.
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
@@ -107,19 +107,27 @@ cli_tgz="${out_dir}/bx_${tag}_linux_${arch}.tar.gz"
 
 CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -buildvcs=false -ldflags "${ldflags}" -o "${cli_bin}" ./cmd/bx
 
+session_bin="${stage}/bx-session"
+CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -buildvcs=false -ldflags "${ldflags}" -o "${session_bin}" ./cmd/bx-session
+
 srv_bin="${out_dir}/baxter_${tag}_linux_${arch}"
 CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -trimpath -buildvcs=false -ldflags "${ldflags}" -o "${srv_bin}" ./cmd/baxter
-for bin in "${srv_bin}" "${cli_bin}"; do
+for bin in "${srv_bin}" "${cli_bin}" "${session_bin}"; do
   if [[ ! -x "${bin}" ]]; then
     echo "expected executable binary at ${bin}" >&2
     exit 1
   fi
 done
-CGO_ENABLED=0 GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go run ./internal/buildinfo/cmd check-elf "${arch}" "${srv_bin}" "${cli_bin}"
+CGO_ENABLED=0 GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go run ./internal/buildinfo/cmd check-elf "${arch}" "${srv_bin}" "${cli_bin}" "${session_bin}"
 if [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "${host_linux_arch}" ]]; then
   got_cli="$("${cli_bin}" --version)"
   if [[ "${got_cli}" != "bx ${tag}" ]]; then
     echo "unexpected bx --version output: got '${got_cli}', want 'bx ${tag}'" >&2
+    exit 1
+  fi
+  got_session="$("${session_bin}" --version)"
+  if [[ "${got_session}" != "bx-session ${tag}" ]]; then
+    echo "unexpected bx-session --version output: got '${got_session}', want 'bx-session ${tag}'" >&2
     exit 1
   fi
   got_srv="$("${srv_bin}" -version)"
@@ -133,7 +141,7 @@ fi
 # itself (built for this host), so the tarball and bx skill ship the same sets.
 CGO_ENABLED=0 GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go run ./cmd/bx skill install "${stage}/skill"
 CGO_ENABLED=0 GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go run ./cmd/bx skill install --intent-first "${stage}/skill-intent-first"
-chmod 0755 "${cli_bin}"
+chmod 0755 "${cli_bin}" "${session_bin}"
 install -m 0755 examples/t3/baxter_t3.py "${stage}/baxter_t3.py"
 find "${stage}/skill" "${stage}/skill-intent-first" -type d -exec chmod 0755 {} +
 find "${stage}/skill" "${stage}/skill-intent-first" -type f -exec chmod 0644 {} +
@@ -141,4 +149,4 @@ find "${stage}/skill" "${stage}/skill-intent-first" -type f -exec chmod 0644 {} 
 # Reproducible: entries sorted by name, fixed mtime, owner and modes, and a
 # gzip header without name or timestamp.
 tar --sort=name --format=gnu --owner=0 --group=0 --numeric-owner --mtime=@0 \
-  -C "${stage}" -cf - bx baxter_t3.py skill skill-intent-first | gzip -n -9 > "${cli_tgz}"
+  -C "${stage}" -cf - bx bx-session baxter_t3.py skill skill-intent-first | gzip -n -9 > "${cli_tgz}"

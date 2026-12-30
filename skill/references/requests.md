@@ -165,7 +165,7 @@ GitHub operation errors below describe the direct API. Native `gh` prints its ow
 | `locked` | Baxter is locked. Ask the operator to unlock it, then retry. |
 | `unauthorized`, `certificate_invalid` | Workspace is not enrolled or the certificate is wrong. Ask the human; `bx init` if told to. |
 | `certificate_expired`, `issuer_changed`, `client_disabled`, `enrollment_expired`, `invalid_key` | Run `bx init` in the original workspace. An ordinary enrollment gets a fresh name and no grants. A bound T3 enrollment can resume after certificate expiry while the enrollment itself remains valid. Retry a 503 `certificate_expired`. |
-| `external_id_required` | This client requires a T3 thread. Use a current `bx` in the original T3 session. The launcher supplies `T3CODE_THREAD_ID` automatically. |
+| `external_id_required` | This client requires a T3 thread or a `bx-session` conversation. Use a current `bx` in the original session. Its launcher supplies the ID. |
 | `external_id_bound` | The thread belongs to an existing agent. Use that workspace. If the agent was retired or its key is gone, start a new thread. |
 | `identity_inactive` | Access for this identity was ended. Ask the human. |
 | `cutoff_active` | The Baxter clock is behind. Retry later. |

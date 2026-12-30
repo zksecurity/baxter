@@ -92,6 +92,39 @@ func TestT3ExplicitInit(t *testing.T) {
 	}
 }
 
+func TestConversationOfBxSession(t *testing.T) {
+	g := t3Gateway(t, 100)
+	claim := func(dir, id string) (InitResult, error) {
+		env := g.env(dir)
+		return Init(t.Context(), InitOptions{Cwd: t.TempDir(), Now: g.Now, Getenv: func(k string) string {
+			switch k {
+			case EnvConversationID:
+				return id
+			case "T3CODE_THREAD_ID":
+				return "a-thread"
+			case EnvDir:
+				return dir
+			}
+			return env(k)
+		}})
+	}
+	if _, err := claim("", "cli-1"); err == nil || !strings.Contains(err.Error(), EnvDir) {
+		t.Fatalf("claimed a conversation for the current directory: %v", err)
+	}
+	state := filepath.Join(t.TempDir(), "state")
+	if _, err := claim(state, "cli-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claim(filepath.Join(t.TempDir(), "state"), "cli-1"); err == nil {
+		t.Fatal("two agents for one conversation")
+	}
+	// The thread of an enclosing T3 session was not used up.
+	g.Advance(time.Hour)
+	if _, err := claim(filepath.Join(t.TempDir(), "state"), ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestT3LostFirstReply(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

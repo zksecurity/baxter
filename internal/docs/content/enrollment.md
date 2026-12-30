@@ -61,6 +61,9 @@ Keep the original workspace. Its key and the bootstrap credential can
 resume the same agent after certificate expiry (`status: resumed`), within
 the original enrollment lifetime. Changing the environment cannot redirect
 an existing enrollment. A retired agent's thread cannot be enrolled again.
+An agent that `bx-session` started is bound to its operator's terminal
+conversation in the same way. `bx-session` enrolled it. If its certificate has
+expired, ask the user to send a message or to resume the session.
 
 For ordinary clients, when Baxter rejects the identity (its enrollment expired, its client was
 cut off or removed, its certificate expired, or the client CA was rotated),

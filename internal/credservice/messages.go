@@ -9,6 +9,7 @@ import (
 
 	"github.com/zksecurity/baxter/internal/config"
 	"github.com/zksecurity/baxter/internal/convscope"
+	"github.com/zksecurity/baxter/internal/convscope/clichat"
 	"github.com/zksecurity/baxter/internal/convscope/t3chat"
 	"github.com/zksecurity/baxter/internal/decider"
 	"github.com/zksecurity/baxter/internal/grants"
@@ -127,10 +128,19 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	input.Messages = messages
 	var timing decider.PolicyTiming
 	if chat {
-		t := cfg.PolicyAgent.T3
 		cursor := s.history.cursor
-		var source convscope.Conversation = t3chat.Source{Socket: t.Socket, PrincipalID: s.principal.ID()}
-		if t.Endpoint != "" {
+		var source convscope.Conversation
+		origin, direct := func() string { return "T3" }, false
+		if cli := cfg.CLIConversation(s.client); cli != nil {
+			if s.principal.ExternalSource() != cli.Source() || s.principal.ExternalID() == "" {
+				return nil, ErrInvalidSession
+			}
+			bridge := &clichat.Source{Socket: cli.Socket, ID: s.principal.ExternalID()}
+			source, origin = bridge, bridge.Origin
+		} else if t := cfg.PolicyAgent.T3; t.Endpoint == "" {
+			source = t3chat.Source{Socket: t.Socket, PrincipalID: s.principal.ID()}
+		} else {
+			direct = true
 			if s.principal.ExternalSource() != t.Source() || s.principal.ExternalID() == "" {
 				return nil, ErrInvalidSession
 			}
@@ -146,11 +156,11 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 			}
 		}
 		input.Conversation = observedConversation{
-			Conversation: source, timing: &timing,
+			Conversation: source, timing: &timing, origin: origin,
 			observe: func(turns []observedTurn, truncated bool) {
 				// Replace counts on a recheck. Both reads include the same
 				// conversation, often with an overlapping tail.
-				if t.Endpoint != "" {
+				if direct {
 					timing.UserMessages, timing.DirectMessages, timing.UnknownSources = cursor.UserMessageCounts()
 				}
 				c.mu.Lock()

@@ -189,6 +189,8 @@ Each release from v0.5.0 on ships `bx` as `bx_<tag>_linux_<arch>.tar.gz`
 the default skill in `skill/` and the alternative intent-first skill in
 `skill-intent-first/`. From v0.9.0-rc.6 it also includes the optional
 [`baxter_t3.py` host helper](setup.md#share-a-t3-enrollment-with-subagents).
+The optional [`bx-session`](cli-sessions.md) is there too. It belongs on the
+operator's side, not in an agent's image.
 The commands below verify the download and install
 `bx` and the selected skill. Set `REPO`, `TAG` and `SIGNER` as above, choose
 `ARCH` for the target host, and set `SKILL_DIR` to the skill directory.
@@ -216,6 +218,9 @@ BIN_DIR="/usr/local/bin"
   # Optional for a trusted T3 launcher sharing enrollments with subagents.
   # tar -xzf "$tmp/$tgz" -C "$tmp" baxter_t3.py
   # install -m 0755 "$tmp/baxter_t3.py" "$BIN_DIR/baxter_t3.py"
+  # Optional for operators who use Claude Code or Codex in a terminal.
+  # tar -xzf "$tmp/$tgz" -C "$tmp" bx-session
+  # install -m 0755 "$tmp/bx-session" "$BIN_DIR/bx-session"
   "$BIN_DIR/bx" skill install "$SKILL_DIR"
   # Or for the alternative intent-first skill:
   # "$BIN_DIR/bx" skill install --intent-first "$SKILL_DIR"
@@ -528,6 +533,7 @@ Baxter never deletes a file, so watch the disk; you can delete or compress the f
 | Baxter | Hetzner API | TCP `443` (HTTPS) | Proxied Hetzner Cloud/Storage operations |
 | Baxter | Configured `policy-agent.endpoint` (default `api.openai.com`) | TCP `443` (HTTPS) | Generate policies for `auto()` requests |
 | Baxter | Optional `policy-agent.t3.endpoint` | HTTPS, or loopback HTTP | Read the bound conversation with a read-only T3 MCP session |
+| Baxter | Optional `policy-agent.cli.socket` | Local Unix socket | Read terminal conversations from [`bx-session bridge`](cli-sessions.md) |
 | Baxter | Optional `policy-agent.t3.socket` | Local Unix socket | Read a complete conversation through the operator's bridge |
 | Baxter | Configured Git upstreams | TCP `22` or configured SSH port | Git fetch and push with pinned host keys |
 | Baxter | Configured `secrets.*.destinations` | TCP `443` (HTTPS) | Forwarded secret requests (`/fwd/`) |

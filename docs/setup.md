@@ -283,7 +283,7 @@ from allowing another call.
 
 For operations covered by `auto()`, Baxter uses a policy agent. Configure
 the sources of user instructions in the same `policy-agent` section.
-Choose either source or both.
+Choose one source or several.
 
 - `intents: true` lets the agent propose a message with `bx intent`. The
   owner must approve its exact text. Approved messages accumulate and
@@ -291,6 +291,8 @@ Choose either source or both.
   With only intents enabled, Baxter never reads a conversation.
 - `t3` reads a conversation through T3's MCP service or a local Unix bridge.
   A conversation-only installation can omit `intents`.
+- `cli` reads what an operator types to Claude Code or Codex in
+  [`bx-session`](cli-sessions.md), for its own client. It works beside `t3`.
 
 ```yaml
 owner: alice

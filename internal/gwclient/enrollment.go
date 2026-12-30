@@ -512,7 +512,7 @@ func enrollWithGateway(
 	// caller has durably saved the key. A challenge allocates nothing.
 	if resume == nil && claim == nil && externalID != "" && requiresClaim(err) {
 		if !agentpki.ValidExternalID(externalID) {
-			return nil, GenerationRecord{}, time.Time{}, errors.New("invalid T3 enrollment ID (T3CODE_THREAD_ID or BX_T3_ROOT_THREAD_ID)")
+			return nil, GenerationRecord{}, time.Time{}, errors.New("invalid enrollment ID (T3CODE_THREAD_ID, BX_T3_ROOT_THREAD_ID or BX_CONVERSATION_ID)")
 		}
 		return keyPEM, GenerationRecord{}, time.Time{}, err
 	}

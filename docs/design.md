@@ -147,7 +147,10 @@ returns the original principal. Another key cannot claim it. Subsequent
 requests use the enrollment binding.
 
 The [local bridge](setup.md#t3-conversation-bridge) can instead supply
-an ordered conversation for a principal over a trusted Unix socket. A
+an ordered conversation for a principal over a trusted Unix socket.
+[`bx-session`](cli-sessions.md) supplies one for Claude Code and Codex in a
+terminal. It owns the terminal and records the operator's messages outside
+the agent's sandbox, and never takes them from a transcript or hook. A
 configuration with only intents does not access a conversation. Both
 sources can feed the same policy agent. User and agent text have separate
 roles. Agent text may explain a request but cannot grant authority.

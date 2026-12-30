@@ -289,7 +289,7 @@ var remoteErrors = []remoteErrorInfo{
 	{http.StatusUnauthorized, errcode.CertificateInvalid, "client certificate does not match active enrollment", false},
 	{http.StatusForbidden, errcode.ClientDisabled, "enrollment is disabled. Run \"bx init\". A retired T3 enrollment needs a new thread", true},
 	{http.StatusForbidden, errcode.EnrollmentExpired, "enrollment has expired. Run \"bx init\". A retired T3 enrollment needs a new thread", true},
-	{http.StatusBadRequest, errcode.ExternalIDRequired, "this client requires T3CODE_THREAD_ID. Run bx in the original T3 session", true},
+	{http.StatusBadRequest, errcode.ExternalIDRequired, "this client requires T3CODE_THREAD_ID or a bx-session conversation. Run bx in the original session", true},
 	{http.StatusConflict, errcode.ExternalIDBound, "this thread is permanently bound to another agent. Use the original workspace or start a new thread", true},
 	{http.StatusForbidden, errcode.IdentityInactive, "this identity no longer has active access", false},
 	{http.StatusForbidden, errcode.PermissionDenied, "request denied by Baxter policy", false},

@@ -261,7 +261,7 @@ func (s *Service) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	if boundClient {
 		if req.ExternalID == "" && req.Resume == "" {
-			writeAPIError(w, &APIError{Status: http.StatusBadRequest, Code: errcode.ExternalIDRequired, Message: "this client requires T3CODE_THREAD_ID for enrollment"})
+			writeAPIError(w, &APIError{Status: http.StatusBadRequest, Code: errcode.ExternalIDRequired, Message: "this client requires a conversation ID for enrollment"})
 			return
 		}
 		s.mu.Lock()

@@ -1,0 +1,16 @@
+# A user service: copy it to ~/.config/systemd/user and run
+#   systemctl --user enable --now bx-session-bridge
+# Baxter must reach the socket at policy-agent.cli.socket. See docs/cli-sessions.md.
+[Unit]
+Description=Conversations of bx-session for Baxter
+
+[Service]
+ExecStart=/usr/local/bin/bx-session bridge --socket %t/bx-session/bridge.sock
+RuntimeDirectory=bx-session
+RuntimeDirectoryMode=0700
+Restart=on-failure
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=default.target

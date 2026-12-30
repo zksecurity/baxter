@@ -179,7 +179,7 @@ type observedTurn struct {
 	event  PolicyEvent
 }
 
-func conversationEvents(turns []convscope.Turn) []observedTurn {
+func conversationEvents(turns []convscope.Turn, origin string) []observedTurn {
 	var events []observedTurn
 	start := max(0, len(turns)-maxHistoryEvents)
 	for i, t := range turns[start:] {
@@ -191,7 +191,7 @@ func conversationEvents(turns []convscope.Turn) []observedTurn {
 		default:
 			continue
 		}
-		event := PolicyEvent{At: t.At, Origin: "T3", Source: source, Text: t.Text}
+		event := PolicyEvent{At: t.At, Origin: origin, Source: source, Text: t.Text}
 		if len(event.Text) > MaxIntentBytes {
 			event.Text = strings.ToValidUTF8(event.Text[:MaxIntentBytes], "") + "…"
 		}
@@ -225,6 +225,7 @@ type observedConversation struct {
 	convscope.Conversation
 	timing  *decider.PolicyTiming
 	observe func([]observedTurn, bool)
+	origin  func() string // known after a read
 }
 
 func (o observedConversation) Turns(ctx context.Context) ([]convscope.Turn, error) {
@@ -238,7 +239,7 @@ func (o observedConversation) Turns(ctx context.Context) ([]convscope.Turn, erro
 		}
 	}
 	if err == nil {
-		o.observe(conversationEvents(turns), len(turns) > maxHistoryEvents)
+		o.observe(conversationEvents(turns, o.origin()), len(turns) > maxHistoryEvents)
 	}
 	return turns, err
 }

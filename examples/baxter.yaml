@@ -142,6 +142,12 @@ age-identity: |
 # For an operator-managed Unix bridge, replace all t3 fields
 # with the single setting `socket: /run/baxter/t3.sock`.
 #
+# For Claude Code and Codex in a terminal, add this to policy-agent, with
+# a client of its own. See docs/cli-sessions.md.
+#   cli:
+#     client: terminal
+#     socket: /run/baxter/cli.sock
+#
 # The helper definitions in docs/policy-helpers.md can be extended with
 # operator-managed files relative to this configuration.
 
