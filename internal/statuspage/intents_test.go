@@ -89,13 +89,15 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Review Message",
+		"Policy Update",
 		"&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("approval page missing %q\nbody:\n%s", want, body)
 		}
 	}
-	for _, forbid := range []string{"Lifetime Unavailable", "3h Idle", "Fixed</span>", created.IntentID, id.Client(), "<dt>Scope</dt>", "Automatic Rule Ceiling", "ceiling-list", "github:contents:read acme/*"} {
+	// A message must never inherit the gateway's 12h Idle grant label.
+	for _, forbid := range []string{"Lifetime Unavailable", " Idle</span>", " Fixed</span>", created.IntentID, id.Client(), "<dt>Scope</dt>", "Automatic Rule Ceiling", "ceiling-list", "github:contents:read acme/*"} {
 		if strings.Contains(body, forbid) {
 			t.Errorf("approval page must not render %q\nbody:\n%s", forbid, body)
 		}
@@ -118,7 +120,6 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	}
 
 	// Submitting and approving a message never needs a model call.
-	//    and leaves out the auto-issued grant's auto:<intent_id>, model and confidence.
 	getAgents := func() string {
 		t.Helper()
 		r, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
@@ -145,7 +146,7 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 			t.Errorf("agents page missing %q\nbody:\n%s", want, agentsBody)
 		}
 	}
-	for _, unwanted := range []string{"Lifetime Unavailable", "3h Idle", "Expires —", "Active Intents", "1 intent", "Revoke Intent", "auto:" + created.IntentID, "gpt-6-luna", "confidence 0.93"} {
+	for _, unwanted := range []string{"Lifetime Unavailable", " Idle</span>", " Fixed</span>", "Expires —", "Active Intents", "1 intent", "Revoke Intent", "auto:" + created.IntentID, "gpt-6-luna", "confidence 0.93"} {
 		if strings.Contains(agentsBody, unwanted) {
 			t.Errorf("unexpected grant metadata %q", unwanted)
 		}
