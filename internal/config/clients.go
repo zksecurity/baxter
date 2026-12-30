@@ -106,6 +106,7 @@ type ClientConfig struct {
 	MaxSessions         int           `yaml:"max-sessions,omitempty"`
 	IdentitiesNotBefore *UTCTimestamp `yaml:"identities-not-before,omitempty"`
 	Policy              string        `yaml:"policy,omitempty"`
+	Guidance            string        `yaml:"guidance,omitempty"` // operator conventions for this client's policy writer
 	digest              [32]byte
 	parsed              bool
 }

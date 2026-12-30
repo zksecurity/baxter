@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/zksecurity/baxter/internal/config/cfgval"
 	"github.com/zksecurity/baxter/internal/convscope/t3chat"
@@ -22,7 +20,6 @@ type PolicyAgentConfig struct {
 	T3                *T3Config     `yaml:"t3,omitempty"`
 	CLI               *CLIConfig    `yaml:"cli,omitempty"`
 	APIKey            secret.String `yaml:"api-key"`
-	Guidance          string        `yaml:"guidance,omitempty"` // operator conventions, separate from user messages
 	DeciderPolicy     `yaml:",inline"`
 	Timeout           *Duration `yaml:"timeout,omitempty"`
 	MaxCallsPerMinute *int      `yaml:"max-calls-per-minute,omitempty"`
@@ -103,18 +100,6 @@ func (c *Config) HasConversation(client string) bool {
 	return t.Socket != "" || t.Client == client && t.Endpoint != ""
 }
 
-func validGuidance(text string) bool {
-	if len(text) > maxDeciderPromptBytes || !utf8.ValidString(text) {
-		return false
-	}
-	for _, r := range text {
-		if unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' {
-			return false
-		}
-	}
-	return true
-}
-
 func (c *Config) validatePolicyAgent() error {
 	p := c.PolicyAgent
 	if p == nil {
@@ -145,8 +130,6 @@ func (c *Config) validatePolicyAgent() error {
 		problem = "t3.token must be a nonempty bearer credential"
 	case strings.TrimSpace(p.APIKey.Reveal()) == "":
 		problem = "api-key is required"
-	case !validGuidance(p.Guidance):
-		problem = fmt.Sprintf("guidance must be plain text of at most %d bytes", maxDeciderPromptBytes)
 	case p.Endpoint != "" && !validateDeciderEndpoint(p.Endpoint):
 		problem = "endpoint must be an HTTPS URL without user info, query or fragment"
 	case p.Model != "" && !validDeciderModel(p.Model):

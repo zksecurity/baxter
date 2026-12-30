@@ -86,6 +86,12 @@ clients:
     # Optional maximum active enrollments for this client (default 128).
     # max-sessions: 128
 
+    # Optional guidance for this client only. Its Datalog policy still
+    # decides which requests reach the policy agent via auto().
+    # guidance: |
+    #   All commits must be signed. Signing the commits for a requested
+    #   change is part of that work. Signing tags needs a separate request.
+
     # An omitted policy denies all operations. To enable the example
     # below, uncomment the policy and configure policy-agent below.
     # policy: |
@@ -132,10 +138,6 @@ age-identity: |
 # policy-agent:
 #   api-key: REPLACE_ME
 #   intents: true
-#   # Optional conventions for every source. Client rules still apply.
-#   guidance: |
-#     All commits must be signed. Signing the commits for a requested
-#     change is part of that work. Signing tags needs a separate request.
 #   t3:
 #     client: claude
 #     endpoint: https://t3.example.net/mcp

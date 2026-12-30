@@ -201,6 +201,72 @@ func registerT3Peer(t *testing.T, m *Manager, thread string) (*http.Request, Ide
 	return req, admitTestPeer(t, m, req)
 }
 
+func TestGuidanceFollowsAuthenticatedClient(t *testing.T) {
+	const task = "Implement the Hermes relay fix."
+	const t3 = "Sign the commits for every requested change."
+	const hermes = "Wait for an explicit signing request."
+	const policy = `auto() :- request("sign.commit").`
+	at := time.Now().UTC().Add(-time.Minute)
+	chat := t3mcp.New(t, func(a t3mcp.Arguments) any {
+		return map[string]any{
+			"thread": map[string]any{"threadId": a.ThreadID, "updatedAt": at},
+			"items": []any{map[string]any{
+				"itemId": "u", "position": 0, "type": "user_message", "createdBy": "user",
+				"creationSource": "web", "sourceThreadId": a.ThreadID, "text": task, "updatedAt": at,
+			}},
+			"hasMore": false,
+		}
+	})
+	srv, state := newFakeDeciderServer(t, func(_ *http.Request, body []byte) (int, string) {
+		if !bytes.Contains(body, []byte(task)) {
+			t.Error("missing task")
+		}
+		if bytes.Contains(body, []byte(t3)) {
+			return http.StatusOK, policyResponse(task, `allow() :- request("sign.commit").`)
+		}
+		return http.StatusOK, policyResponse("", "deny().")
+	})
+	cfg := enrolled.Config(t, intentTestConfig(t, srv.URL), time.Now())
+	cfg.PolicyAgent.T3 = &config.T3Config{Endpoint: chat, Client: "t3", Token: secret.New(t3mcp.Token)}
+	cfg.Clients = map[string]config.ClientConfig{
+		"t3":     {TokenHash: config.HashClientToken(enrolled.Token), Policy: policy, Guidance: t3},
+		"hermes": {TokenHash: config.HashClientToken(sigmaToken), Policy: policy, Guidance: hermes},
+		"other":  {TokenHash: config.HashClientToken(otherToken), Policy: policy},
+	}
+	m, err := NewUnlocked(cfg, nil, WithDeciderHTTPClient(srv.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	// Neither the thread ID nor the message can select another client's guidance.
+	_, editor := registerT3Peer(t, m, "hermes")
+	_, assistant := enrollClientIdentity(t, m, sigmaToken)
+	peer, other := enrollClientIdentity(t, m, otherToken)
+	caps := control(m, t.Context(), peer, http.MethodGet, routeCapabilities, "")
+	if caps.Code != http.StatusOK || strings.Contains(caps.Body.String(), t3) || strings.Contains(caps.Body.String(), hermes) {
+		t.Error("expected capabilities without another client's guidance")
+	}
+	for _, id := range []Identity{editor, assistant, other} {
+		if id.Client() != "t3" {
+			it, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: task})
+			if err != nil {
+				t.Fatal(err)
+			}
+			approveIntentForTest(t, m, it.RequestID, "alice")
+		}
+		before := state.callCount()
+		tryAccess{t, m, id}.want(id.Client() == "t3", "sign:commit", "")
+		state.mu.Lock()
+		body, calls := string(state.lastBody), state.calls
+		state.mu.Unlock()
+		want := cfg.Clients[id.Client()].Guidance
+		if calls <= before || strings.Contains(body, "# Operator guidance") != (want != "") ||
+			strings.Contains(body, t3) != (want == t3) || strings.Contains(body, hermes) != (want == hermes) {
+			t.Errorf("missing or mixed guidance for %s", id.Client())
+		}
+	}
+}
+
 func TestT3PolicyAndCursorAcrossRestart(t *testing.T) {
 	const n = 2155
 	const summary = "private summary from the earlier exchanges"

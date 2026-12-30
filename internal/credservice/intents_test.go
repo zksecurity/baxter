@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
+	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 )
 
@@ -162,7 +164,9 @@ func TestPolicyAgentGuidance(t *testing.T) {
 		}
 	})
 	cfg := intentTestConfig(t, srv.URL)
-	cfg.PolicyAgent.Guidance = guidance
+	client := cfg.Clients[enrolled.Client]
+	client.Guidance = guidance
+	cfg.Clients[enrolled.Client] = client
 	mgr, core := reloadTestCore(t, cfg, WithDeciderHTTPClient(srv.Client()))
 	peer, id := enrollTestPeer(t, mgr)
 	tryAccess{t, mgr, id}.want(false, "sign:commit", "")
@@ -184,9 +188,10 @@ func TestPolicyAgentGuidance(t *testing.T) {
 	}
 	before := state.callCount()
 	next := *mgr.Config()
-	agent := *next.PolicyAgent
-	agent.Guidance = changed
-	next.PolicyAgent = &agent
+	next.Clients = maps.Clone(next.Clients)
+	client = next.Clients[enrolled.Client]
+	client.Guidance = changed
+	next.Clients[enrolled.Client] = client
 	if err := mgr.applyConfig(core, &next, nil); err != nil {
 		t.Fatal(err)
 	}

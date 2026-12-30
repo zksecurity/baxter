@@ -50,7 +50,7 @@ func (c *memoryCore) clearAutoPolicyLocked(s *sessionState) {
 // c.mu is held on entry and return, never while talking to a model.
 func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionState, pair grants.Pair, binding repoBinding, resource string) (*grantState, error) {
 	cfg, revision := c.cfg, s.revision
-	agent := c.intentPolicies
+	agent := c.policyAgents[s.client]
 	chat := cfg.HasConversation(s.client)
 	if agent == nil || !cfg.HasIntentApprover(s.client) && !chat {
 		return nil, nil

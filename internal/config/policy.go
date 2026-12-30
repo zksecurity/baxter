@@ -18,7 +18,11 @@ import (
 func (c *Config) validatePolicies() error {
 	c.expandedPolicies = nil
 	for _, name := range slices.Sorted(maps.Keys(c.Clients)) {
-		policy := c.Clients[name].Policy
+		client := c.Clients[name]
+		if !validGuidance(client.Guidance) {
+			return fmt.Errorf("config: clients.%s.guidance must be plain text of at most %d bytes", name, maxDeciderPromptBytes)
+		}
+		policy := client.Policy
 		if policy == "" {
 			continue
 		}
@@ -47,6 +51,18 @@ func (c *Config) validatePolicies() error {
 		}
 	}
 	return nil
+}
+
+func validGuidance(text string) bool {
+	if len(text) > maxDeciderPromptBytes || !utf8.ValidString(text) {
+		return false
+	}
+	for _, r := range text {
+		if unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' {
+			return false
+		}
+	}
+	return true
 }
 
 // ClientPolicy returns the expanded Datalog program. An empty program gives no access.
