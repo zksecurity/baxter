@@ -138,6 +138,9 @@ age-identity: |
 # policy-agent:
 #   api-key: REPLACE_ME
 #   intents: true
+#   # Each use or new user message postpones the pause. Once paused, only a
+#   # new user message can resume the policy. Approved messages do not expire.
+#   idle: 24h
 #   t3:
 #     client: claude
 #     endpoint: https://t3.example.net/mcp
@@ -151,15 +154,13 @@ age-identity: |
 # The helper definitions in docs/policy-helpers.md can be extended with
 # operator-managed files relative to this configuration.
 
-# These defaults apply to approvals and decisions across clients.
+# Direct client rules and manually approved Datalog use the limits below.
+# All decisions from the policy agent share policy-agent.idle instead.
 lifetimes:
-  # Idle timeout: a grant ends after this long without use; each use
-  # restarts it. Without idle anywhere, grants are fixed to max.
+  # Each use restarts this grant's idle timeout. Omit idle for a fixed max.
   idle: 12h
-  # Optional maximum lifetime: every grant ends this long after approval at
-  # the latest, however it is used. bx intent accepts a --lifetime longer than
-  # idle up to max, and refuses longer lifetimes and never. Unset, only the
-  # 365d limit applies.
+  # Optional upper limit from approval. bx request --policy accepts a --lifetime
+  # longer than idle up to max. Without max, the limit is 365d.
   # max: 7d
   # Not a grant lifetime: how long a derived bearer (the stand-in token bx
   # run, bx cf and bx hcloud hand to the tool) stays valid after bx issues or

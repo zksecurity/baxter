@@ -362,7 +362,11 @@ func printStoredSecrets(w io.Writer, secrets []gwclient.StoredSecret) {
 			if g.Creator {
 				parts = append(parts, "creator=true")
 			}
-			parts = append(parts, fmt.Sprintf("refresh=%t", g.Refresh))
+			if g.Lifetime == grantval.PolicyLifetime {
+				parts = append(parts, "lifetime="+grantval.PolicyLifetime)
+			} else {
+				parts = append(parts, fmt.Sprintf("refresh=%t", g.Refresh))
+			}
 			if g.ExpiresAt.IsZero() {
 				parts = append(parts, "expires_at=never")
 			} else {

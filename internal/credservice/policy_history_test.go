@@ -170,7 +170,7 @@ func TestPolicyHistoryManualPolicyEnds(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			now, advance := reviewTestClock()
 			m, _, id := newIntentTestManager(t, intentTestConfig(t, "https://example.com/v1/responses"), nil, now)
-			askPolicy(t, m, id, CreateIntentInput{Text: firstMessage, Lifetime: "2h"})
+			askPolicy(t, m, id, CreateIntentInput{Text: firstMessage})
 			start := now()
 			manual := askPolicy(t, m, id, CreateIntentInput{Policy: readAndPush, Lifetime: "30m", Refresh: new(false)})
 			c, err := m.getCore()

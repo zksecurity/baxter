@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPolicies(t *testing.T) {
@@ -98,6 +99,9 @@ func TestPolicyAgentSources(t *testing.T) {
 		problem       string
 	}{
 		{"  intents: true\n", true, false, ""},
+		{"  intents: true\n  idle: 2d\n", true, false, ""},
+		{"  intents: true\n  idle: 0s\n", false, false, "positive duration"},
+		{"  intents: true\n  idle: 366d\n", false, false, "positive duration"},
 		{"  intents: true\n  guidance: Require signed commits.\n", false, false, "strict YAML decoding failed"},
 		{"  t3: {socket: /run/t3.sock}\n", false, true, ""},
 		{"  t3: {client: claude, endpoint: 'https://t3.internal/mcp', token: sample}\n", false, true, ""},
@@ -119,6 +123,40 @@ func TestPolicyAgentSources(t *testing.T) {
 			}
 		} else if err != nil || cfg.HasIntentApprover("claude") != tc.intents || cfg.HasConversation("claude") != tc.chat {
 			t.Errorf("wrong sources for %s: %v", tc.options, err)
+		} else if strings.Contains(tc.options, "idle: 2d") && cfg.PolicyAgent.EffectiveIdle() != 48*time.Hour {
+			t.Fatal("policy-agent.idle was ignored")
+		}
+	}
+}
+
+func TestPolicyDigest(t *testing.T) {
+	example := string(loadFilledExampleGatewayYAML(t))
+	base := strings.Replace(example, "\nclients:\n  claude:\n", "\nclients:\n  claude:\n    policy: 'auto() :- request(\"git.push\").'\n", 1) +
+		"\npolicy-agent:\n  api-key: sample\n  intents: true\n  idle: 1h\n"
+	parse := func(text string) *Config {
+		t.Helper()
+		cfg, err := ParseStrict([]byte(text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	first := parse(base)
+	for _, idle := range []string{"", "  idle: 3d\n"} {
+		other := parse(strings.Replace(base, "  idle: 1h\n", idle, 1))
+		if first.SourceDigest() == other.SourceDigest() || first.PolicyDigest() != other.PolicyDigest() {
+			t.Fatal("only the original source digest should depend on policy-agent.idle")
+		}
+	}
+	for from, to := range map[string]string{
+		"owner: alice":                    "owner: bob",
+		"api-key: sample":                 "api-key: replacement",
+		"auto() :- request(\"git.push\")": "auto() :- request(\"git.fetch\")",
+		"  idle: 12h":                     "  idle: 10h",
+		"  intents: true\n  idle: 1h":     "  intents: true\n  t3: {socket: /tmp/messages.sock}",
+	} {
+		if first.PolicyDigest() == parse(strings.Replace(base, from, to, 1)).PolicyDigest() {
+			t.Errorf("configuration edit to %q did not invalidate approvals", from)
 		}
 	}
 }

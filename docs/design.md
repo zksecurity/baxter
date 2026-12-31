@@ -128,12 +128,14 @@ for all enrolled agents.
 ### Messages and policy updates
 
 An agent can propose user instructions with `bx intent` when that input
-is enabled. Review binds the agent identity, message and lifetime to
+is enabled. Review binds the agent identity and exact message to
 the pending request. Only an approved message becomes a user instruction.
-Messages accumulate for the enrollment. Changing the messages invalidates
-decisions derived from earlier inputs. An agent withdrawing a message
-also withdraws the earlier messages. The owner can revoke an individual
-approval.
+Messages accumulate for the enrollment without a timer. Changing them
+invalidates decisions derived from earlier inputs. An agent withdrawing a
+message also withdraws the earlier messages. The owner can revoke an
+individual approval. Baxter accepts up to 512 approved messages totaling
+at most 256 KiB. At the limit it refuses the next draft and keeps earlier
+instructions intact.
 
 The optional [direct T3 connection](setup.md#direct-t3-connections)
 uses a server-held read-only MCP session. Baxter checks the HTTPS server
@@ -236,7 +238,20 @@ identify a route while the policy denies the operation.
 
 ### Lifetimes and revocation
 
-A reviewed message or policy can have an idle timeout and an absolute
+Datalog decides which operations an automatic policy allows. All cached
+decisions for that policy share the enrollment's `policy-agent.idle`
+deadline (default `24h`). A successful use of any decision moves the
+deadline for all of them. A policy amendment rechecks existing operations
+and ends any it no longer allows. Issued credentials retain their own
+lifetimes and remain subject to revocation.
+
+The enrollment keeps the last user timestamp and pause deadline across
+restarts. On pause Baxter cancels automatic decisions and open operations
+that depend on them, keeping the instructions and summary. Only a new
+user message can resume the policy. Rereading old messages, agent replies
+and denied requests cannot move the deadline.
+
+A manually approved policy can have an idle timeout and an absolute
 maximum. Activity can extend a refreshing approval only up to the
 maximum. A live authorization also depends on the enrollment, service
 configuration and the approval that produced it. Baxter checks these
@@ -376,7 +391,10 @@ are visible to someone with the file. Protect the whole directory.
 
 An approval and its history entry commit together. At restart, Baxter
 checks the current enrollment, original deadlines and configuration
-before restoring human approvals. The timeline is for the owner. Its
+before restoring human approvals. The configuration check covers the
+settings and helper definitions, excluding only `policy-agent.idle`. The
+stored deadline and the new interval determine whether an active policy
+can continue. The timeline is for the owner. Its
 policy revisions cannot authorize anything. The policy agent must
 decide again before a generated policy can take effect. Live grants,
 pending requests, provider leases and bearer tokens remain process-local.

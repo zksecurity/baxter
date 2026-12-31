@@ -49,6 +49,7 @@ type policyTimeline struct {
 	writing         time.Time
 	activeManual    map[int]bool // Derived only from live approvals.
 	seen            map[[32]byte]struct{}
+	activity        policyActivity
 	summary         convscope.SummaryCheckpoint
 	cursor          t3chat.Cursor
 	cursorVersion   uint64
@@ -224,7 +225,7 @@ func (h *policyTimeline) observe(turns []observedTurn, truncated bool) {
 type observedConversation struct {
 	convscope.Conversation
 	timing  *decider.PolicyTiming
-	observe func([]observedTurn, bool)
+	observe func([]observedTurn, bool, time.Time) bool
 }
 
 func (o observedConversation) Turns(ctx context.Context) ([]convscope.Turn, error) {
@@ -238,7 +239,16 @@ func (o observedConversation) Turns(ctx context.Context) ([]convscope.Turn, erro
 		}
 	}
 	if err == nil {
-		o.observe(conversationEvents(turns), len(turns) > maxHistoryEvents)
+		// The last user message can predate the bounded display history.
+		var user time.Time
+		for _, t := range turns {
+			if t.Author == convscope.Parent && t.At.After(user) && strings.TrimSpace(t.Text) != "" {
+				user = t.At
+			}
+		}
+		if !o.observe(conversationEvents(turns), len(turns) > maxHistoryEvents, user) {
+			return nil, errPolicyPaused
+		}
 	}
 	return turns, err
 }

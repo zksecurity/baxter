@@ -60,11 +60,24 @@ a policy-only approval leaves other policies in place.
 
 ## Lifetimes
 
-The default idle timeout restarts on use, up to the configured maximum.
-Use `--lifetime` and `--refresh=false` for a fixed period within that
-maximum. Expired or revoked instructions stop contributing authority.
-Enrollment expiry, operator changes and provider restrictions can also
-end access. Check `bx intent list` for the active instructions and deadlines.
+The deadline on a draft is the time left to approve it. Once approved,
+a message stays with the enrollment until withdrawn. A follow-up can
+change the instructions.
+
+By default, the automatic policy pauses after 24 hours of inactivity.
+In `bx caps --full --json`, decisions with `"lifetime": "policy"` share
+the clock shown as `lifetimes.policy_idle`.
+Using any of them successfully or receiving a new user message moves the
+deadline for all of them. An issued credential keeps its own expiry.
+
+Only a new user message can resume a paused policy. The user can write in
+the connected conversation or approve a new `bx intent`. Retrying a command
+cannot wake it.
+
+A manual policy has its own lifetime. Use `bx request --policy` with
+`--lifetime` and `--refresh=false` for a fixed period within the configured
+maximum. In a combined review those flags apply only to the policy.
+Check `bx intent list` for approvals and deadlines.
 
 ## Terminal reasons
 
@@ -88,8 +101,8 @@ end access. Check `bx intent list` for the active instructions and deadlines.
 | Command | Flags | Use |
 | --- | --- | --- |
 | `bx init` | `--replace` | Enroll using `BX_ORIGIN`, `BX_SERVER_CERT` and `BX_CLIENT_TOKEN` or `BX_CLIENT_TOKEN_FILE`. Other commands can enroll as needed. Only replace an enrollment at the owner's request. |
-| `bx intent <text>` | `--lifetime`, `--refresh` | Propose an instruction. `bx intent list` shows active and pending entries. `bx intent rm <id>` withdraws access as described above. |
-| `bx request` | `--policy`, `--intent`, `--lifetime`, `--refresh` | Submit a policy file, message file or both. |
+| `bx intent <text>` | | Propose an instruction. `bx intent list` shows active and pending entries. `bx intent rm <id>` withdraws access as described above. |
+| `bx request` | `--policy`, `--intent`, `--lifetime`, `--refresh` | Submit a policy file, message file or both. Lifetime flags require `--policy`. |
 | `bx wait` | | Wait for review. |
 | `bx clear` | | Cancel a pending review. |
 | `bx status [<request_id>]` | `--full` | Inspect reviews and the client policy. |

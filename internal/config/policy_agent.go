@@ -17,11 +17,21 @@ import (
 // No source is implicit. Only a client rule deriving auto() consults it.
 type PolicyAgentConfig struct {
 	Intents           bool          `yaml:"intents,omitempty"`
+	Idle              *Lifetime     `yaml:"idle,omitempty"`
 	T3                *T3Config     `yaml:"t3,omitempty"`
 	APIKey            secret.String `yaml:"api-key"`
 	DeciderPolicy     `yaml:",inline"`
 	Timeout           *Duration `yaml:"timeout,omitempty"`
 	MaxCallsPerMinute *int      `yaml:"max-calls-per-minute,omitempty"`
+}
+
+// EffectiveIdle is independent of the lifetime of a single grant. A paused
+// policy needs a new user message before it can authorize work again.
+func (p *PolicyAgentConfig) EffectiveIdle() time.Duration {
+	if p != nil && p.Idle != nil {
+		return p.Idle.Std()
+	}
+	return 24 * time.Hour
 }
 
 // T3Config selects either a principal-aware Unix bridge or T3's MCP
@@ -80,8 +90,10 @@ func (c *Config) validatePolicyAgent() error {
 	var problem string
 	t := p.T3
 	switch {
-	case !p.Intents && p.T3 == nil:
+	case !p.Intents && t == nil:
 		problem = "enable intents or configure t3, or both"
+	case p.EffectiveIdle() <= 0 || p.EffectiveIdle() > 365*24*time.Hour:
+		problem = "idle must be positive and at most 365d"
 	case t != nil && !t3chat.ValidSPKIPins(t.Endpoint, t.SPKIPins):
 		problem = "t3.spki-pins requires HTTPS and one or two distinct sha256:<64 lowercase hex> digests"
 	case t != nil && t.Socket != "" && (t.Client != "" || t.Endpoint != "" || t.Token.Reveal() != ""):

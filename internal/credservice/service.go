@@ -70,16 +70,17 @@ func actorIdentityFromContext(ctx context.Context) (actorIdentity, bool) {
 }
 
 type memoryCore struct {
-	usage          credentialUsage
-	db             *database.Store
-	dbKeyID        string
-	names          *namestore.Store
-	pendingHistory map[string]*policyTimeline
-	restored       []savedSession
-	approvalsDirty atomic.Bool
-	cfg            *config.Config
-	displayConfig  *config.Config // same authority, most recent helper presentation
-	reloadStatus   ReloadStatus
+	usage           credentialUsage
+	db              *database.Store
+	dbKeyID         string
+	names           *namestore.Store
+	pendingHistory  map[string]*policyTimeline
+	restored        []savedSession
+	dormantMessages map[string]savedSession // bound enrollments waiting for a fresh certificate
+	approvalsDirty  atomic.Bool
+	cfg             *config.Config
+	displayConfig   *config.Config // same authority, most recent helper presentation
+	reloadStatus    ReloadStatus
 
 	catalog           *grants.Catalog
 	log               *auditlog.Logger
@@ -170,6 +171,7 @@ type sessionState struct {
 	cancelDecision context.CancelFunc
 	t3             *t3chat.MCPSession
 	history        policyTimeline
+	policyIdle     time.Duration
 	autoPolicy     string
 	modelCalls     []time.Time
 
@@ -241,9 +243,10 @@ func (g *grantState) allowsCall(operation toolOperation) bool {
 }
 
 type grantState struct {
-	display *convscope.GrantDisplay
-	// A decision may be reused until its own deadline or the end of the reviewed policy.
-	policy         *intentState
+	display        *convscope.GrantDisplay
+	policy         *intentState    // manually approved Datalog
+	activity       *policyActivity // shared only by decisions from the policy agent
+	timedMessages  []*intentState  // pre-upgrade approvals retain their original terms
 	operation      toolOperation
 	repoBindings   map[string]repoBinding
 	branchPrefix   agentpki.BranchPrefix
@@ -1022,6 +1025,13 @@ func (a *activityTime) at() time.Time {
 }
 
 func (g *grantState) expiry() time.Time {
+	if g.activity != nil {
+		end := g.activity.PauseAt
+		for _, msg := range g.timedMessages {
+			end = earliestDeadline(end, msg.expiry())
+		}
+		return end
+	}
 	base := g.approvedAt
 	if g.refreshable {
 		if last := g.lastUsedAt.at(); last.After(base) {
@@ -1059,12 +1069,21 @@ func (g *grantState) expiryOnUse(now time.Time) time.Time {
 func (g *grantState) use(s *sessionState, now time.Time) {
 	s.lastUsedAt.record(now)
 	g.lastUsedAt.record(now)
-	if it := s.intents[g.autoIntentID]; it != nil {
-		it.use(s, now)
+	if g.activity != nil && g.activity.active(now) {
+		s.policyUsed(now)
+		for _, msg := range g.timedMessages {
+			msg.use(s, now)
+		}
+	}
+	if g.policy != nil {
+		g.policy.use(s, now)
 	}
 }
 
 func (c *memoryCore) isGrantLiveLocked(g *grantState, now time.Time) bool {
+	if g.activity != nil && !g.activity.active(now) {
+		return false
+	}
 	end := g.expiry()
 	return !g.revoked && g.ctx.Err() == nil && (end.IsZero() || now.Before(end))
 }
@@ -1249,7 +1268,8 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 		}
 		return false
 	}
-	// Prune grants whose expiry has passed.
+	c.pausePolicyLocked(s, now)
+	// Prune grants with individual deadlines.
 	keptGrants := s.grantOrder[:0]
 	for _, gid := range s.grantOrder {
 		g, ok := s.grants[gid]
@@ -1273,7 +1293,15 @@ func (c *memoryCore) pruneSessionLocked(s *sessionState, now time.Time) bool {
 
 	c.pruneIntentsLocked(s, now)
 	c.expireSlotRequestsLocked(s, now)
-	if len(s.grants) != 0 || len(s.pending) != 0 || len(s.intents) != 0 || s.streams > 0 || s.judging > 0 || s.deciding != nil || c.cfg.HasConversation(s.client) && len(s.modelCalls) > 0 && now.Sub(s.modelCalls[len(s.modelCalls)-1]) < time.Minute {
+	if len(s.grants) != 0 || len(s.pending) != 0 || len(s.intents) != 0 || s.streams > 0 || s.judging > 0 || s.deciding != nil {
+		return true
+	}
+	// A conversation policy can outlive every grant it issued. Keep its
+	// decisions until the policy pauses, even without an approved message.
+	if s.autoPolicy != "" && s.history.activity.active(now) {
+		return true
+	}
+	if c.cfg.HasConversation(s.client) && len(s.modelCalls) > 0 && now.Sub(s.modelCalls[len(s.modelCalls)-1]) < time.Minute {
 		return true
 	}
 	c.endSlotLocked(s, reasonNoActiveAuthority, now)
@@ -1686,6 +1714,12 @@ func (c *memoryCore) RevokeIdentity(ctx context.Context, principalID, actorUsern
 	}
 	peer, ok := c.principalPeerLocked(principalID)
 	if !ok {
+		if row, exists := c.dormantMessages[principalID]; exists {
+			delete(c.dormantMessages, principalID)
+			c.approvalsDirty.Store(true)
+			c.queueInfoLocked("session_revoked", "agent_id", row.Agent, "principal_id", principalID, "actor", actorUsername)
+			return c.flushStateLocked()
+		}
 		return ErrGrantNotFound
 	}
 	c.revokePrincipalLocked(principalID, peer, reasonRevokedByOwner, c.now().UTC())
@@ -1740,6 +1774,8 @@ func (c *memoryCore) StatusSnapshot(ctx context.Context) (*StatusSnapshot, error
 			ID:               s.id,
 			HistoryID:        s.history.id,
 			HasLivePolicy:    s.history.Current != 0,
+			PolicyPaused:     s.history.activity.Paused,
+			PolicyPauseAt:    s.history.activity.PauseAt,
 			ShortID:          shortID(s.id),
 			Client:           s.client,
 			CreatedAt:        s.createdAt,

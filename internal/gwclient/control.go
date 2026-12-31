@@ -253,14 +253,13 @@ type CommitIdentityCapability struct {
 	Email string `json:"email"`
 }
 
-// LifetimesCapability describes Baxter's grant lifetimes: the
-// Baxter-wide idle timeout (empty for grants fixed to the maximum) and
-// maximum lifetime, and the rules that set their own. When several rules
-// cover a pair, the smallest maximum applies with its rule's idle timeout.
+// LifetimesCapability separates the shared automatic policy timeout from
+// the idle and maximum lifetimes of independently timed grants.
 type LifetimesCapability struct {
-	Idle  string             `json:"idle,omitempty"`
-	Max   string             `json:"max"`
-	Rules []RuleLifetimeTerm `json:"rules,omitempty"`
+	PolicyIdle string             `json:"policy_idle,omitempty"`
+	Idle       string             `json:"idle,omitempty"`
+	Max        string             `json:"max"`
+	Rules      []RuleLifetimeTerm `json:"rules,omitempty"`
 }
 
 // RuleLifetimeTerm is the idle timeout and maximum lifetime of grants
@@ -887,6 +886,7 @@ func SanitizeCapabilities(caps CapabilitiesResponse) CapabilitiesResponse {
 	caps.SigningPublicKey = SanitizeDisplayText(caps.SigningPublicKey)
 	caps.BranchPrefix = SanitizeDisplayText(caps.BranchPrefix)
 
+	caps.Lifetimes.PolicyIdle = SanitizeDisplayText(caps.Lifetimes.PolicyIdle)
 	caps.Lifetimes.Idle = SanitizeDisplayText(caps.Lifetimes.Idle)
 	caps.Lifetimes.Max = SanitizeDisplayText(caps.Lifetimes.Max)
 	if caps.Lifetimes.Rules != nil {

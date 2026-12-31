@@ -14,7 +14,7 @@ import (
 )
 
 func TestHumanApprovalsAcrossRestart(t *testing.T) {
-	for _, mode := range []string{"live", "revoked", "expired", "disabled", "damaged"} {
+	for _, mode := range []string{"live", "revoked", "timed", "refreshing", "expired", "disabled", "damaged"} {
 		t.Run(mode, func(t *testing.T) {
 			const text = "Inspect repository state for the release"
 			srv, calls := newFakeDeciderServer(t, func(*http.Request, []byte) (int, string) {
@@ -32,7 +32,7 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 			}
 			m := open()
 			req, id := enrollTestPeer(t, m)
-			pending, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text, Lifetime: "1h", Refresh: new(false)})
+			pending, err := m.CreateIntent(t.Context(), id, CreateIntentInput{Text: text})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,6 +64,17 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if mode == "expired" || mode == "timed" || mode == "refreshing" {
+				// Build an old, explicitly time-limited approval in the persisted format.
+				c := m.core
+				c.mu.Lock()
+				old := c.active[id.ID()].intents[approved.IntentID]
+				old.persistentMessage = false
+				old.lifetimeLabel, old.accessDuration = "1h", time.Hour
+				old.refreshable, old.maxLifetime = mode == "refreshing", 90*time.Minute
+				c.approvalsDirty.Store(true)
+				c.unlock()
+			}
 			if mode == "damaged" {
 				dbExec(t, m.core.db, "UPDATE approvals SET payload=zeroblob(length(payload))")
 			}
@@ -84,6 +95,24 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 				return
 			}
 			m = open()
+			if mode == "timed" || mode == "refreshing" {
+				id = admitTestPeer(t, m, req)
+				advance(40 * time.Minute) // 45 minutes since approval
+				remaining := 15 * time.Minute
+				if mode == "refreshing" {
+					remaining = 45 * time.Minute // up to the original 90-minute maximum
+				}
+				live, err := authorizeTool(t, m, id, "github:contents:read", "acme/implicit")
+				if err != nil || !live.ExpiresAt.Equal(now().Add(remaining)) {
+					t.Fatal("automatic decision lost the original approval limit", err)
+				}
+				advance(remaining)
+				tryAccess{t, m, id}.want(false, "github:contents:read", "acme/implicit")
+				if !isClosed(live.Done) {
+					t.Fatal("automatic use outlived an old timed approval")
+				}
+				return
+			}
 			if mode == "live" {
 				if _, err := m.Admit(original); err == nil {
 					t.Fatal("restart accepted retired key")

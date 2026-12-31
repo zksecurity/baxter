@@ -39,10 +39,12 @@ const (
 	// expands a byte at most fivefold (a newline is logged as \x0a, itself
 	// escaped in JSON), so every accepted intent is logged whole.
 	maxLoggedIntentBytes = 5 * MaxIntentBytes
-	// DefaultIntentLifetime is the lifetime of an approved intent when omitted.
-	DefaultIntentLifetime = 4 * time.Hour
-	// 16 messages of at most 16 KiB fit in the policy agent's context.
-	MaxActiveIntentsPerIdentity = 16
+	// Used for manual policies when a test configuration omits both bounds.
+	defaultPolicyLifetime = 4 * time.Hour
+	// Bound both policy input and per-message metadata. Many short
+	// follow-ups fit in the same budget as 16 full-sized messages.
+	maxApprovedTextBytes = 256 << 10
+	maxApprovedMessages  = 512
 )
 
 // AutoDecideRateLimitError reports that an active intent's per-minute decider
@@ -298,42 +300,44 @@ func submittedIntentLogArgs(it *pendingIntent) []any {
 }
 
 type intentState struct {
-	policyVersion   int
-	id              string
-	requestID       string
-	sessionID       string
-	principalID     string
-	client          string
-	text            string // empty for a policy alone
-	policy          string // or empty, see policies.go
-	lifetimeLabel   string
-	accessDuration  time.Duration
-	maxLifetime     time.Duration
-	refreshable     bool
-	createdAt       time.Time
-	approvedAt      time.Time
-	lastUsedAt      activityTime
-	sessionDeadline time.Time
-	approvedBy      string
-	approverGroups  []string
-	approverIssuer  string
-	approverSub     string
-	approvedCfg     *config.Config
-	approvedCeiling []config.RuleSummary
-	ceiling         []config.RuleSummary
-	revoked         bool
-	expiryTimer     *time.Timer
-	ctx             context.Context
-	cancel          context.CancelFunc
+	policyVersion int
+	id            string
+	requestID     string
+	sessionID     string
+	principalID   string
+	client        string
+	text          string // empty for a policy alone
+	policy        string // or empty, see policies.go
+	// Earlier versions timed the whole approval. Only new approvals keep
+	// their message when an accompanying manual policy ends.
+	persistentMessage bool
+	lifetimeLabel     string
+	accessDuration    time.Duration
+	maxLifetime       time.Duration
+	refreshable       bool
+	createdAt         time.Time
+	approvedAt        time.Time
+	lastUsedAt        activityTime
+	sessionDeadline   time.Time
+	approvedBy        string
+	approverGroups    []string
+	approverIssuer    string
+	approverSub       string
+	approvedCfg       *config.Config
+	approvedCeiling   []config.RuleSummary
+	ceiling           []config.RuleSummary
+	revoked           bool
+	expiryTimer       *time.Timer
+	ctx               context.Context
+	cancel            context.CancelFunc
 }
 
 func (it *intentState) ownedBy(issuer, subject string) bool {
 	return subject != "" && it.approverIssuer == issuer && it.approverSub == subject
 }
 
-// hardDeadline is when the intent ends at the latest, however it extends:
-// the earlier of approvedAt+maxLifetime (when configured) and the session's
-// enrollment deadline.
+// hardDeadline caps a timed approval at the earlier of its maximum lifetime
+// and the enrollment deadline.
 func (it *intentState) hardDeadline() time.Time {
 	var hard time.Time
 	if it.maxLifetime > 0 && it.accessDuration > 0 {
@@ -342,10 +346,12 @@ func (it *intentState) hardDeadline() time.Time {
 	return earliestDeadline(hard, it.sessionDeadline)
 }
 
-// expiry returns the intent's current expiry time. A refreshable (idle) intent
-// extends to lastUsedAt+accessDuration, never past hardDeadline(). A fixed
-// intent ends at approvedAt+accessDuration, never past hardDeadline().
+// expiry is zero for an untimed message. In a combined approval the timer
+// belongs to the manual policy. Earlier versions also timed messages.
 func (it *intentState) expiry() time.Time {
+	if it.persistentMessage && it.policy == "" {
+		return time.Time{}
+	}
 	base := it.approvedAt
 	if it.refreshable {
 		if last := it.lastUsedAt.at(); last.After(base) {
@@ -355,21 +361,8 @@ func (it *intentState) expiry() time.Time {
 	return earliestDeadline(base.Add(it.accessDuration), it.hardDeadline())
 }
 
-// expiryOnUse returns the intent's expiry once a use at now is recorded,
-// without mutating it.
-func (it *intentState) expiryOnUse(now time.Time) time.Time {
-	end := it.expiry()
-	if it.refreshable && !end.IsZero() {
-		if next := now.Add(it.accessDuration); next.After(end) {
-			end = earliestDeadline(next, it.hardDeadline())
-		}
-	}
-	return end
-}
-
-// use records activity on the intent and its session so an idle intent extends
-// on use (automatic decisions and auto-issued grants) up to its
-// hard deadline. Extending is not audited per use, matching grants.
+// use extends a refreshing manual policy or a legacy timed message up to
+// its hard deadline. New messages have no timer.
 func (it *intentState) use(s *sessionState, now time.Time) {
 	if it == nil || it.revoked {
 		return
@@ -420,7 +413,7 @@ func (it *intentState) view(actor actorIdentity) IntentView {
 		Text:           it.text,
 		Policy:         it.policy,
 		PolicyVersion:  it.policyVersion,
-		Lifetime:       grantval.FormatLifetime(it.accessDuration),
+		Lifetime:       approvalLifetime(it.accessDuration),
 		AccessDuration: it.accessDuration,
 		MaxLifetime:    maxLifetimeStr,
 		MaxDuration:    it.maxLifetime,
@@ -482,9 +475,9 @@ type CreateIntentResult struct {
 	PendingID   string       `json:"pending_id"`
 	ApprovalURL string       `json:"approval_url"`
 	Status      RequestState `json:"status"`
-	Lifetime    string       `json:"lifetime"`
+	Lifetime    string       `json:"lifetime,omitempty"`
 	MaxLifetime string       `json:"max_lifetime,omitempty"`
-	Refresh     bool         `json:"refresh"`
+	Refresh     bool         `json:"refresh,omitempty"`
 	ExpiresAt   time.Time    `json:"expires_at"`
 }
 
@@ -499,13 +492,20 @@ type DeleteIntentResult struct {
 	Status IntentDeleteStatus `json:"status"`
 }
 
+func approvalLifetime(duration time.Duration) string {
+	if duration == 0 {
+		return ""
+	}
+	return grantval.FormatLifetime(duration)
+}
+
 func parseIntentSpec(raw string, refresh *bool, lt config.GrantLifetime) (pairGrantSpec, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "never" {
-		return pairGrantSpec{}, errors.New("lifetime must be default or a positive duration up to 365d; intents cannot use never")
+		return pairGrantSpec{}, errors.New("manual policies require a positive lifetime of at most 365d or default")
 	}
 	if lt.Idle == 0 && lt.Max == 0 {
-		lt = config.GrantLifetime{Idle: DefaultIntentLifetime}
+		lt = config.GrantLifetime{Idle: defaultPolicyLifetime}
 	}
 	spec, err := parseGrantSpec(raw, refresh, lt)
 	if err != nil {
@@ -530,6 +530,17 @@ func approvedMessages(s *sessionState, next *pendingIntent, now time.Time) []app
 		}
 	}
 	return out
+}
+
+func (s *sessionState) hasRoomForMessage(text string, now time.Time) bool {
+	count, size := 1, len(text)
+	for _, it := range s.intents {
+		if it.isLive(now) && it.text != "" {
+			count++
+			size += len(it.text)
+		}
+	}
+	return count <= maxApprovedMessages && size <= maxApprovedTextBytes
 }
 
 func (c *memoryCore) CreateIntent(ctx context.Context, identity Identity, in CreateIntentInput) (*CreateIntentResult, error) {
@@ -597,7 +608,7 @@ func (c *memoryCore) ListIntents(ctx context.Context, identity Identity) (*ListI
 					Status:         RequestPending,
 					Text:           pr.intent.text,
 					Policy:         pr.intent.policy,
-					Lifetime:       grantval.FormatLifetime(pr.intent.spec.accessDur),
+					Lifetime:       approvalLifetime(pr.intent.spec.accessDur),
 					AccessDuration: pr.intent.spec.accessDur,
 					MaxLifetime:    maxLifetimeStr,
 					MaxDuration:    pr.intent.spec.maxDur,
@@ -747,6 +758,20 @@ func (c *memoryCore) pruneIntentsLocked(s *sessionState, now time.Time) {
 		if it.cancel != nil {
 			it.cancel()
 		}
+		// In a combined review only the Datalog had a timer. Replace the
+		// object, since an in-flight check can still hold the old policy.
+		if it.persistentMessage && it.policy != "" {
+			msg := c.restoredIntentLocked(s, it.saved().messageOnly(), now)
+			if msg != nil {
+				msg.approvedCfg = it.approvedCfg
+				s.intents[id] = msg
+				kept = append(kept, id)
+				s.revision++
+				s.history.record(PolicyEvent{At: it.expiry(), Source: "Manual Policy Expired", RelatedRevision: it.policyVersion})
+				c.queueInfoLocked("policy_expired", "agent_id", s.principal.Name(), "session", s.id, "intent", id, "client", s.client)
+				continue
+			}
+		}
 		delete(s.intents, id)
 		s.history.record(PolicyEvent{At: it.expiry(), Source: it.historyLabel() + " Expired", RelatedRevision: it.policyVersion})
 		c.messagesChangedLocked(s, it, true)
@@ -823,27 +848,28 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 	}
 	itCtx, itCancel := newGrantContext(s.ctx)
 	it := &intentState{
-		id:              pr.intent.intentID,
-		requestID:       pr.id,
-		sessionID:       s.id,
-		principalID:     s.principal.ID(),
-		client:          s.client,
-		text:            pr.intent.text,
-		policy:          pr.intent.policy,
-		lifetimeLabel:   pr.intent.spec.lifetimeLabel,
-		accessDuration:  pr.intent.spec.accessDur,
-		maxLifetime:     pr.intent.spec.maxDur,
-		refreshable:     pr.intent.spec.refresh,
-		createdAt:       pr.createdAt,
-		approvedAt:      now,
-		sessionDeadline: c.identityDeadlineLocked(s.principal, now),
-		approvedBy:      actorUsername,
-		approverGroups:  slices.Clone(actorGroups),
-		approverIssuer:  actorIssuer,
-		approverSub:     actorSub,
-		approvedCfg:     c.cfg,
-		approvedCeiling: slices.Clone(ceiling),
-		ceiling:         slices.Clone(ceiling),
+		id:                pr.intent.intentID,
+		requestID:         pr.id,
+		sessionID:         s.id,
+		principalID:       s.principal.ID(),
+		client:            s.client,
+		text:              pr.intent.text,
+		persistentMessage: pr.intent.text != "",
+		policy:            pr.intent.policy,
+		lifetimeLabel:     pr.intent.spec.lifetimeLabel,
+		accessDuration:    pr.intent.spec.accessDur,
+		maxLifetime:       pr.intent.spec.maxDur,
+		refreshable:       pr.intent.spec.refresh,
+		createdAt:         pr.createdAt,
+		approvedAt:        now,
+		sessionDeadline:   c.identityDeadlineLocked(s.principal, now),
+		approvedBy:        actorUsername,
+		approverGroups:    slices.Clone(actorGroups),
+		approverIssuer:    actorIssuer,
+		approverSub:       actorSub,
+		approvedCfg:       c.cfg,
+		approvedCeiling:   slices.Clone(ceiling),
+		ceiling:           slices.Clone(ceiling),
 
 		ctx:    itCtx,
 		cancel: itCancel,
@@ -863,6 +889,7 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 	s.history.activeManual = maps.Clone(before.activeManual)
 	if it.text != "" {
 		s.history.selectPolicy(0)
+		c.policyUserMessageLocked(s, now, now)
 	}
 	s.history.approved(it)
 	if err := c.writeStateLocked(true); err != nil {
@@ -886,9 +913,10 @@ func (c *memoryCore) installApprovedIntentLocked(s *sessionState, pr *pendingReq
 		"request", pr.id,
 		"actor", actorUsername,
 		"client", s.client,
-		"lifetime", grantval.FormatLifetime(it.accessDuration),
-		"refresh", it.refreshable,
-		"expires_at", expiresAt.UTC().Format(time.RFC3339Nano),
+	}
+	if !expiresAt.IsZero() {
+		auditArgs = append(auditArgs, "lifetime", grantval.FormatLifetime(it.accessDuration),
+			"refresh", it.refreshable, "expires_at", expiresAt.UTC().Format(time.RFC3339Nano))
 	}
 	if it.maxLifetime > 0 {
 		auditArgs = append(auditArgs,
@@ -1314,10 +1342,15 @@ func (c *memoryCore) installAutoIntentGrantLocked(s *sessionState, ps pairWithSp
 		ctx:                gCtx,
 		cancel:             gCancel,
 	}
+	if !meta.manual && !g.opens() {
+		g.activity = &s.history.activity
+		g.lifetime = grantval.PolicyLifetime
+	} else {
+		c.scheduleGrantExpiryLocked(g, now)
+	}
 	s.grants[grantID] = g
 	s.grantOrder = append(s.grantOrder, grantID)
 	c.indexGrantLocked(s, g)
-	c.scheduleGrantExpiryLocked(g, now)
 	s.lastUsedAt.record(now)
 
 	args := []any{

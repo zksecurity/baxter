@@ -23,6 +23,8 @@ type savedSession struct {
 	Leaf     []byte
 	Deadline time.Time
 	Intents  []savedIntent
+	// A bound enrollment can renew after a gap between certificates.
+	Agent, PrincipalID string
 }
 type savedApproval struct {
 	ID, Actor, Issuer, Subject, Lifetime string
@@ -39,19 +41,50 @@ type savedIntent struct {
 	Recorded      bool
 	Created       time.Time
 	Deadline      time.Time
+	// Absent in older snapshots. Never extend a time-limited approval
+	// that the user reviewed before upgrading.
+	PersistentMessage bool `json:",omitempty"`
+}
+
+func (it *intentState) saved() savedIntent {
+	return savedIntent{
+		savedApproval: savedApproval{
+			ID: it.id, Actor: it.approvedBy, Issuer: it.approverIssuer, Subject: it.approverSub,
+			Groups: it.approverGroups, Approved: it.approvedAt, Used: it.lastUsedAt.at(),
+			Lifetime: it.lifetimeLabel, Duration: it.accessDuration, Maximum: it.maxLifetime, Refresh: it.refreshable,
+		},
+		Request: it.requestID, Text: it.text, Policy: it.policy, PolicyVersion: it.policyVersion,
+		Recorded: true, Created: it.createdAt, Deadline: it.sessionDeadline, PersistentMessage: it.persistentMessage,
+	}
+}
+
+func (v savedIntent) messageOnly() savedIntent {
+	v.Policy, v.PolicyVersion, v.Lifetime = "", 0, ""
+	v.Duration, v.Maximum, v.Refresh, v.Used = 0, 0, false, time.Time{}
+	return v
+}
+
+func (c *memoryCore) savedSessionLocked(s *sessionState) savedSession {
+	row := savedSession{Deadline: s.deadline}
+	if s.principal.ExternalID() != "" {
+		row.Agent, row.PrincipalID = s.principal.Name(), s.principal.ID()
+	}
+	for _, id := range s.intentOrder {
+		it := s.intents[id]
+		if !it.revoked && it.approvedBy != "" && it.approvedCfg != nil && it.approvedCfg.PolicyDigest() == c.cfg.PolicyDigest() {
+			row.Intents = append(row.Intents, it.saved())
+		}
+	}
+	return row
 }
 
 func (c *memoryCore) snapshotLocked() []savedSession {
 	var out []savedSession
+	for _, row := range c.dormantMessages {
+		out = append(out, row)
+	}
 	for _, s := range c.active {
-		row := savedSession{Deadline: s.deadline}
-		for _, id := range s.intentOrder {
-			it := s.intents[id]
-			if it.revoked || it.approvedBy == "" || it.approvedCfg == nil || it.approvedCfg.SourceDigest() != c.cfg.SourceDigest() {
-				continue
-			}
-			row.Intents = append(row.Intents, savedIntent{savedApproval{it.id, it.approvedBy, it.approverIssuer, it.approverSub, it.lifetimeLabel, it.approverGroups, it.approvedAt, it.lastUsedAt.at(), it.accessDuration, it.maxLifetime, it.refreshable}, it.requestID, it.text, it.policy, it.policyVersion, true, it.createdAt, it.sessionDeadline})
-		}
+		row := c.savedSessionLocked(s)
 		if len(row.Intents) > 0 {
 			row.Leaf = s.principal.LeafDER()
 			if obs, ok := c.observedLeaves[s.principal.ID()]; ok && obs.maxExpiry.Equal(s.maxLeafExpiry) {
@@ -61,6 +94,31 @@ func (c *memoryCore) snapshotLocked() []savedSession {
 		}
 	}
 	return out
+}
+
+// Keep only the user's messages while a bound enrollment has no live leaf.
+// The original principal must authenticate again before they are available.
+func (c *memoryCore) keepMessagesLocked(row savedSession, now time.Time) {
+	if row.PrincipalID == "" || c.names == nil {
+		return
+	}
+	enrollment, ok := c.names.LookupEnrollment(row.Agent)
+	if !ok || enrollment.PrincipalID != row.PrincipalID {
+		return
+	}
+	kept := savedSession{Agent: row.Agent, PrincipalID: row.PrincipalID}
+	for _, v := range row.Intents {
+		if v.PersistentMessage && now.Before(v.Deadline) {
+			kept.Intents = append(kept.Intents, v.messageOnly())
+			kept.Deadline = earliestDeadline(kept.Deadline, v.Deadline)
+		}
+	}
+	if len(kept.Intents) != 0 {
+		if c.dormantMessages == nil {
+			c.dormantMessages = make(map[string]savedSession)
+		}
+		c.dormantMessages[row.PrincipalID] = kept
+	}
 }
 
 // Include the effective signer and identity even when the configuration
@@ -101,7 +159,7 @@ func (c *memoryCore) importApprovals(tx *database.Tx, data []byte) error {
 }
 
 func (c *memoryCore) writeApprovals(tx *database.Tx, rows []savedSession) error {
-	data, err := tx.Encode("approvals", savedApprovals{c.approvalDigestLocked(c.cfg.SourceDigest()), rows})
+	data, err := tx.Encode("approvals", savedApprovals{c.approvalDigestLocked(c.cfg.PolicyDigest()), rows})
 	if err != nil {
 		return err
 	}
@@ -118,7 +176,10 @@ func (c *memoryCore) loadApprovals(tx *database.Tx) error {
 	if err := tx.Decode("approvals", data, &saved); err != nil {
 		return errors.New("database: cannot authenticate approvals")
 	}
-	if saved.Configuration != c.approvalDigestLocked(c.cfg.SourceDigest()) {
+	// Earlier snapshots bind the exact source. Accept those only when the
+	// same source is still configured, then rewrite them in the new format.
+	if saved.Configuration != c.approvalDigestLocked(c.cfg.PolicyDigest()) &&
+		saved.Configuration != c.approvalDigestLocked(c.cfg.SourceDigest()) {
 		if len(saved.Sessions) > 0 {
 			c.queueWarnLocked("approval_snapshot_rejected")
 			// Clear incompatible approvals only after activation succeeds.
@@ -152,9 +213,10 @@ func (c *memoryCore) restoreApprovals(service *enroll.Service) error {
 		return ErrClosed
 	}
 	now := c.now().UTC()
-	for i, peer := range peers {
-		row := rows[i]
-		if !now.Before(row.Deadline) {
+	for i, row := range rows {
+		peer, ok := peers[i]
+		if !ok || !now.Before(row.Deadline) {
+			c.keepMessagesLocked(row, now)
 			continue
 		}
 		s, err := c.startSlotLocked(Identity{core: c, peer: peer}, now, slotForGrant)
@@ -175,13 +237,14 @@ func (c *memoryCore) restoreApprovals(service *enroll.Service) error {
 	return c.writeStateLocked(true)
 }
 
-func (c *memoryCore) restoreIntentLocked(s *sessionState, v savedIntent, now time.Time) {
+func (c *memoryCore) restoredIntentLocked(s *sessionState, v savedIntent, now time.Time) *intentState {
 	ceiling := ceilingOf(c.cfg, v.Text, v.Policy, s.client, v.Actor, v.Groups)
 	if len(ceiling) == 0 {
-		return
+		return nil
 	}
 	it := &intentState{id: v.ID, requestID: v.Request, sessionID: s.id, principalID: s.principal.ID(), client: s.client, text: v.Text, policy: v.Policy,
-		lifetimeLabel: v.Lifetime, accessDuration: v.Duration, maxLifetime: v.Maximum, refreshable: v.Refresh, createdAt: v.Created, approvedAt: v.Approved, sessionDeadline: earliestDeadline(v.Deadline, c.identityDeadlineLocked(s.principal, now)),
+		persistentMessage: v.PersistentMessage,
+		lifetimeLabel:     v.Lifetime, accessDuration: v.Duration, maxLifetime: v.Maximum, refreshable: v.Refresh, createdAt: v.Created, approvedAt: v.Approved, sessionDeadline: earliestDeadline(v.Deadline, c.identityDeadlineLocked(s.principal, now)),
 		approvedBy: v.Actor, approverGroups: v.Groups, approverIssuer: v.Issuer, approverSub: v.Subject, approvedCfg: c.cfg, approvedCeiling: ceiling, ceiling: ceiling}
 	if !v.Used.IsZero() {
 		it.lastUsedAt.record(v.Used)
@@ -189,15 +252,29 @@ func (c *memoryCore) restoreIntentLocked(s *sessionState, v savedIntent, now tim
 	it.ctx, it.cancel = newGrantContext(s.ctx)
 	if !it.isLive(now) {
 		it.cancel()
+		if it.persistentMessage && it.policy != "" {
+			return c.restoredIntentLocked(s, v.messageOnly(), now)
+		}
+		return nil
+	}
+	return it
+}
+
+func (c *memoryCore) restoreIntentLocked(s *sessionState, v savedIntent, now time.Time) {
+	it := c.restoredIntentLocked(s, v, now)
+	if it == nil {
 		return
+	}
+	if it.text != "" {
+		c.policyUserMessageLocked(s, it.approvedAt, now)
 	}
 	if s.intents == nil {
 		s.intents = map[string]*intentState{}
 	}
 	s.intents[it.id] = it
 	if v.Recorded {
-		it.policyVersion = v.PolicyVersion
-		if it.policyVersion > 0 {
+		if it.policy != "" && v.PolicyVersion > 0 {
+			it.policyVersion = v.PolicyVersion
 			s.history.keepManual(it.policyVersion)
 		}
 	} else {

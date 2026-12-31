@@ -10,6 +10,10 @@ import (
 // agent asks for and what an operator configures as a default or maximum.
 const MaxLifetime = 365 * 24 * time.Hour
 
+// PolicyLifetime labels decisions that follow the policy agent's shared
+// inactivity deadline. It is an output value only, never a request option.
+const PolicyLifetime = "policy"
+
 // ParseLifetime parses a finite grant lifetime: a Go duration ("30m",
 // "2h30m") or whole or fractional days ("7d", "1.5d"). It reports false
 // unless the result is positive and at most MaxLifetime.

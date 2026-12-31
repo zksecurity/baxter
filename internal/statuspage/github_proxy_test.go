@@ -59,9 +59,10 @@ func TestAgentGitHubRequests(t *testing.T) {
 	now := identity.EnrolledAt
 	end := now.Add(6 * time.Hour)
 	s := credservice.SessionView{
-		Identity: identity, ID: "current", Intents: []credservice.IntentView{
+		Identity: identity, ID: "current", HasLivePolicy: true, PolicyPauseAt: now.Add(24 * time.Hour),
+		Intents: []credservice.IntentView{
 			{ID: "manual", PolicyVersion: 1, AccessDuration: 6 * time.Hour, ExpiresAt: end},
-			{ID: "message", Text: "Read issues", AccessDuration: time.Hour, ExpiresAt: now.Add(time.Hour)},
+			{ID: "message", Text: "Read issues"},
 		},
 	}
 	add := func(id, perm, call, write string) {
@@ -79,7 +80,9 @@ func TestAgentGitHubRequests(t *testing.T) {
 	add("b", "sign:commit", "", "")
 	s.Grants[1].AutoIntentID = "message"
 	s.Grants[1].ManualPolicy = false
-	s.Grants[1].ExpiresAt = now.Add(time.Hour)
+	s.Grants[1].Lifetime = "policy"
+	s.Grants[1].AccessDuration = 0
+	s.Grants[1].ExpiresAt = s.PolicyPauseAt
 	add("c", githubpolicy.PermPullRequestsWrite, "dev → main", "gh.pr.create")
 	add("d", githubpolicy.PermAPI, "GET api.github.com/repos/acme/widgets/pulls/247", "")
 	add("e", githubpolicy.PermGraphQL, "query viewer.repositories.nodes.name", "")
@@ -89,8 +92,8 @@ func TestAgentGitHubRequests(t *testing.T) {
 	expectPage(t, r, http.StatusOK, []string{
 		">Manual</a>", ">Auto</a>", ">Open PR</span>", "dev → main", "api.github.com</bdi>",
 		"query</span> <bdi>viewer<wbr>.repositories<wbr>.nodes<wbr>.name", `name="grant_id" value="a"`, `name="grant_id" value="d"`,
-		"Expires 2026-12-06 15:12 UTC", "Expires 2026-12-06 10:12 UTC",
-	}, []string{"Approved Intent", "Approved Message", "Manual Policy", "Can approve", "Permission Details Unavailable", "59.995s", "PR:Write"})
+		"Expires 2026-12-06 15:12 UTC", "Policy pauses 2026-12-07 09:12 UTC if unused",
+	}, []string{"Expires 2026-12-07", "Lifetime Unavailable", "Approved Intent", "Approved Message", "Manual Policy", "Can approve", "Permission Details Unavailable", "59.995s", "PR:Write"})
 	body := r.Body.String()
 	for _, heading := range []string{"<strong>GitHub</strong>", "<strong>API Requests</strong>", "<strong>GraphQL</strong>"} {
 		if strings.Count(body, heading) != 1 {

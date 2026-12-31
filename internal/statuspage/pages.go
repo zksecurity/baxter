@@ -195,6 +195,26 @@ type grantTerm struct {
 	EndsBy string
 }
 
+func activeGrantTerm(grant credservice.GrantView) grantTerm {
+	// The agent has one pause time for the whole automatic policy.
+	if grant.Lifetime == grantval.PolicyLifetime {
+		return grantTerm{}
+	}
+	term := grantTerm{Lifetime: grantLifetime(grant.Lifetime, grant.AccessDuration, grant.Refreshable, grant.MaxLifetime)}
+	if !grant.ExpiresAt.IsZero() {
+		term.ExpiresAt = displayDate(grant.ExpiresAt)
+		// Show the remaining approval by its deadline, without a different
+		// subsecond duration for each decision.
+		if grant.AutoIntentID != "" && !grant.Refreshable {
+			term.Lifetime = lifetimeView{}
+		}
+	}
+	if grant.Refreshable && grant.Deadline.After(grant.ExpiresAt) {
+		term.EndsBy = displayDate(grant.Deadline)
+	}
+	return term
+}
+
 type grantAction struct {
 	Risk         *grantRisk
 	IntentAnchor string
@@ -524,7 +544,7 @@ func (v *permissionListView) groupGitHub() {
 func (v permissionListView) RowAside(term grantTerm, grant *grantAction) asideContext {
 	meta := v.GrantMeta(grant)
 	showMeta := grant != nil && (meta.ShowApprover || grant.LastUsedAt != "")
-	showTerm := v.SharedTerm == nil || term != *v.SharedTerm
+	showTerm := term != (grantTerm{}) && (v.SharedTerm == nil || term != *v.SharedTerm)
 	return asideContext{
 		ShowMeta:  showMeta,
 		Meta:      meta,
@@ -747,8 +767,9 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		if view.Intent.IntentID == "" || strings.TrimSpace(view.Intent.Text+view.Intent.Policy) == "" {
 			return data, approvalDetailsMissing
 		}
-		term := grantTerm{
-			Lifetime: grantLifetime("", view.Intent.Lifetime, view.Intent.Refresh, view.Intent.MaxLifetime),
+		var term grantTerm
+		if view.Intent.Policy != "" {
+			term.Lifetime = grantLifetime("", view.Intent.Lifetime, view.Intent.Refresh, view.Intent.MaxLifetime)
 		}
 		data.Intent = &intentApproveView{
 			Text:   view.Intent.Text,
@@ -892,7 +913,7 @@ func sharedTermAndApprover(inputs []permissionInput) (*grantTerm, *grantAction) 
 				break
 			}
 		}
-		if same {
+		if same && first != (grantTerm{}) {
 			sharedTerm = &first
 		}
 	}
@@ -1426,18 +1447,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 		inputs := make([]permissionInput, 0, len(identity.Grants))
 		itemIdx := 0
 		for _, grant := range identity.Grants {
-			term := grantTerm{Lifetime: grantLifetime(grant.Lifetime, grant.AccessDuration, grant.Refreshable, grant.MaxLifetime)}
-			if !grant.ExpiresAt.IsZero() {
-				term.ExpiresAt = displayDate(grant.ExpiresAt)
-				// A policy grants the remainder of an approval. Display the
-				// actual deadline instead of a different subsecond duration per use.
-				if grant.AutoIntentID != "" && !grant.Refreshable {
-					term.Lifetime = lifetimeView{}
-				}
-			}
-			if grant.Refreshable && grant.Deadline.After(grant.ExpiresAt) {
-				term.EndsBy = displayDate(grant.Deadline)
-			}
+			term := activeGrantTerm(grant)
 			autoConf := ""
 			if grant.AutoConfidence != nil {
 				autoConf = fmt.Sprintf("%.2f", *grant.AutoConfidence)
@@ -1534,9 +1544,10 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 		summary := agentSummary(identity)
 		approvals := make([]activeApprovalView, 0, len(identity.Intents))
 		for intentIdx, it := range identity.Intents {
-			term := grantTerm{
-				Lifetime:  grantLifetime(it.Lifetime, it.AccessDuration, it.Refreshable, it.MaxDuration),
-				ExpiresAt: displayDate(it.ExpiresAt),
+			var term grantTerm
+			if !it.ExpiresAt.IsZero() {
+				term.Lifetime = grantLifetime(it.Lifetime, it.AccessDuration, it.Refreshable, it.MaxDuration)
+				term.ExpiresAt = displayDate(it.ExpiresAt)
 			}
 			if it.Refreshable && it.Deadline.After(it.ExpiresAt) {
 				term.EndsBy = displayDate(it.Deadline)
@@ -1555,7 +1566,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				Lifetime:      it.Lifetime,
 				Term:          term,
 				ApprovedBy:    it.ApprovedBy,
-				ExpiresAt:     displayDate(it.ExpiresAt),
+				ExpiresAt:     term.ExpiresAt,
 				CanManage:     data.CanRevokeAll || it.OwnedByActor,
 			})
 		}

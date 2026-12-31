@@ -16,8 +16,8 @@ import (
 	"github.com/zksecurity/baxter/internal/termtext"
 )
 
-// An agent can ask for a policy in Datalog, which a person approves (bx request --policy). It is
-// kept like an intent, and has the same lifetime and end. Baxter runs it on each request that no
+// An agent can ask for a policy in Datalog, which a person approves (bx request --policy).
+// Its lifetime applies only to the policy. Baxter runs it on each request that no
 // grant covers, before a model is asked, and gives no more than its approver could give.
 
 // maxPoliciesPerIdentity limits the policies that an agent can have next to its intent.

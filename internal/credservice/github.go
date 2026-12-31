@@ -460,6 +460,9 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 			}
 			if admitPush {
 				admission, err = c.admitsPushLocked(ctx, s, pair)
+				if err == nil && !admission.allowed && admission.by == nil && admission.intent {
+					err = c.checkPushActivityLocked(ctx, s, pair)
+				}
 				intentEligible = admission.gives()
 			} else {
 				var v verdict
@@ -555,7 +558,9 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 				bind := func(it *intentState) {
 					result.GrantDone = append(result.GrantDone, it.ctx.Done())
 					result.grantCtxs = append(result.grantCtxs, it.ctx)
-					result.ExpiresAt = earliestDeadline(result.ExpiresAt, it.expiry())
+					if admission.by != nil || !it.persistentMessage {
+						result.ExpiresAt = earliestDeadline(result.ExpiresAt, it.expiry())
+					}
 				}
 				switch {
 				case admission.allowed:
@@ -565,6 +570,10 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 					}
 					bind(admission.by)
 				case admission.intent:
+					if !s.history.activity.active(now) {
+						return nil, c.missingGrantLocked(s, []grants.Pair{pair})
+					}
+					result.ExpiresAt = earliestDeadline(result.ExpiresAt, s.history.activity.PauseAt)
 					for _, it := range s.intents {
 						if it.text != "" && it.isLive(now) {
 							bind(it)
@@ -611,15 +620,11 @@ func (c *memoryCore) authorizeWithRepo(ctx context.Context, pairs []grants.Pair,
 		c.pruneSessionLocked(s, now)
 		return nil, c.missingGrantLocked(s, missingPost)
 	}
-	if countsAsUse(ctx) {
-		if admitPush {
-			for _, g := range matchedGrants {
-				g.use(s, now)
-			}
-		} else {
-			for _, pair := range pairs {
-				c.usePairLocked(s, pair, now, id, operationFrom(ctx))
-			}
+	// Negotiation may match a cached grant for any ref in the repository.
+	// Only the subsequent check of all submitted refs counts as a push.
+	if !admitPush && countsAsUse(ctx) {
+		for _, pair := range pairs {
+			c.usePairLocked(s, pair, now, id, operationFrom(ctx))
 		}
 	}
 	first.ExpiresAt = s.deadline

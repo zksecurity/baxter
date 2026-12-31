@@ -26,27 +26,17 @@ func isInteractiveTerminal(r io.Reader) bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
-var intentFlagSpecs = []flagSpec{
-	{name: "lifetime", kind: flagString},
-	{name: "refresh", kind: flagBool},
-}
-
 func printIntentUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  bx intent [--lifetime <duration>] [--refresh[=<bool>]] <text>")
-	fmt.Fprintln(w, "  bx intent [--lifetime <duration>] [--refresh[=<bool>]] < plan.md")
+	fmt.Fprintln(w, "  bx intent <text>")
+	fmt.Fprintln(w, "  bx intent < plan.md")
 	fmt.Fprintln(w, "  bx intent list")
 	fmt.Fprintln(w, "  bx intent rm <intent_id>")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "An approved message joins this agent's earlier instructions. Removing one")
-	fmt.Fprintln(w, "approved message from the CLI withdraws them all. The owner can remove")
-	fmt.Fprintln(w, "a single message in the UI. Policy-only approvals can be removed separately.")
-	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Options:")
-	fmt.Fprintln(w, "  --lifetime <value>      Rarely needed: lifetime instead of the configured terms:")
-	fmt.Fprintln(w, "                          default, or a duration (e.g. 30m, 2h, 7d) within the maximum lifetime")
-	fmt.Fprintln(w, "  --refresh[=<bool>]      Rarely needed: restart the lifetime on each use")
-	fmt.Fprintln(w, "                          (default: true when the effective lifetime has an idle timeout)")
+	fmt.Fprintln(w, "Approved messages stay with this agent until withdrawn. A new user")
+	fmt.Fprintln(w, "message in chat or through bx intent resumes a paused automatic policy.")
+	fmt.Fprintln(w, "Removing an approved message from the CLI withdraws them all.")
+	fmt.Fprintln(w, "The owner can remove one message in the UI.")
 }
 
 func runIntent(ctx context.Context, args []string, opts cliOptions) exitCode {
@@ -59,7 +49,7 @@ func runIntent(ctx context.Context, args []string, opts cliOptions) exitCode {
 		}
 	}
 
-	pf, errMsg, ok := parseInterspersedFlags(args, intentFlagSpecs)
+	pf, errMsg, ok := parseInterspersedFlags(args, nil)
 	if !ok {
 		fmt.Fprintf(opts.stderr, "bx intent: %s; run \"bx intent --help\" for usage\n", errMsg)
 		return exitUsage
@@ -150,8 +140,8 @@ func submitIntent(ctx context.Context, name string, pf parsedFlags, in gwclient.
 	}
 	if res.Lifetime != "" {
 		fmt.Fprintf(&outBuf, "lifetime: %s\n", gwclient.SanitizeDisplayText(res.Lifetime))
+		fmt.Fprintf(&outBuf, "refresh: %t\n", res.Refresh)
 	}
-	fmt.Fprintf(&outBuf, "refresh: %t\n", res.Refresh)
 	if res.MaxLifetime != "" {
 		fmt.Fprintf(&outBuf, "max_lifetime: %s\n", gwclient.SanitizeDisplayText(res.MaxLifetime))
 	}
@@ -202,14 +192,13 @@ func runIntentList(ctx context.Context, args []string, opts cliOptions) exitCode
 			if it.Status == gwclient.RequestStatePending {
 				expKey = "approval_expires_at"
 			}
-			line := fmt.Sprintf("%s status=%s lifetime=%s refresh=%t %s=%s",
-				gwclient.SanitizeDisplayText(it.ID),
-				gwclient.SanitizeDisplayText(string(it.Status)),
-				gwclient.SanitizeDisplayText(it.Lifetime),
-				it.Refresh,
-				expKey,
-				it.ExpiresAt.UTC().Format(time.RFC3339),
-			)
+			line := fmt.Sprintf("%s status=%s", gwclient.SanitizeDisplayText(it.ID), gwclient.SanitizeDisplayText(string(it.Status)))
+			if it.Lifetime != "" {
+				line += fmt.Sprintf(" lifetime=%s refresh=%t", gwclient.SanitizeDisplayText(it.Lifetime), it.Refresh)
+			}
+			if !it.ExpiresAt.IsZero() {
+				line += fmt.Sprintf(" %s=%s", expKey, it.ExpiresAt.UTC().Format(time.RFC3339))
+			}
 			if it.MaxLifetime != "" {
 				line += fmt.Sprintf(" max_lifetime=%s", gwclient.SanitizeDisplayText(it.MaxLifetime))
 			}

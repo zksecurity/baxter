@@ -287,7 +287,7 @@ Choose either source or both.
 
 - `intents: true` lets the agent propose a message with `bx intent`. The
   owner must approve its exact text. Approved messages accumulate and
-  stay available for later policy updates until withdrawn or expired.
+  stay available for later policy updates until withdrawn.
   With only intents enabled, Baxter never reads a conversation.
 - `t3` reads a conversation through T3's MCP service or a local Unix bridge.
   A conversation-only installation can omit `intents`.
@@ -306,6 +306,7 @@ clients:
 policy-agent:
   api-key: REPLACE_ME
   intents: true
+  idle: 24h
   # t3:
   #   client: build
   #   endpoint: https://t3.example.net/mcp
@@ -321,6 +322,30 @@ update its policy when another request needs consideration. A refused
 operation remains refused unless a later evaluation permits it. The model
 cannot change the client policy. The owner's History page records
 messages by source, requests and resulting policies for the live session.
+
+### Pausing an idle policy
+
+By default, an automatic policy pauses after 24 hours without a new user
+message or a successful use of that policy. Every decision under the same
+policy shares this clock. For example, if the policy allows both reading
+issues and signing commits, reading an issue also keeps the signing
+decision active. The Agents page shows when the policy will pause if unused.
+
+Set `policy-agent.idle` to a positive Go duration or a number of days
+(for example `2d`), up to `365d`.
+Reloading applies the new interval from the last activity. Increasing it
+cannot revive a policy whose deadline has already passed.
+
+After a pause, write a message in the connected conversation or approve
+a new message from `bx intent`. Baxter checks for new instructions on the
+next request. Agent replies, retries and gateway restarts cannot resume the
+policy. Pausing keeps the conversation and its summaries.
+
+`requests.expiry` limits how long a draft waits for review. Approved
+messages have no timer. `lifetimes.idle` and `lifetimes.max` apply to
+manually approved Datalog and grants from direct client rules. They do
+not shorten or extend the automatic policy. Issued credentials retain
+their own expiry even when the policy stays active.
 
 ### Policy agent guidance
 

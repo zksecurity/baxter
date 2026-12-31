@@ -33,6 +33,7 @@ type savedTimeline struct {
 	Seen          [][32]byte
 	Configuration [32]byte
 	Summary       convscope.SummaryCheckpoint
+	Activity      policyActivity
 	CursorVersion uint64
 	HasCursor     bool
 }
@@ -47,7 +48,7 @@ func eventLabel(id string, key uint64, revision int) string {
 
 func (h *policyTimeline) save(tx *database.Tx, config [32]byte) error {
 	state := savedTimeline{Agent: h.Agent, Client: h.Client, Sequence: h.Sequence, Revision: h.revision, Truncated: h.Truncated,
-		Seen: slices.Collect(maps.Keys(h.seen)), Summary: h.summary, Configuration: config,
+		Seen: slices.Collect(maps.Keys(h.seen)), Summary: h.summary, Activity: h.activity, Configuration: config,
 		CursorVersion: h.cursorVersion, HasCursor: h.cursor.ThreadID != ""}
 	for _, e := range h.Events {
 		state.Keys = append(state.Keys, e.Key)
@@ -183,7 +184,9 @@ func (c *memoryCore) readTimelineLocked(id string, resume bool) (policyTimeline,
 			h.seen[digest] = struct{}{}
 		}
 		h.cursorVersion = state.CursorVersion
-		if state.Configuration == c.cfg.SourceDigest() {
+		h.activity = state.Activity
+		sameConfig := state.Configuration == c.cfg.PolicyDigest() || state.Configuration == c.cfg.SourceDigest()
+		if sameConfig {
 			h.summary = state.Summary
 			if resume && state.HasCursor {
 				var blob []byte
@@ -227,7 +230,7 @@ func (c *memoryCore) readTimelineLocked(id string, resume bool) (policyTimeline,
 			return errHistory
 		}
 		h.committed()
-		if resume && state.Configuration != c.cfg.SourceDigest() && state.HasCursor {
+		if resume && !sameConfig && state.HasCursor {
 			// A configuration change may have replaced the T3 source.
 			// Drop the old payload even if the next request is intent-only.
 			h.cursorDirty = true

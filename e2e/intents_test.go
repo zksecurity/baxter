@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/zksecurity/baxter/internal/config"
+	"github.com/zksecurity/baxter/internal/gwclient"
 	"github.com/zksecurity/baxter/internal/testfixture/agekey"
 	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 )
@@ -392,7 +393,7 @@ clients:
 	}
 
 	// Approve a message, then let a later tag request update the policy.
-	intentRes := runGW(wsDir, nil, "intent", "--lifetime", "2h", "Sign release commit and tag")
+	intentRes := runGW(wsDir, nil, "intent", "Sign release commit and tag")
 	if intentRes.code != 10 {
 		t.Fatalf("bx intent: %+v", intentRes)
 	}
@@ -438,5 +439,30 @@ clients:
 	}
 	if verify := runCommand(t, repoDir, env, "git", "verify-tag", "v0.4.0-test"); verify.code != 0 {
 		t.Fatalf("git verify-tag: %+v", verify)
+	}
+
+	// Both signing decisions follow the amended policy. The fixture's
+	// one-hour grant limit must not appear on either of them.
+	got := runGW(wsDir, nil, "caps", "--full", "--json")
+	var caps gwclient.CapabilitiesResponse
+	if got.code != 0 || json.Unmarshal([]byte(got.out), &caps) != nil || len(caps.LiveGrants) != 2 ||
+		caps.Lifetimes.PolicyIdle != "1d" || caps.Lifetimes.Idle != "1h" {
+		t.Fatal("expected both signing decisions and separate policy and grant settings")
+	}
+	for _, g := range caps.LiveGrants {
+		if g.Lifetime != "policy" || g.AccessDuration != "" || g.MaxLifetime != "" || g.Deadline != nil ||
+			g.ExpiresAt == nil || !g.ExpiresAt.Equal(*caps.LiveGrants[0].ExpiresAt) {
+			t.Fatal("signing decisions do not share the policy deadline")
+		}
+	}
+	resp, err := ui.Get(f.uiOrigin + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	html, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || strings.Count(string(html), "Policy pauses ") != 1 ||
+		strings.Contains(string(html), "1h Idle") || strings.Contains(string(html), "Lifetime Unavailable") {
+		t.Fatal("Agents should display the shared pause time once")
 	}
 }

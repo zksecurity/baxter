@@ -53,6 +53,42 @@ func decideToken(t *testing.T, m *Manager, ctx context.Context, token, origin st
 	return use
 }
 
+func TestPolicyDecisionAndBearerDeadlines(t *testing.T) {
+	for _, idle := range []time.Duration{30 * time.Minute, 24 * time.Hour} {
+		t.Run(idle.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const task = "Read the API root."
+				const rule = `request("secret.use","openai","https://api.openai.com","GET","/").`
+				cfg := intentTestConfig(t, "https://policy.example")
+				cfg.PolicyAgent.Idle = new(config.Lifetime(idle))
+				cfg.Lifetimes.DerivedTTL = new(config.Duration(time.Hour))
+				testPolicy(cfg, "auto() :- "+rule)
+				client := &http.Client{Transport: policyTestResponse(policyResponse(task, "allow() :- "+rule))}
+				m := newTimingManager(t, cfg, WithDeciderHTTPClient(client))
+				defer m.Close()
+				peer, id := enrollTestPeer(t, m)
+				askPolicy(t, m, id, CreateIntentInput{Text: task})
+				ctx := forwardingContext(bearer.RequestContext(httptest.NewRequest(http.MethodGet, enrolled.Origin+"/", nil)), id)
+				b := controlResult[bearerOutput](t, control(m, t.Context(), peer, http.MethodPost, routeBearers,
+					`{"audience":"token/openai@https://api.openai.com"}`), http.StatusOK)
+				use := decideToken(t, m, ctx, b.Token, "https://api.openai.com")
+				end, err := use.ConfirmUse(ctx)
+				if err != nil || !end.Equal(time.Now().Add(time.Hour)) || use.DecidedCtx == nil {
+					t.Fatal("expected a one-hour bearer and a separate policy decision", err)
+				}
+				time.Sleep(min(idle, time.Hour))
+				synctest.Wait()
+				if (use.Ctx.Err() != nil) != (idle > time.Hour) || (use.DecidedCtx.Err() != nil) != (idle < time.Hour) {
+					t.Fatal("the earlier deadline must cancel only its own context")
+				}
+				if _, err := use.ConfirmUse(ctx); err == nil {
+					t.Fatal("access continued after a required authorization ended")
+				}
+			})
+		})
+	}
+}
+
 func TestTimingDerivedBearerFixedDeadline(t *testing.T) {
 	for _, test := range []struct {
 		name, lifetime string

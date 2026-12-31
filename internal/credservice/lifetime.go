@@ -115,6 +115,9 @@ func allowsAutoDecide(ctx context.Context) bool {
 }
 
 func (g *grantState) termLogArgs() []any {
+	if g.activity != nil {
+		return []any{"lifetime", grantval.PolicyLifetime}
+	}
 	lifetime := "requested"
 	switch {
 	case g.accessDuration == 0:
@@ -129,9 +132,8 @@ func (g *grantState) termLogArgs() []any {
 	return args
 }
 
-// lifetimesCapability describes cfg's grant lifetimes for agents: the idle
-// timeout (empty for fixed grants) and the maximum lifetime (the 365d limit
-// when none is set), Baxter-wide and per rule that sets its own.
+// The automatic policy can stay active past the idle and maximum
+// lifetimes of independently timed grants.
 func lifetimesCapability(cfg *config.Config, client string) LifetimesCapability {
 	idle := func(d time.Duration) string {
 		if d == 0 {
@@ -147,5 +149,8 @@ func lifetimesCapability(cfg *config.Config, client string) LifetimesCapability 
 	}
 	global := cfg.GatewayLifetime()
 	res := LifetimesCapability{Idle: idle(global.Idle), Max: maximum(global.Max)}
+	if cfg.HasIntentApprover(client) || cfg.HasConversation(client) {
+		res.PolicyIdle = grantval.FormatLifetime(cfg.PolicyAgent.EffectiveIdle())
+	}
 	return res
 }

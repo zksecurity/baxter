@@ -96,8 +96,7 @@ auto() :- request("gh.api", "GET", "api.github.com/user").`}},
 
 	identity := enrollGitHub(t, mgr)
 	created, err := mgr.CreateIntent(t.Context(), identity, credservice.CreateIntentInput{
-		Text:     instruction,
-		Lifetime: "1h",
+		Text: instruction,
 	})
 	if err != nil {
 		t.Fatalf("CreateIntent: %v", err)
@@ -436,8 +435,7 @@ auto() :- request("gh.read"). auto() :- request("gh.project.read").`}},
 			preGrantIDs = append(preGrantIDs, a.GrantID)
 		}
 		created, err := mgr.CreateIntent(t.Context(), identity, credservice.CreateIntentInput{
-			Text:     "Fix the crash in acme/widgets issue 1.",
-			Lifetime: "1h",
+			Text: "Fix the crash in acme/widgets issue 1.",
 		})
 		if err != nil {
 			t.Fatal(err)

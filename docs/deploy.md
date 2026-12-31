@@ -640,9 +640,17 @@ published release.
    [policy agent setup](setup.md#policy-agent) if agents should propose
    instructions or use a trusted conversation source.
 
-Owner-approved messages and reviewed policies can survive restart under
-the original enrollment, deadlines and configuration. Baxter restores
-policy history and conversation checkpoints separately. Live grants,
-generated policy authority, pending reviews and decision caches start
-empty. Stored secrets require a fresh policy check on use. Audit logs
-stay in the configured log directory or the in-memory ring.
+With the same configuration, owner-approved messages stay with the
+original enrollment across restarts. New messages have no timer. Messages
+approved with a deadline on an older version keep that deadline. Resuming
+a bound enrollment after certificate expiry restores its untimed messages
+without reviving manual policies. A change to `policy-agent.idle` alone
+preserves approvals saved by this version. When upgrading from an older
+version, start once with the original configuration before changing that
+interval. Older approval records require the exact original configuration.
+
+Baxter restores the automatic policy's idle deadline or paused state,
+policy history and conversation checkpoints. Live grants, generated policy
+authority, pending reviews and decision caches start empty. Stored secrets
+require a fresh policy check on use. Audit logs stay in the configured log
+directory or the in-memory ring.
