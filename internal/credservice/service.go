@@ -95,7 +95,7 @@ type memoryCore struct {
 	awsSigner         *aws.Signer
 	deciderHTTPClient *http.Client
 
-	intentPolicies decider.Decider // for decider-method: auto
+	policyAgents map[string]decider.Decider // keyed by the authenticated client
 
 	baseCtx    context.Context
 	cancelBase context.CancelFunc
@@ -396,9 +396,9 @@ func newMemoryCore(cfg *config.Config, log *auditlog.Logger, audit *auditEmitter
 		awsSigner:         aws.NewSigner(cfg.AWS, nowFn),
 		deciderHTTPClient: deciderHTTPClient,
 
-		intentPolicies: buildPolicyDecider(cfg, deciderHTTPClient),
-		baseCtx:        baseCtx,
-		cancelBase:     cancel,
+		policyAgents: buildPolicyAgents(cfg, deciderHTTPClient),
+		baseCtx:      baseCtx,
+		cancelBase:   cancel,
 
 		bearers:             make(map[[32]byte]*derivedBearer),
 		sessionsByID:        make(map[string]*sessionState),

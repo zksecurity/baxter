@@ -86,6 +86,12 @@ clients:
     # Optional maximum active enrollments for this client (default 128).
     # max-sessions: 128
 
+    # Optional guidance for this client only. Its Datalog policy still
+    # decides which requests reach the policy agent via auto().
+    # guidance: |
+    #   All commits must be signed. Signing the commits for a requested
+    #   change is part of that work. Signing tags needs a separate request.
+
     # An omitted policy denies all operations. To enable the example
     # below, uncomment the policy and configure policy-agent below.
     # policy: |
@@ -124,7 +130,7 @@ age-identity: |
   REPLACE_ME_PASSPHRASE_ENCRYPTED_AGE_IDENTITY
   -----END AGE ENCRYPTED FILE-----
 
-# Configure one or both sources. A client opts in with auto() rules.
+# Configure one or more sources. A client opts in with auto() rules.
 # An intent is an agent-drafted message that the owner must review.
 # An intents-only installation never requests a conversation.
 # A direct T3 connection permanently binds each thread to its first

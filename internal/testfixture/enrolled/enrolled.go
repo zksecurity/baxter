@@ -62,8 +62,9 @@ func Config(t testing.TB, cfg *config.Config, now time.Time) *config.Config {
 	cfg.Database = Database()
 	// Grant lifetime tests advance the clock by several days without running bx.
 	cfg.AgentIdentity.CertLifetime = config.Duration(7 * 24 * time.Hour)
+	client := cfg.Clients[Client]
 	cfg.Clients = map[string]config.ClientConfig{
-		Client: {TokenHash: config.HashClientToken(Token), MaxSessions: 10000, Policy: cfg.Clients[Client].Policy},
+		Client: {TokenHash: config.HashClientToken(Token), MaxSessions: 10000, Policy: client.Policy, Guidance: client.Guidance},
 	}
 	return cfg
 }

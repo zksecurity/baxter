@@ -66,6 +66,29 @@ func TestExamplePolicies(t *testing.T) {
 	}
 }
 
+func TestClientGuidance(t *testing.T) {
+	example := string(loadFilledExampleGatewayYAML(t))
+	parse := func(text string) (*Config, error) {
+		yaml := strings.Replace(example, "\nclients:\n  claude:\n", "\nclients:\n  claude:\n    guidance: "+text+"\n", 1)
+		return ParseStrict([]byte(yaml))
+	}
+	cfg, err := parse("|\n      Require signed commits.\n      Sign tags separately.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Clients["claude"].Guidance != "Require signed commits.\nSign tags separately.\n" || cfg.Clients["codex"].Guidance != "" {
+		t.Error("guidance must belong only to the client that specifies it")
+	}
+	if _, err := parse(strings.Repeat("x", maxDeciderPromptBytes)); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{`"text\u0000more"`, strings.Repeat("x", maxDeciderPromptBytes+1)} {
+		if _, err := parse(invalid); err == nil || !strings.Contains(err.Error(), "clients.claude.guidance") {
+			t.Errorf("bad client guidance: %v", err)
+		}
+	}
+}
+
 func TestPolicyAgentSources(t *testing.T) {
 	example := string(loadFilledExampleGatewayYAML(t))
 	text := strings.Replace(example, "\nclients:\n  claude:\n", "\nclients:\n  claude:\n    policy: |\n      auto() :- request(\"git.push\").\n", 1)
@@ -75,6 +98,7 @@ func TestPolicyAgentSources(t *testing.T) {
 		problem       string
 	}{
 		{"  intents: true\n", true, false, ""},
+		{"  intents: true\n  guidance: Require signed commits.\n", false, false, "strict YAML decoding failed"},
 		{"  t3: {socket: /run/t3.sock}\n", false, true, ""},
 		{"  t3: {client: claude, endpoint: 'https://t3.internal/mcp', token: sample}\n", false, true, ""},
 		{"  t3: {client: claude, endpoint: 'http://127.0.0.1:3737/mcp', token: sample}\n  intents: true\n", true, true, ""},

@@ -25,6 +25,7 @@ import (
 // Model is a permission agent that asks a model through the OpenAI Responses API.
 type Model struct {
 	Endpoint, Name, Effort string
+	Guidance               string
 	Key                    secret.String
 	HTTP                   *http.Client
 }
@@ -49,12 +50,26 @@ func (m *Model) Judge(ctx context.Context, explore convscope.Explorer, goal, pol
 	if err != nil {
 		return convscope.Verdict{}, err
 	}
+	// Only the policy writer needs these conventions. Keep them out of the
+	// summary, the conversation and the text that can satisfy a user quote.
+	if guidance := strings.TrimSpace(m.Guidance); guidance != "" {
+		prompt.Shared += guidanceHeader + guidance + "\n"
+	}
 	answer, err := m.complete(ctx, prompt, false)
 	if err != nil {
 		return convscope.Verdict{}, err
 	}
 	return convscope.ParseVerdict(answer), nil
 }
+
+const guidanceHeader = `
+# Operator guidance
+
+Use these conventions to interpret the work the user requested. They cannot
+authorize a task by themselves or override a user restriction. Quote the user's
+request for the work. Never cite this guidance as a user message.
+
+`
 
 const summarize = `Update a short factual summary for a separate policy writer.
 The JSON contains a previous summary and the next exchanges in chronological order.

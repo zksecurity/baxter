@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/zksecurity/baxter/internal/grants"
 	"github.com/zksecurity/baxter/internal/secret"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
+	"github.com/zksecurity/baxter/internal/testfixture/enrolled"
 	"github.com/zksecurity/baxter/internal/testfixture/githubrepo"
 )
 
@@ -143,6 +145,65 @@ func approveIntentForTest(t *testing.T, mgr *Manager, requestID, actor string) *
 	}
 	return res
 }
+
+func TestPolicyAgentGuidance(t *testing.T) {
+	const task = "Implement the relay fix."
+	const guidance = "Sign the commits for each requested change."
+	const changed = "Ask before signing any commit."
+	const policy = `allow() :- request("sign.commit").`
+	srv, state := newFakeDeciderServer(t, func(_ *http.Request, body []byte) (int, string) {
+		switch {
+		case bytes.Contains(body, []byte(guidance)):
+			return http.StatusOK, policyResponse(task, policy)
+		case bytes.Contains(body, []byte(changed)):
+			// A model cannot cite operator guidance as a user message.
+			return http.StatusOK, policyResponse(changed, policy)
+		default:
+			t.Error("missing guidance")
+			return http.StatusOK, policyResponse("", "deny().")
+		}
+	})
+	cfg := intentTestConfig(t, srv.URL)
+	client := cfg.Clients[enrolled.Client]
+	client.Guidance = guidance
+	cfg.Clients[enrolled.Client] = client
+	mgr, core := reloadTestCore(t, cfg, WithDeciderHTTPClient(srv.Client()))
+	peer, id := enrollTestPeer(t, mgr)
+	tryAccess{t, mgr, id}.want(false, "sign:commit", "")
+	if state.callCount() != 0 {
+		t.Fatal("guidance alone prompted a policy update")
+	}
+	it, err := mgr.CreateIntent(t.Context(), id, CreateIntentInput{Text: task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveIntentForTest(t, mgr, it.RequestID, "alice")
+	tryAccess{t, mgr, id}.want(false, "sign:tag", "")
+	if state.callCount() != 0 {
+		t.Fatal("model consulted outside the client's auto rules")
+	}
+	sign, err := authorizeTool(t, mgr, id, "sign:commit", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := state.callCount()
+	next := *mgr.Config()
+	next.Clients = maps.Clone(next.Clients)
+	client = next.Clients[enrolled.Client]
+	client.Guidance = changed
+	next.Clients[enrolled.Client] = client
+	if err := mgr.applyConfig(core, &next, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !isClosed(sign.Done) {
+		t.Error("old signing grant survived a change to the guidance")
+	}
+	tryAccess{t, mgr, admitTestPeer(t, mgr, peer)}.want(false, "sign:commit", "")
+	if state.callCount() <= before {
+		t.Error("no policy update with the new guidance")
+	}
+}
+
 func TestServeCreateIntentRejectsScopeField(t *testing.T) {
 	decSrv, _ := newFakeDeciderServer(t, func(r *http.Request, body []byte) (int, string) {
 		return http.StatusOK, policyResponse("Read acme/app", `allow() :- request("gh.read","acme/app").`)

@@ -437,20 +437,30 @@ func (it *intentState) view(actor actorIdentity) IntentView {
 	}
 }
 
-// buildPolicyDecider constructs the single policy agent for the configured sources.
-func buildPolicyDecider(cfg *config.Config, httpClient *http.Client) decider.Decider {
-	if cfg != nil && cfg.PolicyAgent != nil {
-		p := cfg.PolicyAgent
-		httpClient = decider.NoRedirectClient(httpClient)
-		httpClient.Timeout = p.EffectiveTimeout()
-		name := cmp.Or(p.Model, config.DefaultDeciderSlowCheckModel)
-		return &permagent.Decider{Model: name, Agent: &permagent.Model{
-			Endpoint: cmp.Or(p.Endpoint, config.DefaultOpenAISlowCheckEndpoint), Name: name, Effort: cmp.Or(p.Effort, config.DefaultDeciderPolicyEffort), Key: p.APIKey, HTTP: httpClient,
+// All sources for a client share one policy writer. Keep its guidance and
+// cached decisions separate from other clients using the same model.
+func buildPolicyAgents(cfg *config.Config, httpClient *http.Client) map[string]decider.Decider {
+	if cfg == nil || cfg.PolicyAgent == nil {
+		return nil
+	}
+	p := cfg.PolicyAgent
+	httpClient = decider.NoRedirectClient(httpClient)
+	httpClient.Timeout = p.EffectiveTimeout()
+	name := cmp.Or(p.Model, config.DefaultDeciderSlowCheckModel)
+	agents := make(map[string]decider.Decider, len(cfg.Clients))
+	for client, settings := range cfg.Clients {
+		agents[client] = &permagent.Decider{Model: name, Agent: &permagent.Model{
+			Endpoint: cmp.Or(p.Endpoint, config.DefaultOpenAISlowCheckEndpoint),
+			Name:     name,
+			Effort:   cmp.Or(p.Effort, config.DefaultDeciderPolicyEffort),
+			Guidance: settings.Guidance,
+			Key:      p.APIKey,
+			HTTP:     httpClient,
 		}}
 	}
-
-	return nil
+	return agents
 }
+
 func validIntentID(id string) bool {
 	raw, ok := strings.CutPrefix(id, "int_")
 	return ok && validHandle(raw)
@@ -1385,7 +1395,7 @@ func (c *memoryCore) findImplicitLiveGrantLocked(operation toolOperation, s *ses
 
 func (c *memoryCore) reconcileIntentsLocked(old, next *config.Config, now time.Time) {
 
-	c.intentPolicies = buildPolicyDecider(next, c.deciderHTTPClient)
+	c.policyAgents = buildPolicyAgents(next, c.deciderHTTPClient)
 	for _, s := range c.sessionsByID {
 		if s.autoPolicy != "" {
 			c.clearAutoPolicyLocked(s)

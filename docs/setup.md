@@ -322,6 +322,51 @@ operation remains refused unless a later evaluation permits it. The model
 cannot change the client policy. The owner's History page records
 messages by source, requests and resulting policies for the live session.
 
+### Policy agent guidance
+
+Give each site its own bootstrap client and put its conventions in
+`clients.<name>.guidance` beside its Datalog policy. Baxter uses the client
+bound at enrollment for every policy update, including updates from
+approved messages. A client without guidance gets the built-in instructions
+alone.
+
+For example, T3 treats signing as part of implementing a change. Hermes
+waits for the user to request signing explicitly.
+
+```yaml
+clients:
+  t3:
+    token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+    policy: |
+      auto() :- request("sign.commit").
+    guidance: |
+      All commits must be signed. Signing the commits for a requested
+      change is part of that work.
+  hermes:
+    token-hash: "sha256:0000000000000000000000000000000000000000000000000000000000000002"
+    policy: |
+      auto() :- request("sign.commit").
+    guidance: |
+      Only sign commits when the user explicitly asks for signing.
+policy-agent:
+  api-key: REPLACE_ME
+  intents: true
+  t3:
+    client: t3
+    endpoint: https://t3.example.net/mcp
+    token: REPLACE_ME
+```
+
+Replace both token hashes. The model receives only the current client's
+guidance alongside its built-in instructions. Keep credentials out of it.
+The limit is 16 KiB of plain text per client. Reloading after a change
+clears generated policies so the next evaluation uses the new guidance.
+
+Guidance helps the model interpret user requests. It cannot supply a user
+quote or change the client's Datalog rules. For mandatory human review,
+use `approval()` in place of `auto()`. A signing request identifies neither
+the repository nor the branch. Use Git's own settings to require signatures.
+
 ### Direct T3 connections
 
 Configure `client`, `endpoint` and `token` together. Use a dedicated

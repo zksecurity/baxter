@@ -14,7 +14,7 @@ import (
 )
 
 // PolicyAgentConfig selects which user messages the policy agent may read.
-// Neither source is implicit. Only a client rule deriving auto() consults it.
+// No source is implicit. Only a client rule deriving auto() consults it.
 type PolicyAgentConfig struct {
 	Intents           bool          `yaml:"intents,omitempty"`
 	T3                *T3Config     `yaml:"t3,omitempty"`
