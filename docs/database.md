@@ -1,7 +1,7 @@
 # Database migrations
 
 For installation, backups and recovery, follow the
-[operator upgrade guide](deploy.md#upgrading-from-v090-rc4-through-rc7).
+[operator upgrade guide](deploy.md#upgrading).
 This page describes changes to the on-disk format.
 
 ## Adding a migration

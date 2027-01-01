@@ -405,11 +405,12 @@ The saved T3 cursor and rolling summary can save work on that first
 decision. The source must still answer. See [long conversations](setup.md#long-conversations).
 
 Stored values, descriptions and references survive ordinary policy edits.
-Insertion and advancement of the per-agent reference counter commit
-together. The last deletion leaves the authenticated counters in place.
+Baxter reserves the credential name and stores the value in one transaction.
+Deleting a value leaves the name reserved. Imported numbered references
+keep their authenticated counters.
 A lock closes the database and clears the working keys and decrypted
 stored values. Restoring an older, internally consistent copy can still
-roll back revocations and counters. See [upgrade and recovery](deploy.md#database-setup-and-upgrade-from-v090-rc3).
+roll back revocations and counters. See [upgrade and recovery](deploy.md#upgrading).
 
 Audit logs are independent of SQLite. On unlock, the gateway can reload
 recent diagnostic records for `bx logs`. They never restore permissions,

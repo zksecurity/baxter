@@ -321,7 +321,9 @@ request facts and [helper documentation](policy-helpers.md). It can
 update its policy when another request needs consideration. A refused
 operation remains refused unless a later evaluation permits it. The model
 cannot change the client policy. The owner's History page records
-messages by source, requests and resulting policies for the live session.
+messages by source, requests and resulting policies for the enrollment.
+Open **History → Manage Approvals** to withdraw an approved message or
+a manual Datalog policy.
 
 ### Pausing an idle policy
 
@@ -329,7 +331,8 @@ By default, an automatic policy pauses after 24 hours without a new user
 message or a successful use of that policy. Every decision under the same
 policy shares this clock. For example, if the policy allows both reading
 issues and signing commits, reading an issue also keeps the signing
-decision active. The Agents page shows when the policy will pause if unused.
+decision active. The Agents page shows **Policy Paused** once the policy
+is inactive.
 
 Set `policy-agent.idle` to a positive Go duration or a number of days
 (for example `2d`), up to `365d`.

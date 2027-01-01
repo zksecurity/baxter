@@ -2,116 +2,20 @@
 
 Complete example configuration files live in [examples/baxter.yaml](../examples/baxter.yaml) and [examples/.sops.yaml](../examples/.sops.yaml).
 
-## Upgrading from v0.9.0-rc.4 through rc.7
+## Upgrading
 
-Stop Baxter and back up the state directory and matching configuration
-before upgrading. Keep the existing database key, instance and namespace.
-On unlock, Baxter verifies and converts the previous database in a single
-transaction. If conversion fails, the previous records stay intact.
-Older binaries cannot open the upgraded database. Use the matching
-pre-upgrade backup if a rollback is necessary before accepting new work.
+Choose the version running on your gateway. For a new installation,
+start with [Install the binary](#1-install-the-binary).
 
-Only tokenized secrets remain encrypted in SQLite. Human approvals, policy
-history, T3 messages, conversation summaries and last-use times are readable
-by anyone who can read the database. Keep the private state directory
-and backups restricted to the gateway operator. Review the
-[log settings](#keeping-the-log) as well.
-
-## Database setup and upgrade from v0.9.0-rc.3
-
-Every gateway needs a unique `database.encryption-key` in its encrypted
-configuration, even when agents never store secrets. Generate 32 random
-bytes once with `openssl rand -base64 32`. Put the base64 result in the
-following block, replacing the placeholder. The example SOPS rule
-encrypts this field. Do not mark the block as bootstrap data.
-
-```yaml
-database:
-  encryption-key: REPLACE_ME_DATABASE_KEY
-```
-
-Keep the key, instance name and namespace ID together in your recovery
-plan. A missing, malformed or incorrect key prevents unlock. Changing the
-key in the configuration does not rotate keys in an existing database.
-
-For a **new gateway**, follow the namespace initialization steps below.
-The first successful import converts the bootstrap snapshot to
-`baxter.db` in `agent-identity.name-state-dir`. Baxter owns this directory.
-Use a local filesystem, mode `0700` on the directory and `0600` on files.
-
-For an **existing gateway**, follow these steps.
-
-1. Stop Baxter. Record the output of `baxter verify-namespace` outside
-   the state volume. Make a protected, consistent copy of the complete
-   state directory and matching encrypted configuration.
-2. Add the two lines above at the top level. To carry over live human
-   approvals, keep every other decrypted byte and all policy helpers
-   unchanged, including whitespace. If `tokenized.v1` exists, retain its
-   original `tokenize.encryption-key`. Use a fresh database key.
-3. Upgrade the gateway and `bx`. Update scripts that create credentials
-   to supply a public name, for example `bx tokenize --name pg-username`.
-   Existing references keep working. At unlock, Baxter verifies and imports
-   the old namespace, stored secrets, reference counters and compatible
-   approvals. An unrelated configuration change or an unreadable rc.3
-   approval invalidates the old approval set. Review
-   `approval_snapshot_rejected` and approve again if necessary. A missing
-   or incorrect legacy secret key stops the import and leaves the original
-   files intact.
-4. Once the new database is durable, Baxter removes `snapshot.json`,
-   `approvals.v1` and `tokenized.v1`. A restart can finish interrupted
-   cleanup. Leave all files in place if unlock fails. Unexpected legacy
-   files alongside a completed database are an error.
-5. Check `bx caps` and the History link, then verify the expected
-   stored references. The legacy key is no longer used for storage.
-   Removing it later is a configuration edit that can invalidate human
-   approvals.
-
-Earlier binaries cannot read the database. For a rollback before resuming
-traffic, restore the complete matching pre-upgrade backup. After Baxter
-accepts new work, an old backup can revive revoked authority, restore a
-deleted secret or reissue a name or reference. Compare the independent
-namespace checkpoint before recovery. It covers the namespace only.
-Never delete a SQLite journal by hand, mix files from different snapshots
-or run two writers. Stop the gateway before copying its state.
-
-## Upgrading from v0.9.0-rc.2
-
-Direct T3 access is optional. Apply the database steps above as well.
-Upgrade both binaries before [enabling direct T3 access](setup.md#direct-t3-connections).
-After the first thread binding, rc.2 cannot read the enrollment snapshot.
-Keep the enrollment store and its checkpoints. See the
-[rc.3 release notes](../release-notes/v0.9.0-rc.3.md) for the upgrade details.
-
-## Upgrading to v0.9.0-rc.2
-
-Upgrade `baxter` and `bx` together and reinstall the agent skill. Preserve
-the encrypted state and key material. Review the
-[release notes](../release-notes/v0.9.0-rc.2.md) before writing state with
-the new version. Replace older permission sets with a `policy` under
-each client and choose a single `owner` matching the identity provider.
-An omitted policy denies every operation. Use the
-[configuration example](../examples/baxter.yaml) as a starting point.
-
-## Upgrading from v0.5
-
-Upgrade `baxter` and every `bx` together. The agent transport changed, so a
-v0.5 client cannot contact a v0.6 server to receive an upgrade message.
-
-1. Allow UDP from agent hosts to `listen.addr` (port 8443 in the example).
-   Keep `BX_ORIGIN` and `BX_SERVER_CERT` unchanged. The operator HTTPS
-   listener stays on TCP. Retire the old agent TCP and SSH listeners after
-   the switch.
-2. Remove the top-level `ssh` section and `agent.ssh-host`, `agent.ssh-port`
-   and `agent.known-hosts-path` from the configuration. Keep the upstream
-   keys and host pins in `boxes` and `github`, and the separate `signing` key.
-3. Review SSH rules. `ssh:box1:agent` now covers shell and file access.
-   Use `ssh:box1:agent:exec` for commands and shells or
-   `ssh:box1:agent:sftp` for file transfers. Install OpenSSH on agents
-   that use `bx ssh` or `bx scp`.
-4. Add the required database key as described above. Existing v0.5
-   tokenized values live only in memory and disappear at shutdown.
-5. Install the matching Linux binaries and refresh the agent skill. Unlock
-   Baxter and check connectivity from an agent with `bx status`.
+| Installed version | Guide to v0.9.0 |
+| --- | --- |
+| v0.9.0-rc.4 through rc.7 | [Upgrade the existing SQLite database](upgrades/v0.9.0-rc.4.md) |
+| v0.9.0-rc.3 | [Import the namespace, approvals and stored credentials](upgrades/v0.9.0-rc.3.md) |
+| v0.9.0-rc.2 | [Import state before connecting T3](upgrades/v0.9.0-rc.2.md) |
+| v0.9.0-rc.1 | [Move the global policy to individual clients](upgrades/v0.9.0-rc.1.md) |
+| v0.6 through v0.8 | [Replace permission groups and migrate stored credentials](upgrades/v0.8.md) |
+| v0.5 | [Switch agent connections to QUIC](upgrades/v0.5.md) |
+| v0.3.x | [Migrate the service, configuration and agent workspaces](upgrades/v0.3.x.md) |
 
 ## 1. Install the binary
 
@@ -310,7 +214,32 @@ age-keygen | age -p -a > baxter.age.asc
 
 Copy the public recipient (`age1pq1...` for a hybrid key or `age1...` for a classic key) printed by `age-keygen` into `.sops.yaml` and Baxter's `-allowed-recipients` flag. Paste the entire contents of `baxter.age.asc` into the `age-identity: |` block in your working YAML, indenting every line by two spaces. Store the passphrase in your password manager. The SOPS file contains this encrypted identity alongside the bootstrap settings.
 
-**Client CA and namespace.** Generate the client CA offline and initialize one durable namespace per managed Git namespace. Run namespace initialization as the baxter service account so it owns the state directory and snapshot files.
+### Database key
+
+Every gateway needs a unique `database.encryption-key` in its encrypted
+configuration, even when agents never store secrets. Generate 32 random
+bytes once with `openssl rand -base64 32`. Put the base64 result in the
+following block, replacing the placeholder. The example SOPS rule
+encrypts this field. Do not mark the block as bootstrap data.
+
+```yaml
+database:
+  encryption-key: REPLACE_ME_DATABASE_KEY
+```
+
+Keep the key, instance name and namespace ID together in your recovery
+plan. A missing, malformed or incorrect key prevents unlock. Changing the
+key in the configuration does not rotate keys in an existing database.
+
+On first unlock Baxter converts the namespace snapshot to `baxter.db`
+in `agent-identity.name-state-dir`. Use local storage with mode `0700`
+on the directory and `0600` on its files. Only tokenized credentials
+are encrypted in SQLite. Protect the rest of the state, including
+messages and policy history, and restrict access to backups.
+
+### Client CA and namespace
+
+Generate the client CA offline and initialize one durable namespace per managed Git namespace. Run namespace initialization as the baxter service account so it owns the state directory and snapshot files.
 
 ```sh
 baxter init-ca --cert-out client-ca.pem --key-out client-ca-key.pem
@@ -454,9 +383,9 @@ and `AddPermission` accordingly.
 
 **Cloudflare token lifetime.** Minted Cloudflare API tokens expire at the earlier of the grant end and `cloudflare.token-lifetime` (default `10m`, allowed `2m` to `12h`), extending on active use before expiry and minting a fresh token after expiry; a config reload applies a changed value to the next mint or extension. Shorter lifetimes make more Cloudflare API calls but leave a smaller window for an orphaned token.
 
-Keep the standalone `# baxter-bootstrap` comment immediately above each top-level bootstrap section (`instance`, `listen`, `status-page`, `idp`, `unlock`, and `age-identity`) and directly above `agent-identity.ca-cert`. Put the marker directly above `ca-cert`, never above `agent-identity:` or any non-bootstrap section: SOPS applies a matching comment to everything beneath that key.
+Keep the standalone `# baxter-bootstrap` comment immediately above each top-level bootstrap section (`instance`, `listen`, `status-page`, `idp`, `owner`, and `age-identity`) and directly above `agent-identity.ca-cert`. Put the marker directly above `ca-cert`, never above `agent-identity:` or any non-bootstrap section: SOPS applies a matching comment to everything beneath that key.
 
-**What SOPS encrypts is your choice.** Baxter does not require any value to be encrypted: it loads a SOPS file whatever SOPS left in cleartext, on startup, unattended load, locked bootstrap, and reload. Secrets should be encrypted (`agent-identity.ca-key`, `secrets`, `github`, `clients`, `aws`, `hetzner`, `cloudflare`, `boxes`, `ssh`, `signing`, `idp.client-secret`, and inline PEM keys); the example rule encrypts everything except the bootstrap sections. Placing `# baxter-bootstrap` above a section (or custom SOPS rules such as `encrypted_regex`, `unencrypted_regex`, `unencrypted_suffix`, or `encrypted_comment_regex`) leaves that section readable by anyone who can read the file. What locked startup needs stays required: the bootstrap fields it reads must be cleartext (`status-page`, `listen`, `idp`, `unlock`, `instance`, `agent-identity.ca-cert` when `agent-identity` is set), and `age-identity`, if set, must be a readable armored age file (the passphrase-encrypted identity the unlock page decrypts). SOPS's MAC normally covers cleartext values too, so Baxter detects edits to them when it decrypts the file. SOPS's `mac_only_encrypted: true` is supported, but then the MAC covers only the encrypted values: anyone who can write the file can change its cleartext values (such as cleartext `access`, `lifetimes` or `credential-groups`) without Baxter noticing. YAML anchors, aliases, and merge keys (`<<`) are refused anywhere in the file: the locked bootstrap reads the YAML without resolving them, so with them the bootstrap values could differ from the decrypted config. Do not leave commented-out secrets (for example `# client-secret: ...`) inside `# baxter-bootstrap` sections: SOPS encrypts comments only outside unencrypted sections.
+**What SOPS encrypts is your choice.** Baxter does not require any value to be encrypted: it loads a SOPS file whatever SOPS left in cleartext, on startup, unattended load, locked bootstrap, and reload. Secrets should be encrypted (`database.encryption-key`, `agent-identity.ca-key`, `secrets`, `github`, `clients`, `aws`, `hetzner`, `cloudflare`, `boxes`, `git`, `signing`, `idp.client-secret`, and inline PEM keys); the example rule encrypts everything except the bootstrap sections. Placing `# baxter-bootstrap` above a section (or custom SOPS rules such as `encrypted_regex`, `unencrypted_regex`, `unencrypted_suffix`, or `encrypted_comment_regex`) leaves that section readable by anyone who can read the file. What locked startup needs stays required: the bootstrap fields it reads must be cleartext (`status-page`, `listen`, `idp`, `owner`, `instance`, `agent-identity.ca-cert` when `agent-identity` is set), and `age-identity`, if set, must be a readable armored age file (the passphrase-encrypted identity the unlock page decrypts). SOPS's MAC normally covers cleartext values too, so Baxter detects edits to them when it decrypts the file. SOPS's `mac_only_encrypted: true` is supported, but then the MAC covers only the encrypted values: anyone who can write the file can change its cleartext values (such as cleartext `owner` or `lifetimes`) without Baxter noticing. YAML anchors, aliases, and merge keys (`<<`) are refused anywhere in the file: the locked bootstrap reads the YAML without resolving them, so with them the bootstrap values could differ from the decrypted config. Do not leave commented-out secrets (for example `# client-secret: ...`) inside `# baxter-bootstrap` sections: SOPS encrypts comments only outside unencrypted sections.
 
 When `agent-identity` is configured, locked startup fails if `agent-identity.ca-cert` is missing or still encrypted. Gateways that omit `agent-identity` (no enrolled agents) start locked with an empty client CA pool.
 
@@ -482,7 +411,7 @@ For deployments using `age-plugin-sym`, keep the plugin on the operator's SOPS `
 |---|---|---|
 | `-version` | `false` | Print the build version and exit without reading configuration |
 | `-config` | *(required)* | Path to the SOPS-encrypted YAML config file |
-| `-allowed-recipients` | *(required)* | Comma-separated SOPS recipients allowed in the file (`age1pq1...`, `age1...`, `age1sym1...`) |
+| `-allowed-recipients` | *(required)* | Comma-separated SOPS recipients allowed in the file (see [cloud keys](#using-a-cloud-key-to-unlock-the-configuration) for other backends) |
 | `-allowed-key-types` | `age` | Comma-separated SOPS key backend types allowed in the file |
 | `-age-key-file` | | Path to a plain age identity file (repeatable or comma-separated) |
 | `-ui-age-recipients` | | Comma-separated natively supported age recipients accepted as a pasted secret key on `/unlock` |
@@ -493,7 +422,6 @@ For deployments using `age-plugin-sym`, keep the plugin on the operator's SOPS `
 | `-status-key` | | Override `status-page.key` at startup |
 | `-ui-client-id` | | Override `status-page.ui-client-id` / `idp.client-id` at startup |
 | `-idp-issuer` | | Override `idp.issuer` at startup |
-| `-unlock` | | Comma-separated principals (`user:<name>,idp:<group>`) allowed to unlock while locked |
 | `-verbose` | `false` | Also log the details of every automatic decision |
 | `-log-dir` | | Keep the whole log in files in this directory, see [Keeping the log](#keeping-the-log) |
 | `-status-page-fd`, `-listen-fd` | | Inherit the status page TCP listener and the agent UDP socket, respectively. Each socket must match its configured address and have a distinct file descriptor above 2. |
@@ -640,12 +568,12 @@ When `age-identity`, an `age1sym1...` recipient, or `-ui-age-recipients` enables
 - Without reading encrypted state, unknown routes return HTTP 404, wrong HTTP methods return HTTP 405, mTLS routes (control plane, GitHub operations, and `/gw/v1/renew`) return HTTP 401 without a client certificate and HTTP 503 with `{"error":{"code":"locked",...}}` when a valid client certificate is presented, and bootstrap enrollment (`/gw/v1/enroll`, `/gw/v1/enroll/check`) and bearer proxy routes (`/fwd/`, `/hcloud/`, `/hetzner/`) return HTTP 503 `locked` even without a client certificate, so `bx` commands report that Baxter is locked.
 - Client revocation data (`clients` removal and `identities-not-before` cutoffs) lives in the encrypted config and is not consulted while locked; because nothing except HTTP 503 `locked` is served to authenticated agents, no access or state is exposed.
 - If an unlocked Baxter instance re-locks enrollment after a namespace write failure, live authority and the client CA private key are retired immediately while the public client CA certificate stays in the listener's pool so enrolled agents still complete mTLS handshakes and receive HTTP 503 `locked` (or HTTP 503 `store_fenced` when the namespace store is fenced pending operator recovery). Terminal shutdown empties the client CA pool permanently and returns HTTP 503 `shutting_down` to in-flight requests.
-- The UI serves `/login` and `/login/callback`. Signed-in principals listed in `unlock:` (or `-unlock`) can open the unlock form at `/` or `/unlock`.
+- The UI serves `/login` and `/login/callback`. The signed-in `owner` can open the unlock form at `/` or `/unlock`.
 
 To unlock:
 
 1. Open `status-page.base-url` (for example `https://ui.example.internal:8444`) in a browser.
-2. Sign in through your OIDC provider as a principal listed under `unlock:`.
+2. Sign in through your OIDC provider as the configured `owner`.
 3. Submit the unlock passphrase (and/or pasted age secret key if `-ui-age-recipients` is configured).
 
 After unlock, Baxter validates the client CA, opens the namespace, and accepts enrollments. If no interactive unlock provider is configured, Baxter decrypts at startup and exits on failure.
@@ -690,8 +618,8 @@ versions that cannot read those fields reject the snapshot.
 Baxter encrypts each tokenized credential, including its description.
 Legacy per-agent reference counters remain readable. Policy rules for
 `secret.store`, `secret.list`, `secret.redeem` and
-`secret.delete` control access independently. Deleting the last value keeps
-the counter so that a later value gets a new reference. Ordinary policy
+`secret.delete` control access independently. Deleting a credential leaves
+its name reserved for that enrollment. Ordinary policy
 changes leave stored values intact.
 
 Secrets agents store with `bx tokenize` are bounded to 64 MiB globally, with a per-client cap of `64 MiB / configured_clients` and a per-identity cap of 1 MiB and 64 secrets, counted over the secrets an identity stored that are not yet deleted. Like namespace enrollment shares, per-client shares are admission caps rather than reservations: if a new client is added while existing clients hold more than their new share, the new client may be refused until existing secrets are deleted. Stored secrets survive lock, restart and agent revocation. Agents must supply a short public name when storing a new credential. Baxter prefixes it with the authenticated agent ID. Each agent can use a name only once, even after deletion.
@@ -700,43 +628,7 @@ Use the switch under **Credentials → Tokenized** (`/secrets`) to disable or re
 
 Per-client active session limits (`clients.<name>.max-sessions`, default 128) reserve at least half of each client's slots for identities with approved grants (capping pending-only identities at `max-sessions / 2`) and give zero-grant SSH-only identities a separate bounded pool of `max-sessions`. Once a session enters `max-sessions`, it keeps counting against `max-sessions` until it ends rather than moving into the SSH-only pool.
 
-## Upgrading from v0.3.x
-
-Apply the earlier migration steps below together with the
-[v0.6 changes](#upgrading-from-v05). The v0.4 tags did not produce a
-published release.
-
-1. Verify the Linux binaries and client archive as described above. Stop the
-   old service and back up the encrypted configuration, TLS files, SSH keys,
-   agent CA and namespace directory. Preserve the namespace ID and state.
-2. Install `baxter` and [baxter.service](../examples/systemd/baxter.service).
-   The example unit runs as `baxter:baxter`. Give it read access to
-   `/etc/baxter/baxter.sops.yaml` and the TLS files, and write access to
-   the existing namespace state under `/var/lib/baxter`. Adjust the unit
-   and configuration together if keeping the previous paths. Keep existing
-   listener origins and OIDC client IDs. If the ID used to be implicit, set
-   `status-page.ui-client-id` to the registered ID before starting Baxter.
-   The new default is `baxter-<instance>-ui`.
-   Apply the [YAML field mapping](../release-notes/v0.4.0.md#migrate-yaml-keys)
-   to decrypted configuration keys. Preserve external identifiers. When
-   using [the example SOPS policy](../examples/.sops.yaml), update the
-   filename rule and bootstrap comments to match `# baxter-bootstrap`,
-   then re-encrypt and check that the required bootstrap fields remain
-   readable. The older release notes use earlier service and file names.
-3. Translate each client's intended access to Datalog. Review
-   [policy helpers](policy-helpers.md) for GitHub reads and discovery.
-4. Switch launchers and tool links to `bx`. Rename `GW_*` settings to
-   `BX_*`, forwarded bearer variables to `<VAR>_BX_URL` and `<VAR>_BX_CA_FILE`,
-   secret references to `bxref:` and the signing sentinel to `bx:baxter`.
-   Install native `gh` on the agent host. The local proxy uses procfs and
-   sealed memory files on Linux.
-5. Check `bx --version` and run `bx init` without `--name` in a fresh
-   workspace per agent. Baxter assigns the name. Use a new absolute `BX_DIR`
-   if overriding discovery. A renamed `.gw` directory cannot be reused.
-   Verify the policy with `bx caps` and check the permitted operations.
-6. Install the selected skill as described above. See
-   [policy agent setup](setup.md#policy-agent) if agents should propose
-   instructions or use a trusted conversation source.
+## What survives a restart
 
 With the same configuration, owner-approved messages stay with the
 original enrollment across restarts. New messages have no timer. Messages
@@ -750,5 +642,5 @@ interval. Older approval records require the exact original configuration.
 Baxter restores the automatic policy's idle deadline or paused state,
 policy history and conversation checkpoints. Live grants, generated policy
 authority, pending reviews and decision caches start empty. Stored secrets
-require a fresh policy check on use. Audit logs stay in the configured log
-directory or the in-memory ring.
+require a fresh policy check on use.
+The [recent log](#keeping-the-log) survives restarts separately from SQLite.
