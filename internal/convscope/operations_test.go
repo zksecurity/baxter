@@ -48,6 +48,7 @@ func TestCalls(t *testing.T) {
 		`secret.raw metrics`:                                                 {Permission: "token:raw", Target: "metrics"},
 		`secret.redeem bxref:stored/brisk-otter/1`:                           {Permission: "token:redeem", Target: "bxref:stored/brisk-otter/1"},
 		`baxter.logs`:                                               {Permission: "gateway:logs"},
+		`baxter.logs bright-fern`:                                   {Permission: "gateway:logs", Target: "bright-fern"},
 		`error: no operation for "hcloud:new "`:                     {Permission: "hcloud:new", Target: "staging"},
 		`error: no operation for "new:thing "`:                      {Permission: "new:thing", Target: "x"},
 		`error: no operation for "github:issues:write issue.close"`: {Permission: "github:issues:write", Operation: "issue.close", Target: "acme/widgets"},
@@ -79,6 +80,30 @@ func TestCalls(t *testing.T) {
 		fact, _, _ := strings.Cut(text, "\n")
 		if run := Evaluate(t.Context(), "allow() :- "+fact+".", Facts{}, req); !run.Allow {
 			t.Errorf("%s: %+v", fact, run)
+		}
+	}
+}
+
+func TestLogScope(t *testing.T) {
+	for _, tt := range []struct {
+		policy          string
+		all, own, other bool
+	}{
+		{`allow() :- request("baxter.logs", "bright-fern").`, false, true, false},
+		{`allow() :- request("baxter.logs", A), matches(A, "{agent}").`, false, true, false},
+		{`allow() :- request("baxter.logs").`, true, true, true},
+		{`allow() :- request("baxter.logs"). deny() :- request("baxter.logs", "bright-fern").`, false, false, true},
+		{`allow() :- request("baxter.logs"), !hidden(). hidden() :- request("baxter.logs", "bright-fern").`, false, false, true},
+	} {
+		if err := Check(tt.policy); err != nil {
+			t.Fatalf("%s: %v", tt.policy, err)
+		}
+		for agent, want := range map[string]bool{"": tt.all, "bright-fern": tt.own, "bright-fern-2": tt.other} {
+			req := requestinfo.RequestInfo{Permission: "gateway:logs", Target: agent}
+			run := Evaluate(t.Context(), tt.policy, Facts{Agent: "bright-fern"}, req)
+			if run.Error != "" || run.Allow != want {
+				t.Errorf("agent %q, want allow %t: %+v", agent, want, run)
+			}
 		}
 	}
 }

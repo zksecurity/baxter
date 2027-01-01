@@ -228,7 +228,7 @@ func (m *Manager) serveControl(w http.ResponseWriter, r *http.Request, identity 
 	} else if route == routeBearers+"/{id}" && r.Method == http.MethodGet {
 		keys = []string{"audience", "include"}
 	} else if route == routeLogs {
-		keys = []string{"since"}
+		keys = []string{"since", "agent"}
 	}
 	for key, values := range query {
 		if !slices.Contains(keys, key) || len(values) != 1 || values[0] == "" {
@@ -270,7 +270,7 @@ func (m *Manager) serveControl(w http.ResponseWriter, r *http.Request, identity 
 	case sshpolicy.RouteSignCommit, sshpolicy.RouteSignTag:
 		return c.serveSign(w, r, identity, route == sshpolicy.RouteSignTag)
 	case routeLogs:
-		return c.serveLogs(w, r, identity, query.Get("since"))
+		return c.serveLogs(w, r, identity, query.Get("since"), query.Get("agent"))
 	case routeCapabilities:
 		res, err := c.Capabilities(r.Context(), identity)
 		if err != nil {

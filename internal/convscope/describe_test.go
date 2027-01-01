@@ -81,6 +81,15 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
+func TestDescribeLogAccess(t *testing.T) {
+	lines, err := Describe(`allow() :- request("baxter.logs", "bright-fern").
+allow() :- request("baxter.logs").`, "")
+	if err != nil || len(lines) != 2 || lines[0].Target != "bright-fern" || lines[0].Action != "Read Logs" ||
+		lines[1].Target != "" || lines[1].Any != "Entire Gateway" {
+		t.Errorf("agent and gateway scopes must be distinct in a review: %v, %v", lines, err)
+	}
+}
+
 // How many rules of real models have words.
 func TestDescribeRecorded(t *testing.T) {
 	files, _ := filepath.Glob("testdata/policies/*/*/*.dl")

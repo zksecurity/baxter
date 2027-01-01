@@ -56,6 +56,7 @@ const (
 	ReasonPolicyPaused            Reason = "policy_paused"
 	ReasonSuperseded              Reason = "instructions_changed"
 	ReasonConversationUnavailable Reason = "conversation_unavailable"
+	ReasonConversationTimeout     Reason = "conversation_timeout"
 	// ReasonPossibleInjection is set when the request appears to steer the
 	// decision. It refuses whatever the checks would otherwise answer.
 	ReasonPossibleInjection Reason = "Possible prompt injection"
@@ -118,12 +119,14 @@ type Known struct {
 	Projects []string `json:"projects,omitempty"`
 }
 
-// PolicyTiming contains only counts and timings. It is not model input.
+// PolicyTiming contains only counts, timings and fixed diagnostic codes.
 type PolicyTiming struct {
 	Elapsed, Conversation, PageTime, Summary, Judge time.Duration
 	Reads, Pages, Summaries, Judgments              int
 	UserMessages, DirectMessages, UnknownSources    int
 	ConversationFailed, Detached                    bool
+	ConversationTimeout                             bool
+	RewindReason                                    string
 }
 
 // Options carries per-rule decision options.

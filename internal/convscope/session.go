@@ -75,6 +75,7 @@ type Session struct {
 	Policy     string // the last Datalog program, also used to propose amendments
 	Writes     uint64 // successful policy writes, including a rewrite with identical text
 	Superseded bool   // the user's instructions changed during the most recent decision
+	Refusal    string // fixed diagnostic code for this decision, never model or conversation text
 	active     bool
 	// Whole says that requests are for access as a whole, without a command, method or path.
 	Whole bool
@@ -102,6 +103,7 @@ type Session struct {
 // agent can narrow what a subagent may do, but not widen it.
 func (s *Session) Authorize(ctx context.Context, req requestinfo.RequestInfo) bool {
 	s.Superseded = false
+	s.Refusal = ""
 	if s.Parent == nil {
 		return false
 	}
@@ -207,6 +209,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		}
 	}
 	if !hasUser {
+		s.Refusal = "no_user_message"
 		return false
 	}
 	facts, transcript := s.Facts(), heardFrom(turns)
@@ -220,11 +223,15 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 	if s.Policy != "" && s.heard == heard {
 		s.active = true
 		if run := s.run(ctx, s.Policy, turns, facts, req); run.Allow || run.Deny {
+			if !run.Allow {
+				s.Refusal = "policy_deny"
+			}
 			return run.Allow
 		}
 	}
 	id, _ := json.Marshal([]any{req, facts}) // with new facts it is a new question
 	if at, ok := s.denied[string(id)]; ok && at == heard {
+		s.Refusal = "previous_refusal"
 		return false // the parent said nothing new
 	}
 	// The agent also chose the names and values of the request.
@@ -236,6 +243,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 	}
 	explore := Explorer{Library: s.Library, Facts: facts, Configured: s.Configured, Key: s.key, Whole: s.Whole, Chat: s.Conversation != nil}
 	if !s.prepare(ctx, &explore, turns) {
+		s.Refusal = "context_unavailable"
 		return false
 	}
 	goal, prior := s.Goal, s.authored
@@ -251,6 +259,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 			return false // not remembered
 		}
 		if verdict.Policy == "" {
+			s.Refusal = "agent_declined"
 			break
 		}
 		authored, problems, err := s.Library.checkQuotes(verdict.Policy, said)
@@ -284,7 +293,13 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 				s.active = true
 				s.Writes++
 				if run.Allow {
+					s.Refusal = ""
 					return true
+				}
+				if run.DeniesSome {
+					s.Refusal = "policy_deny"
+				} else {
+					s.Refusal = "no_matching_rule"
 				}
 			} else {
 				err = errors.New(run.Error)
@@ -292,6 +307,7 @@ func (s *Session) allows(ctx context.Context, req requestinfo.RequestInfo) bool 
 		}
 		if err != nil {
 			if try == 1 || err.Error() == errTimeout.Error() {
+				s.Refusal = "invalid_policy"
 				return false // not remembered
 			}
 			problems = append(problems, err.Error())

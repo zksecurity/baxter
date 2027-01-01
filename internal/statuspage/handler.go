@@ -1421,6 +1421,7 @@ var coreUILogFields = map[string][]string{
 	"agent_listener_started":    {},
 	"gateway_shutting_down":     {},
 	"http_handler_panic":        {},
+	"log_window_open_failed":    {},
 	"status_cert_reload_failed": {},
 	"status_cert_reloaded":      {},
 	"status_listener_started":   {},

@@ -367,6 +367,8 @@ func pairBackingChanged(pair grants.Pair, old, next *config.Config) bool {
 		return false
 	case grants.TargetProject, grants.TargetProjectOwner:
 		return githubBackingChanged(old, next)
+	case grants.TargetAgent:
+		return false // the enrollment namespace cannot change on reload
 	case grants.TargetNone:
 		if pair.Permission == githubpolicy.PermAPI || pair.Permission == githubpolicy.PermGraphQL || pair.Permission == githubpolicy.PermProjectsResolve {
 			return githubBackingChanged(old, next)

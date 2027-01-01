@@ -3,6 +3,7 @@ package credservice
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -180,10 +181,12 @@ type observedTurn struct {
 	event  PolicyEvent
 }
 
-func conversationEvents(turns []convscope.Turn) []observedTurn {
+func conversationEvents(turns []convscope.Turn) ([]observedTurn, bool) {
 	var events []observedTurn
-	start := max(0, len(turns)-maxHistoryEvents)
-	for i, t := range turns[start:] {
+	// Count only messages we can display. Other T3 items neither evict
+	// visible messages nor establish that an earlier one was omitted.
+	truncated := false
+	for i, t := range slices.Backward(turns) {
 		source := "Agent Message"
 		switch t.Author {
 		case convscope.Parent:
@@ -192,15 +195,20 @@ func conversationEvents(turns []convscope.Turn) []observedTurn {
 		default:
 			continue
 		}
+		if len(events) == maxHistoryEvents {
+			truncated = true
+			break
+		}
 		event := PolicyEvent{At: t.At, Origin: "T3", Source: source, Text: t.Text}
 		if len(event.Text) > MaxIntentBytes {
 			event.Text = strings.ToValidUTF8(event.Text[:MaxIntentBytes], "") + "…"
 		}
 		// The position disambiguates repeated messages at an identical time.
-		digest := sha256.Sum256([]byte(strconv.Itoa(start+i) + "\x00" + t.At.UTC().Format(time.RFC3339Nano) + "\x00" + source + "\x00" + t.Text))
+		digest := sha256.Sum256([]byte(strconv.Itoa(i) + "\x00" + t.At.UTC().Format(time.RFC3339Nano) + "\x00" + source + "\x00" + t.Text))
 		events = append(events, observedTurn{digest, event})
 	}
-	return events
+	slices.Reverse(events)
+	return events, truncated
 }
 
 func (h *policyTimeline) observe(turns []observedTurn, truncated bool) {
@@ -236,6 +244,7 @@ func (o observedConversation) Turns(ctx context.Context) ([]convscope.Turn, erro
 		o.timing.Conversation += time.Since(start)
 		if err != nil {
 			o.timing.ConversationFailed = true
+			o.timing.ConversationTimeout = errors.Is(err, context.DeadlineExceeded)
 		}
 	}
 	if err == nil {
@@ -246,7 +255,8 @@ func (o observedConversation) Turns(ctx context.Context) ([]convscope.Turn, erro
 				user = t.At
 			}
 		}
-		if !o.observe(conversationEvents(turns), len(turns) > maxHistoryEvents, user) {
+		events, truncated := conversationEvents(turns)
+		if !o.observe(events, truncated, user) {
 			return nil, errPolicyPaused
 		}
 	}

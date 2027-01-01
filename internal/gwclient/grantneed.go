@@ -1,12 +1,15 @@
 package gwclient
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/errcode"
 	"github.com/zksecurity/baxter/internal/grants"
+	"github.com/zksecurity/baxter/internal/grants/grantval"
 )
 
 // maxGrantNeeds bounds the missing pairs gw prints from one Baxter error.
@@ -38,6 +41,9 @@ func formatGrantHintNeeds(needs []GrantNeed) string {
 	var out []string
 	for _, n := range needs {
 		text := n.Ask.Text()
+		if n.Permission == logpolicy.PermLogs && n.Target != "" && n.Ask == grantval.AskPolicy {
+			text += fmt.Sprintf(`. To request this agent's log only, use allow() :- request("baxter.logs", %q).`, n.Target)
+		}
 		if !slices.Contains(out, text) {
 			out = append(out, text)
 		}

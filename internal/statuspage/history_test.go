@@ -42,6 +42,15 @@ func TestHistoryDiffAcrossManualPolicy(t *testing.T) {
 	}
 }
 
+func TestHistoryExplainsDiscardedDrafts(t *testing.T) {
+	for _, status := range []string{"Instructions Changed", "Policy Draft Discarded"} {
+		entries := historyEntries([]credservice.PolicyEvent{{Source: status}})
+		if entries[0].Source != "Policy Draft Discarded" || !strings.Contains(entries[0].Text, "conversation changed") {
+			t.Errorf("unexplained draft for %q", status)
+		}
+	}
+}
+
 func TestHistoryAndPolicyPages(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	path := "/policy/" + id

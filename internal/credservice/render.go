@@ -15,7 +15,8 @@ var UILogFields = map[string][]string{
 	"all_revoke_denied": {"actor"},
 	"all_revoked":       {"actor", "sessions_revoked"},
 	"auto_decision": {"agent_id", "permission", "target", "decided_by", "decision", "stage", "reason", "model", "confidence", "injection_probability", "fallback",
-		"conversation_user_messages", "conversation_direct_messages", "conversation_unknown_sources",
+		"operation", "policy_source", "policy_revision", "policy_written", "approved_messages", "model_status",
+		"conversation_user_messages", "conversation_direct_messages", "conversation_unknown_sources", "conversation_rewind", "reasoning_effort",
 		"duration_ms", "conversation_reads", "conversation_pages", "conversation_page_ms", "conversation_ms", "summary_calls", "summary_ms", "judge_calls", "judge_ms", "conversation_failed", "caller_gone"},
 	"bearer_deleted":       {"agent_id", "bearer_id"},
 	"bearer_issue_denied":  {"agent_id", "reason"},
@@ -33,7 +34,7 @@ var UILogFields = map[string][]string{
 	"approval_snapshot_rejected":       {},
 
 	"gateway_locked":                 {},
-	"gateway_logs_read":              {"agent_id", "grant"},
+	"gateway_logs_read":              {"agent_id", "log_agent_id", "grant"},
 	"gateway_unlocked":               {},
 	"grant_auto_approved":            {"agent_id", "grant", "lifetime", "refresh", "max_lifetime", "deadline", "capability", "model", "confidence"},
 	"grant_expired":                  {"agent_id", "grant"},

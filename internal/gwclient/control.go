@@ -1,9 +1,12 @@
 package gwclient
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -37,11 +40,8 @@ const (
 	MaxWaitPollSeconds = 60
 
 	maxAuthenticatedResponseBytes = 4 << 20
-	// maxLogsResponseBytes bounds GET /gw/v1/logs. Baxter keeps at most
-	// 32 MiB of log lines.
-	maxLogsResponseBytes    = 64 << 20
-	defaultRequestPageLimit = 20
-	maxRequestListPages     = 256
+	defaultRequestPageLimit       = 20
+	maxRequestListPages           = 256
 
 	maxConsecutiveWaitConflicts  = 8
 	maxConsecutiveWaitRateLimits = 24
@@ -364,48 +364,83 @@ func (s *GatewaySession) GetDocs(ctx context.Context, topic string) (string, err
 	return s.doTextGet(ctx, s.HTTPClient, targetURL, maxAuthenticatedResponseBytes)
 }
 
-// GatewayLog is a part of Baxter's log: JSON lines, oldest first.
-type GatewayLog struct {
-	Lines []byte
-	// Truncated reports that Baxter dropped the oldest lines of the
-	// window to stay within its size limit.
-	Truncated bool
-}
-
-// GetLogs sends GET /gw/v1/logs over pinned mTLS. It needs a gateway:logs
-// grant. since is how far back to read, such as 30d, or empty for 24 hours.
-func (s *GatewaySession) GetLogs(ctx context.Context, since string) (GatewayLog, error) {
+// GetLogs sends GET /gw/v1/logs over pinned mTLS. An empty agent asks
+// for the whole gateway log. Never retry a rejected scoped read without
+// its agent. The callback sees one complete line at a time. The result
+// indicates whether the gateway dropped older events due to its byte cap.
+func (s *GatewaySession) GetLogs(ctx context.Context, since, agent string, emit func([]byte) error) (bool, error) {
 	if err := s.requireInitialized(); err != nil {
-		return GatewayLog{}, err
+		return false, err
 	}
 	query := url.Values{}
 	if since != "" {
 		query.Set("since", since)
 	}
+	if agent != "" {
+		query.Set("agent", agent)
+	}
 	target, err := s.buildPathURL(RouteLogs, query)
 	if err != nil {
-		return GatewayLog{}, err
+		return false, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return GatewayLog{}, wrapTransportError("could not build Baxter request", err)
+		return false, wrapTransportError("could not build Baxter request", err)
 	}
 	req.Header.Set("Accept", "application/x-ndjson, application/json;q=0.9")
 	client, err := s.logsHTTPClient()
 	if err != nil {
-		return GatewayLog{}, err
+		return false, err
 	}
 	defer client.CloseIdleConnections()
 	resp, err := s.doRequest(client, req)
 	if err != nil {
-		return GatewayLog{}, err
+		return false, err
 	}
 	defer resp.Body.Close()
-	raw, err := readBoundedGatewayResponse(resp, maxLogsResponseBytes)
-	if err != nil {
-		return GatewayLog{}, err
+	if resp.StatusCode != http.StatusOK {
+		_, err := readBoundedGatewayResponse(resp, maxAuthenticatedResponseBytes)
+		return false, err
 	}
-	return GatewayLog{Lines: raw, Truncated: resp.Header.Get(enrollproto.LogsTruncatedHeader) == "true"}, nil
+	if resp.ContentLength > enrollproto.MaxLogsBytes {
+		return false, errResponseTooLarge
+	}
+	if err := streamLogLines(resp.Body, enrollproto.MaxLogsBytes, emit); err != nil {
+		return false, err
+	}
+	return resp.Header.Get(enrollproto.LogsTruncatedHeader) == "true", nil
+}
+
+func streamLogLines(body io.Reader, limit int64, emit func([]byte) error) error {
+	in := &io.LimitedReader{R: body, N: limit + 1}
+	scan := bufio.NewScanner(in)
+	scan.Buffer(make([]byte, 64<<10), enrollproto.MaxLogLineBytes+1)
+	scan.Split(func(data []byte, eof bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			return i + 1, data[:i+1], nil
+		}
+		if eof && len(data) > 0 {
+			return 0, nil, io.ErrUnexpectedEOF
+		}
+		return 0, nil, nil
+	})
+	for scan.Scan() {
+		line := scan.Bytes()
+		limit -= int64(len(line))
+		if limit < 0 || len(line) > enrollproto.MaxLogLineBytes {
+			return errResponseTooLarge
+		}
+		if err := emit(line); err != nil {
+			return err
+		}
+	}
+	if in.N == 0 {
+		return errResponseTooLarge
+	}
+	if err := scan.Err(); err != nil {
+		return wrapTransportError("could not read Baxter log", err)
+	}
+	return nil
 }
 
 // ListRequests fetches one page of GET /gw/v1/requests over pinned mTLS.

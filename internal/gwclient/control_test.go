@@ -1362,7 +1362,7 @@ func TestPolicyRequestsOutlastControlTimeout(t *testing.T) {
 	}
 }
 
-// GET /gw/v1/logs can return 32 MiB, which needs more than the 30-second
+// GET /gw/v1/logs can return 512 MiB, which needs more than the 30-second
 // control timeout on a slow link; its client allows Baxter's transfer
 // timeout, and no more than a bounded margin beyond it.
 func TestGetLogsAllowsLongTransfer(t *testing.T) {
@@ -1397,8 +1397,10 @@ func TestGetLogsAllowsLongTransfer(t *testing.T) {
 	if sess.HTTPClient.Timeout >= enrollproto.LogsTransferTimeout {
 		t.Fatalf("control client timeout = %v; only the logs client may wait that long", sess.HTTPClient.Timeout)
 	}
-	got, err := sess.GetLogs(context.Background(), "")
-	if err != nil || string(got.Lines) != "{\"msg\":\"a\"}\n" || !got.Truncated {
+	var result strings.Builder
+	truncated, err := sess.GetLogs(context.Background(), "", "", func(line []byte) error { _, err := result.Write(line); return err })
+	got := result.String()
+	if err != nil || got != "{\"msg\":\"a\"}\n" || !truncated {
 		t.Fatalf("GetLogs = %+v, %v", got, err)
 	}
 }
@@ -1465,8 +1467,36 @@ func TestGetLogsOutlastsControlTimeout(t *testing.T) {
 		}
 	}
 	started = time.Now()
-	got, err := sess.GetLogs(context.Background(), "")
-	if err != nil || string(got.Lines) != want {
-		t.Fatalf("GetLogs after %v: read %d/%d bytes %q, error %v; want both records", time.Since(started), len(got.Lines), len(want), got.Lines, err)
+	var result strings.Builder
+	truncated, err := sess.GetLogs(context.Background(), "", "", func(line []byte) error { _, err := result.Write(line); return err })
+	got := result.String()
+	if err != nil || got != want || truncated {
+		t.Fatalf("GetLogs after %v: read %d/%d bytes %q, error %v; want both records", time.Since(started), len(got), len(want), got, err)
+	}
+}
+func TestStreamLogLines(t *testing.T) {
+	const input = "first\nsecond\n"
+	for _, tc := range []struct {
+		body  string
+		limit int64
+		want  string
+		err   error
+	}{
+		{input, int64(len(input)), input, nil},
+		{input, int64(len(input) - 1), "first\n", errResponseTooLarge},
+		{"first\npartial", 1024, "first\n", io.ErrUnexpectedEOF},
+		{"first\npartial", 6, "first\n", errResponseTooLarge},
+		{"", 0, "", nil},
+	} {
+		var got strings.Builder
+		err := streamLogLines(strings.NewReader(tc.body), tc.limit, func(line []byte) error { _, err := got.Write(line); return err })
+		if got.String() != tc.want || !errors.Is(err, tc.err) {
+			t.Errorf("body %q limit %d: emitted %q, err %v", tc.body, tc.limit, got.String(), err)
+		}
+	}
+	n := 0
+	err := streamLogLines(strings.NewReader(input), 128, func([]byte) error { n++; return io.ErrClosedPipe })
+	if n != 1 || !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("emitter failed after %d lines: %v", n, err)
 	}
 }

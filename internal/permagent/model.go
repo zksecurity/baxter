@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -130,15 +129,24 @@ func (m *Model) complete(ctx context.Context, prompt convscope.Prompt, summary b
 	call.Header.Set("Content-Type", "application/json")
 	resp, err := m.HTTP.Do(call)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "", &decider.CallError{Kind: decider.ErrKindTimeout}
+		}
 		return "", errors.New("the model cannot be reached")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("the model answered with HTTP %d", resp.StatusCode)
+		return "", &decider.CallError{Kind: decider.ErrKindHTTPStatus, StatusCode: resp.StatusCode}
 	}
 	data, err = io.ReadAll(io.LimitReader(resp.Body, maxModelResponse+1))
-	if err != nil || len(data) > maxModelResponse {
-		return "", errors.New("the answer of the model is not whole")
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "", &decider.CallError{Kind: decider.ErrKindTimeout}
+	}
+	if err != nil {
+		return "", &decider.CallError{Kind: decider.ErrKindTransport}
+	}
+	if len(data) > maxModelResponse {
+		return "", &decider.CallError{Kind: decider.ErrKindInvalidResponse}
 	}
 	var answer struct {
 		Status string `json:"status"`
@@ -148,7 +156,7 @@ func (m *Model) complete(ctx context.Context, prompt convscope.Prompt, summary b
 		} `json:"output"`
 	}
 	if err := json.Unmarshal(data, &answer); err != nil || answer.Status != "completed" {
-		return "", errors.New("the model gave no whole answer")
+		return "", &decider.CallError{Kind: decider.ErrKindInvalidResponse}
 	}
 	var text strings.Builder
 	for _, item := range answer.Output {
@@ -159,7 +167,7 @@ func (m *Model) complete(ctx context.Context, prompt convscope.Prompt, summary b
 		}
 	}
 	if strings.TrimSpace(text.String()) == "" {
-		return "", errors.New("the model gave no answer")
+		return "", &decider.CallError{Kind: decider.ErrKindInvalidResponse}
 	}
 	if !summary {
 		record.Answer = text.String()

@@ -8,13 +8,28 @@ import (
 	"time"
 )
 
+func TestCLILogsRejectsAmbiguousScope(t *testing.T) {
+	for _, args := range [][]string{
+		{"--agent", ""}, {"--agent", "*"}, {"--agent", "Bad ID"},
+		{"--self", "--agent", "one"}, {"--agent", "one", "--agent", "two"}, {"--self=false"},
+	} {
+		var stderr strings.Builder
+		if got := runLogs(t.Context(), args, cliOptions{stderr: &stderr}); got != exitUsage {
+			t.Errorf("bx logs %q: exit %v, want usage", args, got)
+		}
+	}
+}
+
 func TestCLILogs(t *testing.T) {
 	cg := startCLIRealGateway(t, time.Now(), 30*24*time.Hour)
 	reader, other := t.TempDir(), t.TempDir()
+	names := map[string]string{}
 	for _, dir := range []string{reader, other} {
-		if code, _, errOut := cg.execCLI(t, context.Background(), dir, true, "", "init"); code != exitOK {
+		code, out, errOut := cg.execCLI(t, context.Background(), dir, true, "", "init")
+		if code != exitOK {
 			t.Fatalf("bx init: code=%d err=%q", code, errOut)
 		}
+		names[dir] = extractField(t, out, "name: ")
 		cg.Advance(time.Second)
 	}
 	// Include a pending request by a different identity in the audit stream.
@@ -27,6 +42,16 @@ func TestCLILogs(t *testing.T) {
 	if code != exitError || out != "" || !strings.Contains(errOut, "grant_missing") ||
 		!strings.Contains(errOut, "bx request --policy") {
 		t.Fatalf("bx logs without a grant: code=%d out=%q err=%q", code, out, errOut)
+	}
+	for dir, args := range map[string][]string{
+		reader: {"logs", "--self"},
+		other:  {"logs", "--agent", names[other]},
+	} {
+		code, out, errOut := cg.execCLI(t, t.Context(), reader, false, "", args...)
+		rule := `allow() :- request("baxter.logs", "` + names[dir] + `").`
+		if code != exitError || out != "" || !strings.Contains(errOut, rule) || strings.Contains(errOut, `request("baxter.logs")`) {
+			t.Errorf("%v without approval: code=%d, want help for %s, got %q", args, code, rule, errOut)
+		}
 	}
 	if code, _, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--until", "1h"); code != exitUsage || errOut == "" {
 		t.Fatalf("bx logs with an unknown flag: code=%d err=%q", code, errOut)
@@ -62,6 +87,23 @@ func TestCLILogs(t *testing.T) {
 	}
 	if !sawOtherAgent {
 		t.Fatalf("bx logs does not show the other agent's review: %s", out)
+	}
+	for dir, args := range map[string][]string{
+		reader: {"logs", "--self"},
+		other:  {"logs", "--agent", names[other], "--since", "1h"},
+	} {
+		code, out, errOut := cg.execCLI(t, t.Context(), reader, false, "", args...)
+		if code != exitOK || errOut != "" || out == "" {
+			t.Fatalf("%v: code %d, err=%q", args, code, errOut)
+		}
+		for line := range strings.Lines(out) {
+			var entry struct {
+				AgentID string `json:"agent_id"`
+			}
+			if err := json.Unmarshal([]byte(line), &entry); err != nil || entry.AgentID != names[dir] {
+				t.Fatalf("%v returned an entry for %q, want %q (%v)", args, entry.AgentID, names[dir], err)
+			}
+		}
 	}
 	if code, out, errOut := cg.execCLI(t, context.Background(), reader, false, "", "logs", "--since", "1h"); code != exitOK || !strings.Contains(out, "request_created") {
 		t.Fatalf("bx logs --since 1h: code=%d err=%q", code, errOut)

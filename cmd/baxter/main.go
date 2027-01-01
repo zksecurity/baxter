@@ -308,7 +308,7 @@ func main() {
 	if *verbose || *logDir != "" {
 		logLevel = slog.LevelDebug
 	}
-	logOptions := []auditlog.Option{auditlog.WithLevel(logLevel)}
+	logOptions := []auditlog.Option{auditlog.WithLevel(logLevel), auditlog.WithGatewayStart(time.Now())}
 	if *logDir != "" {
 		dir, err := auditlog.OpenDir(*logDir)
 		if err != nil {
@@ -334,8 +334,9 @@ func main() {
 		uiClientIDOverride: *uiClientIDFlag,
 		issuerOverride:     *issuerFlag,
 
-		inherited: inherited,
-		log:       log,
+		inherited:   inherited,
+		log:         log,
+		managerOpts: []credservice.ManagerOption{credservice.WithPersistentLogWindow()},
 	})
 	if err != nil {
 		diag := cfgval.Diagnostic(err, "Baxter startup failed")

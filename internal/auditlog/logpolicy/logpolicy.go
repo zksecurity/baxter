@@ -5,13 +5,14 @@ package logpolicy
 import (
 	"fmt"
 
+	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/grants/grantval"
 )
 
-// PermLogs names the Datalog operation that reads the logs of every agent.
+// PermLogs names the permission for reading gateway or agent logs.
 const PermLogs = "gateway:logs"
 
-// Pair is the only gateway:logs pair.
+// Pair requests the entire gateway log.
 func Pair() grantval.Pair {
 	return grantval.Pair{Permission: PermLogs, Target: grantval.Target{Kind: grantval.TargetNone}}
 }
@@ -22,18 +23,23 @@ func PermissionCapabilities() []grantval.PermissionCapability {
 	return []grantval.PermissionCapability{
 		{
 			Permission:   PermLogs,
-			Description:  "Read Baxter's log, as far back as Baxter keeps it (all agents and repositories), with bx logs",
-			TargetFormat: `"" (empty)`,
-			TargetKind:   grantval.CapabilityTargetKindNone,
-			TargetNote:   "no target",
+			Description:  "Read one agent's log with bx logs --agent ID or the entire gateway log with bx logs",
+			TargetFormat: "agent ID or empty for all agents",
+			TargetKind:   grantval.CapabilityTargetKindOptional,
+			TargetSyntax: "agent-id",
+			TargetNote:   "Use the enrollment ID, independent of any display name.",
 		},
 	}
 }
 
-// ParsePair parses the gateway:logs permission, which takes no target.
+// ParsePair validates an enrollment name without looking it up. Logs can
+// outlive the enrollment and requesting them must not reveal who exists.
 func ParsePair(permission, rawTarget string) (grantval.Pair, error) {
-	if rawTarget != "" {
-		return grantval.Pair{}, fmt.Errorf("permission %q does not take a target (got %q)", permission, rawTarget)
+	if rawTarget == "" {
+		return Pair(), nil
 	}
-	return Pair(), nil
+	if _, _, err := agentpki.ValidateName(rawTarget); err != nil {
+		return grantval.Pair{}, fmt.Errorf("permission %q requires a valid agent ID", permission)
+	}
+	return grantval.Pair{Permission: PermLogs, Target: grantval.Target{Kind: grantval.TargetAgent, AgentID: rawTarget}}, nil
 }

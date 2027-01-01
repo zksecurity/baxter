@@ -61,6 +61,7 @@ func (p policyCheck) conversationLocked(timing *decider.PolicyTiming) (convscope
 			Endpoint: t.Endpoint, Token: t.Token, SPKIPins: t.SPKIPins,
 			ThreadID: s.principal.ExternalID(),
 			OnPage:   func(elapsed time.Duration) { timing.Pages++; timing.PageTime += elapsed },
+			OnRewind: func(reason string) { timing.RewindReason = reason },
 			Session:  s.t3,
 			Cursor:   &cursor,
 		}
@@ -214,6 +215,9 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		res, callErr := update.result, update.err
 		if timing.ConversationFailed {
 			res.Reason = decider.ReasonConversationUnavailable
+			if timing.ConversationTimeout {
+				res.Reason = decider.ReasonConversationTimeout
+			}
 			callErr = ErrPolicyUnavailable
 		} else if res.Reason == decider.ReasonSuperseded {
 			callErr = ErrPolicyUnavailable
@@ -226,27 +230,42 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 		}
 		timing.Elapsed = update.elapsed
 		timing.Detached = detached
+		details := decisionDetails{id: decisionID, operation: operation, source: "agent", timing: &timing,
+			model: res.Model, explanation: res.Reason, stage: res.Stage, approvedMessages: len(messages)}
+		var failure *decider.CallError
+		if errors.As(callErr, &failure) {
+			// Only the category and HTTP status are safe. The provider may
+			// include request contents in its error response.
+			details.modelStatus = failure.StatusCode
+			if details.explanation == "" {
+				details.explanation = decider.Reason(failure.Kind)
+			}
+		}
 		s.history.setSummary(summary)
 		if s.history.activity.Paused && callErr == nil {
-			c.reportPausedLocked(s, pair, decisionDetails{id: decisionID, timing: &timing})
+			c.reportPausedLocked(s, pair, details)
 			return nil
 		}
 		for _, g := range update.withdraw {
 			c.revokeGrantLocked(g)
 		}
 		switch {
-		case errors.Is(callErr, context.DeadlineExceeded):
+		case errors.Is(callErr, context.DeadlineExceeded) || failure != nil && failure.Kind == decider.ErrKindTimeout:
 			s.history.finish(now, "Update Timed Out")
+		case timing.ConversationTimeout:
+			s.history.begin(now, operation, facts)
+			s.history.finish(now, "Conversation Read Timed Out")
 		case timing.ConversationFailed:
 			s.history.begin(now, operation, facts)
 			s.history.finish(now, "Conversation Unavailable")
 		case res.Reason == decider.ReasonSuperseded:
-			s.history.finish(now, "Instructions Changed")
+			s.history.finish(now, "Policy Draft Discarded")
 		case callErr != nil:
 			s.history.finish(now, "Policy Unavailable")
 		case res.Written && res.Policy != "":
 			s.history.finish(now, "")
 			s.history.write(now, res.Policy, false)
+			details.written = true
 		default:
 			s.history.finish(now, "Request Declined")
 		}
@@ -264,13 +283,15 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 			}
 		}
 		s.autoPolicy = res.Policy
+		if res.Policy != "" {
+			details.revision = s.history.Current
+		}
 		var limited *decider.RateLimitError
 		if errors.As(callErr, &limited) {
-			c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByRateLimit, AutoDecisionRateLimited, decisionDetails{timing: &timing}, "")
+			c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByRateLimit, AutoDecisionRateLimited, details, "")
 			return &AutoDecideRateLimitError{RetryAfter: limited.Wait}
 		}
 		label := classifyDecisionAuditLabel(res, callErr)
-		details := decisionDetails{id: decisionID, model: res.Model, explanation: res.Reason, stage: res.Stage, timing: &timing}
 		c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByDecider, label, details, "")
 		c.auditDecisionDetailLocked(s.id, s.client, s.principal.Name(), decisionID, label, input, config.AutoMethodAuto, res, trace.Calls(), update.elapsed)
 		if err := c.flushStateLocked(); err != nil {

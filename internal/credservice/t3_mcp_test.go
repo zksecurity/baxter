@@ -480,7 +480,8 @@ func TestLogsDistinguishOutageSupersessionAndRefusal(t *testing.T) {
 	cfg := intentTestConfig(t, judge.URL+"/v1/responses")
 	cfg.PolicyAgent.T3 = &config.T3Config{Endpoint: endpoint, Client: enrolled.Client, Token: secret.New(t3mcp.Token)}
 	cfg.PolicyAgent.Intents = false
-	testPolicy(cfg, `auto() :- request("baxter.logs").`)
+	testPolicy(cfg, `allow() :- request("baxter.logs", A), matches(A, "{agent}").
+auto() :- request("baxter.logs").`)
 	buf := new(lockedAuditBuffer)
 	m, err := newTestManager(t, cfg, auditlog.New(buf, 200), WithDeciderHTTPClient(judge.Client()))
 	if err != nil {
@@ -528,9 +529,36 @@ func TestLogsDistinguishOutageSupersessionAndRefusal(t *testing.T) {
 	check("Policy Unavailable", 1)
 	failModel.Store(false)
 	changeDuringWrite.Store(true)
-	check("Instructions Changed", 1)
+	check("Policy Draft Discarded", 1)
 	p := controlProblem(t, control(m, t.Context(), req, http.MethodGet, routeLogs, ""), http.StatusForbidden)
 	if p.Code != errcode.GrantMissing {
 		t.Fatalf("actual policy refusal: %+v", p)
+	}
+	// Even when a gateway-wide read fails, an agent can diagnose that
+	// request using just its own events. Do not rely on access to stderr.
+	own := control(m, t.Context(), req, http.MethodGet, routeLogs+"?agent="+id.AgentID(), "")
+	if own.Code != http.StatusOK {
+		t.Fatalf("own events: HTTP %d", own.Code)
+	}
+	for _, private := range []string{allow, deny, "private upstream error", t3mcp.Token, "deny()"} {
+		if strings.Contains(own.Body.String(), private) {
+			t.Fatal("scoped read leaked private material")
+		}
+	}
+	var reasons []string
+	for _, e := range logLines(t, own.Body.Bytes()) {
+		if e["agent_id"] != id.AgentID() {
+			t.Fatal("scoped read returned an unrelated event")
+		}
+		if e["msg"] == "auto_decision" && e["policy_source"] == "agent" {
+			reason, _ := e["reason"].(string)
+			reasons = append(reasons, reason)
+			if reason == "http_status" && e["model_status"] != float64(http.StatusServiceUnavailable) {
+				t.Error("missing model status in scoped read")
+			}
+		}
+	}
+	if !slices.Equal(reasons, []string{"conversation_unavailable", "http_status", "instructions_changed", "policy_deny"}) {
+		t.Errorf("unexpected scoped decision reasons: %v", reasons)
 	}
 }

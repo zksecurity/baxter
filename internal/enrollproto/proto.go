@@ -19,14 +19,19 @@ const (
 	EnrollmentExpiresHeader = "X-Gw-Enrollment-Expires"
 
 	// LogsTruncatedHeader is "true" on a GET /gw/v1/logs response whose
-	// 24-hour window lost its oldest lines to Baxter's size limit.
+	// window lost its oldest lines to Baxter's size limit.
 	LogsTruncatedHeader = "X-Gw-Logs-Truncated"
+
+	// Keep the total and per-record limits independent so a large log can
+	// travel without being buffered by either end.
+	MaxLogsBytes    = 512 << 20
+	MaxLogLineBytes = 32 << 20
 )
 
 // LogsTransferTimeout bounds sending a GET /gw/v1/logs response. The window
-// holds up to 32 MiB, more than the 30-second deadline of other control
+// holds up to 512 MiB, more than the 30-second deadline of other control
 // responses lets a slow link receive; ten minutes covers links down to about
-// 450 kbit/s.
+// 7.2 Mbit/s.
 const LogsTransferTimeout = 10 * time.Minute
 
 // PolicyDecisionTimeout bounds one session's policy update, including

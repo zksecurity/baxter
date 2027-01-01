@@ -105,6 +105,7 @@ func TestApprovePageRendersEveryTargetKind(t *testing.T) {
 			{"token:delete", grants.Target{Secret: "0123456789abcdef0123456789abcdef"}, []string{"Secret:Delete", "bxref:stored/0123456789abcdef0123456789abcdef",
 				"Stored by agent <code><bdi>storer</bdi></code>"}},
 		},
+		grants.TargetAgent: {{"gateway:logs", grants.Target{AgentID: "bright-fern"}, []string{"Gateway Logs:Read", "bright-fern"}}},
 		grants.TargetProjectOwner: {
 			{"github:projects:list", grants.Target{Owner: "acme"}, []string{"acme"}},
 		},

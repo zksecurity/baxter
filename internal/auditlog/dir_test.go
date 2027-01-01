@@ -74,7 +74,7 @@ func TestDirSurvivesRestartAndHalfLine(t *testing.T) {
 	_ = f.Close()
 	log := newDirLog(t, path, time.Now)
 	log.Info("after")
-	got, err := log.Since(time.Hour)
+	got, err := collectLogs(t, log, time.Hour, "")
 	if err != nil || len(got.Lines) != 2 || got.Truncated ||
 		!strings.Contains(string(got.Lines[0]), "before") || !strings.Contains(string(got.Lines[1]), "after") {
 		t.Errorf("%q, %v", got.Lines, err)
@@ -88,12 +88,12 @@ func TestSinceDropsOldestFirst(t *testing.T) {
 		log.Info("line")
 	}
 	log.Info("last")
-	got, err := log.Since(time.Hour)
+	got, err := collectLogs(t, log, time.Hour, "")
 	size := len(bytes.Join(got.Lines, nil))
 	if err != nil || !got.Truncated || size > 1000 || size < 800 || !strings.Contains(string(got.Lines[len(got.Lines)-1]), "last") {
 		t.Errorf("%d bytes, truncated %v, %v", size, got.Truncated, err)
 	}
-	if got, err := New(io.Discard, 0).Since(48 * time.Hour); err != ErrNotKept {
+	if got, err := New(io.Discard, 0).ReadLogs(t.Context(), 8*24*time.Hour, ""); err != ErrNotKept {
 		t.Errorf("without a directory: %v, %v", got, err)
 	}
 }

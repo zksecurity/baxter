@@ -30,7 +30,7 @@ Run `bx docs <topic>` to read any topic below:
 - `bearers` ([/gw/v1/docs/bearers](/gw/v1/docs/bearers)) — use forwarding and project bearers via `bx run` or the bearer HTTP routes.
 - `raw` ([/gw/v1/docs/raw](/gw/v1/docs/raw)) — request and redeem raw secrets into child environments with `bx run`.
 - `tokenize` ([/gw/v1/docs/tokenize](/gw/v1/docs/tokenize)) — store encrypted agent-supplied secrets on Baxter with `bx tokenize`, share them by approval with `secret.redeem` and `secret.delete`, and redeem them with `bx run`.
-- `logs` ([/gw/v1/docs/logs](/gw/v1/docs/logs)) — read Baxter's log with `bx logs` (needs a `baxter.logs` rule).
+- `logs` ([/gw/v1/docs/logs](/gw/v1/docs/logs)) — inspect your own events with `bx logs --self`, a named agent's log or the entire gateway log (needs a matching `baxter.logs` rule).
 - `policy` ([/gw/v1/docs/policy](/gw/v1/docs/policy)) — ask for access with a policy in Datalog (`bx request --policy`): the language and all operations.
 
 When `bx` is invoked through a symlink named `aws`, `cf`, `gh`, `git`, `hcloud`,

@@ -28,6 +28,7 @@ type ManagerOption func(*managerOpts)
 type managerOpts struct {
 	now               func() time.Time
 	onUnlock          func(*config.Config)
+	persistLogWindow  bool
 	sweeperInterval   time.Duration
 	terminalGrace     time.Duration
 	cloudflareOpts    []cloudflare.Option
@@ -76,6 +77,12 @@ func WithGitHubRepoIdentityResolver(resolver githubpolicy.RepoIdentityResolver) 
 // WithClock overrides the clock used by the credential service.
 func WithClock(now func() time.Time) ManagerOption {
 	return func(o *managerOpts) { o.now = now }
+}
+
+// WithPersistentLogWindow keeps recent diagnostics across restarts. The
+// window is attached and detached while the manager owns the namespace.
+func WithPersistentLogWindow() ManagerOption {
+	return func(o *managerOpts) { o.persistLogWindow = true }
 }
 
 // WithOnUnlock registers a callback invoked once when Baxter transitions
@@ -315,6 +322,12 @@ func (m *Manager) activate(cfg *config.Config, ids config.ReloadIdentities, emit
 		ids.Close()
 		return nil, err
 	}
+	// Restore the log before serving the first read. A broken log must
+	// never block recovery of the credentials or approvals themselves.
+	var logErr error
+	if id := cfg.AgentIdentity; m.opts.persistLogWindow && id != nil {
+		logErr = m.log.PersistWindow(id.NameStateDir, cfg.Instance, id.NamespaceID)
+	}
 	// A sweep must never write an incomplete set during restoration.
 	core.wg.Go(core.sweeperLoop)
 	if core.cf != nil && cfg.AgentIdentity != nil {
@@ -333,6 +346,9 @@ func (m *Manager) activate(cfg *config.Config, ids config.ReloadIdentities, emit
 	}
 	// Deliver import warnings even if the gateway receives no requests.
 	core.mu.Lock()
+	if logErr != nil {
+		core.queueWarnLocked("log_window_open_failed", "reason", logErr.Error())
+	}
 	core.unlockAsync()
 	m.mu.Unlock()
 
@@ -892,6 +908,11 @@ func (m *Manager) CloseContext(ctx context.Context) error {
 		m.unlockMu.Unlock()
 		if c != nil {
 			_ = c.close()
+		}
+		// Detach before another process can take the namespace lock.
+		// Late writes during audit drain must never compact its log.
+		if m.opts.persistLogWindow {
+			m.log.CloseWindow()
 		}
 		err := m.enrollment.Close()
 		m.reloadMu.Unlock()

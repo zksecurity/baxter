@@ -19,6 +19,7 @@ import (
 
 // verdict is what the policies say about a request of an agent.
 type verdict struct {
+	details decisionDetails
 	// display collects every matching allow for the owner view. It is
 	// deliberately separate from the policy picked to issue the grant.
 	display *convscope.GrantDisplay
@@ -41,7 +42,11 @@ func (v verdict) eligibleForLookup(ctx context.Context) bool {
 // judgeLocked asks the policy of the client and the approved ones about a request. It releases and
 // takes c.mu, and fails if the agent or the configuration changed meanwhile.
 func (c *memoryCore) judgeLocked(ctx context.Context, s *sessionState, pair grants.Pair, cloudflareResource string) (verdict, error) {
-	return c.judgeRequestLocked(ctx, s, pair, cloudflareResource, false)
+	v, err := c.judgeRequestLocked(ctx, s, pair, cloudflareResource, false)
+	if err == nil && v.denied && pair.Permission != convscope.PermCatalog && countsAsUse(ctx) {
+		c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionDeny, v.details, "")
+	}
+	return v, err
 }
 
 // A public probe considers only whether we may look up this repository.
@@ -56,7 +61,7 @@ func (c *memoryCore) judgeRequestLocked(ctx context.Context, s *sessionState, pa
 		}
 	}
 	if client == "" {
-		return verdict{denied: true}, nil
+		return verdict{denied: true, details: decisionDetails{source: "client", explanation: "no_matching_rule"}}, nil
 	}
 	ps := pairWithSpec{operation: operationFrom(ctx), pair: pair, cloudflareResource: cloudflareResource,
 		branchPrefix: s.principal.BranchPrefix(), agentName: s.principal.Name(), client: s.client}
@@ -76,7 +81,9 @@ func (c *memoryCore) judgeRequestLocked(ctx context.Context, s *sessionState, pa
 	}
 	var allowing []*intentState
 	var denying *intentState
-	if _, _, _, err := convscope.NameRequest(request); err != nil {
+	var manualError bool
+	operation, _, _, nameErr := convscope.NameRequest(request)
+	if nameErr != nil {
 		own.Deny = true // no policy can say anything about it
 	} else {
 		own = convscope.Policies{Client: client}.Decide(ctx, facts, request)
@@ -88,6 +95,7 @@ func (c *memoryCore) judgeRequestLocked(ctx context.Context, s *sessionState, pa
 			case own.Deny:
 			case d.Deny:
 				denying = it
+				manualError = d.Error != ""
 				if field != nil {
 					field.RefusedField = d.RefusedField
 				}
@@ -116,13 +124,23 @@ func (c *memoryCore) judgeRequestLocked(ctx context.Context, s *sessionState, pa
 	if !publicProbe {
 		s.rememberAsk(pair, own, now, cfg.HasIntentApprover(s.client))
 	}
+	v := verdict{details: decisionDetails{operation: operation, source: "client"}}
 	if own.Deny || denying != nil && denying.isLive(now) {
-		if !publicProbe {
-			c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionDeny, decisionDetails{}, "")
+		v.denied = true
+		if !own.Deny {
+			v.details.source, v.details.revision = "manual", denying.policyVersion
 		}
-		return verdict{denied: true}, nil
+		switch {
+		case nameErr != nil:
+			v.details.explanation = "unknown_operation"
+		case own.Error != "" || manualError:
+			v.details.explanation = "policy_error"
+		default:
+			v.details.explanation = "policy_deny"
+		}
+		return v, nil
 	}
-	v := verdict{allowed: own.Allow}
+	v.allowed = own.Allow
 	var sources []string
 	if own.Allow {
 		sources = append(sources, client)
@@ -144,6 +162,16 @@ func (c *memoryCore) judgeRequestLocked(ctx context.Context, s *sessionState, pa
 		return it.isLive(now) && it.text != "" && cfg.IsOwner(it.approvedBy)
 	}))
 	v.denied = !v.gives()
+	switch {
+	case v.denied && own.Auto:
+		v.details.explanation = "no_user_message"
+	case v.denied && own.Approval:
+		v.details.explanation = "approval_required"
+	case v.denied:
+		v.details.explanation = "no_matching_rule"
+	case !v.allowed && v.by != nil:
+		v.details.source, v.details.revision = "manual", v.by.policyVersion
+	}
 	return v, nil
 }
 
@@ -193,7 +221,8 @@ func (c *memoryCore) admitsPushLocked(ctx context.Context, s *sessionState, pair
 			} else {
 				try.Target.Branch = ref
 			}
-			if v, err := c.judgeLocked(ctx, s, try, ""); err != nil || v.gives() {
+			// These are hypothetical refs, not requests from the agent.
+			if v, err := c.judgeRequestLocked(ctx, s, try, "", false); err != nil || v.gives() {
 				return v, err
 			}
 			if next := s.asks[try]; next != "" && next != grantval.AskNobody {
@@ -203,6 +232,10 @@ func (c *memoryCore) admitsPushLocked(ctx context.Context, s *sessionState, pair
 	}
 	if s.asks != nil {
 		s.asks[pair] = ask
+	}
+	if countsAsUse(ctx) {
+		details := decisionDetails{operation: "git.push", explanation: "no_eligible_ref"}
+		c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionDeny, details, "")
 	}
 	return verdict{denied: true}, nil
 }

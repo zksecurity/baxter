@@ -371,7 +371,7 @@ func printUsage(w io.Writer, getenv gwclient.GetenvFunc) {
 	fmt.Fprintln(w, "  status [--full | <request_id>]         List grants and requests, or check one request")
 	fmt.Fprintln(w, "  caps [--full] [--json]                 Show agent identity and the client policy")
 	fmt.Fprintln(w, "  docs [<topic>]                         Show Baxter documentation (default: overview)")
-	fmt.Fprintln(w, "  logs                                   Print Baxter's log (needs baxter.logs)")
+	fmt.Fprintln(w, "  logs [--self | --agent <id>]           Print Baxter's log (needs baxter.logs)")
 	fmt.Fprintln(w, "  tokenize --name <name>                 Store a secret from stdin and print bxref:stored/<agent>/<name>")
 	fmt.Fprintln(w, "  tokenize --list                        List stored secrets you stored or hold a grant on")
 	fmt.Fprintln(w, "  tokenize --delete <ref>... | --all     Delete stored secrets (needs secret.delete)")

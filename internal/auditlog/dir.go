@@ -2,14 +2,9 @@ package auditlog
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"time"
 )
 
@@ -54,7 +49,7 @@ func OpenDir(path string) (*Dir, error) {
 	return d, nil
 }
 
-// WithDir also writes every line to dir. Logger.Since then reads from it.
+// WithDir also writes every line to dir. Logger.ReadLogs then reads from it.
 func WithDir(dir *Dir) Option {
 	return func(o *options) { o.dir = dir }
 }
@@ -118,69 +113,6 @@ func (d *Dir) add(now time.Time, line []byte, authenticated bool) error {
 		return err
 	}
 	return nil
-}
-
-// since returns the lines from start on, at most maxBytes of them, the oldest dropped first.
-func (d *Dir) since(start time.Time, maxBytes int) (WindowSnapshot, error) {
-	entries, err := os.ReadDir(d.path)
-	if err != nil {
-		return WindowSnapshot{}, err
-	}
-	var out WindowSnapshot
-	left := int64(maxBytes)
-	for _, entry := range slices.Backward(entries) { // the names sort by day
-		day, ok := strings.CutPrefix(entry.Name(), filePrefix)
-		day, isLog := strings.CutSuffix(day, fileSuffix)
-		if !ok || !isLog || day < dayOf(start) {
-			continue
-		}
-		data, cut, err := readEnd(filepath.Join(d.path, entry.Name()), left)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return WindowSnapshot{}, err
-		}
-		var lines [][]byte
-		reached := false // whether a line from before start is in data
-		for line := range bytes.Lines(data) {
-			at, ok := lineTime(line)
-			if !ok {
-				continue // half a line, after a crash or while it is written
-			}
-			if at.Before(start) {
-				reached = true
-				continue
-			}
-			lines = append(lines, line)
-			left -= int64(len(line))
-		}
-		out.Lines = append(lines, out.Lines...)
-		if cut {
-			out.Truncated = !reached
-			break
-		}
-	}
-	return out, nil
-}
-
-// readEnd reads the last limit bytes of a file, from the start of a line, and reports whether
-// it left something out.
-func readEnd(path string, limit int64) (data []byte, cut bool, err error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, false, err
-	}
-	start := max(0, info.Size()-limit)
-	if data, err = io.ReadAll(io.NewSectionReader(f, start, info.Size()-start)); err != nil || start == 0 {
-		return data, false, err
-	}
-	_, data, _ = bytes.Cut(data, []byte("\n"))
-	return data, true, nil
 }
 
 // lineTime returns the time of a whole line. slog writes it first.

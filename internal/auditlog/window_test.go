@@ -65,11 +65,11 @@ func TestWindowDropsLinesOlderThanSpan(t *testing.T) {
 
 	text := windowText(log.Window())
 	if strings.Contains(text, "old_event") || !strings.Contains(text, "recent_event") {
-		t.Fatalf("window after 23h/25h = %q, want only recent_event", text)
+		t.Fatalf("window near the cutoff = %q, want only recent_event", text)
 	}
 	clock.Advance(time.Hour)
 	if got := log.Window(); len(got.Lines) != 0 {
-		t.Fatalf("window after 24h = %q, want empty", windowText(got))
+		t.Fatalf("window after seven days = %q, want empty", windowText(got))
 	}
 }
 
@@ -103,7 +103,7 @@ func TestWindowByteLimitDropsOldest(t *testing.T) {
 	clock.Advance(WindowSpan)
 	log.Info("later")
 	if got := log.Window(); got.Truncated || len(got.Lines) != 1 {
-		t.Fatalf("window a day later = %q (truncated %v), want just the new line", windowText(got), got.Truncated)
+		t.Fatalf("window a week later = %q (truncated %v), want just the new line", windowText(got), got.Truncated)
 	}
 }
 
@@ -200,4 +200,35 @@ func TestWindowOmitsUnauthenticatedRecords(t *testing.T) {
 func stripTime(line string) string {
 	_, rest, _ := strings.Cut(line, `"level"`)
 	return rest
+}
+
+func TestKeepAgentRequiresUnambiguousAttribution(t *testing.T) {
+	const one = `{"level":"INFO","agent_id":"bright-fern","msg":"allowed"}`
+	snapshot := WindowSnapshot{Lines: [][]byte{
+		[]byte(one),
+		[]byte(`{"level":"DEBUG","agent_id":"bright-fern","msg":"auto_decision_detail"}`),
+		[]byte(`{"level":"INFO","msg":"unattributed"}`),
+		[]byte(`{"level":"WARN","agent_id":"bright-fern-2","text":"bright-fern"}`),
+		[]byte(`{"level":"INFO","agent_id":"other","log_agent_id":"bright-fern"}`),
+		[]byte(`{"level":"INFO","nested":{"agent_id":"bright-fern"}}`),
+		[]byte(`{"level":"INFO","AGENT_ID":"bright-fern"}`),
+		[]byte(`{"level":"INFO","agent_id":"other","agent_id":"bright-fern"}`),
+		[]byte(`{"level":"INFO","agent_id":"bright-fern"}{"agent_id":"other"}`),
+		[]byte(`{"level":"INFO","agent_id":"bright-fern"`),
+	}}
+	snapshot.KeepAgent("bright-fern")
+	if got := windowText(snapshot); got != one {
+		t.Fatalf("unexpected scoped records: %s", got)
+	}
+	// An archive can escape letters even in an ASCII slug.
+	escaped := []byte(`{"level":"ERROR","agent_id":"\u0062right-fern"}`)
+	snapshot.Lines = [][]byte{escaped}
+	snapshot.KeepAgent("bright-fern")
+	if len(snapshot.Lines) != 1 || !bytes.Equal(snapshot.Lines[0], escaped) {
+		t.Fatal("a valid escaped agent ID was dropped")
+	}
+	snapshot.KeepAgent("")
+	if len(snapshot.Lines) != 0 {
+		t.Fatal("an empty agent matched a record")
+	}
 }

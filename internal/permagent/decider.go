@@ -113,6 +113,7 @@ func (j *judge) Judge(ctx context.Context, e convscope.Explorer, goal, policy st
 func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Options) (decider.Result, error) {
 	res := decider.Result{Stage: StagePolicy, Model: d.Model, Choice: decider.ChoiceDeny, Reason: decider.ReasonDenied}
 	if _, _, _, err := convscope.NameRequest(in.Request); err != nil {
+		res.Reason = "unknown_operation"
 		return res, nil // no policy can allow it
 	}
 	if in.Scope == "" && (len(in.Messages) > 0 || in.Conversation != nil) {
@@ -191,11 +192,18 @@ func (d *Decider) Decide(ctx context.Context, in decider.Input, opts decider.Opt
 		return res, limit
 	}
 	if p.agent.failure != nil {
+		var failure *decider.CallError
+		if errors.As(p.agent.failure, &failure) {
+			return res, failure
+		}
 		kind := decider.ErrKindTransport
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			kind = decider.ErrKindTimeout
 		}
 		return res, &decider.CallError{Kind: kind, Err: p.agent.failure}
+	}
+	if res.Reason == decider.ReasonDenied && p.session.Refusal != "" {
+		res.Reason = decider.Reason(p.session.Refusal)
 	}
 	return res, nil
 }

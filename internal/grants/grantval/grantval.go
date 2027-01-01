@@ -64,6 +64,7 @@ const (
 	// TargetProject is a GitHub Projects (v2) project: Owner and ProjectNumber.
 	TargetProject
 	TargetProjectOwner
+	TargetAgent
 	// TargetKindCount is the number of canonical target kinds.
 	TargetKindCount
 )
@@ -86,6 +87,9 @@ type Target struct {
 
 	// Box target field (boxes.<name>).
 	Box string
+
+	// AgentID is the stable enrollment name of the agent whose log is requested.
+	AgentID string
 
 	AWS aws.Target
 
@@ -135,6 +139,8 @@ func (t Target) String() string {
 		return t.Owner + "/" + strconv.Itoa(t.ProjectNumber)
 	case TargetBox:
 		return t.Box
+	case TargetAgent:
+		return t.AgentID
 	case TargetAWS:
 		return t.AWS.String()
 	case TargetRawSecret:
@@ -183,8 +189,10 @@ type CapabilityTargetKind string
 
 const (
 	// CapabilityTargetKindNone indicates the permission takes no target
-	// (bare permission name, e.g. github:api, sign:commit, gateway:logs).
+	// (bare permission name, e.g. github:api, sign:commit).
 	CapabilityTargetKindNone CapabilityTargetKind = "none"
+	// An optional target narrows an otherwise gateway-wide operation.
+	CapabilityTargetKindOptional CapabilityTargetKind = "optional"
 	// CapabilityTargetKindRequired indicates the permission requires a target
 	// described by TargetSyntax (and optional TargetNote / TargetExamples).
 	CapabilityTargetKindRequired CapabilityTargetKind = "required"

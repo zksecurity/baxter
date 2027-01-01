@@ -310,7 +310,7 @@ var remoteErrors = []remoteErrorInfo{
 	{http.StatusBadRequest, errcode.OriginMismatch, "request origin does not match Baxter origin", false},
 	{http.StatusBadRequest, errcode.InvalidCSR, "invalid enrollment CSR", false},
 	{http.StatusBadRequest, errcode.InvalidJSON, "invalid JSON request body", false},
-	{http.StatusBadRequest, errcode.LogNotKept, "this Baxter keeps its log for 24 hours only; its operator can keep all of it with -log-dir", false},
+	{http.StatusBadRequest, errcode.LogNotKept, "this Baxter keeps its log for seven days only; its operator can keep all of it with -log-dir", false},
 	{http.StatusBadRequest, errcode.InvalidPolicy, "Baxter does not take this policy; check it against bx docs policy, or use the bx of the same version", false},
 	{http.StatusBadRequest, errcode.InvalidQuery, "invalid request query parameters", false},
 	{http.StatusBadRequest, errcode.InvalidRequest, "invalid request parameters", false},
@@ -584,7 +584,7 @@ func (s *GatewaySession) policyHTTPClient() *http.Client {
 }
 
 // logsHTTPClient returns a client for GET /gw/v1/logs. The response can be
-// 32 MiB, so the whole exchange may take up to Baxter's
+// 512 MiB, so the whole exchange may take up to Baxter's
 // enrollproto.LogsTransferTimeout rather than the usual control timeout;
 // the headers may have to wait for the policy agent first.
 func (s *GatewaySession) logsHTTPClient() (*http.Client, error) {

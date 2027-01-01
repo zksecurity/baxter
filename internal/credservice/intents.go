@@ -241,6 +241,12 @@ func clampAutoGrantSpec(spec pairGrantSpec, intentExpiry, now time.Time) (pairGr
 }
 
 type decisionDetails struct {
+	operation            string // Datalog operation name only, never its arguments
+	source               string // client, manual or agent
+	revision             int    // links the decision to the owner's policy history
+	written              bool
+	approvedMessages     int
+	modelStatus          int
 	timing               *decider.PolicyTiming
 	id                   string // of the decision, also when it is used again
 	injectionProbability float64
@@ -1124,8 +1130,24 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, agentID, permiss
 	if details.id != "" {
 		args = append(args, "decision_id", details.id)
 	}
+	if details.operation != "" {
+		args = append(args, "operation", details.operation)
+	}
+	if details.source != "" {
+		args = append(args, "policy_source", details.source)
+	}
+	if details.revision > 0 {
+		args = append(args, "policy_revision", details.revision)
+	}
 	if t := details.timing; t != nil {
-		args = append(args, "duration_ms", t.Elapsed.Milliseconds(),
+		if t.RewindReason != "" {
+			args = append(args, "conversation_rewind", t.RewindReason)
+		}
+		if (t.Judgments > 0 || t.Summaries > 0) && c.cfg.PolicyAgent != nil {
+			args = append(args, "reasoning_effort", cmp.Or(c.cfg.PolicyAgent.Effort, config.DefaultDeciderPolicyEffort))
+		}
+		args = append(args, "approved_messages", details.approvedMessages, "policy_written", details.written,
+			"duration_ms", t.Elapsed.Milliseconds(),
 			"conversation_page_ms", t.PageTime.Milliseconds(),
 			"conversation_reads", t.Reads, "conversation_pages", t.Pages, "conversation_ms", t.Conversation.Milliseconds(),
 			"summary_calls", t.Summaries, "summary_ms", t.Summary.Milliseconds(),
@@ -1151,6 +1173,9 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, agentID, permiss
 	if details.model != "" {
 		args = append(args, "model", details.model)
 	}
+	if details.modelStatus != 0 {
+		args = append(args, "model_status", details.modelStatus)
+	}
 	if details.confidence != nil {
 		args = append(args, "confidence", *details.confidence)
 	}
@@ -1165,10 +1190,9 @@ func (c *memoryCore) auditAutoDecisionLocked(sessionID, client, agentID, permiss
 	c.queueInfoLocked("auto_decision", args...)
 }
 
-// auditDecisionDetailLocked records the request and both checks at debug
-// level: with the intent text, which was logged at submission, all that is
-// needed to decide it again. Workflow inputs and agent-supplied stored
-// secret descriptions stay out of logs, and "omitted" then says so.
+// auditDecisionDetailLocked records the request and model calls at debug
+// level. The conversation stays out of the audit log. Workflow inputs and
+// agent-supplied stored secret descriptions are marked as omitted.
 func (c *memoryCore) auditDecisionDetailLocked(sessionID, client, agentID, decisionID string, label AutoDecisionLabel, in decider.Input, method config.AutoMethod, res decider.Result, calls []decider.Call, took time.Duration) {
 	if !c.audit.debugEnabled() {
 		return

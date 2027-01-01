@@ -105,9 +105,13 @@ func New(w io.Writer, tailSize int, opts ...Option) *Logger {
 	handlerOpts := &slog.HandlerOptions{Level: o.level}
 	rb := newRingBuffer(tailSize)
 	h := &teeHandler{
-		next:   slog.NewJSONHandler(recordWriter{out: out, keep: true}, handlerOpts),
-		unkept: slog.NewJSONHandler(recordWriter{out: out}, handlerOpts),
-		tail:   rb,
+		recordClock: o.recordClock,
+		next:        slog.NewJSONHandler(recordWriter{out: out, keep: true}, handlerOpts),
+		unkept:      slog.NewJSONHandler(recordWriter{out: out}, handlerOpts),
+		tail:        rb,
+	}
+	if !o.gatewayStart.IsZero() {
+		h.next = h.next.WithAttrs([]slog.Attr{slog.Time("gateway_start", o.gatewayStart)})
 	}
 	return &Logger{
 		slog:   slog.New(h),
@@ -329,7 +333,8 @@ func (l *Logger) AttachSink(key any, init func(initial []Entry, capacity int) Si
 }
 
 type teeHandler struct {
-	next slog.Handler
+	recordClock func() time.Time
+	next        slog.Handler
 	// unkept writes the same JSON as next but leaves the line out of the
 	// window; records marked Unauthenticated go there.
 	unkept slog.Handler
@@ -370,6 +375,9 @@ func (h *teeHandler) tailAttr(a slog.Attr) Attr {
 }
 
 func (h *teeHandler) Handle(ctx context.Context, r slog.Record) error {
+	if h.recordClock != nil {
+		r.Time = h.recordClock()
+	}
 	collected := slices.Clone(h.attrs)
 	clientKey := h.clientKey
 	unauthenticated := h.unauthenticated

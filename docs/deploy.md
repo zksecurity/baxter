@@ -541,14 +541,51 @@ journalctl -u baxter.service -f
 
 ### Keeping the log
 
-By default Baxter writes its log to its output only, and `bx logs` shows the last 24 hours. With `-log-dir /var/lib/baxter/log`, Baxter also keeps all of it, one JSON object per line:
+Baxter writes JSON lines to stderr. A service manager may keep that output in a journal. `bx logs` reads Baxter's own recent log, independently of the journal.
 
-- `baxter-YYYY-MM-DD.jsonl` has the log of a day, in UTC. `bx logs --since 30d` reads these files, and `bx logs` then survives a restart.
+By default, Baxter keeps up to **seven days** of events in
+`agent-identity.name-state-dir`, with **512 MiB** shared across all
+agents. These are plain JSON Lines files (mode `0600`), separate from
+SQLite. Each file starts with the instance and namespace, followed by
+events in write order. To inspect one agent directly on the gateway, run
+the following in that directory.
+
+```sh
+jq 'select(.agent_id == "bright-fern")' recent*.jsonl
+```
+
+Baxter writes to `recent.jsonl`. When the UTC date changes or the file
+reaches about 16 MiB, Baxter renames it to `recent-<timestamp>.jsonl`
+and starts another. Each query applies the time limit to individual
+events. Baxter removes whole expired files at unlock and rotation, and
+drops the oldest files first to stay within the byte limit. A read in
+progress keeps its original files open until it finishes. A crash can
+lose a partial final line. The next unlock drops that fragment.
+Pending requests still end on restart, and the owner UI's live tail
+starts fresh. `-verbose` alone does not save debug traces to these files.
+
+If the file cannot be opened, Baxter reports `log_window_open_failed`
+and continues with up to 32 MiB of this process's events in memory.
+Check permissions and the instance and namespace in the file header.
+A write failure reports `log_file_write_failed` and uses the same fallback.
+Baxter never restores approvals or other gateway state from logs.
+
+Grant access with Datalog. For example, put the following rule in a client policy to let each agent debug its own activity with `bx logs --self`.
+
+```prolog
+allow() :- request("baxter.logs", A), matches(A, "{agent}").
+```
+
+For a support agent, `allow() :- request("baxter.logs", "bright-fern").` limits reads to `bx logs --agent bright-fern`. Scoped reads exclude verbose traces and events with no matching agent ID. A rule with just `request("baxter.logs")` includes **every** agent, gateway events and any verbose entries. See `bx docs logs` for decision fields and examples.
+
+For a longer, verbose archive, set `-log-dir /var/lib/baxter/log`. This replaces the rolling file as the source for `bx logs`. Use a separate directory for each enrollment namespace. Baxter reads older files there by agent ID, and IDs are unique within a namespace. Each daily file contains one JSON object per line.
+
+- `baxter-YYYY-MM-DD.jsonl` has the log of a day, in UTC. `bx logs --since 30d` reads these files, subject to the same 512 MiB response limit before filtering.
 - `unauthenticated-YYYY-MM-DD.jsonl` has the lines caused by peers that Baxter has not authenticated. Anyone who can reach a listener can cause these, so this file stops at 256 MiB a day.
 
-`-log-dir` turns on `-verbose`. The log then has what it takes to test the automatic decisions on real requests: for each decision the exact request, the configured names, the policy, each call of the model with its answer, tokens and time, and what a person later approved, declined or revoked. `decision_id`, `grant`, `request` and `intent` connect the entries.
+`-log-dir` turns on `-verbose`. These logs can include request details, configured names, model answers, token counts, timing and what a person later approved, declined or revoked. `decision_id`, `grant` and `request` connect related entries.
 
-Baxter never deletes a file, so watch the disk; you can delete or compress the files of earlier days. If a file cannot be written, Baxter goes on and logs `log_file_write_failed` to its output. The files are not encrypted, and only the user that runs Baxter can read them. They have no credentials, but the full text of all intents and what the agents worked on. A `gateway:logs` grant covers all of it.
+The daily archives are **unencrypted** and may include sensitive approval text. Keep the directory private and monitor disk usage. Baxter never deletes the daily files. You can delete or compress the files of earlier days. If an archive file cannot be written, Baxter goes on and logs `log_file_write_failed` to its output.
 
 ## 6. Network reachability
 

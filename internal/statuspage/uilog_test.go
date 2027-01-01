@@ -1157,6 +1157,11 @@ func TestEveryEmittedAuditEventIsAllowlistedOrExcluded(t *testing.T) {
 		"judge_ms":                     {},
 		"conversation_failed":          {},
 		"caller_gone":                  {},
+		"approved_messages":            {},
+		"policy_written":               {},
+		"policy_source":                {}, // fixed vocabulary
+		"policy_revision":              {},
+		"model_status":                 {}, // HTTP status code only
 
 		"deadline":         {},
 		"decided_by":       {},
@@ -1178,6 +1183,7 @@ func TestEveryEmittedAuditEventIsAllowlistedOrExcluded(t *testing.T) {
 		"permission":       {},
 		"principal_id":     {},
 		"agent_id":         {},
+		"log_agent_id":     {},
 		"old_name":         {},
 		"new_name":         {},
 		"enabled":          {},
@@ -1241,6 +1247,9 @@ func TestEveryEmittedAuditEventIsAllowlistedOrExcluded(t *testing.T) {
 	// carry form strings or filesystem errors.
 	if !slices.Equal(uiLogFields["config_reload_failed"], []string{}) {
 		t.Errorf("config_reload_failed must not expose raw error strings on /log: got %v", uiLogFields["config_reload_failed"])
+	}
+	if fields := uiLogFields["log_window_open_failed"]; len(fields) != 0 {
+		t.Errorf("log_window_open_failed must not expose filesystem details on /log: got %v", fields)
 	}
 	if !slices.Equal(uiLogFields["session_revoke_denied"], []string{"actor"}) {
 		t.Errorf("session_revoke_denied must only expose actor on /log: got %v", uiLogFields["session_revoke_denied"])
@@ -2175,14 +2184,10 @@ approval() :- request("gh.read").`
 
 	// Exercise both grant-end paths on boroughs_east while its 1h token:use grant
 	// keeps the authority open:
-	// (a) single-use token:raw grant (max-redemptions: 1) spent via /gw/v1/raw/redeem,
+	// (a) single-use token:raw grant (max-redemptions: 1),
 	eastRawRes := authorize("token:raw", "raw-env")
-	rawRedeemRec := agentControl(peerEast, "/gw/v1/raw/redeem",
-		`{"available_value_bytes":1024,"items":[{"secret":"raw-env","max_value_bytes":1024}]}`)
-	if rawRedeemRec.Code != http.StatusOK {
-		t.Fatalf("east raw redeem = %d %s", rawRedeemRec.Code, rawRedeemRec.Body.String())
-	}
 
+	// (b) timer-driven expiry of the GitHub grant.
 	policytest.Submit(t, svc, idEast, credservice.CreateIntentInput{Policy: `allow() :- request("gh.read","acme/widgets").`, Lifetime: "250ms"})
 	eastShortRes := authorize("github:contents:read", "acme/widgets")
 	eastRes := authorize("token:use", "api@https://api.example.internal")
@@ -2202,6 +2207,14 @@ approval() :- request("gh.read").`
 	}
 	if !sawTimerExpired {
 		t.Fatalf("timed out waiting for timer-driven grant_expired on %s", eastShortRes.GrantID)
+	}
+
+	// Redeem after the two grants were issued. This keeps both end events
+	// within east's own eight entries, including the policy denial below.
+	rawRedeemRec := agentControl(peerEast, "/gw/v1/raw/redeem",
+		`{"available_value_bytes":1024,"items":[{"secret":"raw-env","max_value_bytes":1024}]}`)
+	if rawRedeemRec.Code != http.StatusOK {
+		t.Fatalf("east raw redeem = %d %s", rawRedeemRec.Code, rawRedeemRec.Body.String())
 	}
 
 	// Exercise real GitHub tool denial (Identity.Client) and real tokenproxy

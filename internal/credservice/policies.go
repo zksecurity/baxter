@@ -110,7 +110,7 @@ func (c *memoryCore) decideByPoliciesLocked(ctx context.Context, s *sessionState
 	g, err = c.grantByPolicyLocked(s, v.by, ps, binding, now)
 	if g != nil {
 		g.display = v.display
-		c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionApprove, decisionDetails{}, "")
+		c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionApprove, v.details, "")
 	}
 	return g, false, err
 }

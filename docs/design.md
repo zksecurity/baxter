@@ -122,8 +122,11 @@ Provider configuration, supported request shapes and identity checks
 still apply. Use `bx docs policy` for the operation list, argument order
 and examples. A service name or route alone is insufficient authority.
 `baxter.catalog` allows a client to discover configured targets.
-`baxter.logs` is a separate, broad operation that exposes log entries
-for all enrolled agents.
+`request("baxter.logs", "bright-fern")` reads ordinary events attributed to
+that stable enrollment ID. The gateway authorizes the target and filters
+the records before streaming them. `request("baxter.logs")` covers the
+entire gateway, including verbose records when enabled. See
+[Keeping the log](deploy.md#keeping-the-log).
 
 ### Messages and policy updates
 
@@ -408,5 +411,7 @@ A lock closes the database and clears the working keys and decrypted
 stored values. Restoring an older, internally consistent copy can still
 roll back revocations and counters. See [upgrade and recovery](deploy.md#database-setup-and-upgrade-from-v090-rc3).
 
-Audit logs are independent of SQLite. The gateway never reads log entries
-to rebuild state. For schema changes, see [database migrations](database.md).
+Audit logs are independent of SQLite. On unlock, the gateway can reload
+recent diagnostic records for `bx logs`. They never restore permissions,
+approvals, sessions or policy history. For schema changes, see
+[database migrations](database.md).

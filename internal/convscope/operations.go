@@ -78,7 +78,7 @@ var operations = []Operation{
 	{"secret.redeem", []string{"Reference"}, "Stored Secret", "Get Value", "Hand the agent the value of a secret that an agent stored. That agent wrote its description.", true},
 	{"secret.delete", []string{"Reference"}, "Stored Secret", "Delete", "Delete a secret that an agent stored. That agent wrote its description.", true},
 	{"baxter.catalog", nil, "Baxter", "List Configured Resources", "Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes and Hetzner projects in bx caps. This does not allow using them.", false},
-	{"baxter.logs", nil, "Baxter", "Read Logs", "Read Baxter's log, of all agents.", false},
+	{"baxter.logs", []string{"Agent"}, "Baxter", "Read Logs", "Read events for one agent ID. Omit Agent only for the entire gateway log, including all other agents.", false},
 }
 
 var operationByName = func() map[string]Operation {
@@ -142,7 +142,7 @@ func callOf(req requestinfo.RequestInfo) (call, error) {
 	if slices.Contains(c.args, "") {
 		return c, errOneThing // only the last ones can be left out
 	}
-	if len(op.Args) > 0 && len(c.args) == 0 {
+	if len(op.Args) > 0 && len(c.args) == 0 && c.op != "baxter.logs" {
 		return c, fmt.Errorf("%s does not say on what", c.op)
 	}
 	if c.exact == "" {
@@ -323,7 +323,7 @@ func parseCall(req requestinfo.RequestInfo) (call, error) {
 	case PermCatalog:
 		return c("baxter.catalog")
 	case logpolicy.PermLogs:
-		return c("baxter.logs")
+		return c("baxter.logs", target)
 	case aws.PermAPI:
 		known, modeled := aws.IsService(req.AWSService)
 		if !known || modeled || req.Method == "" || req.AWSRegion == "" || !strings.HasPrefix(req.Path, "/") {

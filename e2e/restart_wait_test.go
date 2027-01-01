@@ -40,7 +40,8 @@ func TestIntegrationWaitAcrossGatewayRestart(t *testing.T) {
 	keyPath := filepath.Join(root, "identity.age")
 	enrolled.WritePrivateFile(t, keyPath, []byte(identity.String()+"\n"))
 	recipient := identity.Recipient().String()
-	plain := f.yaml(issuer, "gateway-enrollment", "groups", "owner", "", ca, enrolled.Token, "")
+	policy := lifecyclePolicy + "\n" + `allow() :- request("baxter.logs", A), matches(A, "{agent}").`
+	plain := f.yaml(issuer, "gateway-enrollment", "groups", "owner", policy, ca, enrolled.Token, "")
 	if _, err := config.ParseStrict([]byte(plain)); err != nil {
 		t.Fatal(err)
 	}
@@ -63,15 +64,17 @@ func TestIntegrationWaitAcrossGatewayRestart(t *testing.T) {
 		t.Fatalf("bx init: %+v", initResult)
 	}
 	agent := extractCLIField(t, initResult.out, "name: ")
-	request := func() {
+	request := func() string {
 		t.Helper()
-		if got := runGW(nil, "request", "--policy", policyPath(t, reviewPolicy)); got.code != 10 || got.err != "" {
+		got := runGW(nil, "request", "--policy", policyPath(t, reviewPolicy))
+		if got.code != 10 || got.err != "" {
 			t.Fatalf("bx request: %+v", got)
 		}
+		return extractCLIField(t, got.out, "request_id: ")
 	}
 
 	// Baxter restarts while bx wait waits.
-	request()
+	first := request()
 	var stdout, stderr bytes.Buffer
 	wait := exec.CommandContext(t.Context(), gwBin, "wait")
 	wait.Dir, wait.Env, wait.Stdout, wait.Stderr = work, env, &stdout, &stderr
@@ -124,11 +127,43 @@ func TestIntegrationWaitAcrossGatewayRestart(t *testing.T) {
 	}
 
 	// Baxter restarted before bx wait ran.
-	request()
+	second := request()
 	proc.stop()
 	start()
 	const none = "bx wait: no pending review. Use bx status to see recent requests.\n"
 	if got := runGW(nil, "wait"); got.code != 1 || got.out != "" || got.err != none {
 		t.Fatalf("bx wait after a restart: %+v, want exit 1 and %q", got, none)
+	}
+
+	// Diagnose both lost approvals through the agent API, even though
+	// neither pending review survives to appear in bx wait.
+	log := runGW(nil, "logs", "--self")
+	if log.code != 0 || log.err != "" {
+		t.Fatalf("bx logs --self: exit %d: %s", log.code, log.err)
+	}
+	var starts []time.Time
+	var pending []string
+	for line := range strings.Lines(log.out) {
+		var event struct {
+			Msg, Request string
+			AgentID      string    `json:"agent_id"`
+			Start        time.Time `json:"gateway_start"`
+			Expires      time.Time `json:"expires_at"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil || event.AgentID != agent || event.Start.IsZero() {
+			t.Fatalf("unattributed event %q: %v", event.Msg, err)
+		}
+		if len(starts) == 0 || !event.Start.Equal(starts[len(starts)-1]) {
+			starts = append(starts, event.Start)
+		}
+		if event.Msg == "request_created" {
+			pending = append(pending, event.Request)
+			if len(starts) != len(pending) || !event.Expires.After(event.Start) {
+				t.Error("missing original process or review deadline")
+			}
+		}
+	}
+	if len(starts) != 3 || !slices.Equal(pending, []string{first, second}) {
+		t.Errorf("log covers %d processes and %d pending requests, want 3 and 2 in order", len(starts), len(pending))
 	}
 }

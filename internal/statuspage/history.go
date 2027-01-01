@@ -60,6 +60,11 @@ func historyEntries(events []credservice.PolicyEvent) []historyEntry {
 	var previous credservice.PolicyEvent
 	for _, event := range events {
 		entry := historyEntry{PolicyEvent: event, Link: event.Revision}
+		// Older gateways stored the outcome as "Instructions Changed".
+		if event.Source == "Instructions Changed" || event.Source == "Policy Draft Discarded" {
+			entry.Source = "Policy Draft Discarded"
+			entry.Text = "The conversation changed while Baxter was writing this policy."
+		}
 		if event.Manual && event.Revision != 0 && !event.Pending {
 			manual[event.Revision] = true
 		} else if manual[event.RelatedRevision] {

@@ -168,4 +168,4 @@ enabled by the operator. Stored values have their own `secret.redeem` and
 - `request("secret.redeem", Reference)`: Hand the agent the value of a secret that an agent stored. That agent wrote its description.
 - `request("secret.delete", Reference)`: Delete a secret that an agent stored. That agent wrote its description.
 - `request("baxter.catalog")`: Show configured repository restrictions, box accounts, secret names and destinations, Cloudflare scopes and Hetzner projects in bx caps. This does not allow using them.
-- `request("baxter.logs")`: Read Baxter's log, of all agents.
+- `request("baxter.logs", Agent)`: Read events for one agent ID. Omit Agent only for the entire gateway log, including all other agents.

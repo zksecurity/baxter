@@ -157,7 +157,7 @@ func TestAgentLogsShowsAllAgentsInWindow(t *testing.T) {
 	}
 	lines := logLines(t, rec.Body.Bytes())
 	if hasLogEntry(lines, "test_expired_event", "") {
-		t.Fatal("logs include an entry older than 24 hours")
+		t.Fatal("logs include an entry older than seven days")
 	}
 	otherControl := 0
 	for _, l := range lines {
@@ -182,6 +182,84 @@ func TestAgentLogsShowsAllAgentsInWindow(t *testing.T) {
 			t.Fatalf("gateway_logs_read entry lacks the grant or size: %v", l)
 		}
 	}
+}
+
+func TestAgentLogsByEnrollment(t *testing.T) {
+	cfg := logsConfig(t)
+	testPolicy(cfg, `allow() :- request("baxter.logs", A), matches(A, "{agent}").
+approval() :- request("baxter.logs").`)
+	m := newConcManager(t, cfg)
+	reader, id := enrollTestPeer(t, m)
+	_, other := enrollTestPeer(t, m)
+	get := func(query string) *httptest.ResponseRecorder {
+		return control(m, t.Context(), reader, http.MethodGet, routeLogs+query, "")
+	}
+	for _, invalid := range []string{"agent=", "agent=%20", "agent=other&agent=someone", "agent=an%2Fid", "agent=*", "agent=bright-fern-01"} {
+		if rec := get("?" + invalid); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d", invalid, rec.Code)
+		}
+	}
+	own, theirs := id.AgentID(), other.AgentID()
+	m.log.Info("gateway_event")
+	m.log.Info("mine", "agent_id", own, "log_agent_id", theirs)
+	m.log.Info("theirs", "agent_id", theirs, "text", own)
+	allowed := func(agent, event string) {
+		t.Helper()
+		rec := get("?agent=" + agent + "&since=1h")
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Length") != strconv.Itoa(rec.Body.Len()) {
+			t.Fatalf("read for %s: %d %v", agent, rec.Code, rec.Header())
+		}
+		lines := logLines(t, rec.Body.Bytes())
+		for _, line := range lines {
+			if line["agent_id"] != agent {
+				t.Fatalf("read for %s leaked %v", agent, line["msg"])
+			}
+		}
+		if !hasLogEntry(lines, event, "") {
+			t.Errorf("missing %s for %s", event, agent)
+		}
+	}
+	denied := func(query, target string) {
+		t.Helper()
+		p := controlProblem(t, get(query), http.StatusForbidden)
+		if p.Code != errcode.GrantMissing || len(p.Need) != 1 || p.Need[0].Target != target || p.Need[0].Ask != grantval.AskPolicy {
+			t.Fatalf("%s: unexpected remediation %+v", query, p)
+		}
+	}
+	allowed(own, "mine")
+	denied("", "")
+	denied("?agent="+theirs, theirs)
+	req := propose(t, m, id, `allow() :- request("baxter.logs", "`+theirs+`").`)
+	approveRequest(t, m, req.RequestID)
+	allowed(theirs, "theirs")
+	denied("", "")
+	denied("?agent="+theirs+"-2", theirs+"-2")
+	allowed(own, "gateway_logs_read")
+	var audited bool
+	for _, line := range logLines(t, get("?agent="+own).Body.Bytes()) {
+		if line["msg"] == "gateway_logs_read" && line["agent_id"] == own && line["log_agent_id"] == theirs {
+			audited = true
+		}
+	}
+	if !audited {
+		t.Fatal("no record of the reader and the agent whose log was read")
+	}
+	// Withdraw just the approval for the other agent during the transfer.
+	m.log.Info("next", "agent_id", theirs)
+	stream := httptest.NewRequestWithContext(t.Context(), http.MethodGet, enrolled.Origin+routeLogs+"?agent="+theirs, nil)
+	stream.TLS = reader.TLS
+	rec := &revokingRecorder{ResponseRecorder: httptest.NewRecorder(), revoke: func() error {
+		_, err := m.DeleteIntent(t.Context(), id, req.IntentID)
+		return err
+	}}
+	m.AgentHandler().ServeHTTP(rec, stream)
+	size, err := strconv.Atoi(rec.Header().Get("Content-Length"))
+	got := logLines(t, rec.Body.Bytes())
+	if rec.Code != http.StatusOK || rec.err != nil || err != nil || rec.Body.Len() >= size || len(got) != 1 || got[0]["agent_id"] != theirs {
+		t.Fatalf("withdrew approval mid-stream: HTTP %d, %d of %d bytes, %d lines, err %v", rec.Code, rec.Body.Len(), size, len(got), rec.err)
+	}
+	denied("?agent="+theirs, theirs)
+	allowed(own, "mine")
 }
 
 func TestAgentLogsSizeLimit(t *testing.T) {
@@ -211,7 +289,7 @@ func TestAgentLogsSizeLimit(t *testing.T) {
 
 // Requests without a verified client certificate or bootstrap token are
 // logged to the output stream but kept out of the window, so a flood of them
-// cannot push out the last 24 hours.
+// cannot push out the last seven days.
 func TestAgentLogsWindowSurvivesUnauthenticatedFlood(t *testing.T) {
 	var out bytes.Buffer
 	var outMu sync.Mutex
@@ -435,7 +513,7 @@ func TestPolicyResponseDeadlineOnlyForAdmittedOperations(t *testing.T) {
 	}
 }
 
-// The logs response may be 32 MiB: it gets its own write deadline instead of
+// The logs response may be 512 MiB: it gets its own write deadline instead of
 // the listener's 30 seconds, which a link below about 9 Mbit/s cannot meet.
 func TestAgentLogsExtendsWriteDeadline(t *testing.T) {
 	m := newConcManager(t, logsConfig(t))
@@ -527,7 +605,10 @@ func TestAgentLogsSince(t *testing.T) {
 		t.Fatal(err)
 	}
 	long := time.Now().Add(-10 * 24 * time.Hour).UTC()
-	old := fmt.Sprintf(`{"time":%q,"level":"INFO","msg":"test_old_event"}`+"\n", long.Format(time.RFC3339Nano))
+	old := fmt.Sprintf(`{"time":%[1]q,"level":"INFO","msg":"test_old_event","agent_id":"bright-fern"}
+{"time":%[1]q,"level":"WARN","msg":"other_agent","agent_id":"bright-fern2"}
+{"time":%[1]q,"level":"DEBUG","msg":"auto_decision_detail","agent_id":"bright-fern"}
+`, long.Format(time.RFC3339Nano))
 	if err := os.WriteFile(filepath.Join(path, "baxter-"+long.Format(time.DateOnly)+".jsonl"), []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +627,7 @@ func TestAgentLogsSince(t *testing.T) {
 			return control(m, t.Context(), peer, http.MethodGet, routeLogs+query, "")
 		}
 		if got := logLines(t, get("").Body.Bytes()); hasLogEntry(got, "test_old_event", "") || !hasLogEntry(got, "intent_approved", "") {
-			t.Error("the last day is not right")
+			t.Error("the last week is not right")
 		}
 		if rec := get("?since=nonsense"); rec.Code != http.StatusBadRequest {
 			t.Errorf("a bad time: %d", rec.Code)
@@ -564,5 +645,84 @@ func TestAgentLogsSince(t *testing.T) {
 		if got := logLines(t, get("?since=2d").Body.Bytes()); hasLogEntry(got, "test_old_event", "") {
 			t.Error("2 days reach 10 days back")
 		}
+		scoped := get("?since=30d&agent=bright-fern")
+		if got := logLines(t, scoped.Body.Bytes()); scoped.Code != http.StatusOK || len(got) != 1 || !hasLogEntry(got, "test_old_event", "") {
+			t.Errorf("scoped archive: HTTP %d, got %d events, want only the attributed non-verbose event", scoped.Code, len(got))
+		}
+	}
+}
+
+// A retiring process can still be draining audit entries as its successor
+// starts. Even a late compaction must not replace the new gateway's log.
+func TestRecentLogFollowsNamespaceLock(t *testing.T) {
+	cfg := enrolled.Config(t, logsConfig(t), time.Now())
+	start := func() (*Manager, *auditlog.Logger) {
+		t.Helper()
+		log := auditlog.New(io.Discard, 0, auditlog.WithWindowMaxBytes(4096))
+		m, err := NewUnlocked(cfg, log, WithPersistentLogWindow())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m, log
+	}
+	stop := func(m *Manager) {
+		t.Helper()
+		if err := m.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, old := start()
+	old.Info("first_process")
+	stop(first)
+	second, next := start()
+	next.Info("second_process")
+	for range 24 {
+		old.Info("late_shutdown", "pad", strings.Repeat("x", 700))
+	}
+	stop(second)
+	third, restored := start()
+	defer stop(third)
+	read, err := restored.ReadLogs(t.Context(), auditlog.WindowSpan, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	var content bytes.Buffer
+	if err := read.Each(t.Context(), func(line []byte) error { _, err := content.Write(line); return err }); err != nil {
+		t.Fatal(err)
+	}
+	events := logLines(t, content.Bytes())
+	if !hasLogEntry(events, "first_process", "") || !hasLogEntry(events, "second_process", "") || hasLogEntry(events, "late_shutdown", "") {
+		t.Fatal("late writes from a closed manager replaced the next process's log")
+	}
+}
+
+// A damaged diagnostic file cannot keep an otherwise valid gateway locked.
+func TestRecentLogFailureKeepsServing(t *testing.T) {
+	cfg := enrolled.Config(t, logsConfig(t), time.Now())
+	testPolicy(cfg, `allow() :- request("baxter.logs").`)
+	path := filepath.Join(cfg.AgentIdentity.NameStateDir, "recent.jsonl")
+	data := bytes.Repeat([]byte{0xff}, 80)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	log := auditlog.New(io.Discard, 0)
+	m, err := NewUnlocked(cfg, log, WithPersistentLogWindow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	reader, _ := enrollTestPeer(t, m)
+	log.Info("after_open_failure")
+	logs := control(m, t.Context(), reader, http.MethodGet, routeLogs, "")
+	if logs.Code != http.StatusOK {
+		t.Fatalf("logs: HTTP %d", logs.Code)
+	}
+	events := logLines(t, logs.Body.Bytes())
+	if !hasLogEntry(events, "log_window_open_failed", "") || !hasLogEntry(events, "after_open_failure", "") {
+		t.Fatal("missing window warning or subsequent event")
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("overwrote the damaged log")
 	}
 }

@@ -87,6 +87,8 @@ func (c *memoryCore) reportPausedLocked(s *sessionState, pair grants.Pair, detai
 		s.asks[pair] = grantval.AskPaused
 	}
 	details.explanation = decider.ReasonPolicyPaused
+	details.source = "agent"
+	details.revision = s.history.Current
 	c.auditAutoDecisionLocked(s.id, s.client, s.principal.Name(), pair.Permission, pair.Target.String(), DecidedByPolicy, AutoDecisionDeny, details, "")
 }
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zksecurity/baxter/internal/convscope"
 	"github.com/zksecurity/baxter/internal/grants"
 )
 
@@ -271,6 +272,27 @@ func TestHistoryKeepsLivePolicyLinks(t *testing.T) {
 	}
 	if h.Events[0].Revision != 2 || len(h.Events) != maxHistoryEvents {
 		t.Fatal("retained a revoked policy at the expense of newer events")
+	}
+}
+
+func TestHistoryOmissionRequiresVisibleActivity(t *testing.T) {
+	var h policyTimeline
+	turns := []convscope.Turn{{Author: convscope.Parent, Text: "earliest"}}
+	for range maxHistoryEvents - 1 {
+		turns = append(turns, convscope.Turn{Author: convscope.Other}, convscope.Turn{Author: convscope.Child, Text: "repeat"})
+	}
+	h.observe(conversationEvents(turns))
+	if h.Truncated || len(h.Events) != maxHistoryEvents || h.Events[0].Text != "earliest" {
+		t.Fatal("hidden messages counted toward the display limit")
+	}
+	turns = append(turns, convscope.Turn{Author: convscope.Parent, Text: "latest"})
+	events, truncated := conversationEvents(turns)
+	if !truncated || len(events) != maxHistoryEvents {
+		t.Fatal("an initial read of a long conversation should indicate omitted messages")
+	}
+	h.observe(events, truncated)
+	if !h.Truncated || len(h.Events) != maxHistoryEvents || h.Events[0].Text != "repeat" || h.Events[maxHistoryEvents-1].Text != "latest" {
+		t.Fatal("the latest message should displace exactly one earlier message")
 	}
 }
 

@@ -34,6 +34,7 @@ const (
 	TargetRepoBranch     = grantval.TargetRepoBranch
 	TargetRepoTag        = grantval.TargetRepoTag
 	TargetBox            = grantval.TargetBox
+	TargetAgent          = grantval.TargetAgent
 	TargetRawSecret      = grantval.TargetRawSecret
 	TargetStoredSecret   = grantval.TargetStoredSecret
 	TargetDestination    = grantval.TargetDestination

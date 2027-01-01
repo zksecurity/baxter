@@ -222,6 +222,9 @@ func describe(clause ast.Clause, prefix string) (Line, bool) {
 		if op.Args[0] == "GitRepository" {
 			line.Any = "Any Repository"
 		}
+		if op.Op == "baxter.logs" {
+			line.Any = "Entire Gateway"
+		}
 	}
 	var parts []string
 	for i, t := range args {

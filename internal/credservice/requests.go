@@ -366,7 +366,9 @@ func (c *memoryCore) createIntent(ctx context.Context, identity Identity, in Cre
 		s.pending[recID], c.pendingByID[recID] = pr, pr
 		s.nextPendingExpiry = earliestDeadline(s.nextPendingExpiry, pr.expiresAt)
 		c.scheduleSlotExpiryLocked(s, now)
-		c.queueInfoLocked("request_created", append([]any{"agent_id", s.principal.Name(), "session", s.id, "request", recID, "client", s.client}, submittedIntentLogArgs(pr.intent)...)...)
+		c.queueInfoLocked("request_created", append([]any{"agent_id", s.principal.Name(), "session", s.id,
+			"request", recID, "client", s.client, "expires_at", pr.expiresAt.UTC().Format(time.RFC3339Nano)},
+			submittedIntentLogArgs(pr.intent)...)...)
 		c.auditRequestDetailLocked(s, pr)
 	}
 	c.cleanupEvictedIDLocked(recID, now)
