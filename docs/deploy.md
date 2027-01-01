@@ -498,6 +498,27 @@ For deployments using `age-plugin-sym`, keep the plugin on the operator's SOPS `
 | `-log-dir` | | Keep the whole log in files in this directory, see [Keeping the log](#keeping-the-log) |
 | `-status-page-fd`, `-listen-fd` | | Inherit the status page TCP listener and the agent UDP socket, respectively. Each socket must match its configured address and have a distinct file descriptor above 2. |
 
+### Using a cloud key to unlock the configuration
+
+The default `-allowed-key-types age` excludes cloud keys. For a KMS-only
+file, set both flags below and grant the gateway process permission to
+decrypt with the selected key. The credentials in the encrypted file
+are unavailable until after unlock. No age key is required.
+
+| SOPS backend | `-allowed-key-types` | `-allowed-recipients` for one key |
+|---|---|---|
+| AWS KMS | `kms` | Key ARN for a simple recipient |
+| Google Cloud KMS | `gcp_kms` | Full CryptoKey resource ID |
+| Azure Key Vault | `azure_kv` | Versioned key URL |
+| Huawei Cloud KMS | `hckms` | `region:key-uuid` |
+
+Use the exact SOPS recipient identifier. An AWS role, encryption context
+or profile changes it. With several recipients, allow every backend and
+recipient in the file. If you also configure interactive age unlock with
+no local identity, Baxter waits for user input before trying cloud keys.
+The cloud key protects the SOPS configuration, which can include
+`database.encryption-key`. Tokenized credentials are encrypted locally.
+
 ## 5. Run under systemd
 
 Create a dedicated system user (`useradd --system --user-group --no-create-home --shell /usr/sbin/nologin baxter`) with read access to `/etc/baxter/baxter.sops.yaml` and the TLS certificate/key files under `/etc/baxter/tls/` (owned by `root:baxter`, mode `0640`).
