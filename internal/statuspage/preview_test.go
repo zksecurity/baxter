@@ -182,6 +182,10 @@ func TestGenerateAgentsPreviews(t *testing.T) {
 				AuthorityExpires: base.Add(3 * time.Hour),
 			},
 		},
+		PastAgents: []credservice.SessionView{
+			{HistoryID: strings.Repeat("a", 64), Identity: credservice.IdentityView{Name: "fluffy-galaxy", Client: "t3"}},
+			{HistoryID: strings.Repeat("b", 64), Identity: credservice.IdentityView{Name: "ideal-plum", Client: "t3"}},
+		},
 	}}
 
 	h := NewHandler(svc, &stubUIAuth{}, nil, "preview", WithBaseURL("https://ui.example"))
@@ -260,9 +264,11 @@ func TestGenerateOperatorPreviews(t *testing.T) {
 	svc := &reviewRenderService{view: view}
 	svc.snapshot.Clients = []config.ClientSummary{{Name: "test-agent"}}
 	svc.snapshot.Credentials = []cfgval.CredentialSummary{{Name: "GitHub", Type: "App key"}}
+	used := time.Date(2026, 12, 27, 23, 45, 0, 0, time.UTC)
+	svc.snapshot.CredentialUsage = map[string]time.Time{"GitHub": used, "box:build:agent": used}
 	svc.snapshot.Secrets = []secretpolicy.SecretSummary{{Name: "example-service", Destinations: []string{"https://api.example.com"}}}
 	svc.snapshot.Boxes = []sshpolicy.BoxSummary{{Name: "build", Host: "build.example.net", Accounts: []string{"agent"}}}
-	svc.stored = []credservice.StoredSecretView{{Ref: "bxref:stored/0123456789abcdef0123456789abcdef", Description: "Development API key", CreatorID: "sha256:example"}}
+	svc.stored = []credservice.StoredSecretView{{Ref: "bxref:stored/0123456789abcdef0123456789abcdef", Description: "Development API key", CreatorID: "sha256:example", LastUsedAt: used}}
 	log := auditlog.New(io.Discard, 20)
 	h := NewHandler(svc, &stubUIAuth{}, log, "preview", WithBaseURL("https://ui.example"))
 	log.Info("grant_approved", "session", "golden-thistle", "lifetime", "12h")

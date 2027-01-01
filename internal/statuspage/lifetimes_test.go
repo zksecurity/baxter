@@ -58,10 +58,10 @@ func lifetimePages(t *testing.T, bounds config.LifetimeBounds) (*credservice.Man
 	return svc, get
 }
 
-// TestApprovalAndSessionPagesShowTheMaximumLifetime renders a grant under a
+// TestApprovalAndHistoryPagesShowTheMaximumLifetime renders a grant under a
 // rule with a 30m default and 1h maximum: the approval page says how far
-// use can extend it, and the agents page when it ends at the latest.
-func TestApprovalAndSessionPagesShowTheMaximumLifetime(t *testing.T) {
+// use can extend it, and the history page when it ends at the latest.
+func TestApprovalAndHistoryPagesShowTheMaximumLifetime(t *testing.T) {
 	svc, get := lifetimePages(t, config.LifetimeBounds{
 		Idle: new(config.Lifetime(30 * time.Minute)),
 		Max:  new(config.Lifetime(time.Hour)),
@@ -87,10 +87,10 @@ func TestApprovalAndSessionPagesShowTheMaximumLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := approved.ExpiresAt.Add(30 * time.Minute)
-	agents := get("/")
+	history := approvalHistory(t, svc, get)
 	want := "Expires " + displayDate(approved.ExpiresAt) + ", no later than " + displayDate(deadline)
-	if !strings.Contains(agents, want) {
-		t.Errorf("agents page lacks %q", want)
+	if !strings.Contains(history, want) {
+		t.Errorf("history page lacks %q", want)
 	}
 }
 
@@ -117,9 +117,9 @@ func TestMaximumBelowTheGatewayIdleShowsAFixedGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agents := get("/")
-	if !strings.Contains(agents, `class="pill">1h Fixed</span>`) || strings.Contains(agents, "Idle</span>") ||
-		strings.Contains(agents, "no later than") || !strings.Contains(agents, "Expires "+displayDate(approved.ExpiresAt)) {
-		t.Errorf("agents page must show a fixed 1h grant:\n%s", agents)
+	history := approvalHistory(t, svc, get)
+	if !strings.Contains(history, `class="pill">1h Fixed</span>`) || strings.Contains(history, "Idle</span>") ||
+		strings.Contains(history, "no later than") || !strings.Contains(history, "Expires "+displayDate(approved.ExpiresAt)) {
+		t.Errorf("history page must show a fixed 1h grant:\n%s", history)
 	}
 }

@@ -115,7 +115,7 @@ var defaultGroups = map[string]Group{
 	"cloudflare": {"Cloudflare", "cloudflare"}, "aws": {"AWS", "aws"}, "ssh": {"SSH", "ssh"},
 	"secret-api": {"Secret", "secret-api"}, "secret-raw": {"Stored Secret", "secret-raw"},
 	"sign": {"Signing", "sign"}, "custom": {"Custom Rules", "generic"},
-	"baxter": {"Baxter", "generic"}, "everywhere": {"Everywhere", "generic"},
+	"baxter": {"Baxter", "baxter"}, "everywhere": {"Everywhere", "generic"},
 }
 
 var groupName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)

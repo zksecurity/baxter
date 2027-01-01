@@ -28,7 +28,11 @@ type PolicyEvent struct {
 }
 
 type PolicyHistory struct {
-	Library       *convscope.Library `json:"-"`
+	Library *convscope.Library `json:"-"`
+	// Management controls are derived from the live session on read. A
+	// history entry alone never makes an approval revocable.
+	SessionID     string       `json:"-"`
+	LiveApprovals []IntentView `json:"-"`
 	Agent, Client string
 	Events        []PolicyEvent
 	Current       int
@@ -292,6 +296,13 @@ func (m *Manager) PolicyHistory(ctx context.Context, id, owner string) (PolicyHi
 		out = s.history.PolicyHistory
 		out.Agent, out.Client = s.principal.Name(), s.client
 		out.Events = slices.Clone(out.Events)
+		out.SessionID = s.id
+		actor, _ := actorIdentityFromContext(ctx)
+		for _, id := range s.intentOrder {
+			if it := s.intents[id]; it != nil && it.isLive(c.now()) {
+				out.LiveApprovals = append(out.LiveApprovals, it.view(actor))
+			}
+		}
 		if !s.history.writing.IsZero() {
 			out.Events = append(out.Events, PolicyEvent{At: s.history.writing, Pending: true})
 		}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/zksecurity/baxter/resources"
 
+	"github.com/zksecurity/baxter/internal/auditlog/logpolicy"
 	"github.com/zksecurity/baxter/internal/cloudflare"
 	"github.com/zksecurity/baxter/internal/github/githubpolicy"
 	"github.com/zksecurity/baxter/internal/sshgw/sshpolicy"
@@ -14,6 +15,8 @@ import (
 
 func permissionIconKind(permission string) string {
 	switch {
+	case permission == logpolicy.PermLogs:
+		return "baxter"
 	case githubpolicy.IsPermission(permission), githubpolicy.IsProjectPermission(permission), permission == githubpolicy.PermAPI, permission == githubpolicy.PermGraphQL:
 		return "github"
 	case strings.HasPrefix(permission, "aws:"):

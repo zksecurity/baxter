@@ -1,6 +1,9 @@
 package resources
 
-import "html/template"
+import (
+	"html/template"
+	"strings"
+)
 
 // Inline monochrome permission-group icons (rendered with currentColor,
 // aria-hidden="true", sized to cap height in style.css).
@@ -21,6 +24,12 @@ import "html/template"
 //   - ssh: terminal (icons/terminal.svg)
 //   - generic: shield (icons/shield.svg)
 var permissionIcons = map[string]template.HTML{
+	// The embedded dog head uses the surrounding text and background colors.
+	"baxter": template.HTML(strings.NewReplacer(
+		`role="img" aria-label="Baxter, a schnauzer"`, `class="group-icon" data-icon="baxter" aria-hidden="true" focusable="false"`,
+		"#000", "currentColor", "#fff", "var(--bg)",
+	).Replace(headSVG)),
+
 	"git": `<svg class="group-icon" data-icon="git" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="7" cy="5" r="3"/><circle cx="7" cy="19" r="3"/><circle cx="17" cy="5" r="3"/><path d="M7 8v8m10-8c0 5-10 2-10 8"/></svg>`,
 
 	// simple-icons@16.40.0 (CC0-1.0): icons/github.svg

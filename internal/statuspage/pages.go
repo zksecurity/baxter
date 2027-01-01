@@ -217,8 +217,7 @@ func activeGrantTerm(grant credservice.GrantView) grantTerm {
 
 type grantAction struct {
 	Risk         *grantRisk
-	IntentAnchor string
-	IntentLabel  string
+	ManualPolicy bool
 	AuthorityID  string
 	GrantID      string
 	Only         string // the one request that the grant is for
@@ -394,13 +393,14 @@ type revokeContext struct {
 }
 
 func (v permissionListView) SingleRepoTerm() *grantTerm {
-	if v.CardClass == "card permissions" && len(v.Entries) == 1 && v.Entries[0].Repo != nil {
+	if v.CardClass == "card permissions" && v.Baxter == nil && len(v.Entries) == 1 && v.Entries[0].Repo != nil {
 		return v.SharedTerm
 	}
 	return nil
 }
 
 type permissionListView struct {
+	Baxter         *permissionListView
 	GitHub         *permissionListView
 	Entries        []permissionEntry
 	SharedTerm     *grantTerm
@@ -494,11 +494,30 @@ func (in permissionInput) risk(call string) *grantRisk {
 	return nil
 }
 
+func (v *permissionListView) groupBaxter() {
+	other := v.Entries[:0]
+	for _, entry := range v.Entries {
+		if entry.Row == nil || entry.Row.IconKind != "baxter" {
+			other = append(other, entry)
+			continue
+		}
+		if v.Baxter == nil {
+			group := *v
+			group.CardClass, group.Entries = "service-grants", nil
+			v.Baxter = &group
+		}
+		entry.Row.IconKind = ""
+		v.Baxter.Entries = append(v.Baxter.Entries, entry)
+	}
+	v.Entries = other
+}
+
 // Keep API calls separate from verified repositories. Two paths can
 // look alike without referring to the same repository or even host.
 func (v *permissionListView) groupGitHub() {
 	gh := *v
-	gh.CardClass = "github-grants"
+	gh.Baxter = nil
+	gh.CardClass = "service-grants"
 	gh.Entries = nil
 	var other []permissionEntry
 	type group struct{ title, host string }
@@ -537,8 +556,8 @@ func (v *permissionListView) groupGitHub() {
 	}
 	if len(gh.Entries) > 0 {
 		v.GitHub = &gh
-		v.Entries = other
 	}
+	v.Entries = other
 }
 
 func (v permissionListView) RowAside(term grantTerm, grant *grantAction) asideContext {
@@ -620,7 +639,7 @@ var permissionActions = map[string]string{
 	secretpolicy.PermTokenDelete:       "Secret:Delete",
 	sshpolicy.PermSignCommit:           "Signing:Commit",
 	sshpolicy.PermSignTag:              "Signing:Tag",
-	logpolicy.PermLogs:                 "Gateway Logs:Read",
+	logpolicy.PermLogs:                 "Logs",
 }
 
 func permissionAction(permission string) string {
@@ -824,6 +843,7 @@ func reviewRows(view *credservice.ApprovePageView, failed *credservice.ApprovalE
 		SharedTerm: sharedTerm,
 		CardClass:  "card permissions",
 	}
+	data.Permissions.groupBaxter()
 	data.CanDecide = view.State == credservice.RequestPending
 	return data, ""
 }
@@ -838,7 +858,7 @@ func sameGrantApprover(a, b *grantAction) bool {
 	}
 	return a.AutoApproved == b.AutoApproved &&
 		a.AutoIntentID == b.AutoIntentID &&
-		a.IntentLabel == b.IntentLabel &&
+		a.ManualPolicy == b.ManualPolicy &&
 		a.AutoModel == b.AutoModel &&
 		a.AutoConfidence == b.AutoConfidence &&
 		a.Approver == b.Approver &&
@@ -1290,20 +1310,6 @@ func (h *Handler) writeReview(w http.ResponseWriter, r *http.Request, sess *uiSe
 	}
 }
 
-type activeApprovalView struct {
-	PolicyVersion int
-	Anchor        string
-	RequestID     string
-	AuthorityID   string
-	ID            string
-	Text          string
-	Lifetime      string
-	Term          grantTerm
-	ApprovedBy    string
-	ExpiresAt     string
-	CanManage     bool
-}
-
 type activeAgent struct {
 	Past     bool
 	Children []*activeAgent
@@ -1311,14 +1317,14 @@ type activeAgent struct {
 	credservice.SessionView
 	Summary string
 
-	Risk        *grantRisk
-	Unknown     bool
-	Approvals   []activeApprovalView
+	Risk    *grantRisk
+	Unknown bool
+
 	Permissions permissionListView
 }
 
 func (a activeAgent) HasDetails() bool {
-	return a.Identity.Fingerprint != "" ||
+	return a.Label.Name != "" || a.Identity.Fingerprint != "" ||
 		!a.Identity.EnrolledAt.IsZero() ||
 		!a.LastUsedAt.IsZero() ||
 		!a.Identity.CertificateExpires.IsZero() ||
@@ -1460,20 +1466,12 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 				Approver:       grant.ApprovedBy,
 				ApproverName:   sess.displayNameFor(grant.ApprovedBy),
 				AutoApproved:   grant.AutoApproved,
+				ManualPolicy:   grant.ManualPolicy,
 				AutoIntentID:   grant.AutoIntentID,
 				AutoModel:      grant.AutoModel,
 				AutoConfidence: autoConf,
 			}
-			for intentIdx, it := range identity.Intents {
-				if it.ID == grant.AutoIntentID {
-					baseAction.IntentAnchor = fmt.Sprintf("intent-%d-%d", agentIdx, intentIdx)
-					baseAction.IntentLabel = "Auto"
-					if grant.ManualPolicy {
-						baseAction.IntentLabel = "Manual"
-					}
-					break
-				}
-			}
+
 			if !grant.LastUsedAt.IsZero() {
 				baseAction.LastUsedAt = displayDate(grant.LastUsedAt)
 			}
@@ -1541,43 +1539,14 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 		if !ok {
 			entries = plainEntries(inputs)
 		}
-		summary := agentSummary(identity)
-		approvals := make([]activeApprovalView, 0, len(identity.Intents))
-		for intentIdx, it := range identity.Intents {
-			var term grantTerm
-			if !it.ExpiresAt.IsZero() {
-				term.Lifetime = grantLifetime(it.Lifetime, it.AccessDuration, it.Refreshable, it.MaxDuration)
-				term.ExpiresAt = displayDate(it.ExpiresAt)
-			}
-			if it.Refreshable && it.Deadline.After(it.ExpiresAt) {
-				term.EndsBy = displayDate(it.Deadline)
-			}
-			var requestID string
-			if op, ok := h.svc.(operatorService); ok && op.CanReviewIntent(sess.sub, sess.groups, it) {
-				requestID = it.RequestID
-			}
-			approvals = append(approvals, activeApprovalView{
-				Anchor:        fmt.Sprintf("intent-%d-%d", agentIdx, intentIdx),
-				RequestID:     requestID,
-				AuthorityID:   identity.ID,
-				ID:            it.ID,
-				Text:          it.Text,
-				PolicyVersion: it.PolicyVersion,
-				Lifetime:      it.Lifetime,
-				Term:          term,
-				ApprovedBy:    it.ApprovedBy,
-				ExpiresAt:     term.ExpiresAt,
-				CanManage:     data.CanRevokeAll || it.OwnedByActor,
-			})
-		}
 		agent := activeAgent{Label: label,
 			Past:        agentIdx >= len(snap.Sessions)+len(snap.IdleParents),
 			SessionView: identity,
-			Summary:     summary,
+			Summary:     agentSummary(identity),
 
-			Risk:      agentRisk(inputs),
-			Unknown:   slices.ContainsFunc(inputs, func(in permissionInput) bool { return in.Row.Unavailable || in.Row.Unverified }),
-			Approvals: approvals,
+			Risk:    agentRisk(inputs),
+			Unknown: slices.ContainsFunc(inputs, func(in permissionInput) bool { return in.Row.Unavailable || in.Row.Unverified }),
+
 			Permissions: permissionListView{
 				Entries:        entries,
 				SharedTerm:     sharedTerm,
@@ -1589,6 +1558,7 @@ func (h *Handler) renderSessions(w http.ResponseWriter, r *http.Request, sess *u
 		if op, ok := h.svc.(operatorService); ok {
 			agent.Permissions.applyLabels(op)
 		}
+		agent.Permissions.groupBaxter()
 		agent.Permissions.groupGitHub()
 		data.Agents = append(data.Agents, agent)
 	}

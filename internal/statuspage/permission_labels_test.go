@@ -49,7 +49,7 @@ func TestPermissionLabelsFamilyLevel(t *testing.T) {
 		secretpolicy.PermTokenUse:                      "Secret:Use",
 		secretpolicy.PermTokenRaw:                      "Secret:Raw",
 		"sign:commit":                                  "Signing:Commit",
-		logpolicy.PermLogs:                             "Gateway Logs:Read",
+		logpolicy.PermLogs:                             "Logs",
 		cloudflare.PermissionPrefix + "dns":            "Cloudflare:dns",
 		sshpolicy.PermissionPrefix + "box:deploy":      "SSH:Shell as deploy",
 		sshpolicy.PermissionPrefix + "box:deploy:exec": "SSH:Exec as deploy",

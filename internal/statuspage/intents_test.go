@@ -120,9 +120,9 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	}
 
 	// Submitting and approving a message never needs a model call.
-	getAgents := func() string {
+	getPage := func(path string) string {
 		t.Helper()
-		r, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+		r, _ := http.NewRequest(http.MethodGet, ts.URL+path, nil)
 		r.AddCookie(cookie)
 		rs, err := client.Do(r)
 		if err != nil {
@@ -135,18 +135,23 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 		}
 		return string(b)
 	}
-	agentsBody := getAgents()
-	for _, want := range []string{
-		"<summary>Approvals</summary>",
-		created.IntentID,
-		"Revoke Approval",
-		`href="/approve/` + created.RequestID + `"`,
-	} {
-		if !strings.Contains(agentsBody, want) {
-			t.Errorf("agents page missing %q\nbody:\n%s", want, agentsBody)
+	agentsBody := getPage("/")
+	snap, err := svc.StatusSnapshot(t.Context())
+	if err != nil || len(snap.Sessions) == 0 {
+		t.Fatalf("StatusSnapshot: %+v err=%v", snap, err)
+	}
+	sid := snap.Sessions[0].ID
+	historyPath := "/policy/" + snap.Sessions[0].HistoryID
+	if !strings.Contains(agentsBody, `href="`+historyPath+`"`) {
+		t.Fatal("missing history link")
+	}
+	historyBody := getPage(historyPath)
+	for _, want := range []string{"Manage Approvals", created.IntentID, "Revoke Approval", `href="/approve/` + created.RequestID + `"`} {
+		if !strings.Contains(historyBody, want) {
+			t.Errorf("History missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"Lifetime Unavailable", " Idle</span>", " Fixed</span>", "Expires —", "Active Intents", "1 intent", "Revoke Intent", "auto:" + created.IntentID, "gpt-6-luna", "confidence 0.93"} {
+	for _, unwanted := range []string{"Manage Approvals", "<summary>Approvals</summary>", created.IntentID, "Revoke Approval", "Lifetime Unavailable", " Idle</span>", " Fixed</span>", "Expires —", "Active Intents", "1 intent", "Revoke Intent", "auto:" + created.IntentID, "gpt-6-luna", "confidence 0.93"} {
 		if strings.Contains(agentsBody, unwanted) {
 			t.Errorf("unexpected grant metadata %q", unwanted)
 		}
@@ -158,18 +163,13 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 		t.Fatal("the policy appeared paused immediately after approval")
 	}
 	elapsed.Store(int64(24 * time.Hour))
-	agentsBody = getAgents()
-	if !strings.Contains(agentsBody, "Policy Paused") || !strings.Contains(agentsBody, created.IntentID) || strings.Contains(agentsBody, `/current">Policy`) {
+	agentsBody = getPage("/")
+	if !strings.Contains(agentsBody, "Policy Paused") || !strings.Contains(getPage(historyPath), created.IntentID) || strings.Contains(agentsBody, `/current">Policy`) {
 		t.Fatal("paused policy should keep its approval without a live policy link")
 	}
 
-	snap, err := svc.StatusSnapshot(t.Context())
-	if err != nil || len(snap.Sessions) == 0 {
-		t.Fatalf("StatusSnapshot: %+v err=%v", snap, err)
-	}
-	sid := snap.Sessions[0].ID
 	// 6. POST /revoke/intent revokes the active intent.
-	revokeFields := url.Values{"csrf_token": {statusform.CSRF(t, agentsBody)}, "authority_id": {sid}, "intent_id": {created.IntentID}}
+	revokeFields := url.Values{"csrf_token": {statusform.CSRF(t, historyBody)}, "authority_id": {sid}, "intent_id": {created.IntentID}, "next": {historyPath}}
 	revokeReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/revoke/intent", strings.NewReader(revokeFields.Encode()))
 	revokeReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	revokeReq.Header.Set("Origin", ts.URL)
@@ -182,9 +182,11 @@ func TestIntentApproveAndAgentsPageUI(t *testing.T) {
 	if revokeResp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("POST /revoke/intent = %d, want 303", revokeResp.StatusCode)
 	}
-	agentsBody3 := getAgents()
-	if strings.Contains(agentsBody3, "<summary>Approvals</summary>") {
-		t.Errorf("expected the approvals section to disappear after revocation")
+	if got := revokeResp.Header.Get("Location"); got != historyPath {
+		t.Errorf("revoke redirected to %q", got)
+	}
+	if body := getPage(historyPath); strings.Contains(body, "Manage Approvals") || strings.Contains(body, created.IntentID) {
+		t.Error("revoked approval still has management controls")
 	}
 }
 
@@ -392,7 +394,20 @@ func TestIntentR2PaddingRejectedAndFullTextRendered(t *testing.T) {
 	}
 }
 
-func TestManualPolicyApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T) {
+func approvalHistory(t *testing.T, svc *credservice.Manager, get func(string) string) string {
+	t.Helper()
+	snap, err := svc.StatusSnapshot(t.Context())
+	if err != nil || len(snap.Sessions) != 1 || snap.Sessions[0].HistoryID == "" {
+		t.Fatalf("no unique live history: %v", err)
+	}
+	path := "/policy/" + snap.Sessions[0].HistoryID
+	if !strings.Contains(get("/"), `href="`+path+`"`) {
+		t.Fatal("missing agent history link")
+	}
+	return get(path)
+}
+
+func TestManualPolicyApprovalAndHistoryRenderFixedAndIdleWithMax(t *testing.T) {
 	decSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, decisionsApproveJSON("gpt-6-luna-2026-12-14", 0.95))
@@ -440,7 +455,7 @@ func TestManualPolicyApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T
 	}
 
 	// 1. Manual policy with idle and max shows "8h Idle" and max-lifetime note on approval page,
-	//    and shows "8h Idle" + "no later than" on Active Agents page after approval.
+	//    and shows "8h Idle" + "no later than" on History after approval.
 	idleCreated, err := svc.CreateIntent(t.Context(), id, credservice.CreateIntentInput{Policy: `allow() :- request("git.push","github.com/acme/app","dev").`})
 	if err != nil {
 		t.Fatal(err)
@@ -451,7 +466,7 @@ func TestManualPolicyApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T
 			t.Errorf("idle intent approval page missing %q\n%s", want, idleApproveHTML)
 		}
 	}
-	// Approve it and inspect Agents page.
+	// Approve it and inspect History.
 	approveFields := statusform.Approval(t, idleApproveHTML)
 	postReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/approve/"+idleCreated.RequestID+"/continue", strings.NewReader(approveFields.Encode()))
 	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -465,10 +480,10 @@ func TestManualPolicyApprovalAndAgentsPageRenderFixedAndIdleWithMax(t *testing.T
 	if postResp.StatusCode != http.StatusOK {
 		t.Fatalf("POST approve idle intent = %d", postResp.StatusCode)
 	}
-	agentsHTML := get("/")
+	historyHTML := approvalHistory(t, svc, get)
 	for _, want := range []string{idleCreated.IntentID, `<span class="pill">8h Idle</span>`, "no later than"} {
-		if !strings.Contains(agentsHTML, want) {
-			t.Errorf("agents page missing %q\n%s", want, agentsHTML)
+		if !strings.Contains(historyHTML, want) {
+			t.Errorf("history missing %q\n%s", want, historyHTML)
 		}
 	}
 
@@ -572,9 +587,9 @@ func TestMessageApprovalPageUI(t *testing.T) {
 	}
 	// 3. Both messages belong to the same agent.
 	approve(it2.RequestID)
-	agentsHTML := get("/")
-	if !strings.Contains(agentsHTML, it2.IntentID) || !strings.Contains(agentsHTML, it1.IntentID) {
-		t.Fatalf("agents page must show both messages %s and %s\n%s", it2.IntentID, it1.IntentID, agentsHTML)
+	historyHTML := approvalHistory(t, svc, get)
+	if !strings.Contains(historyHTML, it2.IntentID) || !strings.Contains(historyHTML, it1.IntentID) {
+		t.Fatalf("history must show both messages %s and %s\n%s", it2.IntentID, it1.IntentID, historyHTML)
 	}
 	logHTML := get("/log")
 	for _, want := range []string{"Approval", it1.IntentID, it2.IntentID} {

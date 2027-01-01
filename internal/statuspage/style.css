@@ -438,13 +438,16 @@ dt { color: var(--muted); font-size: .75rem; }
 .tree-fold summary { width: 24px; min-width: 24px; justify-items: center; }
 .client-head .tree-fold summary { height: 44px; }
 .inactive-agents > summary {
-  display: flex; align-items: center; gap: .75rem; min-height: var(--row);
-  padding-inline-start: 30px; list-style: none; cursor: pointer; font-size: 12px;
+  display: grid; grid-template-columns: 24px auto; column-gap: 6px; align-items: center;
+  min-height: var(--row); list-style: none; cursor: pointer; font-size: 12px;
 }
+.inactive-agents > summary::before { justify-self: center; }
+.inactive-agents > summary:is(:hover, :focus-visible) { color: var(--fg); }
+.inactive-agents .agent-name { color: var(--muted); }
 .tree-fold summary::-webkit-details-marker, .agent-summary-line::-webkit-details-marker, .inactive-agents > summary::-webkit-details-marker { display: none; }
 .tree-fold summary::before, .inactive-agents > summary::before { content: ""; width: 7px; height: 7px; border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
 .tree-fold[open] summary::before, .inactive-agents[open] > summary::before { transform: rotate(45deg); }
-.tree-fold:not([open]) ~ .tree-children, .client-head:has(.tree-fold:not([open])) ~ :is(.tree-children, .inactive-agents) { display: none; }
+.tree-fold:not([open]) ~ .tree-children, .client-head:has(.tree-fold:not([open])) ~ .tree-children { display: none; }
 .agent-wrap { position: relative; }
 .agent-wrap > .risk-tip { position: absolute; top: calc((var(--row) - 24px) / 2); right: 32px; }
 .agent-wrap:has(> .risk-tip) .agent-summary-line { max-width: calc(100% - 16px); margin-right: 16px; }
@@ -454,8 +457,9 @@ dt { color: var(--muted); font-size: .75rem; }
   border-color: var(--line); border-radius: 5px;
 }
 .agent-wrap .pen, .agent-wrap:has(.rename[open]) > :is(.pill, .risk-tip) { display: none; }
-.agent-summary-line { display: inline-flex; gap: .85rem; flex-wrap: wrap; }
-.agent-wrap .rename-button:hover, .agent-summary-line:hover > span, .agent[open] .agent-summary-line > span { text-decoration: underline; text-underline-offset: 3px; }
+.agent-summary-line { display: inline-flex; gap: 0 .85rem; flex-wrap: wrap; }
+.agent-links { display: inline-flex; gap: inherit; }
+.agent-wrap .rename-button:hover, .agent-summary-line:hover > span:first-child, .agent[open] .agent-summary-line > span:first-child { text-decoration: underline; text-underline-offset: 3px; }
 .agent-summary-line a { display: inline-flex; align-items: center; min-height: var(--row); color: var(--muted); text-underline-offset: 3px; }
 .agent-summary-line a:is(:hover, :focus-visible) { color: var(--fg); }
 .agent-wrap:has(.rename[open]) { padding-right: 0; }
@@ -470,6 +474,7 @@ dt { color: var(--muted); font-size: .75rem; }
 @media (max-width: 600px), (pointer: coarse) {
   .client-group { --row: 44px; --step: 20px; }
   .agent-wrap { padding-left: 26px; column-gap: 5px; }
+  .inactive-agents > summary { column-gap: 2px; }
   .agent-wrap .rename-button { min-height: 44px; }
 }
 .agent-permissions { margin-top: 0; container-type: inline-size; }
@@ -480,22 +485,22 @@ dt { color: var(--muted); font-size: .75rem; }
 .api-call { display: flex; align-items: baseline; gap: .55rem; }
 .api-call > span { flex: none; font-weight: 600; }
 .api-call > bdi { min-width: 0; text-wrap: pretty; }
-.github-grants { list-style: none; padding: 0 0 0 1.4rem; }
-.github-grants .permission-row { padding-block: .4rem; }
-.github-grants .permission-row:last-child { padding-bottom: 0; }
-.github-grants .repo-title, .github-grants .permission-heading { font-size: .925rem; font-weight: 600; }
-.github-grants .repo-title code { font-size: 1em; }
-.github-grants .repo-rights, .github-grants .repo-branches { padding-inline-start: .9rem; }
-.github-grants .repo-sublist-heading { padding-inline-start: .9rem; }
-.github-grants .repo-right-main { display: flex; flex-wrap: wrap; gap: .1rem .7rem; align-items: baseline; }
+.service-grants { list-style: none; padding: 0 0 0 1.4rem; }
+.service-grants .permission-row { padding-block: .4rem; }
+.service-grants .permission-row:last-child { padding-bottom: 0; }
+.service-grants .repo-title, .service-grants .permission-heading { font-size: .925rem; font-weight: 600; }
+.service-grants .repo-title code { font-size: 1em; }
+.service-grants .repo-rights, .service-grants .repo-branches { padding-inline-start: .9rem; }
+.service-grants .repo-sublist-heading { padding-inline-start: .9rem; }
+.service-grants .repo-right-main { display: flex; flex-wrap: wrap; gap: .1rem .7rem; align-items: baseline; }
 .agent-permissions .repo-rights { margin-top: .35rem; }
 .agent-permissions .repo-rights.detailed li + li { margin-top: .2rem; }
 .agent-permissions .repo-sublist { margin-top: .45rem; }
 .agent-permissions .repo-sublist-heading { margin-bottom: .15rem; }
 .agent-permissions .repo-branch + .repo-branch { margin-top: .15rem; }
 .agent-empty { padding: .6rem 1.25rem; font-size: .875rem; }
-.agent-details { margin-top: .5rem; min-width: 0; }
-:is(.agent-details, .capability-details, .current-intent) > summary {
+.manage-approvals { margin-top: .5rem; min-width: 0; }
+:is(.manage-approvals, .capability-details, .current-intent) > summary {
   list-style: none;
   cursor: pointer;
   display: inline-flex;
@@ -506,16 +511,25 @@ dt { color: var(--muted); font-size: .75rem; }
   font-weight: 550;
   color: var(--muted);
 }
-:is(.agent-details, .capability-details, .current-intent) > summary::-webkit-details-marker { display: none; }
-:is(.agent-details, .capability-details, .current-intent) > summary:hover { color: var(--fg); }
-:is(.agent-details, .capability-details, .current-intent) > summary::before {
+:is(.manage-approvals, .capability-details, .current-intent) > summary::-webkit-details-marker { display: none; }
+:is(.manage-approvals, .capability-details, .current-intent) > summary:hover { color: var(--fg); }
+:is(.manage-approvals, .capability-details, .current-intent) > summary::before {
   content: "▸";
   display: inline-block;
   width: .75em;
   transition: transform .12s ease;
 }
-:is(.agent-details, .capability-details, .current-intent)[open] > summary::before { transform: rotate(90deg); }
-.agent-details .identity-details { margin-top: .45rem; }
+:is(.manage-approvals, .capability-details, .current-intent)[open] > summary::before { transform: rotate(90deg); }
+.agent-body .identity-details {
+  display: grid; grid-template-columns: auto minmax(0, 1fr);
+  margin: .55rem 0 .25rem; padding: .8rem 0 .4rem;
+  gap: .35rem 1.3rem; border-top: 1px solid var(--line); font-size: 12px;
+}
+.agent-body .identity-details > div { display: contents; }
+.agent-body .identity-details dt { font-size: inherit; }
+.agent-body .identity-details dd { min-width: 0; overflow-wrap: anywhere; }
+.agent-body .identity-details code { font-size: inherit; }
+.group-icon[data-icon="baxter"] { width: 1.18em; height: 1.18em; margin-inline: -.115em; }
 .capability-details { margin-top: .35rem; }
 .capability-pairs { list-style: none; padding: 0; margin: .35rem 0 0; border-inline-start: 2px solid var(--line); }
 .capability-pairs .permission-row { padding-inline: .75rem 0; }
@@ -616,8 +630,8 @@ th, td { padding: 10px 16px; border-top: 1px solid var(--line); text-align: star
 /* Deeply nested agents can be narrow even on a desktop. Keep the revoke
    control beside the action and wrap the metadata below it. */
 @container (max-width: 44rem) {
-  .github-grants { padding-inline-start: .7rem; }
-  .github-grants .repo-rights, .github-grants .repo-branches, .github-grants .repo-sublist-heading { padding-inline-start: .5rem; }
+  .service-grants { padding-inline-start: .7rem; }
+  .service-grants .repo-rights, .service-grants .repo-branches, .service-grants .repo-sublist-heading { padding-inline-start: .5rem; }
   .agent-permissions li.has-aside { grid-template-columns: minmax(0, 1fr) auto; gap: .1rem .5rem; }
   .has-aside > .row-aside { display: contents; }
   .has-aside > .row-aside > .grant-controls { grid-column: 2; grid-row: 1; align-self: start; }
@@ -725,10 +739,9 @@ html #intent-heading{margin:0;line-height:1.3}
 .rename-input::placeholder { color: var(--muted); }
 .rename-input:read-only { opacity: .65; }
 @media (pointer: coarse) { .rename-input { min-height: 44px; } }
-.auto-approved { color: light-dark(#175fa4, #91c6ff); font-weight: 500; }
+.grant-source { color: var(--muted); }
 .intent-panel .repo-heading { justify-content: space-between; }
 .intent-quote .intent-text { font-family: inherit; overflow-wrap: anywhere; max-height: none; }
-.intent-item:target { outline: 2px solid var(--focus); }
 thead th { font-weight: 500; }
 .mobile-menu { display: none; }
 @media (max-width: 600px) {

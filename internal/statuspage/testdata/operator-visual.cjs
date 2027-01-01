@@ -89,6 +89,15 @@ async function run(browser, scheme, js) {
       assert.match(js ? await time.getAttribute("title") : await time.innerText(), / UTC$/);
       if (js) assert.doesNotMatch(await time.innerText(), / UTC$/);
     }
+    if (name === "Credentials") {
+      const times = page.locator("time.usage-time");
+      assert.equal(await times.count(), 3);
+      for (const time of await times.all()) {
+        assert.equal(await time.getAttribute("datetime"), "2026-12-27T23:45:00Z");
+        assert.equal(js ? await time.getAttribute("title") : await time.innerText(), "2026-12-27 23:45 UTC");
+        if (js) assert.match(await time.innerText(), /^2026-12-28 00:45 (CET|GMT\+1)$/);
+      }
+    }
     for (const width of widths) {
       await page.setViewportSize({width, height: 940});
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name + " " + width);
@@ -162,18 +171,30 @@ async function run(browser, scheme, js) {
         const root = page.locator(".client-head .tree-fold summary").first();
         const child = page.locator('[aria-label="Toggle children of boat"]');
         const descendant = page.locator('.agent-name bdi[title="triage-helper"]');
+        const inactive = page.locator(".inactive-agents > summary");
+        const past = page.locator('.agent-name bdi[title="fluffy-galaxy"]');
+        assert.ok(await past.isHidden());
+        await inactive.click();
+        assert.ok(await past.isVisible());
+        const left = locator => locator.evaluate(node => node.getBoundingClientRect().left);
+        assert.equal(await left(inactive), await left(child));
         assert.ok(await child.isVisible());
         assert.ok(await descendant.isHidden());
         await child.click();
         assert.ok(await descendant.isVisible());
+        assert.equal(await left(past), await left(descendant));
         const grants = page.locator(".tree-node:has(> .tree-fold) > .agent-wrap .agent-summary-line").first();
         await grants.click();
         assert.ok(await descendant.isVisible());
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         await root.click();
         assert.ok(await child.isHidden());
+        assert.ok(await past.isHidden());
         await root.click();
         assert.ok(await descendant.isVisible());
+        assert.ok(await past.isVisible());
+        await inactive.click();
+        assert.ok(await past.isHidden());
         await grants.click();
         await child.click();
       }

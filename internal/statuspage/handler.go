@@ -1394,6 +1394,10 @@ func (h *Handler) handleRevoke(w http.ResponseWriter, r *http.Request, sess *uiS
 	}
 
 	if h.svc.CanViewSessions(sess.sub, groups) {
+		if id, version := historyPath(r.PostForm.Get("next")); kind == "intent" && id != "" && version == 0 {
+			http.Redirect(w, r, "/policy/"+id, http.StatusSeeOther)
+			return
+		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -1464,8 +1468,8 @@ var uiExcludedLogEvents = map[string]string{
 	"policy_grant_dropped":                "an unused grant made room for another, and the policy gives it again when needed",
 	"request_cancelled":                   "pending-request discovery channel (§5.2)",
 	"grant_detail":                        "debug-level detail of a grant, kept for evaluation data",
-	"gateway_logs_read_started":           "the corresponding gateway_logs_read reports the outcome",
 	"log_file_read_failed":                "log directory diagnostic",
+	"gateway_logs_read_started":           "the corresponding gateway_logs_read reports the outcome",
 	"request_detail":                      "pending-request discovery channel (§5.2)",
 	"request_created":                     "pending-request discovery channel (§5.2)",
 	"request_declined":                    "pending-request discovery channel (§5.2)",

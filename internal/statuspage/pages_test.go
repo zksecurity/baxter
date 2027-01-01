@@ -1355,8 +1355,8 @@ func TestSessionsPageCollapsedGroupedAndRevokeForms(t *testing.T) {
 	if got := strings.Count(body, `<details class="agent">`); got != 3 {
 		t.Fatalf("got %d collapsed agent details, want 3", got)
 	}
-	if got := strings.Count(body, `<details class="agent-details">`); got != 3 {
-		t.Fatalf("got %d collapsed nested Details sections, want 3", got)
+	if got := strings.Count(body, `<dl class="identity-details">`); got != 3 {
+		t.Fatalf("got %d inline identity lists, want 3", got)
 	}
 	want := []string{
 		// Summary lines omit approver and lifetime metadata.
@@ -1381,16 +1381,16 @@ func TestSessionsPageCollapsedGroupedAndRevokeForms(t *testing.T) {
 		`<span class="pill danger">Default Branch</span>`,
 		`tabindex="0" aria-describedby="unsafe-tip-1-4">Unsafe</span>`,
 		`<span class="tip-body" role="tooltip" id="unsafe-tip-1-4">`,
-		// Identity metadata nested inside collapsed <details><summary>Details</summary>
-		`<summary>Details</summary>`, `<dt>SPKI Fingerprint</dt>`, `<dt>Enrolled</dt>`, `<dt>Last Seen</dt><dd>2026-12-09 08:55 UTC</dd>`,
-		`<dt>Certificate Expires</dt>`, `<dt>Enrollment Expires</dt>`,
+		// One expansion shows both grants and identity metadata.
+		`>SPKI FP</dt>`, `<dt>Enrolled</dt>`, `<dt>Last Seen</dt><dd>2026-12-09 08:55 UTC</dd>`,
+		`>Cert. Expiry</dt>`, `>Enroll. Expiry</dt>`,
 		// Agent-level End Access forms
 		`name="agent_id" value="worker-01"`, `name="agent_id" value="release-02"`, `name="agent_id" value="idle-03"`,
 		`Delete worker-01`, `Delete release-02`, `Delete idle-03`,
 	}
 	expectPage(t, page, http.StatusOK, want, []string{
 		`<details class="agent" open`,
-		`<details class="agent-details" open`,
+		`<summary>Details</summary>`, `<summary>Approvals</summary>`, `Policy pauses`,
 		`>Revoke</button>`,
 		"Key Type", "Key type", "ML-DSA-65",
 		`class="right-badge right-write"`,
@@ -1544,7 +1544,7 @@ func TestSessionsHoistingDifferingRows(t *testing.T) {
 		t.Errorf("agent C body missing shared expiry:\n%s", bodyC)
 	}
 	if !strings.Contains(bodyC, `<span class="row-meta">Approved by <code><bdi>bob</bdi></code></span>`) ||
-		!strings.Contains(bodyC, `<span class="auto-approved">Auto</span>`) {
+		!strings.Contains(bodyC, `<span class="grant-source">Auto</span>`) {
 		t.Errorf("agent C differing approvers missing inline:\n%s", bodyC)
 	}
 

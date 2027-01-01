@@ -49,8 +49,8 @@ func TestHistoryLinkBesideGrantCount(t *testing.T) {
 	if strings.Contains(body, "Active Intents") || strings.Contains(body, "1 intent") {
 		t.Error("obsolete intent labels on Agents")
 	}
-	if !strings.Contains(body, `href="/policy/`+active+`/3"`) || strings.Contains(body, `href="/policy/current`) {
-		t.Error("active policy must link to the persistent history")
+	if strings.Contains(body, `href="/policy/`+active+`/3"`) || strings.Contains(body, `href="/policy/current`) {
+		t.Error("unexpected manual policy or transient session link on Agents")
 	}
 }
 
@@ -90,18 +90,18 @@ func TestAgentGitHubRequests(t *testing.T) {
 	get := renderTestUI(t, svc, nil)
 	r := get(http.MethodGet, "/", nil)
 	expectPage(t, r, http.StatusOK, []string{
-		">Manual</a>", ">Auto</a>", ">Open PR</span>", "dev → main", "api.github.com</bdi>",
+		">Manual</span>", ">Auto</span>", ">Open PR</span>", "dev → main", "api.github.com</bdi>",
 		"query</span> <bdi>viewer<wbr>.repositories<wbr>.nodes<wbr>.name", `name="grant_id" value="a"`, `name="grant_id" value="d"`,
-		"Expires 2026-12-06 15:12 UTC", "Policy pauses 2026-12-07 09:12 UTC if unused",
-	}, []string{"Expires 2026-12-07", "Lifetime Unavailable", "Approved Intent", "Approved Message", "Manual Policy", "Can approve", "Permission Details Unavailable", "59.995s", "PR:Write"})
+		"Expires 2026-12-06 15:12 UTC",
+	}, []string{"Policy pauses", "API Requests", "Expires 2026-12-07", "Lifetime Unavailable", "Approved Intent", "Approved Message", "Manual Policy", "Can approve", "Permission Details Unavailable", "59.995s", "PR:Write"})
 	body := r.Body.String()
-	for _, heading := range []string{"<strong>GitHub</strong>", "<strong>API Requests</strong>", "<strong>GraphQL</strong>"} {
+	for _, heading := range []string{"<strong>GitHub</strong>", "api.github.com</bdi>", "<strong>GraphQL</strong>"} {
 		if strings.Count(body, heading) != 1 {
 			t.Errorf("expected a single %s", heading)
 		}
 	}
 	pos := -1
-	for _, want := range []string{"acme/widgets</bdi>", "API Requests", "pulls</bdi>", "pulls<wbr>/247</bdi>", ">GraphQL<", "Signing:Commit"} {
+	for _, want := range []string{"acme/widgets</bdi>", "api.github.com</bdi>", "pulls</bdi>", "pulls<wbr>/247</bdi>", ">GraphQL<", "Signing:Commit"} {
 		if n := strings.Index(body, want); n <= pos {
 			t.Errorf("out of order or missing: %s", want)
 		} else {
@@ -111,7 +111,7 @@ func TestAgentGitHubRequests(t *testing.T) {
 	// Any request must remain visible when all rows share source and term.
 	svc.snapshot.Sessions[0].Grants = s.Grants[:1]
 	s.Grants[0].LastUsedAt = time.Time{}
-	expectPage(t, get(http.MethodGet, "/", nil), http.StatusOK, []string{"GET</span> <bdi>/repos<wbr>/acme<wbr>/widgets<wbr>/pulls</bdi>", "api.github.com</bdi>", "API Requests"}, []string{"Dangerous", githubpolicy.TokenWarning})
+	expectPage(t, get(http.MethodGet, "/", nil), http.StatusOK, []string{"GET</span> <bdi>/repos<wbr>/acme<wbr>/widgets<wbr>/pulls</bdi>", "api.github.com</bdi>"}, []string{"API Requests", "Dangerous", githubpolicy.TokenWarning})
 
 	// A second origin must not be presented as another path on the first.
 	add("f", githubpolicy.PermAPI, "POST uploads.github.com/repos/acme/widgets/releases/1/assets", "")
@@ -119,7 +119,7 @@ func TestAgentGitHubRequests(t *testing.T) {
 	add("h", githubpolicy.PermGraphQL, "mutation addComment", "")
 	svc.snapshot.Sessions[0].Grants = s.Grants
 	body = get(http.MethodGet, "/", nil).Body.String()
-	if strings.Count(body, "<strong>API Requests</strong>") != 2 || !strings.Contains(body, "uploads.github.com</bdi>") || !strings.Contains(body, "<bdi>/repos<wbr>/acme<wbr>/widgets<wbr>/releases<wbr>/1<wbr>/assets") {
+	if strings.Count(body, "api.github.com</bdi>") != 1 || !strings.Contains(body, "uploads.github.com</bdi>") || !strings.Contains(body, "<bdi>/repos<wbr>/acme<wbr>/widgets<wbr>/releases<wbr>/1<wbr>/assets") {
 		t.Error("API requests for different hosts were combined or lost")
 	}
 	if strings.Count(body, githubpolicy.TokenWarning) != 2 {

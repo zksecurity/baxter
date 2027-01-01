@@ -91,7 +91,7 @@ func TestApprovePageRendersEveryTargetKind(t *testing.T) {
 			{aws.PermAPI, grants.Target{}, []string{"AWS:API", "High risk", aws.APIWarning}},
 			{"sign:commit", grants.Target{}, []string{"Signing:Commit"}},
 			{"sign:tag", grants.Target{}, []string{"Signing:Tag"}},
-			{"gateway:logs", grants.Target{}, []string{"Gateway Logs:Read"}},
+			{"gateway:logs", grants.Target{}, []string{"<strong>Baxter</strong>", "data-icon=\"baxter\"", "<strong>Logs</strong>"}},
 		},
 		grants.TargetRepo:       {{"github:contents:read", grants.Target{Owner: "acme", Repo: "infra"}, []string{"acme/infra", "Contents:Read"}}},
 		grants.TargetRepoBranch: {{"github:contents:write", grants.Target{Owner: "acme", Repo: "infra", Branch: "feature"}, []string{"acme/infra", "Write", "feature"}}},
@@ -105,7 +105,7 @@ func TestApprovePageRendersEveryTargetKind(t *testing.T) {
 			{"token:delete", grants.Target{Secret: "0123456789abcdef0123456789abcdef"}, []string{"Secret:Delete", "bxref:stored/0123456789abcdef0123456789abcdef",
 				"Stored by agent <code><bdi>storer</bdi></code>"}},
 		},
-		grants.TargetAgent: {{"gateway:logs", grants.Target{AgentID: "bright-fern"}, []string{"Gateway Logs:Read", "bright-fern"}}},
+		grants.TargetAgent: {{"gateway:logs", grants.Target{AgentID: "bright-fern"}, []string{"<strong>Baxter</strong>", "<strong>Logs</strong>", "bright-fern"}}},
 		grants.TargetProjectOwner: {
 			{"github:projects:list", grants.Target{Owner: "acme"}, []string{"acme"}},
 		},

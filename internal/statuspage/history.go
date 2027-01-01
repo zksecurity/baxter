@@ -49,9 +49,41 @@ type historyEntry struct {
 type historyPage struct {
 	pageData
 	credservice.PolicyHistory
-	ID      string
-	Label   agentLabel
-	Entries []historyEntry
+	ID        string
+	Label     agentLabel
+	Entries   []historyEntry
+	Approvals []activeApprovalView
+}
+
+type activeApprovalView struct {
+	ID, RequestID, Text string
+	PolicyVersion       int
+	Term                grantTerm
+	CanManage           bool
+}
+
+func (h *Handler) liveApprovals(sess *uiSession, history credservice.PolicyHistory) []activeApprovalView {
+	approvals := make([]activeApprovalView, 0, len(history.LiveApprovals))
+	op, _ := h.svc.(operatorService)
+	canRevokeAll := h.svc.CanRevokeAll(sess.sub, sess.groups)
+	for _, it := range slices.Backward(history.LiveApprovals) {
+		approval := activeApprovalView{
+			ID: it.ID, Text: it.Text, PolicyVersion: it.PolicyVersion,
+			CanManage: canRevokeAll || it.OwnedByActor,
+		}
+		if !it.ExpiresAt.IsZero() {
+			approval.Term.Lifetime = grantLifetime(it.Lifetime, it.AccessDuration, it.Refreshable, it.MaxDuration)
+			approval.Term.ExpiresAt = displayDate(it.ExpiresAt)
+			if it.Refreshable && it.Deadline.After(it.ExpiresAt) {
+				approval.Term.EndsBy = displayDate(it.Deadline)
+			}
+		}
+		if op != nil && op.CanReviewIntent(sess.sub, sess.groups, it) {
+			approval.RequestID = it.RequestID
+		}
+		approvals = append(approvals, approval)
+	}
+	return approvals
 }
 
 func historyEntries(events []credservice.PolicyEvent) []historyEntry {
@@ -152,7 +184,11 @@ func (h *Handler) renderPolicyHistory(w http.ResponseWriter, r *http.Request, se
 	}
 	page.Navigation = "history"
 	page.Script = "/static/history.js?v=" + assetVersion(historyJS)
-	renderPage(w, http.StatusOK, historyTemplate, historyPage{page, history, id, h.label(history.Agent, page, h.svc.CanRevokeAll(sess.sub, sess.groups)), historyEntries(history.Events)})
+	renderPage(w, http.StatusOK, historyTemplate, historyPage{
+		pageData: page, PolicyHistory: history, ID: id,
+		Label:   h.label(history.Agent, page, h.svc.CanRevokeAll(sess.sub, sess.groups)),
+		Entries: historyEntries(history.Events), Approvals: h.liveApprovals(sess, history),
+	})
 }
 
 var historyTemplate = parsePage("history", historyHTML+convscope.PolicyViews)
@@ -177,6 +213,33 @@ const historyHTML = `
 <main class="wrap history">
   <div class="page-heading"><h1>{{.Title}}</h1></div>
   {{template "agentSummary" .Label}}
+  {{if .Approvals}}
+  <details class="manage-approvals">
+    <summary>Manage Approvals</summary>
+    <ul class="intent-list">
+      {{range .Approvals}}
+      <li class="intent-item">
+        <div class="intent-item-head">
+          {{if .RequestID}}<a href="/approve/{{.RequestID}}">{{end}}{{if .Text}}Message{{else}}Manual Policy{{end}}{{if .RequestID}}</a>{{end}}
+          {{if .PolicyVersion}}<a href="/policy/{{$.ID}}/{{.PolicyVersion}}">View Policy</a>{{end}}
+          {{template "lifetime" .Term.Lifetime}}
+          {{if .Term.ExpiresAt}}<span class="term">Expires {{.Term.ExpiresAt}}{{if .Term.EndsBy}}, no later than {{.Term.EndsBy}}{{end}}</span>{{end}}
+          {{if .CanManage}}
+          <form class="revoke-form" method="post" action="/revoke/intent">
+            {{template "csrf" $}}
+            <input type="hidden" name="authority_id" value="{{$.SessionID}}">
+            <input type="hidden" name="intent_id" value="{{.ID}}">
+            <input type="hidden" name="next" value="/policy/{{$.ID}}">
+            <button class="revoke-x" type="submit" title="Revoke Approval" aria-label="Revoke Approval">{{revokeIcon}}</button>
+          </form>
+          {{end}}
+        </div>
+        {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
+      </li>
+      {{end}}
+    </ul>
+  </details>
+  {{end}}
   {{template "timeline" .}}
 </main>
 </body></html>

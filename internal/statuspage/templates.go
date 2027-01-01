@@ -307,11 +307,11 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 {{- define "identityDetails" -}}
 <dl class="identity-details">
   {{if .Label.Name}}<div><dt>Agent ID</dt><dd><code><bdi>{{.Identity.Name}}</bdi></code></dd></div>{{end}}
-  {{if .Identity.Fingerprint}}<div class="identity-fingerprint"><dt>SPKI Fingerprint</dt><dd><code>{{.Identity.Fingerprint}}</code></dd></div>{{end}}
+  {{if .Identity.Fingerprint}}<div class="identity-fingerprint"><dt title="SPKI Fingerprint">SPKI FP</dt><dd><code>{{.Identity.Fingerprint}}</code></dd></div>{{end}}
   {{if not .Identity.EnrolledAt.IsZero}}<div><dt>Enrolled</dt><dd>{{date .Identity.EnrolledAt}}</dd></div>{{end}}
   {{if not .LastUsedAt.IsZero}}<div><dt>Last Seen</dt><dd>{{date .LastUsedAt}}</dd></div>{{end}}
-  {{if not .Identity.CertificateExpires.IsZero}}<div><dt>Certificate Expires</dt><dd>{{date .Identity.CertificateExpires}}</dd></div>{{end}}
-  {{if not .Identity.EnrollmentExpires.IsZero}}<div><dt>Enrollment Expires</dt><dd>{{date .Identity.EnrollmentExpires}}</dd></div>{{end}}
+  {{if not .Identity.CertificateExpires.IsZero}}<div><dt title="Certificate Expiry">Cert. Expiry</dt><dd>{{date .Identity.CertificateExpires}}</dd></div>{{end}}
+  {{if not .Identity.EnrollmentExpires.IsZero}}<div><dt title="Enrollment Expiry">Enroll. Expiry</dt><dd>{{date .Identity.EnrollmentExpires}}</dd></div>{{end}}
   {{if not .AuthorityExpires.IsZero}}<div><dt>Current Access Ends</dt><dd>{{date .AuthorityExpires}}</dd></div>{{end}}
 </dl>
 {{- end -}}
@@ -335,7 +335,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 <small class="danger-text" role="alert"></small>
 </form></details>{{end}}
 {{- end -}}
-{{- define "approver" -}}{{if .IntentAnchor}}<a href="#{{.IntentAnchor}}">{{.IntentLabel}}</a>{{else if or .AutoApproved .AutoIntentID}}<span class="auto-approved">Auto</span>{{else}}Approved by {{if .ApproverName}}<bdi title="{{.Approver}}">{{.ApproverName}}</bdi>{{else}}<code><bdi>{{.Approver}}</bdi></code>{{end}}{{end}}{{- end -}}
+{{- define "approver" -}}{{if or .AutoApproved .AutoIntentID .ManualPolicy}}<span class="grant-source">{{if .ManualPolicy}}Manual{{else}}Auto{{end}}</span>{{else}}Approved by {{if .ApproverName}}<bdi title="{{.Approver}}">{{.ApproverName}}</bdi>{{else}}<code><bdi>{{.Approver}}</bdi></code>{{end}}{{end}}{{- end -}}
 {{- define "grantRowMeta" -}}{{if .ShowApprover}}{{template "approver" .Grant}}{{if .Grant.LastUsedAt}}, {{end}}{{end}}{{if .Grant.LastUsedAt}}Last used {{.Grant.LastUsedAt}}{{end}}{{- end -}}
 {{- define "oneCall" -}}{{with .}}{{with .Only}}<code class="grant-call"><bdi>{{.}}</bdi></code>{{end}}{{end}}{{- end -}}
 {{- define "revokeButton" -}}
@@ -392,7 +392,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
 </button>
 {{- end -}}
 {{- define "permission" -}}
-<div class="permission-heading">{{if .IconKind}}{{icon .IconKind}}{{end}}<strong>{{.Action}}</strong>{{with .RequestHost}}<code><bdi>{{.}}</bdi></code>{{end}}{{if .Raw}}{{if .WarningTipID}} <span class="pill-tip"><span class="pill danger" tabindex="0" aria-describedby="{{.WarningTipID}}">Unsafe</span><span class="tip-body" role="tooltip" id="{{.WarningTipID}}">{{template "rawSecretWarning"}}</span></span>{{else}} <span class="pill danger">Unsafe</span>{{end}}{{else if and .FullAccessWarning (not .Grant)}} {{template "risk" (highRisk .FullAccessWarning)}}{{else if and .Dangerous (not .Grant)}} {{template "risk" (highRisk "This permission allows high-impact operations.")}}{{end}}</div>
+<div class="permission-heading">{{if .IconKind}}{{icon .IconKind}}{{end}}{{with .RequestHost}}<code><bdi>{{.}}</bdi></code>{{else}}<strong>{{.Action}}</strong>{{end}}{{if .Raw}}{{if .WarningTipID}} <span class="pill-tip"><span class="pill danger" tabindex="0" aria-describedby="{{.WarningTipID}}">Unsafe</span><span class="tip-body" role="tooltip" id="{{.WarningTipID}}">{{template "rawSecretWarning"}}</span></span>{{else}} <span class="pill danger">Unsafe</span>{{end}}{{else if and .FullAccessWarning (not .Grant)}} {{template "risk" (highRisk .FullAccessWarning)}}{{else if and .Dangerous (not .Grant)}} {{template "risk" (highRisk "This permission allows high-impact operations.")}}{{end}}</div>
 {{if .Target}}<code class="target"><bdi>{{.Target}}</bdi></code>{{end}}
 {{if .EscapedTarget}}<span class="term">Escaped Target <code>{{.EscapedTarget}}</code></span>{{end}}
 
@@ -426,6 +426,12 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
     {{template "permissionList" .GitHub}}
   </li>
   {{end}}
+  {{if .Baxter}}
+  <li class="permission-row baxter-group">
+    <div class="repo-title">{{icon "baxter"}}<strong>Baxter</strong></div>
+    {{template "permissionList" .Baxter}}
+  </li>
+  {{end}}
   {{range .Entries}}
   {{if .Requests}}
   <li class="permission-row permission-group">
@@ -444,7 +450,7 @@ const sharedTemplates = `{{define "head" -}}<!doctype html>
   {{$repo := .Repo}}
   <li class="permission-row permission-group{{if $repo.Unverified}} blocked{{end}}">
     <div class="repo-heading">
-      <div class="repo-title">{{if ne $list.CardClass "github-grants"}}{{icon "github"}}<strong>GitHub</strong> {{end}}<code><bdi>{{$repo.Name}}</bdi></code>{{if and $repo.ShowRepoID $repo.RepoID}} <span class="term-inline">(ID {{$repo.RepoID}})</span>{{end}}</div>
+      <div class="repo-title">{{if ne $list.CardClass "service-grants"}}{{icon "github"}}<strong>GitHub</strong> {{end}}<code><bdi>{{$repo.Name}}</bdi></code>{{if and $repo.ShowRepoID $repo.RepoID}} <span class="term-inline">(ID {{$repo.RepoID}})</span>{{end}}</div>
       {{with $list.SingleRepoTerm}}
       <div class="shared-lifetime">{{template "lifetime" .Lifetime}}{{with .Lifetime.Note}}<span class="term-inline">{{.}}</span>{{end}}</div>
       {{end}}
@@ -588,7 +594,7 @@ const approvePageHTML = `
     <div>
       <div class="page-heading"><h1>{{.Title}}</h1></div>
       <p class="decision-subtitle">{{if eq .View.State "approved"}}Approved.{{else}}Declined.{{end}} You can close this tab.</p>
-      {{if .Permissions.Entries}}
+      {{if or .Permissions.Entries .Permissions.Baxter}}
         {{if eq .View.State "approved"}}
           {{if not .View.ApprovedGrantsActive}}
             <p>Grants were created for the permissions below.</p>
@@ -624,7 +630,7 @@ const approvePageHTML = `
   </section>
   {{end}}
   {{end}}
-  {{if .Permissions.Entries}}
+  {{if or .Permissions.Entries .Permissions.Baxter}}
   <section id="requested-permissions" aria-label="Requested Permissions">
     {{if not .Permissions.SingleRepoTerm}}
       {{with .Permissions.SharedTerm}}
@@ -687,7 +693,7 @@ const sessionsPageHTML = `
   {{range .Groups}}
   <section class="client-group">
     <div class="client-head">
-      {{if .Agents}}<details class="tree-fold" open><summary aria-label="Toggle agents for {{.Name}}"></summary></details>{{end}}
+      {{if or .Agents .PastAgents}}<details class="tree-fold" open><summary aria-label="Toggle agents for {{.Name}}"></summary></details>{{end}}
       <h2 class="client-heading{{if .Blocked}} muted{{end}}"><bdi>{{.Name}}</bdi></h2>
       {{if not .Blocked}}<span class="tree-count muted">{{count .Count "agent" "agents"}}</span>{{end}}
       {{if and $.CanRevokeAll .Name}}
@@ -697,20 +703,23 @@ const sessionsPageHTML = `
       </form>
       {{else if .Blocked}}<span class="sr-only">Disabled</span>{{end}}
     </div>
-    {{template "agentTree" .Agents}}
-    {{if .PastAgents}}
-    <details class="inactive-agents">
-      <summary class="muted">{{count .PastCount "Inactive Agent" "Inactive Agents"}}</summary>
-      {{template "agentTree" .PastAgents}}
-    </details>
-    {{end}}
+    <div class="tree-children">
+      {{template "agentNodes" .Agents}}
+      {{if .PastAgents}}
+      <div class="tree-node">
+        <details class="inactive-agents">
+          <summary class="muted">{{count .PastCount "Inactive Agent" "Inactive Agents"}}</summary>
+          {{template "agentNodes" .PastAgents}}
+        </details>
+      </div>
+      {{end}}
+    </div>
   </section>
   {{else}}<p class="muted">No clients configured.</p>{{end}}
 </main>
 </body>
 </html>
-{{define "agentTree"}}
-<div class="tree-children">
+{{define "agentNodes"}}
   {{range .}}{{$agent := .}}
   <div class="tree-node">
     {{if .Children}}<details class="tree-fold"><summary aria-label="Toggle children of {{.Identity.Name}}"></summary></details>{{end}}
@@ -729,59 +738,28 @@ const sessionsPageHTML = `
       <span>{{.Summary}}</span>
       {{if .PolicyPaused}}<span class="muted">Policy Paused</span>{{end}}
       {{with or .HistoryID .ID}}
-      {{if $agent.HasLivePolicy}}<a class="policy-link" href="/policy/{{.}}/current">Policy</a>{{end}}
-      <a class="history-link" href="/policy/{{.}}">History</a>
+      <span class="agent-links">
+        {{if $agent.HasLivePolicy}}<a class="policy-link" href="/policy/{{.}}/current">Policy</a>{{end}}
+        <a class="history-link" href="/policy/{{.}}">History</a>
+      </span>
       {{end}}
     </summary>
     <div class="agent-body">
-      {{if and .HasLivePolicy (not .PolicyPauseAt.IsZero)}}<div class="shared-lifetime"><span class="term">Policy pauses {{date .PolicyPauseAt}} if unused</span></div>{{end}}
-      {{if or .Permissions.Entries .Permissions.GitHub}}
+      {{if or .Permissions.Entries .Permissions.GitHub .Permissions.Baxter}}
       {{with .Permissions.SharedTerm}}<div class="shared-lifetime">{{template "lifetime" .Lifetime}}{{if .ExpiresAt}}<span class="term">Expires {{.ExpiresAt}}{{if .EndsBy}}, no later than {{.EndsBy}}{{end}}</span>{{end}}</div>{{end}}
-      {{with .Permissions.SharedApprover}}{{if .IntentAnchor}}{{template "approver" .}}{{end}}{{end}}
       {{template "permissionList" .Permissions}}
       {{else}}
       <p class="agent-empty muted">No active grants.</p>
       {{end}}
-      {{if .Approvals}}
-      <details class="agent-details agent-approvals">
-        <summary>Approvals</summary>
-        <ul class="intent-list">
-          {{range .Approvals}}
-          <li class="intent-item" id="{{.Anchor}}">
-            <div class="intent-item-head">
-              {{if .RequestID}}<a href="/approve/{{.RequestID}}">{{end}}{{if .Text}}Message{{else}}Manual{{end}}{{if .RequestID}}</a>{{end}}
-              {{if and .Text .PolicyVersion}}<span>Manual Policy</span>{{end}}
-              {{template "lifetime" .Term.Lifetime}}
-              {{if .Term.ExpiresAt}}<span class="term">Expires {{.Term.ExpiresAt}}{{if .Term.EndsBy}}, no later than {{.Term.EndsBy}}{{end}}</span>{{end}}
-              {{if .CanManage}}
-              <form class="revoke-form" method="post" action="/revoke/intent">
-                {{template "csrf" $agent.Label}}
-                <input type="hidden" name="authority_id" value="{{.AuthorityID}}">
-                <input type="hidden" name="intent_id" value="{{.ID}}">
-                <button class="revoke-x" type="submit" title="Revoke Approval" aria-label="Revoke Approval">{{revokeIcon}}</button>
-              </form>
-              {{end}}
-            </div>
-            {{with .Text}}<blockquote class="intent-quote"><pre class="intent-text"><bdi>{{.}}</bdi></pre></blockquote>{{end}}
-              {{if .PolicyVersion}}<a href="/policy/{{or $agent.HistoryID .AuthorityID}}/{{.PolicyVersion}}">View Policy</a>{{end}}
-            </li>
-          {{end}}
-        </ul>
-      </details>
-      {{end}}
       {{if .HasDetails}}
-      <details class="agent-details">
-        <summary>Details</summary>
-        {{template "identityDetails" .}}
-      </details>
+      {{template "identityDetails" .}}
       {{end}}
     </div>
     </details>
     </div>
-    {{if .Children}}{{template "agentTree" .Children}}{{end}}
+    {{if .Children}}<div class="tree-children">{{template "agentNodes" .Children}}</div>{{end}}
   </div>
   {{end}}
-</div>
 {{end}}
 `
 
@@ -815,7 +793,8 @@ const logPageHTML = `
 </html>
 `
 
-const storedPageHTML = `{{define "usage"}}{{if .IsZero}}Not used yet{{else}}{{date .}}{{end}}{{end}}
+const storedPageHTML = `{{define "usageTime"}}<time class="usage-time" datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{date .}}</time>{{end}}
+{{define "usage"}}{{if .IsZero}}Not used yet{{else}}{{template "usageTime" .}}{{end}}{{end}}
 {{define "credentialRows"}}{{range .}}<tr><th scope="row"><code><bdi>{{.Name}}</bdi></code></th><td data-label="Use">{{.Use}}</td><td data-label="Last Used">{{template "usage" .LastUsed}}</td></tr>{{end}}{{end}}
 
 {{template "head" .}}
@@ -843,7 +822,7 @@ const storedPageHTML = `{{define "usage"}}{{if .IsZero}}Not used yet{{else}}{{da
   {{else}}<p class="notice warning">Configured resources are temporarily unavailable.</p>{{end}}
   {{if .Clients}}<table><caption>Clients</caption>
     <thead><tr><th>Name</th><th>Latest Enrollment</th></tr></thead>
-    <tbody>{{range .Clients}}<tr><th scope="row"><code>{{.Name}}</code>{{if .Blocked}} Blocked{{end}}</th><td data-label="Latest Enrollment">{{date .LatestEnrollment}}</td></tr>{{end}}</tbody>
+    <tbody>{{range .Clients}}<tr><th scope="row"><code>{{.Name}}</code>{{if .Blocked}} Blocked{{end}}</th><td data-label="Latest Enrollment">{{if .LatestEnrollment.IsZero}}—{{else}}{{template "usageTime" .LatestEnrollment}}{{end}}</td></tr>{{end}}</tbody>
   </table>{{end}}
   <h2>Tokenized</h2>
   {{if .Tokenized}}

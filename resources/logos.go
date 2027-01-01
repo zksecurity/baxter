@@ -36,3 +36,6 @@ var PolicySVG []byte
 
 //go:embed baxter-policy-dark.svg
 var PolicyDarkSVG []byte
+
+//go:embed baxter-head.svg
+var headSVG string
