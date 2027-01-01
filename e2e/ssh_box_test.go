@@ -772,7 +772,7 @@ allow() :- request("ssh.exec","box","stranger").`, execPolicy, acct, acct))))
 
 	t.Run("human revokes the policy during a session", func(t *testing.T) {
 		r, pidFile := live(t)
-		revoke := loadForm(t, ui, f.uiOrigin+"/", "/revoke/intent")
+		revoke := loadApprovalRevocation(t, ui, f.uiOrigin)
 		submitForm(t, ui, f.uiOrigin, revoke, http.StatusOK)
 		activeReviews = nil
 		requireClosed(t, r, pidFile, 10*time.Second)
@@ -788,7 +788,7 @@ allow() :- request("ssh.exec","box","stranger").`, execPolicy, acct, acct))))
 		})
 		r := startSSHBoxRunStdin(t, work, env, zeros{}, gwBin, "ssh", acct+"@box", remoteUpload(pidFile))
 		r.ready(t)
-		revoke := loadForm(t, ui, f.uiOrigin+"/", "/revoke/intent")
+		revoke := loadApprovalRevocation(t, ui, f.uiOrigin)
 		submitForm(t, ui, f.uiOrigin, revoke, http.StatusOK)
 		activeReviews = nil
 		requireClosed(t, r, pidFile, 10*time.Second)

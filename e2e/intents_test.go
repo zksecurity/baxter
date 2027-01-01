@@ -58,6 +58,27 @@ func policyEndpoint(t *testing.T, pki *e2ePKI, decide func(string) string) strin
 	return startTLSProxy(t, pki, "127.0.0.1:0", backend.URL) + "/v1/responses"
 }
 
+// Follow the History link in single-agent fixtures, just as an owner
+// would when withdrawing a live approval during an operation.
+func loadApprovalRevocation(t *testing.T, ui *http.Client, origin string) uiForm {
+	t.Helper()
+	resp, err := ui.Get(origin + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("Agents: status %d, error %v", resp.StatusCode, err)
+	}
+	page := string(body)
+	links := regexp.MustCompile(`href="(/policy/[0-9a-f]{64})"`).FindAllStringSubmatch(page, -1)
+	if len(links) != 1 || strings.Contains(page, `action="/revoke/intent"`) {
+		t.Fatal("expected one History link and no approval controls on Agents")
+	}
+	return loadForm(t, ui, origin+links[0][1], "/revoke/intent")
+}
+
 func TestIntegrationIntentAutoDecisionWorkflow(t *testing.T) {
 	root := t.TempDir()
 	work := filepath.Join(root, "work")
@@ -223,7 +244,7 @@ policy-agent:
 		t.Fatalf("active messages: %+v", got)
 	}
 	view := page(history)
-	for _, want := range []string{first, second, "View Policy", "Show Changes", "secret.redeem"} {
+	for _, want := range []string{first, second, "View Policy", "Show Changes", "secret.redeem", "Manage Approvals"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("missing %q in History", want)
 		}
@@ -232,8 +253,10 @@ policy-agent:
 		t.Fatal("history exposed a secret")
 	}
 	// Only the owner can withdraw one message without discarding the rest.
-	revoke := loadForm(t, ui, f.uiOrigin+"/", "/revoke/intent")
-	revoke.Fields.Set("intent_id", secondID)
+	revoke := loadForm(t, ui, history, "/revoke/intent")
+	if revoke.Fields.Get("intent_id") != secondID || f.uiOrigin+revoke.Fields.Get("next") != history {
+		t.Fatal("expected the newest approval first with a return link to History")
+	}
 	submitForm(t, ui, f.uiOrigin, revoke, http.StatusOK)
 	redeem(false)
 	read(true)
@@ -460,9 +483,11 @@ clients:
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	html, err := io.ReadAll(resp.Body)
-	if err != nil || resp.StatusCode != http.StatusOK || strings.Count(string(html), "Policy pauses ") != 1 ||
-		strings.Contains(string(html), "1h Idle") || strings.Contains(string(html), "Lifetime Unavailable") {
-		t.Fatal("Agents should display the shared pause time once")
+	body, err := io.ReadAll(resp.Body)
+	page := string(body)
+	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(page, `/current">Policy</a>`) ||
+		strings.Contains(page, "Policy pauses ") || strings.Contains(page, "Policy Paused") ||
+		strings.Contains(page, "1h Idle") || strings.Contains(page, "Lifetime Unavailable") {
+		t.Fatal("Agents should link to the live policy without showing an idle deadline")
 	}
 }

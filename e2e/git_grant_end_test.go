@@ -215,7 +215,7 @@ clients:
 		t.Run("human revokes the grant "+phase.name, func(t *testing.T) {
 			grant(t)
 			midFetch(t, phase.hold, func(t *testing.T) {
-				submitForm(t, ui, f.uiOrigin, loadForm(t, ui, f.uiOrigin+"/", "/revoke/intent"), http.StatusOK)
+				submitForm(t, ui, f.uiOrigin, loadApprovalRevocation(t, ui, f.uiOrigin), http.StatusOK)
 			})
 		})
 		t.Run("agent removes the grant "+phase.name, func(t *testing.T) {
