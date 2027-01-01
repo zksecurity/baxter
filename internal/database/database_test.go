@@ -68,11 +68,12 @@ func TestKeyIdentityAndRowBinding(t *testing.T) {
 	path := filepath.Join(o.Dir, Filename)
 	marker := []byte("this private payload should never appear in SQLite")
 	run(t, db, func(tx *Tx) error {
-		body := tx.Seal("approvals", marker)
-		if bytes.Equal(body, tx.Seal("approvals", marker)) {
+		const label = "secrets/example"
+		body := tx.Seal(label, marker)
+		if bytes.Equal(body, tx.Seal(label, marker)) {
 			t.Fatal("nonce reused")
 		}
-		if plain, err := tx.Open("approvals", body); err != nil || !bytes.Equal(plain, marker) {
+		if plain, err := tx.Open(label, body); err != nil || !bytes.Equal(plain, marker) {
 			t.Fatal("sealed value failed to round trip")
 		}
 		if _, err := tx.Open("namespace", body); !errors.Is(err, errAuth) {
@@ -82,10 +83,10 @@ func TestKeyIdentityAndRowBinding(t *testing.T) {
 			t.Fatal("shared index domains")
 		}
 		body[len(body)-1] ^= 1
-		if _, err := tx.Open("approvals", body); !errors.Is(err, errAuth) {
+		if _, err := tx.Open(label, body); !errors.Is(err, errAuth) {
 			t.Fatal("modified row accepted")
 		}
-		_, err := tx.Exec("INSERT INTO approvals VALUES(1,?)", tx.Seal("approvals", marker))
+		_, err := tx.Exec("INSERT INTO secrets VALUES(?,?)", []byte("example"), tx.Seal(label, marker))
 		return err
 	})
 	if err := db.Close(); err != nil {

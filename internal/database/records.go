@@ -11,12 +11,12 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
-// Encrypt values before binding them to SQL. Neither SQLite's journal nor
-// temporary files should ever contain plaintext secrets or conversations.
-// Each row has an independent nonce and authenticates its table and key.
+// Only tokenized secrets need confidentiality. Other records are readable,
+// but an edit or a move between rows must never manufacture an approval.
 type keys struct {
 	value [32]byte
 	index [32]byte
+	auth  [32]byte
 }
 
 func derive(master []byte, instance, namespace string) (keys, error) {
@@ -28,13 +28,15 @@ func derive(master []byte, instance, namespace string) (keys, error) {
 	if err != nil {
 		return k, err
 	}
-	b, err := hkdf.Key(sha256.New, master, nil, string(context), 64)
+	// Preserve the two existing keys when deriving the authentication key.
+	b, err := hkdf.Key(sha256.New, master, nil, string(context), 96)
 	if err != nil {
 		return k, err
 	}
 	defer clear(b)
 	copy(k.value[:], b[:32])
-	copy(k.index[:], b[32:])
+	copy(k.index[:], b[32:64])
+	copy(k.auth[:], b[64:])
 	return k, nil
 }
 
@@ -68,7 +70,7 @@ func (tx *Tx) Open(label string, blob []byte) ([]byte, error) {
 	return plain, nil
 }
 
-func (tx *Tx) Encode(label string, v any) ([]byte, error) {
+func (tx *Tx) EncodeSecret(label string, v any) ([]byte, error) {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return nil, errors.New("database: cannot encode record")
@@ -77,13 +79,46 @@ func (tx *Tx) Encode(label string, v any) ([]byte, error) {
 	return tx.Seal(label, data), nil
 }
 
-func (tx *Tx) Decode(label string, b []byte, v any) error {
+func (tx *Tx) DecodeSecret(label string, b []byte, v any) error {
 	data, err := tx.Open(label, b)
 	if err != nil {
 		return err
 	}
 	defer clear(data)
 	if json.Unmarshal(data, v) != nil {
+		return errors.New("database: invalid record")
+	}
+	return nil
+}
+
+type record struct {
+	Data json.RawMessage `json:"data"`
+	MAC  []byte          `json:"mac"`
+}
+
+func (tx *Tx) mac(label string, data []byte) []byte {
+	h := hmac.New(sha256.New, tx.keys.auth[:])
+	h.Write([]byte(label))
+	h.Write([]byte{0})
+	h.Write(data)
+	return h.Sum(nil)
+}
+
+// Encode stores readable JSON and an integrity check bound to the row.
+func (tx *Tx) Encode(label string, v any) ([]byte, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, errors.New("database: cannot encode record")
+	}
+	return json.Marshal(record{Data: data, MAC: tx.mac(label, data)})
+}
+
+func (tx *Tx) Decode(label string, b []byte, v any) error {
+	var r record
+	if json.Unmarshal(b, &r) != nil || len(r.Data) == 0 || !hmac.Equal(r.MAC, tx.mac(label, r.Data)) {
+		return errAuth
+	}
+	if json.Unmarshal(r.Data, v) != nil {
 		return errors.New("database: invalid record")
 	}
 	return nil

@@ -484,7 +484,7 @@ After saving the certificate, `bx` removes the pending file.
 
 For `auto()` the first read starts at the beginning of the bound thread
 and follows T3's page and text continuations. Baxter saves the verified
-messages and cursor encrypted in SQLite. Subsequent checks reread the
+messages and cursor as readable JSON in SQLite. Subsequent checks reread the
 last eight messages and anything newer. The warmed connection belongs
 to that enrollment only. An unchanged short tail takes one HTTP request.
 When the policy agent writes a rule, Baxter checks again before publishing

@@ -1,0 +1,3 @@
+-- Rewrite the existing payloads in Go, in this migration's transaction.
+-- Only tokenized secrets remain encrypted. The other rows are readable
+-- JSON with a MAC covering the record and its table and key.

@@ -1,28 +1,29 @@
 # Database migrations
 
 For installation, backups and recovery, follow the
-[operator upgrade guide](deploy.md#database-setup-and-upgrade-from-v090-rc3).
+[operator upgrade guide](deploy.md#upgrading-from-v090-rc4-through-rc7).
 This page describes changes to the on-disk format.
 
 ## Adding a migration
 
 1. Add the next file in `internal/database/migrations/`. Use a four-digit
    sequence number and a short description, for example
-   `0005_add_policy_index.sql`. Baxter embeds the files in the binary and
+   `0006_add_policy_index.sql`. Baxter embeds the files in the binary and
    applies them in order. Never edit, rename or reorder a released file.
 2. Keep the SQL inside the transaction opened by `database.Open`. Avoid
    transaction control statements, connection settings and external side
    effects. Foreign keys are enabled. Keep the namespace and migration
    ledger readable by the code that runs before the upgrade.
-3. For encrypted data, register a Go function in `conversions` in
+3. For a data conversion, register a Go function in `conversions` in
    `internal/database/migrate.go` under the exact SQL filename. It runs
-   after that file's SQL using the same `*Tx`. Read old payloads with
-   `tx.Decode` using their original labels. Write the new representation
-   with `tx.Encode` and the new labels. Return errors to roll back.
-   Never write plaintext to a table, a temporary file or a log. Treat
+   after that file's SQL using the same `*Tx`. For readable records use
+   `tx.Decode` and `tx.Encode`. For tokenized credentials and encrypted
+   records from schemas 1–4 use `tx.DecodeSecret` and `tx.EncodeSecret`
+   with the appropriate record labels. Never write plaintext secret values
+   to a table, temporary file or log. Return errors to roll back. Treat
    released converters and their input formats as immutable too.
 4. Add the file's SHA-256 digest to `TestMigrationLedger`. Use
-   `sha256sum internal/database/migrations/0005_add_policy_index.sql`
+   `sha256sum internal/database/migrations/0006_add_policy_index.sql`
    with the actual filename. The ledger records SQL bytes, including
    comments and whitespace. It cannot detect edits to Go code.
 5. Exercise a fresh database and an upgrade from the previous schema

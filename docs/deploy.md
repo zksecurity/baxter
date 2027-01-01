@@ -2,6 +2,21 @@
 
 Complete example configuration files live in [examples/baxter.yaml](../examples/baxter.yaml) and [examples/.sops.yaml](../examples/.sops.yaml).
 
+## Upgrading from v0.9.0-rc.4 through rc.7
+
+Stop Baxter and back up the state directory and matching configuration
+before upgrading. Keep the existing database key, instance and namespace.
+On unlock, Baxter verifies and converts the previous database in a single
+transaction. If conversion fails, the previous records stay intact.
+Older binaries cannot open the upgraded database. Use the matching
+pre-upgrade backup if a rollback is necessary before accepting new work.
+
+Only tokenized secrets remain encrypted in SQLite. Human approvals, policy
+history, T3 messages, conversation summaries and last-use times are readable
+by anyone who can read the database. Keep the private state directory
+and backups restricted to the gateway operator. Review the
+[log settings](#keeping-the-log) as well.
+
 ## Database setup and upgrade from v0.9.0-rc.3
 
 Every gateway needs a unique `database.encryption-key` in its encrypted
@@ -17,7 +32,7 @@ database:
 
 Keep the key, instance name and namespace ID together in your recovery
 plan. A missing, malformed or incorrect key prevents unlock. Changing the
-key in the configuration does not re-encrypt an existing database.
+key in the configuration does not rotate keys in an existing database.
 
 For a **new gateway**, follow the namespace initialization steps below.
 The first successful import converts the bootstrap snapshot to
@@ -590,8 +605,9 @@ toward the snapshot limit and client share. Keep the namespace and its
 checkpoints when upgrading. Once it contains thread bindings, earlier
 versions that cannot read those fields reject the snapshot.
 
-The database stores encrypted values, descriptions and per-agent reference
-counters. Policy rules for `secret.store`, `secret.list`, `secret.redeem` and
+Baxter encrypts each tokenized credential, including its description.
+Legacy per-agent reference counters remain readable. Policy rules for
+`secret.store`, `secret.list`, `secret.redeem` and
 `secret.delete` control access independently. Deleting the last value keeps
 the counter so that a later value gets a new reference. Ordinary policy
 changes leave stored values intact.

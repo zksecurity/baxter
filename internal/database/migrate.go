@@ -26,7 +26,8 @@ type migration struct {
 // here under the exact SQL filename. Keep the SQL and converter together,
 // versioned and immutable. Pure SQL changes need only a new file.
 var conversions = map[string]func(*Tx) error{
-	"0004_stored_names.sql": initStoredNamesV4,
+	"0004_stored_names.sql":   initStoredNamesV4,
+	"0005_readable_state.sql": readableStateV5,
 }
 
 func migrations(src fs.FS) ([]migration, error) {

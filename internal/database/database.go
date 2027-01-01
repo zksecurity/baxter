@@ -245,7 +245,17 @@ func (tx *Tx) verify(raw []byte) (witness, error) {
 	if err != nil {
 		return w, fmt.Errorf("database: read namespace identity: %w", err)
 	}
-	if err := tx.Decode("namespace", b, &w); err != nil {
+	// Verify the namespace before applying migrations. A pre-v5 witness
+	// was encrypted. Do not retry an invalid current record as an old one.
+	var version int
+	if err := tx.QueryRow("SELECT max(version) FROM schema_migrations").Scan(&version); err != nil {
+		return w, err
+	}
+	decode := tx.Decode
+	if version < 5 {
+		decode = tx.DecodeSecret
+	}
+	if err := decode("namespace", b, &w); err != nil {
 		return w, err
 	}
 	if w.Snapshot != sha256.Sum256(raw) || !bytes.Equal(raw, snapshot) {

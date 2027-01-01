@@ -380,14 +380,14 @@ the namespace snapshot. A namespace write holds the database lock across
 the existing filesystem fence. A failed write after creating the fence
 prevents further changes until checkpoint recovery.
 
-Baxter derives separate encryption and index keys from the configured
-32-byte database key using HKDF-SHA-256, with the instance and namespace
-in the derivation context. It seals private values using XChaCha20-Poly1305
-with independent random nonces before passing them to SQLite. The table
-and record identifiers are authenticated. An HMAC index identifies
-stored secret references without revealing them in SQL. This is record
-encryption. Public enrollment metadata, record counts, sizes and ordering
-are visible to someone with the file. Protect the whole directory.
+Baxter derives keys from the configured 32-byte database key using
+HKDF-SHA-256 with the instance and namespace in the derivation context.
+Only tokenized credentials are encrypted. Baxter seals those records
+using XChaCha20-Poly1305 with independent random nonces before passing
+them to SQLite. An HMAC index identifies stored secret references.
+Other state, including approvals and conversation history, is readable
+JSON. Baxter checks the records against their table and key when reading
+them. Protect the whole directory and any copies of the database.
 
 An approval and its history entry commit together. At restart, Baxter
 checks the current enrollment, original deadlines and configuration
@@ -398,7 +398,7 @@ can continue. The timeline is for the owner. Its
 policy revisions cannot authorize anything. The policy agent must
 decide again before a generated policy can take effect. Live grants,
 pending requests, provider leases and bearer tokens remain process-local.
-The encrypted T3 cursor and rolling summary can save work on that first
+The saved T3 cursor and rolling summary can save work on that first
 decision. The source must still answer. See [long conversations](setup.md#long-conversations).
 
 Stored values, descriptions and references survive ordinary policy edits.

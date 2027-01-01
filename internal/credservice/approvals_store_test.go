@@ -43,8 +43,8 @@ func TestHumanApprovalsAcrossRestart(t *testing.T) {
 			}
 			path := dbPath(cfg)
 			data, err := os.ReadFile(path)
-			if err != nil || bytes.Contains(data, []byte(text)) || bytes.Contains(data, []byte(automatic.GrantID)) {
-				t.Fatalf("snapshot: %v", err)
+			if err != nil || !bytes.Contains(data, []byte(text)) || bytes.Contains(data, []byte(automatic.GrantID)) {
+				t.Fatalf("expected a readable approval without a live grant ID: %v", err)
 			}
 			advance(5 * time.Minute)
 			original := req

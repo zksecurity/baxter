@@ -102,7 +102,7 @@ func writeCounters(tx *database.Tx, numbers map[string]uint32) error {
 
 func insertSecret(tx *database.Tx, row savedSecret) error {
 	ref := tx.Index("secrets", row.ID)
-	blob, err := tx.Encode("secrets/"+hex.EncodeToString(ref), row)
+	blob, err := tx.EncodeSecret("secrets/"+hex.EncodeToString(ref), row)
 	if err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func (c *memoryCore) loadSecrets(tx *database.Tx) error {
 		if err := rows.Scan(&ref, &blob, &reserved); err != nil {
 			return err
 		}
-		if err := tx.Decode("secrets/"+hex.EncodeToString(ref), blob, &row); err != nil ||
+		if err := tx.DecodeSecret("secrets/"+hex.EncodeToString(ref), blob, &row); err != nil ||
 			!bytes.Equal(ref, tx.Index("secrets", row.ID)) {
 			return errTokenizedRead
 		}
@@ -229,7 +229,7 @@ func (c *memoryCore) saveStoredLocked(sec *storedSecret) error {
 	}
 	err := c.db.Do(func(tx *database.Tx) error {
 		ref := tx.Index("secrets", sec.id)
-		blob, err := tx.Encode("secrets/"+hex.EncodeToString(ref), sec.saved())
+		blob, err := tx.EncodeSecret("secrets/"+hex.EncodeToString(ref), sec.saved())
 		if err != nil {
 			return err
 		}

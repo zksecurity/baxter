@@ -381,10 +381,13 @@ func TestT3PolicyAndCursorAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{firstMessage, report, summary, "git.push", t3mcp.Token} {
-		if bytes.Contains(raw, []byte(text)) {
-			t.Error("private input written in plaintext")
+	for _, text := range []string{firstMessage, report, summary, "git.push"} {
+		if !bytes.Contains(raw, []byte(text)) {
+			t.Error("expected readable T3 history, summary and policy")
 		}
+	}
+	if bytes.Contains(raw, []byte(t3mcp.Token)) {
+		t.Error("T3 credential reached the database")
 	}
 	m = open()
 	pages.Store(0)

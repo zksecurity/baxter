@@ -56,8 +56,8 @@ func TestCredentialUsageSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(data, []byte(name)) || bytes.Contains(data, key) || bytes.Contains(data, []byte(cfg.Database.EncryptionKey.Reveal())) {
-		t.Fatal("database contains unencrypted usage or key material")
+	if !bytes.Contains(data, []byte(name)) || bytes.Contains(data, key) || bytes.Contains(data, []byte(cfg.Database.EncryptionKey.Reveal())) {
+		t.Fatal("missing readable usage or exposed key material")
 	}
 	m = reopenStore(t, cfg)
 	snap, err := m.StatusSnapshot(t.Context())

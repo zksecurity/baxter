@@ -18,8 +18,8 @@ func (tx *Tx) storedNameHead() ([]byte, error) {
 	if err := tx.QueryRow("SELECT digest FROM stored_name_head WHERE id=1").Scan(&blob); err != nil {
 		return nil, err
 	}
-	head, err := tx.Open("stored_name_head", blob)
-	if err != nil || len(head) != sha256.Size {
+	var head []byte
+	if tx.Decode("stored_name_head", blob, &head) != nil || len(head) != sha256.Size {
 		return nil, errAuth
 	}
 	return head, nil
@@ -48,7 +48,11 @@ func (tx *Tx) ReserveStoredName(ref []byte) (bool, error) {
 		return false, err
 	}
 	next := nextStoredNameHead(head, ref)
-	_, err = tx.Exec("UPDATE stored_name_head SET digest=? WHERE id=1", tx.Seal("stored_name_head", next[:]))
+	encoded, err := tx.Encode("stored_name_head", next[:])
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.Exec("UPDATE stored_name_head SET digest=? WHERE id=1", encoded)
 	return err == nil, err
 }
 

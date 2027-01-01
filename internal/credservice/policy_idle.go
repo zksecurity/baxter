@@ -13,7 +13,7 @@ import (
 var errPolicyPaused = errors.New("policy paused until a new user message")
 
 // All decisions by the policy agent share this clock. Save it with the
-// encrypted conversation, independently of sessions and issued credentials.
+// saved conversation, independently of sessions and issued credentials.
 // The original message timestamp prevents rereads from counting as new input.
 type policyActivity struct {
 	LastUser, LastActive, PauseAt time.Time
