@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,45 @@ import (
 
 	"github.com/zksecurity/baxter/internal/testfixture/agekey"
 )
+
+func TestSOPSCloudRecipients(t *testing.T) {
+	const arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+	const gcp = "projects/demo/locations/global/keyRings/ring/cryptoKeys/name"
+	const huawei = "cn-north-4:11111111-2222-3333-4444-555555555555"
+	for _, tc := range []struct{ kind, fields, recipient string }{
+		{"kms", "arn: " + arn, arn},
+		{"gcp_kms", "resource_id: " + gcp, gcp},
+		{"azure_kv", "vault_url: https://example.vault.azure.net\n        name: name\n        version: initial", "https://example.vault.azure.net/keys/name/initial"},
+		{"hckms", "key_id: " + huawei, huawei},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			// Parse provider metadata without invoking the key service.
+			raw := fmt.Appendf(nil, `example: fixture
+sops:
+    %s:
+      - %s
+        created_at: "2026-01-02T03:04:05Z"
+        enc: fixture
+    lastmodified: "2026-01-02T03:04:05Z"
+    mac: fixture
+    version: 3.13.3
+`, tc.kind, tc.fields)
+			policy := LoadPolicy{AllowedRecipients: []string{tc.recipient}, AllowedKeyTypes: []string{tc.kind}}
+			if err := ValidateSOPSMetadata(raw, policy); err != nil {
+				t.Fatal(err)
+			}
+			policy.AllowedKeyTypes = []string{"age"}
+			if ValidateSOPSMetadata(raw, policy) == nil {
+				t.Error("age-only policy accepted a cloud key")
+			}
+			policy.AllowedKeyTypes = []string{tc.kind}
+			policy.AllowedRecipients = []string{"other"}
+			if ValidateSOPSMetadata(raw, policy) == nil {
+				t.Error("accepted a different recipient")
+			}
+		})
+	}
+}
 
 func encryptWithMetadata(t *testing.T, plainYAML []byte, recipient string, meta sops.Metadata) []byte {
 	t.Helper()

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +30,7 @@ import (
 	"github.com/getsops/sops/v3"
 	sopsage "github.com/getsops/sops/v3/age"
 	"github.com/getsops/sops/v3/hcvault"
+	"github.com/getsops/sops/v3/kms"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/config"
@@ -402,6 +405,78 @@ func TestConfigWatcherDebouncesAndBacksOffFailedCandidates(t *testing.T) {
 	s.finish(next, now, nil)
 	if s.ready(next, now, false) || !s.ready(next, now, true) {
 		t.Fatal("forced reload did not bypass the unchanged-file check")
+	}
+}
+
+func TestSOPSAWSKMSOnlyStartupAndReload(t *testing.T) {
+	// Use the SOPS and AWS clients against a loopback key service. Only
+	// the service knows which data key belongs to each opaque blob.
+	const arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+	var mu sync.Mutex
+	keys := make(map[string]string)
+	var decrypts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ KeyId, Plaintext, CiphertextBlob string }
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.KeyId != arn {
+			http.Error(w, "unexpected recipient", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		out := map[string]string{"KeyId": arn}
+		switch r.Header.Get("X-Amz-Target") {
+		case "TrentService.Encrypt":
+			blob := base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "fixture-%d", len(keys)))
+			keys[blob] = req.Plaintext
+			out["CiphertextBlob"] = blob
+		case "TrentService.Decrypt":
+			plain, ok := keys[req.CiphertextBlob]
+			if !ok {
+				http.Error(w, "unknown blob", http.StatusBadRequest)
+				return
+			}
+			decrypts.Add(1)
+			out["Plaintext"] = plain
+		default:
+			http.Error(w, "unexpected operation", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer server.Close()
+	for k, v := range map[string]string{
+		"AWS_EC2_METADATA_DISABLED": "true", "AWS_ACCESS_KEY_ID": "fixture", "AWS_SECRET_ACCESS_KEY": "fixture",
+		"AWS_CONFIG_FILE": os.DevNull, "AWS_SHARED_CREDENTIALS_FILE": os.DevNull, "AWS_REGION": "us-east-1",
+		"AWS_PROFILE": "", "AWS_SESSION_TOKEN": "", "AWS_WEB_IDENTITY_TOKEN_FILE": "", "AWS_ROLE_ARN": "",
+		"AWS_ENDPOINT_URL_KMS": server.URL, "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "false", "AWS_MAX_ATTEMPTS": "1",
+	} {
+		t.Setenv(k, v)
+	}
+	var plain string
+	recipient := agekey.NewX25519(t).Recipient().String()
+	makeGatewayFixture(t, "https://idp.example.com", [][]string{{recipient}}, 0, nil, func(input []byte) []byte {
+		plain = string(input)
+		return input
+	})
+	encrypt := func(input string) []byte {
+		key := kms.NewMasterKey(arn, "", nil)
+		return encryptGatewayFixtureWithKeys(t, []byte(input), []sops.KeyGroup{{key}}, 0, nil, "")
+	}
+	gw := startReloadGateway(t, gatewayOptions{
+		rawYAML: encrypt(plain), allowedTypes: []string{"kms"}, allowedRecipients: []string{arn},
+		uiAuthOverride: &e2eUIAuth{}, log: auditlog.New(io.Discard, 20),
+	})
+	before := decrypts.Load()
+	if gw.svc.IsLocked() || before == 0 {
+		t.Fatal("gateway did not unlock with AWS KMS alone")
+	}
+	candidate := encrypt(strings.Replace(plain, "ghp_test", "rotated-test-value", 1))
+	if err := gw.svc.Reload(candidate); err != nil {
+		t.Fatal(err)
+	}
+	if decrypts.Load() <= before || gw.svc.Config().GitHub.Token.Reveal() != "rotated-test-value" {
+		t.Fatal("gateway did not decrypt and apply the new configuration")
 	}
 }
 
