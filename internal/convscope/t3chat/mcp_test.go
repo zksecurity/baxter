@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/convscope"
@@ -122,7 +124,7 @@ func TestRefuseIncompleteThread(t *testing.T) {
 				pages = pages[1:]
 				return p, nil
 			}
-			if turns, err := readThread(t.Context(), "alpha", read, nil); err == nil || turns != nil {
+			if turns, err := readThread(t.Context(), "alpha", read, nil, nil); err == nil || turns != nil {
 				t.Fatal("accepted a partial conversation")
 			}
 		})
@@ -156,7 +158,7 @@ func TestThreadActivityDuringPagination(t *testing.T) {
 				}
 				n++
 				return p, nil
-			}, nil)
+			}, nil, nil)
 			if n != len(pages) || tc.from == "" && (err != nil || len(turns) != 2) ||
 				tc.from != "" && (err == nil || turns != nil) {
 				t.Fatalf("read %d pages, got %d turns, error %v", n, len(turns), err)
@@ -388,5 +390,17 @@ func TestPrivateMCPSession(t *testing.T) {
 	check(source, 0, false)
 	if initializations.Load() != 2 || closes.Load() != 1 {
 		t.Fatal("unexpected session lifetime")
+	}
+}
+func TestMCPDeadlineAtStartup(t *testing.T) {
+	// Exercise the real transport without waiting for a network timeout.
+	src := MCPSource{Endpoint: "http://127.0.0.1:8080/mcp", ThreadID: "alpha", Token: secret.New("fixture")}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer cancel()
+	if _, err := src.connect(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("connection deadline lost: %v", err)
+	}
+	if _, err := src.Turns(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("conversation deadline lost: %v", err)
 	}
 }

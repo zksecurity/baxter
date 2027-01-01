@@ -30,10 +30,11 @@ type MCPSource struct {
 	SPKIPins []string
 	ThreadID string
 	// Cursor is private to one serialized policy decision stream. The
-	// caller can persist it encrypted along with the agent's summary.
-	Cursor  *Cursor
-	OnPage  func(time.Duration)
-	Session *MCPSession
+	// caller can persist it along with the agent's summary.
+	Cursor   *Cursor
+	OnPage   func(time.Duration)
+	OnRewind func(string)
+	Session  *MCPSession
 }
 
 // ValidEndpoint permits a local cleartext connection only on loopback.
@@ -117,7 +118,7 @@ func (s MCPSource) connect(ctx context.Context) (*mcpReader, error) {
 	if err != nil || s.Token.IsEmpty() || s.ThreadID == "" {
 		return nil, errUnavailable
 	}
-	s.Cursor, s.OnPage, s.Session = nil, nil, nil
+	s.Cursor, s.OnPage, s.OnRewind, s.Session = nil, nil, nil, nil
 	s.SPKIPins = slices.Clone(s.SPKIPins)
 	c := &mcpReader{source: s, http: &http.Client{
 		Transport:     tr,
@@ -126,16 +127,21 @@ func (s MCPSource) connect(ctx context.Context) (*mcpReader, error) {
 	var init struct {
 		Protocol string `json:"protocolVersion"`
 	}
-	if err := c.rpc(ctx, "initialize", map[string]any{
+	err = c.rpc(ctx, "initialize", map[string]any{
 		"protocolVersion": protocolVersion, "capabilities": struct{}{},
 		"clientInfo": map[string]string{"name": "baxter", "version": "1"},
-	}, &init); err == nil && init.Protocol == protocolVersion {
-		if err := c.rpc(ctx, "notifications/initialized", struct{}{}, nil); err == nil {
+	}, &init)
+	if err == nil && init.Protocol == protocolVersion {
+		err = c.rpc(ctx, "notifications/initialized", struct{}{}, nil)
+		if err == nil {
 			return c, nil
 		}
 	}
 	c.close(ctx)
 	c.http.CloseIdleConnections()
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, context.DeadlineExceeded
+	}
 	return nil, errUnavailable
 }
 
@@ -149,7 +155,10 @@ func (s MCPSource) Turns(ctx context.Context) ([]convscope.Turn, error) {
 	}
 	session.mu.Lock()
 	defer session.mu.Unlock()
-	if session.closed || ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if session.closed {
 		return nil, errUnavailable
 	}
 	if c := session.reader; c != nil {
@@ -159,11 +168,9 @@ func (s MCPSource) Turns(ctx context.Context) ([]convscope.Turn, error) {
 			return nil, errUnavailable
 		}
 	}
-	budget := 20 * time.Second
-	if !s.Cursor.current(s.ThreadID) {
-		budget = time.Minute
-	}
-	ctx, cancel := context.WithTimeout(ctx, budget)
+	// Even a warm read can discover it needs a full refresh. Give the
+	// sequence the cold-read budget. Each RPC is still capped at 20s.
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	// Only an expired session can be reinitialized, once. Never continue a
 	// partial snapshot in a different MCP session or reuse stale content.
@@ -183,9 +190,12 @@ func (s MCPSource) Turns(ctx context.Context) ([]convscope.Turn, error) {
 				s.OnPage(time.Since(start))
 			}
 			return p, err
-		}, s.Cursor)
+		}, s.Cursor, s.OnRewind)
 		if err == nil {
 			return turns, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
 		if !errors.Is(err, errSessionExpired) {
 			return nil, err
@@ -240,9 +250,14 @@ func (c *mcpReader) close(ctx context.Context) {
 
 // T3 returns a single JSON-RPC response, with the tool's typed result in
 // structuredContent. Ignore the parallel prose rendering entirely.
-func (c *mcpReader) rpc(ctx context.Context, method string, params, dst any) error {
+func (c *mcpReader) rpc(ctx context.Context, method string, params, dst any) (failure error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	defer func() {
+		if failure != nil && ctx.Err() != nil {
+			failure = ctx.Err()
+		}
+	}()
 	req := map[string]any{"jsonrpc": "2.0", "method": method, "params": params}
 	if dst != nil {
 		c.id++

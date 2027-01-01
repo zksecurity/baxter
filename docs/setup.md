@@ -491,8 +491,10 @@ When the policy agent writes a rule, Baxter checks again before publishing
 it. A new user instruction during the write supersedes the result.
 
 **Send a new message to change or withdraw instructions.** T3 does not
-supply a version for the older prefix. A changed tail or a rewind causes
-a fresh read. Silent edits before the overlap can go undetected.
+supply a version for the older prefix. Baxter uses the latest text and
+attribution for messages it rereads. Missing or repositioned messages
+force a full refresh. A read has one minute overall and each T3 call has
+20 seconds. Silent edits before the overlap can go undetected.
 For a multi-page read, a moving thread timestamp requires another
 matching sequence. Only direct web and mobile user messages supply
 instructions. T3 can omit `sourceThreadId` or name the same thread.
