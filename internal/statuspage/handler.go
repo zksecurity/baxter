@@ -1464,6 +1464,7 @@ var uiExcludedLogEvents = map[string]string{
 	"policy_grant_dropped":                "an unused grant made room for another, and the policy gives it again when needed",
 	"request_cancelled":                   "pending-request discovery channel (§5.2)",
 	"grant_detail":                        "debug-level detail of a grant, kept for evaluation data",
+	"gateway_logs_read_started":           "the corresponding gateway_logs_read reports the outcome",
 	"log_file_read_failed":                "log directory diagnostic",
 	"request_detail":                      "pending-request discovery channel (§5.2)",
 	"request_created":                     "pending-request discovery channel (§5.2)",

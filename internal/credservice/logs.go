@@ -2,8 +2,8 @@ package credservice
 
 import (
 	"errors"
+	"io"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/zksecurity/baxter/internal/auditlog"
@@ -88,10 +88,8 @@ func (c *memoryCore) serveLogs(w http.ResponseWriter, r *http.Request, identity 
 	if pair.Target.Kind == grants.TargetAgent {
 		args = append(args, "log_agent_id", pair.Target.AgentID)
 	}
-	args = append(args, "lines", window.Lines, "bytes", window.Bytes, "truncated", window.Truncated)
-	if c.audit.enqueue(deferredAudit{level: auditInfo, event: "gateway_logs_read", args: args}) {
-		c.audit.drain()
-	}
+	args = append(args, "truncated", window.Truncated)
+	c.audit.emit(auditInfo, "gateway_logs_read_started", args...)
 
 	// The grant or the enrollment may have ended while the read was logged.
 	// Send nothing unless both are still live, and stop sending as soon as
@@ -106,17 +104,36 @@ func (c *memoryCore) serveLogs(w http.ResponseWriter, r *http.Request, identity 
 	defer watchDelivery(live, w)()
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
-	w.Header().Set("Content-Length", strconv.Itoa(window.Bytes))
 	if window.Truncated {
 		w.Header().Set(enrollproto.LogsTruncatedHeader, "true")
 	}
 	w.WriteHeader(http.StatusOK)
-	// On revocation or failure the short body signals an incomplete
-	// transfer. Each checks the grant's context before every line.
-	_ = window.Each(live, func(line []byte) error {
-		_, err := w.Write(line)
-		return err
+	// Each checks the live grant before every line. Count only writes
+	// accepted by the HTTP server, without a separate pass over the log.
+	var lines, written int
+	var writeErr error
+	err = window.Each(live, func(line []byte) error {
+		n, err := w.Write(line)
+		written += n
+		if err == nil && n != len(line) {
+			err = io.ErrShortWrite
+		}
+		if err == nil {
+			lines++
+		}
+		writeErr = err
+		return writeErr
 	})
+	if err != nil && writeErr == nil && live.Err() == nil {
+		c.log.Error("log_file_read_failed", "reason", err.Error())
+	}
+	args = append(args, "lines", lines, "bytes", written, "complete", err == nil)
+	c.audit.emit(auditInfo, "gateway_logs_read", args...)
+	if err != nil {
+		// Returning normally would signal a successful EOF, even if the
+		// last write ended on a line boundary. Reset the HTTP stream.
+		panic(http.ErrAbortHandler)
+	}
 	return http.StatusOK
 }
 

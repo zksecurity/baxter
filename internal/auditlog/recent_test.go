@@ -22,15 +22,10 @@ func collectLogs(t *testing.T, log *Logger, span time.Duration, agent string) (W
 	}
 	defer read.Close()
 	out := WindowSnapshot{Truncated: read.Truncated}
-	size := 0
 	err = read.Each(t.Context(), func(line []byte) error {
 		out.Lines = append(out.Lines, bytes.Clone(line))
-		size += len(line)
 		return nil
 	})
-	if err == nil && (read.Lines != len(out.Lines) || read.Bytes != size) {
-		t.Fatal("response size and event count disagree")
-	}
 	return out, err
 }
 
@@ -278,7 +273,7 @@ func TestLogSnapshotAcrossRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer snapshot.Close()
-	if len(snapshot.files) != 2 || snapshot.Lines != 2 || snapshot.Truncated {
+	if len(snapshot.files) != 2 || snapshot.Truncated {
 		t.Fatalf("unexpected snapshot: %+v", snapshot)
 	}
 	l.Info("later", "agent_id", "bright-fern")
@@ -291,7 +286,7 @@ func TestLogSnapshotAcrossRotation(t *testing.T) {
 	if err := snapshot.Each(t.Context(), func(line []byte) error { _, err := got.Write(line); return err }); err != nil {
 		t.Fatal(err)
 	}
-	if got.Len() != snapshot.Bytes || !strings.Contains(got.String(), "before") || !strings.Contains(got.String(), "after") || strings.Contains(got.String(), "hidden") || strings.Contains(got.String(), "later") {
+	if bytes.Count(got.Bytes(), []byte("\n")) != 2 || !strings.Contains(got.String(), "before") || !strings.Contains(got.String(), "after") || strings.Contains(got.String(), "hidden") || strings.Contains(got.String(), "later") {
 		t.Fatalf("snapshot contents changed: %q", got.String())
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -300,5 +295,29 @@ func TestLogSnapshotAcrossRotation(t *testing.T) {
 	err = snapshot.Each(ctx, func([]byte) error { n++; cancel(); return nil })
 	if n != 1 || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled after %d lines: %v", n, err)
+	}
+}
+
+func TestLogReadDetectsFileShortenedAtNewline(t *testing.T) {
+	l := New(io.Discard, 0)
+	if err := l.PersistWindow(t.TempDir(), "test", "test"); err != nil {
+		t.Fatal(err)
+	}
+	defer l.CloseWindow()
+	l.Info("first")
+	first := l.window.recent.size
+	l.Info("second")
+	read, err := l.ReadLogs(t.Context(), WindowSpan, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	if err := l.window.recent.file.Truncate(first); err != nil {
+		t.Fatal(err)
+	}
+	lines := 0
+	err = read.Each(t.Context(), func([]byte) error { lines++; return nil })
+	if lines != 1 || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("read shortened at record boundary: %d lines, %v", lines, err)
 	}
 }

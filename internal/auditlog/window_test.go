@@ -202,33 +202,24 @@ func stripTime(line string) string {
 	return rest
 }
 
-func TestKeepAgentRequiresUnambiguousAttribution(t *testing.T) {
+func TestAgentFilterRequiresUnambiguousAttribution(t *testing.T) {
 	const one = `{"level":"INFO","agent_id":"bright-fern","msg":"allowed"}`
-	snapshot := WindowSnapshot{Lines: [][]byte{
-		[]byte(one),
-		[]byte(`{"level":"DEBUG","agent_id":"bright-fern","msg":"auto_decision_detail"}`),
-		[]byte(`{"level":"INFO","msg":"unattributed"}`),
-		[]byte(`{"level":"WARN","agent_id":"bright-fern-2","text":"bright-fern"}`),
-		[]byte(`{"level":"INFO","agent_id":"other","log_agent_id":"bright-fern"}`),
-		[]byte(`{"level":"INFO","nested":{"agent_id":"bright-fern"}}`),
-		[]byte(`{"level":"INFO","AGENT_ID":"bright-fern"}`),
-		[]byte(`{"level":"INFO","agent_id":"other","agent_id":"bright-fern"}`),
-		[]byte(`{"level":"INFO","agent_id":"bright-fern"}{"agent_id":"other"}`),
-		[]byte(`{"level":"INFO","agent_id":"bright-fern"`),
-	}}
-	snapshot.KeepAgent("bright-fern")
-	if got := windowText(snapshot); got != one {
-		t.Fatalf("unexpected scoped records: %s", got)
+	id := []byte("bright-fern")
+	if !belongsToAgent([]byte(one), id) || !belongsToAgent([]byte(`{"level":"ERROR","agent_id":"\u0062right-fern"}`), id) {
+		t.Fatal("valid or escaped agent ID was dropped")
 	}
-	// An archive can escape letters even in an ASCII slug.
-	escaped := []byte(`{"level":"ERROR","agent_id":"\u0062right-fern"}`)
-	snapshot.Lines = [][]byte{escaped}
-	snapshot.KeepAgent("bright-fern")
-	if len(snapshot.Lines) != 1 || !bytes.Equal(snapshot.Lines[0], escaped) {
-		t.Fatal("a valid escaped agent ID was dropped")
-	}
-	snapshot.KeepAgent("")
-	if len(snapshot.Lines) != 0 {
-		t.Fatal("an empty agent matched a record")
+	for _, line := range []string{`{"level":"DEBUG","agent_id":"bright-fern","msg":"auto_decision_detail"}`,
+		`{"level":"INFO","msg":"unattributed"}`,
+		`{"level":"WARN","agent_id":"bright-fern-2","text":"bright-fern"}`,
+		`{"level":"INFO","agent_id":"other","log_agent_id":"bright-fern"}`,
+		`{"level":"INFO","nested":{"agent_id":"bright-fern"}}`,
+		`{"level":"INFO","AGENT_ID":"bright-fern"}`,
+		`{"level":"INFO","agent_id":"other","agent_id":"bright-fern"}`,
+		`{"level":"INFO","agent_id":"bright-fern"}{"agent_id":"other"}`,
+		`{"level":"INFO","agent_id":"bright-fern"`,
+	} {
+		if belongsToAgent([]byte(line), id) {
+			t.Errorf("unexpected attributed record %q", line)
+		}
 	}
 }

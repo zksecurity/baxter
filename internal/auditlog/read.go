@@ -13,16 +13,14 @@ import (
 	"time"
 )
 
-// LogRead pins one snapshot until Close. Counting and delivering the same
-// records in separate passes keeps Content-Length (so a canceled response
-// is detectably short) without buffering the whole week.
+// LogRead pins the selected file ranges until Close. Each reads and
+// filters their records as the caller consumes them.
 type LogRead struct {
-	Lines, Bytes int
-	Truncated    bool
-	files        []logSection
-	memory       [][]byte
-	start        time.Time
-	agent        []byte
+	Truncated bool
+	files     []logSection
+	memory    [][]byte
+	start     time.Time
+	agent     []byte
 }
 
 type logSection struct {
@@ -33,6 +31,9 @@ type logSection struct {
 // ReadLogs selects the newest entries within the shared byte budget before
 // applying an agent filter. Do not hold the writer lock while reading.
 func (l *Logger) ReadLogs(ctx context.Context, span time.Duration, agent string) (*LogRead, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	out := &LogRead{agent: []byte(agent)}
 	if l == nil || l.window == nil {
 		return out, nil
@@ -53,19 +54,8 @@ func (l *Logger) ReadLogs(ctx context.Context, span time.Duration, agent string)
 		w.mu.Unlock()
 		if err == nil && len(out.files) == 0 {
 			s := w.snapshot(span)
-			if agent != "" {
-				s.KeepAgent(agent)
-				out.agent = nil
-			}
 			out.memory, out.Truncated = s.Lines, s.Truncated
 		}
-	}
-	if err == nil {
-		err = out.Each(ctx, func(line []byte) error {
-			out.Lines++
-			out.Bytes += len(line)
-			return nil
-		})
 	}
 	if err != nil {
 		out.Close()
@@ -124,7 +114,8 @@ func splitLine(p []byte, eof bool) (int, []byte, error) {
 }
 
 func (s logSection) scan(ctx context.Context, visit func(time.Time, []byte) error) error {
-	in := io.NewSectionReader(s.f, s.begin, s.end-s.begin)
+	// A file shortened after we pinned it is an incomplete transfer.
+	in := &io.LimitedReader{R: io.NewSectionReader(s.f, s.begin, s.end-s.begin), N: s.end - s.begin}
 	scan := bufio.NewScanner(in)
 	scan.Buffer(make([]byte, 64<<10), memoryWindowBytes+1)
 	scan.Split(splitLine)
@@ -141,7 +132,13 @@ func (s logSection) scan(ctx context.Context, visit func(time.Time, []byte) erro
 			return err
 		}
 	}
-	return scan.Err()
+	if err := scan.Err(); err != nil {
+		return err
+	}
+	if in.N != 0 {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
 }
 
 func (r *LogRead) archive(dir *Dir, left int64) error {

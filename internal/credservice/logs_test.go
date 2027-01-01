@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -173,13 +172,15 @@ func TestAgentLogsShowsAllAgentsInWindow(t *testing.T) {
 	}
 
 	// The read is itself logged, with the reader and its grant.
+	total := len(lines)
+	m.core.audit.wait()
 	lines = logLines(t, control(m, t.Context(), reader, http.MethodGet, routeLogs, "").Body.Bytes())
-	if !hasLogEntry(lines, "gateway_logs_read", readerID) {
+	if !hasLogEntry(lines, "gateway_logs_read_started", readerID) || !hasLogEntry(lines, "gateway_logs_read", readerID) {
 		t.Fatal("the first read is not in the log")
 	}
 	for _, l := range lines {
-		if l["msg"] == "gateway_logs_read" && (l["grant"] == "" || l["lines"] == nil) {
-			t.Fatalf("gateway_logs_read entry lacks the grant or size: %v", l)
+		if l["msg"] == "gateway_logs_read" && (l["grant"] == "" || l["lines"] != float64(total) || l["bytes"] != float64(rec.Body.Len()) || l["complete"] != true) {
+			t.Fatalf("incorrect log transfer totals: %v", l)
 		}
 	}
 }
@@ -206,7 +207,7 @@ approval() :- request("baxter.logs").`)
 	allowed := func(agent, event string) {
 		t.Helper()
 		rec := get("?agent=" + agent + "&since=1h")
-		if rec.Code != http.StatusOK || rec.Header().Get("Content-Length") != strconv.Itoa(rec.Body.Len()) {
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Length") != "" {
 			t.Fatalf("read for %s: %d %v", agent, rec.Code, rec.Header())
 		}
 		lines := logLines(t, rec.Body.Bytes())
@@ -252,11 +253,10 @@ approval() :- request("baxter.logs").`)
 		_, err := m.DeleteIntent(t.Context(), id, req.IntentID)
 		return err
 	}}
-	m.AgentHandler().ServeHTTP(rec, stream)
-	size, err := strconv.Atoi(rec.Header().Get("Content-Length"))
+	wantLogStreamAbort(t, m.AgentHandler(), rec, stream)
 	got := logLines(t, rec.Body.Bytes())
-	if rec.Code != http.StatusOK || rec.err != nil || err != nil || rec.Body.Len() >= size || len(got) != 1 || got[0]["agent_id"] != theirs {
-		t.Fatalf("withdrew approval mid-stream: HTTP %d, %d of %d bytes, %d lines, err %v", rec.Code, rec.Body.Len(), size, len(got), rec.err)
+	if rec.Code != http.StatusOK || rec.err != nil || len(got) != 1 || got[0]["agent_id"] != theirs {
+		t.Fatalf("withdrew approval mid-stream: HTTP %d, %d lines, err %v", rec.Code, len(got), rec.err)
 	}
 	denied("?agent="+theirs, theirs)
 	allowed(own, "mine")
@@ -408,7 +408,7 @@ func TestAgentLogsEndWithGrant(t *testing.T) {
 }
 
 // revokeOnWrite revokes the reader's gateway:logs grant while Baxter
-// writes the gateway_logs_read line, after the read took its snapshot and
+// writes the gateway_logs_read_started line, after the read took its snapshot and
 // before it sends the response.
 type revokeOnWrite struct {
 	mu     sync.Mutex
@@ -420,7 +420,7 @@ type revokeOnWrite struct {
 func (w *revokeOnWrite) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.revoke != nil && !w.done && bytes.Contains(p, []byte(`"msg":"gateway_logs_read"`)) {
+	if w.revoke != nil && !w.done && bytes.Contains(p, []byte(`"msg":"gateway_logs_read_started"`)) {
 		w.done = true
 		res := make(chan error, 1)
 		go func() { res <- w.revoke() }()
@@ -555,8 +555,17 @@ func (r *revokingRecorder) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// A grant revoked while the log is being sent stops the transfer short of
-// its Content-Length.
+func wantLogStreamAbort(t *testing.T, h http.Handler, w http.ResponseWriter, r *http.Request) {
+	t.Helper()
+	defer func() {
+		if p := recover(); p != http.ErrAbortHandler {
+			t.Fatalf("expected HTTP stream abort, got %v", p)
+		}
+	}()
+	h.ServeHTTP(w, r)
+}
+
+// A grant revoked at a newline still produces a failed transfer.
 func TestAgentLogsStopWhenGrantEndsMidStream(t *testing.T) {
 	m := newConcManager(t, logsConfig(t))
 	reader, _ := enrolled.Request(t, m.AgentHandler(), enrolled.Origin, enrolled.Token)
@@ -571,17 +580,20 @@ func TestAgentLogsStopWhenGrantEndsMidStream(t *testing.T) {
 	rec := &revokingRecorder{ResponseRecorder: httptest.NewRecorder(), revoke: func() error {
 		return m.RevokeGrant(context.Background(), auth.SessionID, auth.GrantID, concApprover, nil)
 	}}
-	m.AgentHandler().ServeHTTP(rec, req)
+	wantLogStreamAbort(t, m.AgentHandler(), rec, req)
 	if !rec.revoked || rec.err != nil {
 		t.Fatalf("revocation mid-stream: ran=%v err=%v", rec.revoked, rec.err)
 	}
-	want, err := strconv.Atoi(rec.Header().Get("Content-Length"))
-	if err != nil || want == 0 {
-		t.Fatalf("Content-Length = %q", rec.Header().Get("Content-Length"))
+	if lines := bytes.Count(rec.Body.Bytes(), []byte("\n")); lines != 1 {
+		t.Fatalf("sent %d lines after the grant was revoked, want only the first line", lines)
 	}
-	if lines := bytes.Count(rec.Body.Bytes(), []byte("\n")); lines != 1 || rec.Body.Len() >= want {
-		t.Fatalf("sent %d lines, %d of %d bytes after the grant was revoked, want only the first line", lines, rec.Body.Len(), want)
+	m.core.audit.wait()
+	for _, line := range logLines(t, bytes.Join(m.log.Window().Lines, nil)) {
+		if line["msg"] == "gateway_logs_read" && line["complete"] == false && line["lines"] == float64(1) && line["bytes"] == float64(rec.Body.Len()) {
+			return
+		}
 	}
+	t.Fatal("no record of the interrupted transfer")
 }
 
 func TestAgentLogsClientPolicy(t *testing.T) {

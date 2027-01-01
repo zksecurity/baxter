@@ -1,8 +1,10 @@
 package credservice
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -132,21 +134,22 @@ func TestAgentLogsHTTP2GrantEndsMidStream(t *testing.T) {
 				if i > 0 {
 					ls.grant(t)
 				}
+				ls.m.log.Info("last_before_read", "iteration", i)
 				resp := ls.get(t)
 				type result struct {
-					n   int64
-					err error
+					body []byte
+					err  error
 				}
 				done := make(chan result, 1)
-				go func() { n, err := io.Copy(io.Discard, resp.Body); done <- result{n, err} }()
+				go func() { b, err := io.ReadAll(resp.Body); done <- result{b, err} }()
 				time.Sleep(time.Duration(i%5) * time.Millisecond)
 				if err := endGrant(); err != nil {
 					t.Fatal(err)
 				}
 				res := <-done
 				resp.Body.Close()
-				if res.err == nil && res.n < resp.ContentLength {
-					t.Fatalf("client saw a clean end after %d of %d bytes", res.n, resp.ContentLength)
+				if res.err == nil && !bytes.Contains(res.body, fmt.Appendf(nil, `"msg":"last_before_read","iteration":%d}`, i)) {
+					t.Fatalf("client saw a clean end before the final record after %d bytes", len(res.body))
 				}
 				ls.waitReturned(t, "the grant ended")
 			}
@@ -225,7 +228,7 @@ func TestAgentLogsOneTransferPerIdentity(t *testing.T) {
 	third := ls.get(t)
 	n, err := io.Copy(io.Discard, third.Body)
 	third.Body.Close()
-	if third.StatusCode != http.StatusOK || err != nil || n != third.ContentLength {
-		t.Fatalf("logs read after the first ended = %d, %d of %d bytes, %v", third.StatusCode, n, third.ContentLength, err)
+	if third.StatusCode != http.StatusOK || err != nil || n == 0 {
+		t.Fatalf("logs read after the first ended = %d, %d bytes, %v", third.StatusCode, n, err)
 	}
 }

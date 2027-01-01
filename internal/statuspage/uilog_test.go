@@ -1142,10 +1142,13 @@ func TestEveryEmittedAuditEventIsAllowlistedOrExcluded(t *testing.T) {
 		"code":                  {},
 		"confidence":            {},
 		"injection_probability": {},
-		// Elapsed times, aggregate counts and outcome flags only. No T3 content.
+		// Timing, counts, fixed rewind reasons and the configured effort
+		// (a single lowercase word). No conversation or model content.
 		"conversation_user_messages":   {},
 		"conversation_direct_messages": {},
 		"conversation_unknown_sources": {},
+		"conversation_rewind":          {},
+		"reasoning_effort":             {},
 		"duration_ms":                  {},
 		"conversation_reads":           {},
 		"conversation_pages":           {},

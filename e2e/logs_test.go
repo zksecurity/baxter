@@ -395,8 +395,8 @@ func readOverHTTP3(t *testing.T, f lifecycle, alive func(args ...string) command
 	full := get()
 	body, err := io.ReadAll(full.Body)
 	full.Body.Close()
-	if err != nil || int64(len(body)) != full.ContentLength || !bytes.Contains(body, []byte(`"msg":"gateway_logs_read"`)) {
-		t.Fatalf("full logs read over HTTP/3: %d of %d bytes, %v", len(body), full.ContentLength, err)
+	if err != nil || full.ContentLength >= 0 || !bytes.Contains(body, []byte(`"msg":"gateway_logs_read"`)) || !bytes.HasSuffix(body, []byte("\n")) {
+		t.Fatalf("streamed logs over HTTP/3: %d bytes, Content-Length %d, %v", len(body), full.ContentLength, err)
 	}
 	for i := range 100 {
 		resp := get()

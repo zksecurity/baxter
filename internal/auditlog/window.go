@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -70,21 +69,8 @@ type WindowSnapshot struct {
 	Truncated bool
 }
 
-// KeepAgent narrows this snapshot to records attributed to one enrollment by
-// Baxter. Only an unambiguous top-level agent_id counts. Exclude verbose
-// records even when the operator archives them. Those can contain model
-// prompts, configured resources and other gateway-wide details.
-func (s *WindowSnapshot) KeepAgent(id string) {
-	if id == "" {
-		s.Lines = nil
-		return
-	}
-	wanted := []byte(id)
-	s.Lines = slices.DeleteFunc(s.Lines, func(line []byte) bool {
-		return !belongsToAgent(line, wanted)
-	})
-}
-
+// A scoped read needs an unambiguous top-level agent_id. Exclude verbose
+// events even in an archive. They can contain gateway-wide details.
 func belongsToAgent(line, wanted []byte) bool {
 	// Eliminate unrelated lines cheaply. Slugs contain only ASCII
 	// letters, digits and hyphens, which JSON can only escape with

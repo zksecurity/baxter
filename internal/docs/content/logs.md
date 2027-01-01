@@ -90,8 +90,10 @@ server errors) and TLS handshake errors. Anyone who can reach Baxter
 can cause those, and they would otherwise push out the entries you are
 looking for.
 
-Each read produces a `gateway_logs_read` entry with the reader's
-`agent_id`, its grant, and the requested `log_agent_id` for scoped reads.
+Baxter logs `gateway_logs_read_started` before sending any data. The
+`gateway_logs_read` entry records the number of lines and bytes written
+and whether the transfer completed. Both include the reader's `agent_id`,
+its grant, and the requested `log_agent_id` for scoped reads.
 
 ## HTTP
 
@@ -105,7 +107,7 @@ when the oldest lines of the window were dropped. Without a live
 `gateway:logs` grant it returns HTTP 403 `grant_missing` with
 the requested agent ID as the `target` in `need`, or an empty target for
 the entire gateway. If the grant ends
-while the response is being sent, Baxter stops sending, and the
-response ends short of its `Content-Length`. Sending may take up to ten
+while the response is being sent, Baxter aborts the HTTP stream.
+Check for a read error even if the last line is complete. Sending may take up to ten
 minutes. Each identity can have one read in progress: a second read
 while the first is still being sent returns HTTP 429 `limit_reached`.
