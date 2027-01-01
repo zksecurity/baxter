@@ -321,3 +321,46 @@ func TestLogReadDetectsFileShortenedAtNewline(t *testing.T) {
 		t.Fatalf("read shortened at record boundary: %d lines, %v", lines, err)
 	}
 }
+
+func TestPolicyTraceIsLocal(t *testing.T) {
+	root := t.TempDir()
+	dir, err := OpenDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.main.f.Close()
+	const agent = "bright-fern"
+	var stderr bytes.Buffer
+	archive := New(&stderr, 0, WithLevel(slog.LevelDebug), WithDir(dir))
+	if archive.PolicyTrace(agent, "abc") != nil || New(io.Discard, 0, WithPolicyTrace(agent)).PolicyTrace(agent, "abc") != nil {
+		t.Fatal("input capture requires an explicit agent and archive")
+	}
+	log := New(&stderr, 0, WithDir(dir), WithLevel(slog.LevelDebug), WithPolicyTrace(agent))
+	if log.PolicyTrace("second-agent", "abc") != nil {
+		t.Fatal("traced a different agent")
+	}
+	log.Info("ordinary", "agent_id", agent)
+	capture := log.PolicyTrace(agent, "abc")
+	if capture == nil {
+		t.Fatal("missing diagnostic sink")
+	}
+	capture(json.RawMessage(`{"input":"private-sample"}`), "observed answer")
+	if dir.trace.f == nil {
+		t.Fatal("missing trace file")
+	}
+	defer dir.trace.f.Close()
+	info, err := dir.trace.f.Stat()
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("expected a private diagnostic file", err)
+	}
+	raw, err := os.ReadFile(dir.trace.f.Name())
+	if err != nil || !json.Valid(raw) || !bytes.Contains(raw, []byte("private-sample")) || !bytes.Contains(raw, []byte(`"decision_id":"abc"`)) {
+		t.Fatal("missing policy input", err)
+	}
+	for _, scope := range []string{"", agent} {
+		s, err := collectLogs(t, log, time.Hour, scope)
+		if err != nil || len(s.Lines) != 1 || strings.Contains(windowText(s), "private-sample") || strings.Contains(stderr.String(), "private-sample") {
+			t.Fatal("private trace reached the audit log", err)
+		}
+	}
+}

@@ -80,11 +80,12 @@ type Attr struct {
 // Logger emits structured JSON logs via log/slog and retains a bounded rolling
 // tail in memory. Callers must not pass credentials to the logger.
 type Logger struct {
-	slog   *slog.Logger
-	stderr *slog.Logger // writes to the output stream only, bypassing the in-memory ring and window
-	tail   *ringBuffer
-	window *lineWindow
-	dir    *Dir // or nil
+	slog       *slog.Logger
+	stderr     *slog.Logger // writes to the output stream only, bypassing the in-memory ring and window
+	tail       *ringBuffer
+	window     *lineWindow
+	dir        *Dir // or nil
+	traceAgent string
 }
 
 // New creates an audit Logger writing JSON to w (defaults to os.Stderr if nil),
@@ -114,11 +115,12 @@ func New(w io.Writer, tailSize int, opts ...Option) *Logger {
 		h.next = h.next.WithAttrs([]slog.Attr{slog.Time("gateway_start", o.gatewayStart)})
 	}
 	return &Logger{
-		slog:   slog.New(h),
-		stderr: slog.New(slog.NewJSONHandler(recordWriter{out: out}, handlerOpts)),
-		tail:   rb,
-		window: out.window,
-		dir:    o.dir,
+		slog:       slog.New(h),
+		stderr:     slog.New(slog.NewJSONHandler(recordWriter{out: out}, handlerOpts)),
+		tail:       rb,
+		window:     out.window,
+		dir:        o.dir,
+		traceAgent: o.traceAgent,
 	}
 }
 
@@ -263,11 +265,12 @@ func (l *Logger) Emit(level slog.Level, msg string, args ...any) error {
 // record to enqueue without performing synchronous sink I/O.
 func (l *Logger) NewQueued(enqueue func(level slog.Level, msg string, args ...any)) *Logger {
 	return &Logger{
-		slog:   slog.New(&queuedHandler{enqueue: enqueue}),
-		stderr: l.stderr,
-		tail:   l.tail,
-		window: l.window,
-		dir:    l.dir,
+		slog:       slog.New(&queuedHandler{enqueue: enqueue}),
+		stderr:     l.stderr,
+		tail:       l.tail,
+		window:     l.window,
+		dir:        l.dir,
+		traceAgent: l.traceAgent,
 	}
 }
 

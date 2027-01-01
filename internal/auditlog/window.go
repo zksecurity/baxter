@@ -34,6 +34,7 @@ type options struct {
 	windowMaxBytes int
 	level          slog.Level
 	dir            *Dir
+	traceAgent     string
 }
 
 // WithGatewayStart lets a scoped reader distinguish restarts without

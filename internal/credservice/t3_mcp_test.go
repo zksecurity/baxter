@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -330,15 +332,15 @@ func TestT3PolicyAndCursorAcrossRestart(t *testing.T) {
 	cfg.PolicyAgent.T3 = &config.T3Config{Endpoint: endpoint, Client: enrolled.Client, Token: secret.New(t3mcp.Token)}
 	testPolicy(cfg, `auto() :- request("git.push","github.com/acme/widgets").`)
 	cfg = enrolled.Config(t, cfg, now())
-	open := func() *Manager {
-		m, err := NewUnlocked(cfg, nil, WithClock(now), WithGitHubRepoResolver(githubrepo.Resolve), WithDeciderHTTPClient(judge.Client()))
+	open := func(log *auditlog.Logger) *Manager {
+		m, err := NewUnlocked(cfg, log, WithClock(now), WithGitHubRepoResolver(githubrepo.Resolve), WithDeciderHTTPClient(judge.Client()))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = m.Close() })
 		return m
 	}
-	m := open()
+	m := open(nil)
 	req, id := registerT3Peer(t, m, "alpha")
 	caps, err := m.Capabilities(t.Context(), id)
 	if err != nil {
@@ -389,7 +391,13 @@ func TestT3PolicyAndCursorAcrossRestart(t *testing.T) {
 	if bytes.Contains(raw, []byte(t3mcp.Token)) {
 		t.Error("T3 credential reached the database")
 	}
-	m = open()
+	traceDir := t.TempDir()
+	dir, err := auditlog.OpenDir(traceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit := new(lockedAuditBuffer)
+	m = open(auditlog.New(audit, 200, auditlog.WithDir(dir), auditlog.WithLevel(slog.LevelDebug), auditlog.WithPolicyTrace(id.AgentID())))
 	pages.Store(0)
 	if _, err := m.PolicyHistory(t.Context(), stable, "someone"); !errors.Is(err, ErrNotAuthorized) {
 		t.Fatalf("non-owner history: %v", err)
@@ -410,6 +418,7 @@ func TestT3PolicyAndCursorAcrossRestart(t *testing.T) {
 	if summaries.Load() != count || judgments.Load() != 2 || fullReads.Load() != 1 {
 		t.Fatal("recomputed a summary or reused old authority")
 	}
+	checkLocalTrace(t, traceDir, audit.String(), id.AgentID(), firstMessage, summary)
 	after := historyFor(t, m, id)
 	if after.Current != 2 || after.Sequence <= before.Sequence || after.Sequence > before.Sequence+8 {
 		t.Fatal("duplicate transcript or revision sequence reset")
@@ -561,4 +570,29 @@ auto() :- request("baxter.logs").`)
 	if !slices.Equal(reasons, []string{"conversation_unavailable", "http_status", "instructions_changed", "policy_deny"}) {
 		t.Errorf("unexpected scoped decision reasons: %v", reasons)
 	}
+}
+func checkLocalTrace(t *testing.T, dir, audit, agent, message, summary string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "policy-input-*.jsonl"))
+	if err != nil || len(files) != 1 {
+		t.Fatal("missing local diagnostic file", err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := logLines(t, data)
+	if len(events) != 1 || events[0]["agent_id"] != agent || events[0]["decision_id"] == nil ||
+		!bytes.Contains(data, []byte(message)) || !bytes.Contains(data, []byte(summary)) || bytes.Contains(data, []byte(t3mcp.Token)) {
+		t.Fatal("expected a single prompt with the current instruction and compacted history")
+	}
+	if strings.Contains(audit, summary) || strings.Contains(audit, "policy_input") {
+		t.Fatal("the model input reached the ordinary archive")
+	}
+	for _, row := range logLines(t, []byte(audit)) {
+		if row["msg"] == "auto_decision" && row["decision_id"] == events[0]["decision_id"] && row["reasoning_effort"] == "low" {
+			return
+		}
+	}
+	t.Fatal("no decision with the matching ID and reasoning effort")
 }

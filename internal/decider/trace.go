@@ -27,8 +27,11 @@ type Call struct {
 
 // Trace collects the calls of one decision.
 type Trace struct {
-	mu    sync.Mutex
-	calls []Call
+	// PolicyInput is an optional, local diagnostics sink. These bodies
+	// contain conversation text and must never be part of Call or the log.
+	PolicyInput func(json.RawMessage, string)
+	mu          sync.Mutex
+	calls       []Call
 }
 
 // Calls returns the calls so far.
@@ -39,6 +42,14 @@ func (t *Trace) Calls() []Call {
 }
 
 type traceKey struct{}
+
+// PolicyInput returns the sink, if enabled for this decision.
+func PolicyInput(ctx context.Context) func(json.RawMessage, string) {
+	if t, _ := ctx.Value(traceKey{}).(*Trace); t != nil {
+		return t.PolicyInput
+	}
+	return nil
+}
 
 // WithTrace returns a context in which a Decider adds its calls to t.
 func WithTrace(ctx context.Context, t *Trace) context.Context {

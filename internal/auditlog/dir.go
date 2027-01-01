@@ -2,9 +2,11 @@ package auditlog
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -13,6 +15,7 @@ const (
 	// their own file, as anyone who can reach a listener can cause them.
 	filePrefix                = "baxter-"
 	unauthenticatedFilePrefix = "unauthenticated-"
+	policyInputPrefix         = "policy-input-"
 	fileSuffix                = ".jsonl"
 
 	// maxUnauthenticatedBytes limits the second file of a day, so that a stranger cannot fill the disk.
@@ -26,9 +29,12 @@ type Dir struct {
 	main     dayFile
 	other    dayFile
 	failing  bool
+	traceMu  sync.Mutex
+	trace    dayFile
 }
 
-// dayFile is the open file of a day. The lock of outputWriter guards it.
+// dayFile is the open file of a day. The output writer protects the two
+// log files. The private policy trace has its own lock.
 type dayFile struct {
 	prefix, day string
 	f           *os.File
@@ -42,7 +48,8 @@ func OpenDir(path string) (*Dir, error) {
 		return nil, fmt.Errorf("log directory: %w", err)
 	}
 	d := &Dir{path: path, maxOther: maxUnauthenticatedBytes,
-		main: dayFile{prefix: filePrefix}, other: dayFile{prefix: unauthenticatedFilePrefix}}
+		main: dayFile{prefix: filePrefix}, other: dayFile{prefix: unauthenticatedFilePrefix},
+		trace: dayFile{prefix: policyInputPrefix}}
 	if err := d.main.open(path, dayOf(time.Now())); err != nil {
 		return nil, fmt.Errorf("log directory: %w", err)
 	}
@@ -54,10 +61,55 @@ func WithDir(dir *Dir) Option {
 	return func(o *options) { o.dir = dir }
 }
 
+// WithPolicyTrace enables local diagnostics for just one enrollment.
+// Neither -verbose nor an archive directory alone enables capture.
+func WithPolicyTrace(agent string) Option {
+	return func(o *options) { o.traceAgent = agent }
+}
+
+// PolicyTrace bypasses the log, including stderr, the owner UI and even
+// unscoped bx logs. A separate lock keeps disk I/O off the service lock.
+func (l *Logger) PolicyTrace(agent, decision string) func(json.RawMessage, string) {
+	if l == nil || l.dir == nil || agent == "" || agent != l.traceAgent || decision == "" {
+		return nil
+	}
+	return func(input json.RawMessage, answer string) {
+		now := time.Now().UTC()
+		line, err := json.Marshal(map[string]any{
+			"time": now, "agent_id": agent, "decision_id": decision, "policy_input": input, "answer": answer,
+		})
+		if err == nil {
+			err = l.dir.writePolicyTrace(dayOf(now), append(line, '\n'))
+		}
+		if err != nil {
+			l.Warn("policy_trace_write_failed", "agent_id", agent, "decision_id", decision)
+		}
+	}
+}
+
+func (d *Dir) writePolicyTrace(day string, line []byte) error {
+	d.traceMu.Lock()
+	defer d.traceMu.Unlock()
+	if d.trace.f == nil || d.trace.day != day {
+		if err := d.trace.open(d.path, day); err != nil {
+			return err
+		}
+	}
+	return d.trace.write(line)
+}
+
 func dayOf(t time.Time) string { return t.UTC().Format(time.DateOnly) }
 
 func (f *dayFile) open(dir, day string) error {
-	file, err := os.OpenFile(filepath.Join(dir, f.prefix+day+fileSuffix), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	path := filepath.Join(dir, f.prefix+day+fileSuffix)
+	const flags = os.O_CREATE | os.O_RDWR | os.O_APPEND
+	var file *os.File
+	var err error
+	if f.prefix == policyInputPrefix {
+		file, err = openRecent(path, flags)
+	} else {
+		file, err = os.OpenFile(path, flags, 0o600)
+	}
 	if err != nil {
 		return err
 	}

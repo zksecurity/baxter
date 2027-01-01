@@ -587,6 +587,30 @@ For a longer, verbose archive, set `-log-dir /var/lib/baxter/log`. This replaces
 
 The daily archives are **unencrypted** and may include sensitive approval text. Keep the directory private and monitor disk usage. Baxter never deletes the daily files. You can delete or compress the files of earlier days. If an archive file cannot be written, Baxter goes on and logs `log_file_write_failed` to its output.
 
+### Debugging one policy decision locally
+
+For development only, set `BAXTER_TRACE_POLICY_INPUT` to one enrollment
+ID and start the gateway with `-log-dir`. This writes separate
+`policy-input-YYYY-MM-DD.jsonl` files. They contain **private conversation
+text**, the current summary, site guidance, prior policy, request and model
+answer. The conversation delimiter is replaced. Calls to the summarizer,
+requests with workflow inputs or descriptions, and HTTP headers are
+excluded. Neither the status page nor `bx logs` serves these files.
+Remove the setting and restart after reproducing the issue. Delete trace
+files when finished.
+
+Find the `decision_id` in the audit log. From a matching source checkout,
+inspect the last attempt with the following command.
+
+```sh
+go run ./internal/convscope/cmd/scopetool replay /private/policy-input-YYYY-MM-DD.jsonl DECISION_ID
+```
+
+Add `--explain` to prepare a request for a retrospective explanation
+using the recorded answer. Both forms print JSON locally. The tool never
+sends it or changes a policy. A new model response can only suggest why
+the original decision was made. Older logs cannot recover missing inputs.
+
 ## 6. Network reachability
 
 | Source | Destination | Port / Protocol | Purpose |

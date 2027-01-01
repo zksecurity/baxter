@@ -54,7 +54,7 @@ func (m *Model) Judge(ctx context.Context, explore convscope.Explorer, goal, pol
 	if guidance := strings.TrimSpace(m.Guidance); guidance != "" {
 		prompt.Shared += guidanceHeader + guidance + "\n"
 	}
-	answer, err := m.complete(ctx, prompt, false)
+	answer, err := m.complete(ctx, prompt, false, explore.Key)
 	if err != nil {
 		return convscope.Verdict{}, err
 	}
@@ -80,8 +80,8 @@ If a reply is ambiguous or its context was removed, record the uncertainty.
 Never infer permission, decide a request, write policy or reproduce secrets.
 Return only the updated summary, under 1000 words and 8000 UTF-8 bytes.`
 
-// Summarize has no request, policy or means to grant access. Keep its output
-// out of debug traces, which may otherwise include excerpts of a conversation.
+// Summarize has no request, policy or means to grant access. Keep the
+// summarizer's exchanges out of diagnostics.
 func (m *Model) Summarize(ctx context.Context, previous string, exchanges []convscope.Turn) (string, error) {
 	data, err := json.Marshal(struct {
 		Previous  string           `json:"previous,omitempty"`
@@ -90,10 +90,10 @@ func (m *Model) Summarize(ctx context.Context, previous string, exchanges []conv
 	if err != nil {
 		return "", err
 	}
-	return m.complete(ctx, convscope.Prompt{Shared: summarize, Agent: string(data)}, true)
+	return m.complete(ctx, convscope.Prompt{Shared: summarize, Agent: string(data)}, true, "")
 }
 
-func (m *Model) complete(ctx context.Context, prompt convscope.Prompt, summary bool) (_ string, err error) {
+func (m *Model) complete(ctx context.Context, prompt convscope.Prompt, summary bool, marker string) (_ string, err error) {
 	// The parts that change least come first, for the cache of the provider.
 	texts := func(all ...string) (parts []part) {
 		for _, text := range all {
@@ -119,6 +119,22 @@ func (m *Model) complete(ctx context.Context, prompt convscope.Prompt, summary b
 	record := decider.Call{Model: m.Name, Effort: m.Effort, Prompt: hex.EncodeToString(version[:6])}
 	var data []byte
 	defer func(ctx context.Context, start time.Time) { decider.Record(ctx, start, record, data, err) }(ctx, time.Now())
+	if !summary {
+		// The session's random conversation delimiter must stay private.
+		// Never pass transport headers, provider errors or summary calls to the sink.
+		capture := decider.PolicyInput(ctx)
+		defer func() {
+			if marker != "" {
+				record.Answer = strings.ReplaceAll(record.Answer, marker, "BOUNDARY")
+			}
+			if capture != nil {
+				if marker != "" {
+					body = bytes.ReplaceAll(body, []byte(marker), []byte("BOUNDARY"))
+				}
+				capture(body, record.Answer)
+			}
+		}()
+	}
 	ctx, cancel := context.WithTimeout(ctx, modelTimeout)
 	defer cancel()
 	call, err := http.NewRequestWithContext(ctx, http.MethodPost, m.Endpoint, bytes.NewReader(body))

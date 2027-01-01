@@ -14,6 +14,7 @@ import (
 )
 
 const usage = `usage:
+  scopetool replay FILE DECISION_ID [--explain]  print a captured request, without sending it
   scopetool FILE NAME instructions            the prompt of the permission agent
   scopetool FILE NAME conversation            what is kept of it
   scopetool FILE NAME prompt REQUEST [GOAL POLICY]  all that the model reads, in the parts of its cache
@@ -31,6 +32,17 @@ func main() {
 func run(args []string) error {
 	if len(args) < 3 {
 		return fmt.Errorf("%s", usage)
+	}
+	if args[0] == "replay" {
+		if len(args) > 4 || (len(args) == 4 && args[3] != "--explain") {
+			return fmt.Errorf("%s", usage)
+		}
+		f, err := os.Open(args[1])
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return replay(f, os.Stdout, args[2], len(args) == 4)
 	}
 	data, err := os.ReadFile(args[0])
 	if err != nil {

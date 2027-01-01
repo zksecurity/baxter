@@ -27,6 +27,7 @@ import (
 	"github.com/quic-go/quic-go"
 
 	"github.com/zksecurity/baxter/internal/agenthttp"
+	"github.com/zksecurity/baxter/internal/agentpki"
 	"github.com/zksecurity/baxter/internal/auditlog"
 	"github.com/zksecurity/baxter/internal/buildinfo"
 	"github.com/zksecurity/baxter/internal/config"
@@ -309,6 +310,13 @@ func main() {
 		logLevel = slog.LevelDebug
 	}
 	logOptions := []auditlog.Option{auditlog.WithLevel(logLevel), auditlog.WithGatewayStart(time.Now())}
+	if agent := os.Getenv("BAXTER_TRACE_POLICY_INPUT"); agent != "" {
+		if _, _, err := agentpki.ValidateName(agent); err != nil || *logDir == "" {
+			fmt.Fprintln(os.Stderr, "baxter: BAXTER_TRACE_POLICY_INPUT requires one agent ID and -log-dir")
+			os.Exit(1)
+		}
+		logOptions = append(logOptions, auditlog.WithPolicyTrace(agent))
+	}
 	if *logDir != "" {
 		dir, err := auditlog.OpenDir(*logDir)
 		if err != nil {

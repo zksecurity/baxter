@@ -140,12 +140,45 @@ func TestModel(t *testing.T) {
 			}
 		}
 	}
-	trace := &decider.Trace{}
+	const marker = "A26CHARACTERDELIMITERQWERTY"
+	e := convscope.Explorer{Key: marker, Chat: true, Summary: "first task", Turns: []convscope.Turn{{Author: convscope.Parent, Text: "Push it"}}}
+	observed := 0
+	trace := &decider.Trace{PolicyInput: func(body json.RawMessage, answer string) {
+		observed++
+		var got struct {
+			Model     string
+			Store     *bool
+			Input     []message
+			Reasoning struct{ Effort string }
+		}
+		if err := json.Unmarshal(body, &got); err != nil || got.Model != m.Name || got.Reasoning.Effort != m.Effort || got.Store == nil || *got.Store || len(got.Input) != 2 || answer != "# @goal: G\nallow()." {
+			t.Fatal("invalid diagnostic request or answer", err)
+		}
+		if strings.Contains(string(body), marker) || strings.Contains(string(body), "Bearer key") || strings.Contains(string(body), srv.URL) {
+			t.Fatal("diagnostics include private transport or delimiter data")
+		}
+		for i, msg := range sent.Input {
+			if len(got.Input[i].Content) != len(msg.Content) {
+				t.Fatal("incomplete diagnostic inputs")
+			}
+			for j, p := range msg.Content {
+				if got.Input[i].Content[j].Text != strings.ReplaceAll(p.Text, marker, "BOUNDARY") {
+					t.Fatal("diagnostic input did not match the model request")
+				}
+			}
+		}
+	}}
+	if _, err := m.Judge(decider.WithTrace(t.Context(), trace), e, "my goal", "deny().", push("dev")); err != nil || observed != 1 {
+		t.Fatal("failed to capture policy input", err)
+	}
+	if b, _ := json.Marshal(trace.Calls()); strings.Contains(string(b), "my goal") {
+		t.Fatal("model input leaked into ordinary call diagnostics")
+	}
 	sum, err := m.Summarize(decider.WithTrace(t.Context(), trace), "previous context", []convscope.Turn{{Author: convscope.Parent, Text: "Keep it private"}})
 	if err != nil || sum != "# @goal: G\nallow()." || sent.Store == nil || *sent.Store || sent.Input[0].Content[0].Text != summarize || len(sent.Input[1].Content) != 1 || !strings.Contains(sent.Input[1].Content[0].Text, "previous context") || !strings.Contains(sent.Input[1].Content[0].Text, "Keep it private") {
 		t.Fatal("summary was not a separate, non-stored request", err)
 	}
-	if calls := trace.Calls(); len(calls) != 1 || calls[0].Answer != "" {
+	if calls := trace.Calls(); len(calls) != 2 || calls[1].Answer != "" || observed != 1 {
 		t.Fatal("summary in debug trace")
 	}
 	for _, bad := range []struct {

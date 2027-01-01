@@ -194,6 +194,11 @@ func (c *memoryCore) decideFromMessagesLocked(ctx context.Context, s *sessionSta
 	}
 	previous := s.autoPolicy
 	trace := &decider.Trace{}
+	// Preserve the omissions in auditDecisionDetailLocked even during an
+	// explicitly requested diagnostic capture.
+	if len(input.Request.Workflow) == 0 && input.Request.Description == "" {
+		trace.PolicyInput = c.log.PolicyTrace(s.principal.Name(), decisionID)
+	}
 	work := func(workCtx context.Context, start func() bool) policyUpdate {
 		if c.audit.debugEnabled() {
 			workCtx = decider.WithTrace(workCtx, trace)
